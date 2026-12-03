@@ -478,24 +478,51 @@ static void ReturnCapture(NSData *png, NSData *thumbnail, size_t width, size_t h
     });
 }
 
+static void EncodeCapture(CGImageRef image, NSError *error, CGDirectDisplayID displayID) {
+    if (!image || error) {
+        ReturnCapture(nil, nil, 0, 0, displayID, error.localizedDescription ?: @"系统未返回截图。");
+        return;
+    }
+    // Also keep fully transparent pixels intact in whole-window PNGs.
+    NSData *png = PNGData(image);
+    NSData *thumbnail = png ? ThumbnailData(image) : nil;
+    ReturnCapture(png, thumbnail, CGImageGetWidth(image), CGImageGetHeight(image), displayID,
+                  png ? nil : @"无法生成 PNG 截图。");
+}
+
 static void TakeScreenshot(SCContentFilter *filter, SCStreamConfiguration *config, CGDirectDisplayID displayID) {
     [SCScreenshotManager captureImageWithFilter:filter configuration:config
         completionHandler:^(CGImageRef image, NSError *error) {
-        if (!image || error) {
-            ReturnCapture(nil, nil, 0, 0, displayID, error.localizedDescription ?: @"系统未返回截图。");
-            return;
-        }
-        // Also keep fully transparent pixels intact in whole-window PNGs.
-        NSData *png = PNGData(image);
-        NSData *thumbnail = png ? ThumbnailData(image) : nil;
-        ReturnCapture(png, thumbnail, CGImageGetWidth(image), CGImageGetHeight(image), displayID,
-                      png ? nil : @"无法生成 PNG 截图。");
+        EncodeCapture(image, error, displayID);
     }];
 }
 
 static void CaptureRegion(NSScreen *screen, CGRect region) {
     capturing = YES;
     CGDirectDisplayID displayID = DisplayID(screen).unsignedIntValue;
+    if (@available(macOS 15.2, *)) {
+        // Capture the composited desktop so system borders and shadows survive.
+        CGRect display = CGDisplayBounds(displayID);
+        CGFloat scale = screen.backingScaleFactor;
+        CGAffineTransform toPixels = CGAffineTransformMakeScale(scale, scale);
+        CGRect bounds = CGRectMake(0, 0, CGRectGetWidth(display), CGRectGetHeight(display));
+        CGRect pixels = CGRectIntersection(CGRectIntegral(CGRectApplyAffineTransform(region, toPixels)),
+                                           CGRectIntegral(CGRectApplyAffineTransform(bounds, toPixels)));
+        if (CGRectIsEmpty(pixels)) {
+            ReturnCapture(nil, nil, 0, 0, displayID, @"选区所在的显示器已断开或选区为空。");
+            return;
+        }
+        CGRect rect = CGRectApplyAffineTransform(pixels, CGAffineTransformMakeScale(1 / scale, 1 / scale));
+        rect = CGRectOffset(rect, CGRectGetMinX(display), CGRectGetMinY(display));
+        // Let the current mouse event finish ordering the selection panels out.
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [SCScreenshotManager captureImageInRect:rect completionHandler:^(CGImageRef image, NSError *error) {
+                EncodeCapture(image, error, displayID);
+            }];
+        });
+        return;
+    }
+
     CGRect displayFrame = screen.frame;
     CGWindowID visibleSettingsCandidate = settingsWindowID;
     [SCShareableContent getShareableContentExcludingDesktopWindows:NO onScreenWindowsOnly:NO
