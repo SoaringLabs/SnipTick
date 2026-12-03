@@ -47,11 +47,12 @@ func (s shortcut) String() string {
 }
 
 type preferences struct {
-	Shortcut shortcut `json:"shortcut"`
+	Shortcut     shortcut `json:"shortcut"`
+	CaptureSound bool     `json:"capture_sound"`
 }
 
 func defaultPreferences() preferences {
-	return preferences{Shortcut: defaultShortcut}
+	return preferences{Shortcut: defaultShortcut, CaptureSound: true}
 }
 
 func preferencesPath() (string, error) {

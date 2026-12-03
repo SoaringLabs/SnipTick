@@ -281,6 +281,13 @@ void SNPShowAbout(void) {
     [NSApp activate];
 }
 
+void SNPPlayCaptureSound(void) {
+    static NSSound *sound;
+    if (!sound) sound = [NSSound soundNamed:@"Tink"];
+    if (sound.isPlaying) [sound stop];
+    [sound play];
+}
+
 int SNPHasCaptureAccess(void) { return CGPreflightScreenCaptureAccess(); }
 
 void SNPRequestCaptureAccess(void) {

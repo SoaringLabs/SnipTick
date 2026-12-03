@@ -14,3 +14,4 @@ void SNPStopRecording(void);
 int SNPPreviewHeightLimit(unsigned displayID, int maximum);
 void SNPPlacePreview(uintptr_t window, unsigned displayID, int width, int height);
 int SNPWriteClipboard(const void *bytes, int size);
+void SNPPlayCaptureSound(void);
