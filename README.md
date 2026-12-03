@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo.png" width="128" height="128" alt="SnipTick Logo">
+</p>
+
 # SnipTick
 
 SnipTick 是一个常驻菜单栏的 macOS 截图工具。截取区域或窗口后，即可将 PNG 粘贴到其他应用。
