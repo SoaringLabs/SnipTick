@@ -41,6 +41,13 @@ static NSColor *SelectionAccent(NSAppearance *appearance) {
 @property CGPoint moveStart;
 @property CGRect moveRect;
 @property CGRect selection;
+- (void)updateOverlay;
+@end
+
+@interface SNPSelectionBadgeView : NSView
+@property (nonatomic, strong) NSAttributedString *title;
+@property (nonatomic, strong) NSAttributedString *detail;
+- (CGFloat)preferredWidth;
 @end
 
 @interface SNPSelectionPanel : NSPanel
@@ -58,35 +65,96 @@ static void CaptureWindow(CGWindowID windowID, CGDirectDisplayID displayID);
 static void SetWindowMode(BOOL enabled);
 static void HighlightWindowAt(CGPoint mouse);
 
-static void DrawModeGuide(NSRect bounds) {
-    NSString *title = windowMode ? @"整窗截图" : @"区域截图";
-    NSString *actions = windowMode ? @"点击窗口 · 空格切换模式 · Esc 取消"
-                                   : @"拖动选择区域 · 空格切换模式 · Esc 取消";
-    NSDictionary *titleStyle = @{
-        NSFontAttributeName: [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold],
-        NSForegroundColorAttributeName: NSColor.whiteColor
-    };
-    NSDictionary *actionsStyle = @{
-        NSFontAttributeName: [NSFont systemFontOfSize:11],
-        NSForegroundColorAttributeName: [NSColor colorWithWhite:0.88 alpha:1]
-    };
-    NSSize titleSize = [title sizeWithAttributes:titleStyle];
-    NSSize actionsSize = [actions sizeWithAttributes:actionsStyle];
-    CGFloat width = MAX(234, ceil(actionsSize.width) + 24);
-    NSRect box = NSMakeRect(round(NSMidX(bounds) - width / 2), NSMinY(bounds) + 56, width, 48);
-    [[NSColor colorWithWhite:0.09 alpha:0.94] setFill];
-    [[NSBezierPath bezierPathWithRoundedRect:box xRadius:9 yRadius:9] fill];
-    [title drawAtPoint:NSMakePoint(round(NSMidX(box) - titleSize.width / 2), NSMinY(box) + 7)
-        withAttributes:titleStyle];
-    [actions drawAtPoint:NSMakePoint(round(NSMidX(box) - actionsSize.width / 2), NSMinY(box) + 27)
-        withAttributes:actionsStyle];
+@implementation SNPSelectionBadgeView
+- (BOOL)isFlipped { return YES; }
+
+- (CGFloat)preferredWidth {
+    if (self.detail) return MAX(234, ceil(self.detail.size.width) + 24);
+    return ceil(self.title.size.width) + 16;
 }
 
-@implementation SNPSelectionView
+- (void)drawRect:(NSRect)dirtyRect {
+    BOOL guide = self.detail != nil;
+    if (guide && selecting && !loggedFirstPaint) {
+        loggedFirstPaint = YES;
+        os_log(timingLog, "selection draw started %{public}.2f ms after trigger",
+               (CACurrentMediaTime() - selectionStarted) * 1000);
+    }
+    CGFloat radius = guide ? 9 : 6;
+    [[NSColor colorWithWhite:0.09 alpha:(guide ? 0.94 : 0.92)] setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:radius yRadius:radius] fill];
+    NSSize titleSize = self.title.size;
+    if (guide) {
+        [self.title drawAtPoint:NSMakePoint(round(NSMidX(self.bounds) - titleSize.width / 2), 7)];
+        [self.detail drawAtPoint:NSMakePoint(round(NSMidX(self.bounds) - self.detail.size.width / 2), 27)];
+    } else {
+        [self.title drawAtPoint:NSMakePoint(8, (NSHeight(self.bounds) - titleSize.height) / 2)];
+    }
+}
+@end
+
+@implementation SNPSelectionView {
+    NSView *_overlay;
+    CALayer *_shade[4];
+    CALayer *_windowTint;
+    CALayer *_shadowOutline;
+    CALayer *_accentOutline;
+    SNPSelectionBadgeView *_guideBadge;
+    SNPSelectionBadgeView *_sizeBadge;
+    BOOL _guideShowsWindowMode;
+}
+
+- (instancetype)initWithFrame:(NSRect)frame {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+    self.wantsLayer = YES;
+
+    // Keep the full-screen surfaces in the compositor. Only the small badges draw pixels.
+    _overlay = [[NSView alloc] initWithFrame:self.bounds];
+    _overlay.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    CALayer *overlayLayer = [CALayer layer];
+    overlayLayer.masksToBounds = YES;
+    _overlay.layer = overlayLayer;
+    _overlay.wantsLayer = YES;
+    [self addSubview:_overlay];
+    CGColorRef shadeColor = [NSColor colorWithWhite:0 alpha:0.23].CGColor;
+    for (NSUInteger i = 0; i < 4; i++) {
+        _shade[i] = [CALayer layer];
+        _shade[i].backgroundColor = shadeColor;
+        [overlayLayer addSublayer:_shade[i]];
+    }
+    _windowTint = [CALayer layer];
+    [overlayLayer addSublayer:_windowTint];
+    _shadowOutline = [CALayer layer];
+    _shadowOutline.borderColor = [NSColor colorWithWhite:0 alpha:0.55].CGColor;
+    _shadowOutline.borderWidth = 2;
+    [overlayLayer addSublayer:_shadowOutline];
+    _accentOutline = [CALayer layer];
+    [overlayLayer addSublayer:_accentOutline];
+
+    _guideBadge = [[SNPSelectionBadgeView alloc] initWithFrame:NSZeroRect];
+    [self addSubview:_guideBadge];
+    _sizeBadge = [[SNPSelectionBadgeView alloc] initWithFrame:NSZeroRect];
+    [self addSubview:_sizeBadge];
+    [self updateOverlay];
+    return self;
+}
+
 - (BOOL)isFlipped { return YES; }
 - (BOOL)isOpaque { return NO; }
 - (BOOL)acceptsFirstResponder { return YES; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
+- (NSView *)hitTest:(NSPoint)point { return [super hitTest:point] ? self : nil; }
+
+- (void)setFrameSize:(NSSize)newSize {
+    [super setFrameSize:newSize];
+    if (_guideBadge) [self updateOverlay];
+}
+
+- (void)viewDidChangeEffectiveAppearance {
+    [super viewDidChangeEffectiveAppearance];
+    if (_guideBadge) [self updateOverlay];
+}
 
 - (void)resetCursorRects {
     [super resetCursorRects];
@@ -104,62 +172,86 @@ static void DrawModeGuide(NSRect bounds) {
     if (selecting && windowMode) HighlightWindowAt(NSEvent.mouseLocation);
 }
 
-- (void)drawRect:(NSRect)dirtyRect {
-    if (selecting && !loggedFirstPaint) {
-        loggedFirstPaint = YES;
-        os_log(timingLog, "selection draw started %{public}.2f ms after trigger",
-               (CACurrentMediaTime() - selectionStarted) * 1000);
+- (void)updateOverlay {
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+
+    NSRect overlayBounds = _overlay.bounds;
+    BOOL hasSelection = !CGRectIsEmpty(self.selection);
+    // Align the common edges of the four rectangles to the same backing pixels.
+    CGRect selection = [_overlay convertRect:self.selection fromView:self];
+    CGRect hole = CGRectIntersection(overlayBounds, [_overlay backingAlignedRect:selection options:NSAlignAllEdgesNearest]);
+    if (CGRectIsEmpty(hole)) {
+        _shade[0].frame = overlayBounds;
+        for (NSUInteger i = 1; i < 4; i++) _shade[i].frame = CGRectZero;
+    } else {
+        CGFloat left = CGRectGetMinX(hole), right = CGRectGetMaxX(hole);
+        CGFloat bottom = CGRectGetMinY(hole), top = CGRectGetMaxY(hole);
+        CGFloat x = NSMinX(overlayBounds), y = NSMinY(overlayBounds);
+        _shade[0].frame = CGRectMake(x, y, NSWidth(overlayBounds), bottom - y);
+        _shade[1].frame = CGRectMake(x, top, NSWidth(overlayBounds), NSMaxY(overlayBounds) - top);
+        _shade[2].frame = CGRectMake(x, bottom, left - x, CGRectGetHeight(hole));
+        _shade[3].frame = CGRectMake(right, bottom, NSMaxX(overlayBounds) - right, CGRectGetHeight(hole));
     }
 
-    NSBezierPath *shade = [NSBezierPath bezierPathWithRect:self.bounds];
-    if (!CGRectIsEmpty(self.selection)) {
-        [shade appendBezierPathWithRect:self.selection];
-    }
-    shade.windingRule = NSWindingRuleEvenOdd;
-    [[NSColor colorWithWhite:0 alpha:0.23] setFill];
-    [shade fill];
-
-    if (CGRectIsEmpty(self.selection)) {
-        if (self.showsModeGuide && !self.dragging) DrawModeGuide(self.bounds);
-        return;
-    }
-
-    NSColor *accent = SelectionAccent(self.effectiveAppearance);
-    if (windowMode) {
-        [[accent colorWithAlphaComponent:0.20] setFill];
-        NSRectFillUsingOperation(self.selection, NSCompositingOperationSourceOver);
+    _shadowOutline.hidden = !hasSelection;
+    _accentOutline.hidden = !hasSelection;
+    _windowTint.hidden = !hasSelection || !windowMode;
+    if (hasSelection) {
+        NSColor *accent = SelectionAccent(self.effectiveAppearance);
+        _windowTint.backgroundColor = [accent colorWithAlphaComponent:0.20].CGColor;
+        _windowTint.frame = selection;
+        _shadowOutline.frame = CGRectInset(selection, -1.5, -1.5);
+        _accentOutline.borderWidth = windowMode ? 2 : 1;
+        _accentOutline.borderColor = accent.CGColor;
+        _accentOutline.frame = windowMode ? selection : CGRectInset(selection, -0.5, -0.5);
     }
 
-    [[NSColor colorWithWhite:0 alpha:0.55] setStroke];
-    NSBezierPath *outline = [NSBezierPath bezierPathWithRect:CGRectInset(self.selection, -0.5, -0.5)];
-    outline.lineWidth = 2;
-    [outline stroke];
-    [accent setStroke];
-    CGFloat inset = windowMode ? 1 : 0;
-    outline = [NSBezierPath bezierPathWithRect:CGRectInset(self.selection, inset, inset)];
-    outline.lineWidth = windowMode ? 2 : 1;
-    [outline stroke];
-    if (windowMode) {
-        if (self.showsModeGuide) DrawModeGuide(self.bounds);
-        return;
+    NSRect bounds = self.bounds;
+    BOOL showGuide = self.showsModeGuide && !self.dragging;
+    _guideBadge.hidden = !showGuide;
+    if (showGuide) {
+        if (!_guideBadge.title || _guideShowsWindowMode != windowMode) {
+            _guideShowsWindowMode = windowMode;
+            _guideBadge.title = [[NSAttributedString alloc] initWithString:(windowMode ? @"整窗截图" : @"区域截图")
+                attributes:@{
+                    NSFontAttributeName: [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold],
+                    NSForegroundColorAttributeName: NSColor.whiteColor
+                }];
+            _guideBadge.detail = [[NSAttributedString alloc] initWithString:(windowMode
+                ? @"点击窗口 · 空格切换模式 · Esc 取消"
+                : @"拖动选择区域 · 空格切换模式 · Esc 取消")
+                attributes:@{
+                    NSFontAttributeName: [NSFont systemFontOfSize:11],
+                    NSForegroundColorAttributeName: [NSColor colorWithWhite:0.88 alpha:1]
+                }];
+            _guideBadge.needsDisplay = YES;
+        }
+        CGFloat width = _guideBadge.preferredWidth;
+        _guideBadge.frame = NSMakeRect(round(NSMidX(bounds) - width / 2), NSMinY(bounds) + 56, width, 48);
+        if (!loggedFirstPaint) _guideBadge.needsDisplay = YES;
     }
 
-    CGRect pixels = [self convertRectToBacking:self.selection];
-    NSString *label = [NSString stringWithFormat:@"%ld × %ld",
-                       lround(pixels.size.width), lround(pixels.size.height)];
-    NSDictionary *style = @{
-        NSFontAttributeName: [NSFont monospacedDigitSystemFontOfSize:11 weight:NSFontWeightMedium],
-        NSForegroundColorAttributeName: NSColor.whiteColor
-    };
-    NSSize size = [label sizeWithAttributes:style];
-    CGFloat width = ceil(size.width) + 16;
-    CGFloat x = MIN(MAX(6, CGRectGetMinX(self.selection)), CGRectGetMaxX(self.bounds) - width - 6);
-    CGFloat y = CGRectGetMinY(self.selection) - 28;
-    if (y < 6) y = MIN(CGRectGetMaxY(self.bounds) - 26, CGRectGetMaxY(self.selection) + 6);
-    CGRect bubble = CGRectMake(x, y, width, 20);
-    [[NSColor colorWithWhite:0.09 alpha:0.92] setFill];
-    [[NSBezierPath bezierPathWithRoundedRect:bubble xRadius:6 yRadius:6] fill];
-    [label drawAtPoint:CGPointMake(x + 8, y + (20 - size.height) / 2) withAttributes:style];
+    BOOL showSize = hasSelection && !windowMode;
+    _sizeBadge.hidden = !showSize;
+    if (showSize) {
+        CGRect pixels = [self convertRectToBacking:self.selection];
+        NSString *label = [NSString stringWithFormat:@"%ld × %ld",
+                           lround(pixels.size.width), lround(pixels.size.height)];
+        if (![_sizeBadge.title.string isEqualToString:label]) {
+            _sizeBadge.title = [[NSAttributedString alloc] initWithString:label attributes:@{
+                NSFontAttributeName: [NSFont monospacedDigitSystemFontOfSize:11 weight:NSFontWeightMedium],
+                NSForegroundColorAttributeName: NSColor.whiteColor
+            }];
+            _sizeBadge.needsDisplay = YES;
+        }
+        CGFloat width = _sizeBadge.preferredWidth;
+        CGFloat x = MIN(MAX(6, CGRectGetMinX(self.selection)), NSMaxX(bounds) - width - 6);
+        CGFloat y = CGRectGetMinY(self.selection) - 28;
+        if (y < 6) y = MIN(NSMaxY(bounds) - 26, CGRectGetMaxY(self.selection) + 6);
+        _sizeBadge.frame = CGRectMake(x, y, width, 20);
+    }
+    [CATransaction commit];
 }
 
 - (CGPoint)pointForEvent:(NSEvent *)event {
@@ -178,7 +270,7 @@ static void DrawModeGuide(NSRect bounds) {
     self.pointer = [self pointForEvent:event];
     self.anchor = self.pointer;
     self.selection = CGRectZero;
-    self.needsDisplay = YES;
+    [self updateOverlay];
 }
 
 - (void)mouseDragged:(NSEvent *)event {
@@ -196,7 +288,7 @@ static void DrawModeGuide(NSRect bounds) {
                                     fabs(self.pointer.x - self.anchor.x),
                                     fabs(self.pointer.y - self.anchor.y));
     }
-    self.needsDisplay = YES;
+    [self updateOverlay];
 }
 
 - (void)mouseUp:(NSEvent *)event {
@@ -356,19 +448,21 @@ void SNPBeginSelection(double eventTime, int startInWindowMode, uintptr_t settin
     settingsWindowID = number > 0 ? (CGWindowID)number : kCGNullWindowID;
 
     CGPoint pointer = NSEvent.mouseLocation;
+    NSArray<SNPSelectionPanel *> *visiblePanels = panels.allValues;
     SNPSelectionPanel *active = nil;
-    for (SNPSelectionPanel *panel in panels.allValues) {
+    for (SNPSelectionPanel *panel in visiblePanels) {
+        if (CGRectContainsPoint(panel.frame, pointer)) active = panel;
+    }
+    if (!active) active = visiblePanels.firstObject;
+    for (SNPSelectionPanel *panel in visiblePanels) {
         SNPSelectionView *view = (SNPSelectionView *)panel.contentView;
         view.selection = CGRectZero;
         view.dragging = NO;
         view.moving = NO;
-        view.showsModeGuide = NO;
-        view.needsDisplay = YES;
+        view.showsModeGuide = panel == active;
+        [view updateOverlay];
         [panel orderFrontRegardless];
-        if (CGRectContainsPoint(panel.frame, pointer)) active = panel;
     }
-    if (!active) active = panels.allValues.firstObject;
-    ((SNPSelectionView *)active.contentView).showsModeGuide = YES;
     [active makeKeyWindow];
     [active makeFirstResponder:active.contentView];
     [NSCursor.crosshairCursor set];
@@ -414,7 +508,7 @@ static void HighlightWindowAt(CGPoint mouse) {
             ? CGRectMake(CGRectGetMinX(frame) - CGRectGetMinX(panel.frame),
                          CGRectGetMaxY(panel.frame) - CGRectGetMaxY(frame), frame.size.width, frame.size.height)
             : CGRectZero;
-        view.needsDisplay = YES;
+        [view updateOverlay];
     }
 }
 
@@ -427,7 +521,7 @@ static void SetWindowMode(BOOL enabled) {
     for (SNPSelectionPanel *panel in panels.allValues) {
         SNPSelectionView *view = (SNPSelectionView *)panel.contentView;
         view.selection = CGRectZero;
-        view.needsDisplay = YES;
+        [view updateOverlay];
         [panel invalidateCursorRectsForView:view];
     }
     [(enabled ? windowCursor : NSCursor.crosshairCursor) set];
