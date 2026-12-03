@@ -253,6 +253,15 @@ static void RebuildPanels(void) {
 }
 
 void SNPPrepare(void) {
+    // MyGo installs its default macOS menu before the ready callback.
+    NSMenu *appMenu = NSApp.mainMenu.itemArray.firstObject.submenu;
+    for (NSMenuItem *item in appMenu.itemArray) {
+        if (item.action != @selector(orderFrontStandardAboutPanel:)) continue;
+        [appMenu removeItem:item];
+        if (appMenu.itemArray.firstObject.isSeparatorItem) [appMenu removeItemAtIndex:0];
+        break;
+    }
+
     timingLog = os_log_create("dev.sniptick.mac", "capture");
     (void)NSCursor.crosshairCursor;
     NSImage *camera = [NSImage imageWithSystemSymbolName:@"camera.fill" accessibilityDescription:nil];
