@@ -8,6 +8,74 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func TestPreviewStackExpiresEachCardAfterTwentySeconds(t *testing.T) {
+	const lifetime = 20 * time.Second
+	start := time.Now()
+	first := &previewItem{created: start}
+	second := &previewItem{created: start.Add(5 * time.Second)}
+	// Suppress preview window updates while exercising the stack lifecycle.
+	a := snipTick{capturing: true}
+	s := &a.previews
+	s.layout([]*previewItem{first, second}, previewMaxHeight, true, second.created)
+
+	deadline := first.created.Add(lifetime)
+	s.advance(&a, deadline.Add(-time.Millisecond))
+	if !first.leaveAt.IsZero() {
+		t.Fatal("first preview started dismissing before 20 seconds")
+	}
+	s.advance(&a, deadline)
+	if !first.leaveAt.Equal(deadline) {
+		t.Fatal("first preview is still active at 20 seconds")
+	}
+	if !second.leaveAt.IsZero() {
+		t.Fatal("first preview's deadline also dismissed the newer preview")
+	}
+	s.advance(&a, deadline.Add(previewExit))
+	if len(s.items) != 1 || s.items[0] != second {
+		t.Fatal("only the newer preview should remain after the first exit animation")
+	}
+	deadline = second.created.Add(lifetime)
+	s.advance(&a, deadline)
+	if !second.leaveAt.Equal(deadline) {
+		t.Fatal("newer preview is still active at its own 20-second deadline")
+	}
+}
+
+func TestPreviewCountdownRingDrainsAroundClickableCloseButton(t *testing.T) {
+	start := time.Now()
+	item := &previewItem{id: 1, created: start, copied: true}
+	h := previewContentHeight(1)
+	a := snipTick{previews: previewStack{items: []*previewItem{item}, height: h}}
+	view := ui.NewTesterWith(a.previewView, previewWidth, h, ui.TesterOptions{Now: start.Add(time.Second)})
+	const closeLabel = "移除这张截图预览"
+	button, ok := view.Find(closeLabel)
+	if !ok {
+		t.Fatal("close button is missing")
+	}
+	x, y := int(button.X+button.W/2), int(button.Y+button.H/2)
+	ringTint := func(dx, dy int) int {
+		pixel := view.Image().RGBAAt(x+dx, y+dy)
+		return int(pixel.B) - int(pixel.G)
+	}
+	rightBefore, leftBefore := ringTint(6, -7), ringTint(-7, 6)
+	if rightBefore < 25 || leftBefore < 25 {
+		t.Fatalf("the ring should start near full: right tint=%d, left tint=%d", rightBefore, leftBefore)
+	}
+
+	view.Advance(9 * time.Second)
+	rightAfter, leftAfter := ringTint(6, -7), ringTint(-7, 6)
+	if rightAfter >= rightBefore-20 || leftAfter != leftBefore {
+		t.Fatalf("halfway through, the ring should have drained on the right: right %d -> %d, left %d -> %d",
+			rightBefore, rightAfter, leftBefore, leftAfter)
+	}
+	if err := view.Click(closeLabel); err != nil {
+		t.Fatal(err)
+	}
+	if item.leaveAt.IsZero() {
+		t.Fatal("the close button should still dismiss the preview")
+	}
+}
+
 func TestPreviewStackFollowsNewestAndScrolls(t *testing.T) {
 	now := time.Now()
 	a := snipTick{}

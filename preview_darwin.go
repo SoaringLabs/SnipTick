@@ -27,8 +27,7 @@ const (
 	previewMaxHeight = 384
 	previewFadeSize  = 52
 
-	// Debug lifetime is extended to 200s (normal production default: 20s).
-	previewLifetime            = 200 * time.Second
+	previewLifetime            = 20 * time.Second
 	previewCopyFeedback        = 1400 * time.Millisecond
 	previewSlide               = 28
 	previewEnter               = 230 * time.Millisecond
@@ -298,7 +297,7 @@ func (s *previewStack) schedule(a *snipTick, now time.Time) {
 		if !item.leaveAt.IsZero() {
 			pick(item.leaveAt.Add(item.exitDuration()))
 		} else {
-			expireAt := item.created.Add(previewLifetime)
+			expireAt := item.expiresAt()
 			if item.dragging && !expireAt.After(now) {
 				expireAt = now.Add(250 * time.Millisecond)
 			}
@@ -331,7 +330,7 @@ func (s *previewStack) advance(a *snipTick, now time.Time) {
 		if !item.leaveAt.IsZero() && !now.Before(item.leaveAt.Add(item.exitDuration())) {
 			continue
 		}
-		if item.leaveAt.IsZero() && !item.dragging && !now.Before(item.created.Add(previewLifetime)) {
+		if item.leaveAt.IsZero() && !item.dragging && !now.Before(item.expiresAt()) {
 			item.leaveAt = now
 		}
 		if !item.recopiedAt.IsZero() && !now.Before(item.recopiedAt.Add(previewCopyFeedback)) {
@@ -408,6 +407,40 @@ func easeOut(now, start time.Time, duration time.Duration) float32 {
 
 func (p *previewItem) verticalOffset(now time.Time) float32 {
 	return p.reflowFrom * (1 - easeOut(now, p.reflowAt, previewEnter))
+}
+
+func (p *previewItem) expiresAt() time.Time {
+	return p.created.Add(previewLifetime)
+}
+
+func (p *previewItem) drawCountdown(painter *ui.Painter, bounds ui.Rect, track, accent ui.Color, reduceMotion bool) {
+	const stroke = 1.5
+	cx, cy := bounds.X+bounds.W/2, bounds.Y+bounds.H/2
+	var ring ui.Path
+	ring.Circle(cx, cy, bounds.W/2-2)
+	painter.StrokePath(&ring, stroke, track)
+
+	now := painter.Now()
+	if !p.leaveAt.IsZero() {
+		now = p.leaveAt
+	}
+	remaining := min(previewLifetime, p.expiresAt().Sub(now))
+	if remaining <= 0 {
+		return
+	}
+
+	elapsed := 1 - float32(remaining)/float32(previewLifetime)
+	// Circle starts at three o'clock. Rotate the arc so it drains from the top.
+	painter.Transform(ui.Rotation(-90), cx, cy, func() {
+		painter.StrokePath(ring.Trim(elapsed, 1), stroke, accent)
+	})
+	if p.leaveAt.IsZero() {
+		if reduceMotion {
+			painter.After(min(remaining, time.Second))
+		} else {
+			painter.AnimationFrameRate(15)
+		}
+	}
 }
 
 func (p *previewItem) exitDuration() time.Duration {
@@ -534,6 +567,8 @@ func (a *snipTick) previewView(c *ui.Context) {
 
 func (a *snipTick) previewCard(c *ui.Context, item *previewItem, p previewPalette, isNewest bool) {
 	s, now := &a.previews, c.Now()
+	accent := c.Theme().Accent
+	reduceMotion := c.Preferences().ReduceMotion
 	entryOpacity := easeOut(now, item.created, previewEnter)
 	x := previewSlide * (1 - entryOpacity)
 	y := item.verticalOffset(now)
@@ -592,7 +627,7 @@ func (a *snipTick) previewCard(c *ui.Context, item *previewItem, p previewPalett
 	if (!leaving && entryOpacity < 1) || (leaving && now.Before(item.leaveAt.Add(item.exitDuration()))) || y != 0 {
 		c.AnimationFrame()
 	}
-	if c.Preferences().ReduceMotion {
+	if reduceMotion {
 		x, y = 0, 0
 	}
 
@@ -681,9 +716,13 @@ func (a *snipTick) previewCard(c *ui.Context, item *previewItem, p previewPalett
 						closeBg = p.closeHover
 						closeFg = p.closeIconHover
 					}
-					closeBtn.Background(closeBg).Children(func() {
-						ui.Icon(c, iconClose).Size(11, 11).TextColor(closeFg)
-					})
+					closeBtn.Background(closeBg).
+						Draw(func(painter *ui.Painter, bounds ui.Rect) {
+							item.drawCountdown(painter, bounds, p.closeIcon.Alpha(0.28), accent, reduceMotion)
+						}).
+						Children(func() {
+							ui.Icon(c, iconClose).Size(11, 11).TextColor(closeFg)
+						})
 				})
 
 				meta := item.dimensions + " px"
@@ -712,7 +751,6 @@ func (a *snipTick) previewCard(c *ui.Context, item *previewItem, p previewPalett
 
 				btnBg, btnBorder, btnFg := p.btnBg, p.btnBorder, p.btnText
 				btnIcon, btnLabel := iconCopy, "复制"
-				accent := c.Theme().Accent
 				if justRecopied {
 					btnBg, btnBorder, btnFg = p.btnSuccessBg, p.btnSuccessBorder, p.btnSuccessText
 					btnIcon, btnLabel = iconCheck, "已复制"
