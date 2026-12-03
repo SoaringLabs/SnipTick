@@ -81,8 +81,6 @@ type previewPalette struct {
 	dangerBg         ui.Color
 	dangerFg         ui.Color
 	btnBg            ui.Color
-	btnHover         ui.Color
-	btnPressed       ui.Color
 	btnBorder        ui.Color
 	btnText          ui.Color
 	btnSuccessBg     ui.Color
@@ -121,8 +119,6 @@ func paletteForPreview(dark bool) previewPalette {
 			dangerBg:         ui.RGBA(248, 113, 113, 0.16),
 			dangerFg:         ui.RGB(248, 113, 113),
 			btnBg:            ui.RGBA(255, 255, 255, 0.09),
-			btnHover:         ui.RGBA(255, 255, 255, 0.15),
-			btnPressed:       ui.RGBA(255, 255, 255, 0.21),
 			btnBorder:        ui.RGBA(255, 255, 255, 0.11),
 			btnText:          ui.RGB(241, 245, 249),
 			btnSuccessBg:     ui.RGBA(52, 211, 153, 0.17),
@@ -159,8 +155,6 @@ func paletteForPreview(dark bool) previewPalette {
 		dangerBg:         ui.RGBA(220, 38, 38, 0.12),
 		dangerFg:         ui.RGB(185, 28, 28),
 		btnBg:            ui.RGBA(15, 23, 42, 0.055),
-		btnHover:         ui.RGBA(15, 23, 42, 0.10),
-		btnPressed:       ui.RGBA(15, 23, 42, 0.15),
 		btnBorder:        ui.RGBA(15, 23, 42, 0.09),
 		btnText:          ui.RGB(30, 41, 59),
 		btnSuccessBg:     ui.RGBA(22, 163, 74, 0.13),
@@ -207,7 +201,7 @@ func (s *previewStack) add(a *snipTick, png, thumbnail []byte, width, height int
 	item := &previewItem{
 		id: s.nextID, png: png, width: width, height: height,
 		dimensions: fmt.Sprintf("%d × %d", width, height),
-		copied: copied, created: now,
+		copied:     copied, created: now,
 	}
 	if len(thumbnail) > 0 {
 		item.bitmap, _ = ui.DecodeBitmap(thumbnail)
@@ -470,7 +464,7 @@ func fittedThumbnailSize(item *previewItem, maxW, maxH float32) (float32, float3
 
 func (a *snipTick) previewView(c *ui.Context) {
 	s := &a.previews
-	p := paletteForPreview(c.Theme().Dark)
+	p := paletteForPreview(applySnipTickTheme(c).Dark)
 	c.Root().Background(ui.Transparent)
 	c.OnShortcut(0, ui.KeyEscape, func() { s.dismissAll(a) })
 	c.OnShortcut(ui.Cmd, ui.KeyC, func() {
@@ -718,13 +712,14 @@ func (a *snipTick) previewCard(c *ui.Context, item *previewItem, p previewPalett
 
 				btnBg, btnBorder, btnFg := p.btnBg, p.btnBorder, p.btnText
 				btnIcon, btnLabel := iconCopy, "复制"
+				accent := c.Theme().Accent
 				if justRecopied {
 					btnBg, btnBorder, btnFg = p.btnSuccessBg, p.btnSuccessBorder, p.btnSuccessText
 					btnIcon, btnLabel = iconCheck, "已复制"
 				} else if copyBtn.Pressed() {
-					btnBg = p.btnPressed
+					btnBg, btnBorder, btnFg = accent.Alpha(0.19), accent.Alpha(0.45), accent
 				} else if copyBtn.Hovered() {
-					btnBg = p.btnHover
+					btnBg, btnBorder, btnFg = accent.Alpha(0.10), accent.Alpha(0.30), accent
 				}
 
 				copyBtn.Background(btnBg).Border(1, btnBorder).Children(func() {
