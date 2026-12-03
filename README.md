@@ -30,9 +30,10 @@ SnipTick 是一个常驻菜单栏的 macOS 截图工具。截取区域或窗口�
 
 ```sh
 go test ./...
-./scripts/build.sh
-open dist/SnipTick.app
+app_bundle=$(./scripts/build.sh) && open "$app_bundle"
 ```
+
+构建版存放在 `dist/Builds.noindex`，避免它和「应用程序」里的安装版同时出现在 Spotlight 搜索结果中。
 
 屏幕截图授权与应用签名关联。使用临时签名重新构建后，可能需要重新授权。本机开发可把已有的 Apple Development 签名身份（名称或指纹）写入项目根目录的 `.sniptick-signing-identity`，也可以用 `SNIPTICK_SIGN_IDENTITY` 为一次构建指定身份。
 
