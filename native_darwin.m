@@ -26,6 +26,7 @@ static NSNumber *DisplayID(NSScreen *screen) {
 @interface SNPSelectionView : NSView
 @property BOOL dragging;
 @property BOOL moving;
+@property BOOL showsModeGuide;
 @property CGPoint anchor;
 @property CGPoint pointer;
 @property CGPoint moveStart;
@@ -47,6 +48,30 @@ static void CaptureRegion(NSScreen *screen, CGRect region);
 static void CaptureWindow(CGWindowID windowID, CGDirectDisplayID displayID);
 static void SetWindowMode(BOOL enabled);
 static void HighlightWindowAt(CGPoint mouse);
+
+static void DrawModeGuide(NSRect bounds) {
+    NSString *title = windowMode ? @"整窗截图" : @"区域截图";
+    NSString *actions = windowMode ? @"点击窗口 · 空格切换模式 · Esc 取消"
+                                   : @"拖动选择区域 · 空格切换模式 · Esc 取消";
+    NSDictionary *titleStyle = @{
+        NSFontAttributeName: [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold],
+        NSForegroundColorAttributeName: NSColor.whiteColor
+    };
+    NSDictionary *actionsStyle = @{
+        NSFontAttributeName: [NSFont systemFontOfSize:11],
+        NSForegroundColorAttributeName: [NSColor colorWithWhite:0.88 alpha:1]
+    };
+    NSSize titleSize = [title sizeWithAttributes:titleStyle];
+    NSSize actionsSize = [actions sizeWithAttributes:actionsStyle];
+    CGFloat width = MAX(234, ceil(actionsSize.width) + 24);
+    NSRect box = NSMakeRect(round(NSMidX(bounds) - width / 2), NSMinY(bounds) + 56, width, 48);
+    [[NSColor colorWithWhite:0.09 alpha:0.94] setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:box xRadius:9 yRadius:9] fill];
+    [title drawAtPoint:NSMakePoint(round(NSMidX(box) - titleSize.width / 2), NSMinY(box) + 7)
+        withAttributes:titleStyle];
+    [actions drawAtPoint:NSMakePoint(round(NSMidX(box) - actionsSize.width / 2), NSMinY(box) + 27)
+        withAttributes:actionsStyle];
+}
 
 @implementation SNPSelectionView
 - (BOOL)isFlipped { return YES; }
@@ -85,7 +110,10 @@ static void HighlightWindowAt(CGPoint mouse);
     [[NSColor colorWithWhite:0 alpha:0.23] setFill];
     [shade fill];
 
-    if (CGRectIsEmpty(self.selection)) return;
+    if (CGRectIsEmpty(self.selection)) {
+        if (self.showsModeGuide && !self.dragging) DrawModeGuide(self.bounds);
+        return;
+    }
 
     if (windowMode) {
         NSColor *accent = NSColor.controlAccentColor;
@@ -95,6 +123,7 @@ static void HighlightWindowAt(CGPoint mouse);
         NSBezierPath *edge = [NSBezierPath bezierPathWithRect:CGRectInset(self.selection, 1, 1)];
         edge.lineWidth = 2;
         [edge stroke];
+        if (self.showsModeGuide) DrawModeGuide(self.bounds);
         return;
     }
 
@@ -311,11 +340,13 @@ void SNPBeginSelection(double eventTime, int startInWindowMode) {
         view.selection = CGRectZero;
         view.dragging = NO;
         view.moving = NO;
+        view.showsModeGuide = NO;
         view.needsDisplay = YES;
         [panel orderFrontRegardless];
         if (CGRectContainsPoint(panel.frame, pointer)) active = panel;
     }
     if (!active) active = panels.allValues.firstObject;
+    ((SNPSelectionView *)active.contentView).showsModeGuide = YES;
     [active makeKeyWindow];
     [active makeFirstResponder:active.contentView];
     [NSCursor.crosshairCursor set];
