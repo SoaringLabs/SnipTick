@@ -10,6 +10,7 @@ import "C"
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -36,52 +37,52 @@ func (a *snipTick) settingsView(c *ui.Context) {
 	ui.Column(c).Fill().Padding(24, 26).Gap(17).Children(func() {
 		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
 			if logo := appLogoBitmap(); logo != nil {
-				ui.Image(c, logo).Size(56, 56).Fit(ui.Contain).Label("SnipTick Logo")
+				ui.Image(c, logo).Size(56, 56).Fit(ui.Contain).Label(localized("SnipTick Logo"))
 			}
 			ui.Column(c).Gap(3).Grow(1).Children(func() {
 				ui.Text(c, "SnipTick").FontSize(29).Bold()
-				ui.Text(c, "点击截取窗口，拖动截取区域，按 Esc 取消。").
+				ui.Text(c, localized("Click to capture a window, drag to select an area, or press Esc to cancel.")).
 					FontSize(12).TextColor(t.TextMuted).Wrap()
 			})
 		})
 		ui.Divider(c)
 		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "截图快捷键").FontSize(13).Bold().Grow(1)
-			label := a.prefs.Shortcut.String()
+			ui.Text(c, localized("Screenshot Shortcut")).FontSize(13).Bold().Grow(1)
+			label := a.prefs.Shortcut.displayLabel()
 			if a.recording {
-				label = "请按下组合键…"
+				label = localized("Press a shortcut…")
 			}
-			ui.Button(c, label).Width(138).Label("录制截图快捷键").OnClick(func() {
+			ui.Button(c, label).Width(138).Label(localized("Record Screenshot Shortcut")).OnClick(func() {
 				if a.recording {
 					a.stopRecording()
 				} else {
 					a.beginRecording()
 				}
 			})
-			ui.Button(c, "恢复默认").Disabled(!a.recording && a.registered && a.prefs.Shortcut == defaultShortcut).
+			ui.Button(c, localized("Reset to Default")).Disabled(!a.recording && a.registered && a.prefs.Shortcut == defaultShortcut).
 				OnClick(func() {
 					a.stopRecording()
 					a.setShortcut(defaultShortcut)
 				})
 		})
 		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "截图成功提示音").FontSize(13).Bold().Grow(1)
-			if ui.Switch(c, &a.prefs.CaptureSound).Label("截图成功提示音").Changed() {
+			ui.Text(c, localized("Play Capture Sound")).FontSize(13).Bold().Grow(1)
+			if ui.Switch(c, &a.prefs.CaptureSound).Label(localized("Play Capture Sound")).Changed() {
 				a.status = ""
 				a.savePreferences()
 			}
 		})
 		ui.Divider(c)
 		ui.Column(c).Gap(7).Children(func() {
-			ui.Text(c, "屏幕截图权限").FontSize(13).Bold()
+			ui.Text(c, localized("Screen Recording Permission")).FontSize(13).Bold()
 			if a.permission {
-				ui.Text(c, "已授权").FontSize(12).TextColor(t.Success)
+				ui.Text(c, localized("Allowed")).FontSize(12).TextColor(t.Success)
 			} else {
-				ui.Text(c, "在系统设置中允许 SnipTick 读取屏幕。授权后如有系统提示，请重新打开应用。").
+				ui.Text(c, localized("Allow SnipTick to record your screen in System Settings. Reopen the app if prompted.")).
 					FontSize(12).TextColor(t.TextMuted).Wrap()
 				ui.Row(c).Gap(8).Children(func() {
-					ui.PrimaryButton(c, "请求授权").OnClick(func() { C.SNPRequestCaptureAccess() })
-					ui.Button(c, "打开系统设置").OnClick(func() { C.SNPOpenCaptureSettings() })
+					ui.PrimaryButton(c, localized("Request Permission")).OnClick(func() { C.SNPRequestCaptureAccess() })
+					ui.Button(c, localized("Open System Settings")).OnClick(func() { C.SNPOpenCaptureSettings() })
 				})
 			}
 		})
@@ -93,14 +94,14 @@ func (a *snipTick) settingsView(c *ui.Context) {
 		ui.Divider(c)
 		ui.Column(c).Gap(7).Children(func() {
 			ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-				version := "版本未知"
+				version := localized("Unknown Version")
 				if a.version != "" {
-					version = "当前版本 " + a.version
+					version = fmt.Sprintf(localized("Version %s"), a.version)
 				}
 				ui.Text(c, version).FontSize(13).Bold().Grow(1)
-				checkLabel := "检查更新"
+				checkLabel := localized("Check for Updates")
 				if a.checking {
-					checkLabel = "正在检查…"
+					checkLabel = localized("Checking…")
 				}
 				ui.PrimaryButton(c, checkLabel).Disabled(a.checking || a.version == "").OnClick(a.checkForUpdate)
 			})
@@ -109,9 +110,9 @@ func (a *snipTick) settingsView(c *ui.Context) {
 			}
 			if a.updateURL != "" {
 				releaseURL := a.updateURL
-				ui.Button(c, "查看 GitHub 发布页").OnClick(func() {
+				ui.Button(c, localized("View GitHub Release")).OnClick(func() {
 					if err := mygo.Shell.OpenExternal(releaseURL); err != nil {
-						a.updateText = "无法打开发布页，请重试。"
+						a.updateText = localized("Couldn’t open the release page. Try again.")
 						a.settings.Invalidate()
 					}
 				})
@@ -138,15 +139,15 @@ func (a *snipTick) checkForUpdate() {
 			a.checking = false
 			switch {
 			case errors.Is(err, errReleaseAccess):
-				a.updateText = "无法读取发布记录。私有仓库需用已获授权的 GitHub CLI 登录。"
+				a.updateText = localized("Couldn’t read releases. For a private repository, sign in to GitHub CLI with an account that has access.")
 			case errors.Is(err, errReleaseVersion):
-				a.updateText = "无法识别版本号，请稍后重试。"
+				a.updateText = localized("Couldn’t read the version number. Try again later.")
 			case err != nil:
-				a.updateText = "检查更新失败，请检查网络后重试。"
+				a.updateText = localized("Couldn’t check for updates. Check your connection and try again.")
 			case tag == "":
-				a.updateText = "当前没有可用更新。"
+				a.updateText = localized("You’re up to date.")
 			default:
-				a.updateText = "发现新版本 " + tag
+				a.updateText = fmt.Sprintf(localized("New version available: %s"), tag)
 				a.updateURL = githubReleasePage + tag
 			}
 		})

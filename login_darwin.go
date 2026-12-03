@@ -19,8 +19,8 @@ func (a *snipTick) refreshLoginItem() {
 func (a *snipTick) loginItemView(c *ui.Context) {
 	t := c.Theme()
 	ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "登录时启动").FontSize(13).Bold().Grow(1)
-		if ui.Switch(c, &a.loginItemEnabled).Label("登录时启动").Disabled(a.loginItemStatus == C.SNPLoginNotInstalled).Changed() {
+		ui.Text(c, localized("Launch at Login")).FontSize(13).Bold().Grow(1)
+		if ui.Switch(c, &a.loginItemEnabled).Label(localized("Launch at Login")).Disabled(a.loginItemStatus == C.SNPLoginNotInstalled).Changed() {
 			var enabled C.int
 			if a.loginItemEnabled {
 				enabled = 1
@@ -32,17 +32,17 @@ func (a *snipTick) loginItemView(c *ui.Context) {
 	})
 	switch a.loginItemStatus {
 	case C.SNPLoginNotInstalled:
-		ui.Text(c, "将 SnipTick 移到「应用程序」后可设置登录时启动。").FontSize(12).TextColor(t.TextMuted).Wrap()
+		ui.Text(c, localized("Move SnipTick to Applications to launch it at login.")).FontSize(12).TextColor(t.TextMuted).Wrap()
 	case C.SNPLoginUnavailable:
-		ui.Text(c, "暂时无法读取系统登录项。可尝试重新开启。").FontSize(12).TextColor(t.TextMuted).Wrap()
+		ui.Text(c, localized("Couldn’t read the login item status. Try turning it on again.")).FontSize(12).TextColor(t.TextMuted).Wrap()
 	case C.SNPLoginRequiresApproval:
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "请在系统设置中允许启动。").FontSize(12).TextColor(t.TextMuted).Grow(1)
-			ui.Button(c, "打开登录项").OnClick(func() { C.SNPOpenLoginItemSettings() })
+			ui.Text(c, localized("Allow SnipTick in System Settings.")).FontSize(12).TextColor(t.TextMuted).Grow(1)
+			ui.Button(c, localized("Open Login Items")).OnClick(func() { C.SNPOpenLoginItemSettings() })
 		})
 	}
 	if a.loginItemFailed {
-		ui.Text(c, "无法更改登录时启动设置，请重试。").FontSize(12).TextColor(t.Danger).Wrap()
+		ui.Text(c, localized("Couldn’t change the login item. Try again.")).FontSize(12).TextColor(t.Danger).Wrap()
 	}
 }
 

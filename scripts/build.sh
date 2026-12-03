@@ -22,6 +22,7 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp Info.plist "$app/Contents/Info.plist"
 cp assets/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
 cp assets/Assets.car "$app/Contents/Resources/Assets.car"
+cp -R locales/*.lproj "$app/Contents/Resources/"
 export MACOSX_DEPLOYMENT_TARGET=14.2
 export CGO_CFLAGS="${CGO_CFLAGS:--O2 -g} -mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET"
 export CGO_LDFLAGS="${CGO_LDFLAGS:--O2 -g} -mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET"

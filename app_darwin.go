@@ -16,6 +16,7 @@ import (
 	"unsafe"
 
 	"github.com/egoist/mygo"
+	_ "github.com/egoist/mygo/locales/zh-Hans"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -56,9 +57,10 @@ func main() {
 	}
 	if err != nil {
 		log.Printf("preferences: %v", err)
-		app.status = "无法读取设置，已使用默认值。"
+		app.status = localized("Couldn’t read settings. Defaults are in use.")
 	}
 
+	mygo.App.SetLanguages("en", "zh-Hans")
 	mygo.App.SetActivationPolicy(mygo.ActivationPolicyAccessory)
 	mygo.App.OnWindowAllClosed(func() {})
 	mygo.App.WhenReady(app.ready)
@@ -74,12 +76,12 @@ func (a *snipTick) ready() {
 	a.initializeLoginItem()
 
 	a.settings = mygo.NewWindow(mygo.WindowOptions{
-		Title: "SnipTick 设置", Width: 470, Height: 497, UseContentSize: true,
+		Title: localized("SnipTick Settings"), Width: 470, Height: 497, UseContentSize: true,
 		Hidden: true, DisableResize: true, DisableMinimize: true, DisableMaximize: true,
 		DisableFullScreen: true, Content: ui.View(a.settingsView),
 	})
 	a.preview = mygo.NewWindow(mygo.WindowOptions{
-		Title: "SnipTick 截图预览", Panel: true, Hidden: true, Frameless: true,
+		Title: localized("SnipTick Screenshot Preview"), Panel: true, Hidden: true, Frameless: true,
 		Width: previewWidth, Height: previewRowHeight, DisableResize: true, DisableMove: true,
 		Transparent: true, DisableShadow: true,
 		Content: ui.View(a.previewView),
@@ -103,16 +105,16 @@ func (a *snipTick) ready() {
 		}
 	})
 
-	a.captureItem = &mygo.MenuItem{Label: "截图", Click: func(*mygo.MenuItem, *mygo.Window) {
+	a.captureItem = &mygo.MenuItem{Label: localized("Screenshot"), Click: func(*mygo.MenuItem, *mygo.Window) {
 		a.settings.Update(func() { a.beginCapture(0, C.SNPSelectionModeAutomatic) })
 	}}
 	menu := mygo.NewMenu([]*mygo.MenuItem{
 		a.captureItem,
-		{Label: "设置…", Click: func(*mygo.MenuItem, *mygo.Window) {
+		{Label: localized("Settings…"), Click: func(*mygo.MenuItem, *mygo.Window) {
 			a.settings.Update(a.showSettings)
 		}},
 		mygo.Separator(),
-		{Label: "退出 SnipTick", Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
+		{Label: localized("Quit SnipTick"), Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
 	})
 	var err error
 	a.tray, err = mygo.NewTray(mygo.TrayOptions{
@@ -174,22 +176,22 @@ func (a *snipTick) installShortcut(next shortcut) bool {
 	if status != 0 {
 		log.Printf("register shortcut %s: OSStatus %d", next, int(status))
 		if a.registered {
-			a.status = fmt.Sprintf("无法注册 %s，原快捷键仍可用。", next)
+			a.status = fmt.Sprintf(localized("Couldn’t register %s. Your previous shortcut still works."), next.displayLabel())
 		} else {
-			a.status = fmt.Sprintf("无法注册 %s，请设置其他快捷键。", next)
+			a.status = fmt.Sprintf(localized("Couldn’t register %s. Choose a different shortcut."), next.displayLabel())
 		}
 		a.settings.Invalidate()
 		return false
 	}
 	a.registered = true
-	a.captureItem.SetLabel("截图    " + next.String())
+	a.captureItem.SetLabel(localized("Screenshot") + "    " + next.displayLabel())
 	return true
 }
 
 func (a *snipTick) savePreferences() {
 	if err := savePreferences(a.prefsPath, a.prefs); err != nil {
 		log.Printf("save preferences: %v", err)
-		a.status = "设置已生效，但无法保存到下次启动。"
+		a.status = localized("Settings took effect but couldn’t be saved.")
 	}
 	a.settings.Invalidate()
 }
@@ -222,7 +224,7 @@ func (a *snipTick) result(png, thumbnail []byte, width, height int, display uint
 	a.capturing = false
 	if message != "" {
 		log.Print("capture: ", message)
-		a.status = "截图失败，请重试。"
+		a.status = localized("Couldn’t take a screenshot. Try again.")
 		a.previews.syncWindow(a)
 		a.showSettings()
 		return
@@ -248,8 +250,8 @@ func SNPShortcutPressed(trigger C.double) {
 func SNPShortcutRestoreFailed(status C.int) {
 	log.Printf("restore shortcut %s after menu tracking: OSStatus %d", app.prefs.Shortcut, int(status))
 	app.registered = false
-	app.captureItem.SetLabel("截图")
-	app.status = fmt.Sprintf("无法重新注册 %s，请设置其他快捷键。", app.prefs.Shortcut)
+	app.captureItem.SetLabel(localized("Screenshot"))
+	app.status = fmt.Sprintf(localized("Couldn’t restore %s. Choose a different shortcut."), app.prefs.Shortcut.displayLabel())
 	app.settings.Invalidate()
 }
 
@@ -272,7 +274,7 @@ func SNPShortcutRecordCancelled() {
 
 //export SNPShortcutRecordInvalid
 func SNPShortcutRecordInvalid() {
-	app.status = "请同时按住 ⌘、⌥ 或 ⌃ 中的至少一个键。"
+	app.status = localized("Include at least one modifier: ⌘, ⌥, or ⌃.")
 	app.settings.Invalidate()
 }
 

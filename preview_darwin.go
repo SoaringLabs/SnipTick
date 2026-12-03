@@ -672,7 +672,7 @@ func (a *snipTick) previewCard(c *ui.Context, item *previewItem, p previewPalett
 					Shadow(0, 1, 4, 0, p.thumbFrameShadow).
 					Children(func() {
 						ui.Box(c).Fill().Radius(4).Clip().Children(func() {
-							ui.Image(c, item.bitmap).Fill().Fit(ui.Cover).Label("截图缩略图")
+							ui.Image(c, item.bitmap).Fill().Fit(ui.Cover).Label(localized("Screenshot Thumbnail"))
 						})
 					})
 			} else {
@@ -686,9 +686,9 @@ func (a *snipTick) previewCard(c *ui.Context, item *previewItem, p previewPalett
 			ui.Column(c).Gap(3).Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(6).Children(func() {
 					ui.Row(c).AlignItems(ui.Center).Gap(6).Grow(1).Children(func() {
-						badgeBg, badgeFg, statusIcon, statusText := p.successBg, p.successFg, iconCheck, "已复制到剪贴板"
+						badgeBg, badgeFg, statusIcon, statusText := p.successBg, p.successFg, iconCheck, localized("Copied to Clipboard")
 						if !item.copied {
-							badgeBg, badgeFg, statusIcon, statusText = p.dangerBg, p.dangerFg, iconAlert, "复制失败"
+							badgeBg, badgeFg, statusIcon, statusText = p.dangerBg, p.dangerFg, iconAlert, localized("Copy Failed")
 						}
 						ui.Box(c).Size(16, 16).Radius(8).Center().Background(badgeBg).Shrink(0).Children(func() {
 							ui.Icon(c, statusIcon).Size(10, 10).TextColor(badgeFg)
@@ -703,8 +703,8 @@ func (a *snipTick) previewCard(c *ui.Context, item *previewItem, p previewPalett
 						Shrink(0).
 						MarginRight(-4).
 						Cursor(ui.CursorPointer).
-						Label("移除这张截图预览").
-						Tooltip("关闭").
+						Label(localized("Dismiss Screenshot Preview")).
+						Tooltip(localized("Close")).
 						OnClick(func() { s.dismiss(a, item) })
 
 					closeBg := ui.Transparent
@@ -746,14 +746,14 @@ func (a *snipTick) previewCard(c *ui.Context, item *previewItem, p previewPalett
 					Radius(8).
 					AlignItems(ui.Center).
 					Cursor(ui.CursorPointer).
-					Label("复制").
+					Label(localized("Copy")).
 					OnClick(func() { s.copy(a, item) })
 
 				btnBg, btnBorder, btnFg := p.btnBg, p.btnBorder, p.btnText
-				btnIcon, btnLabel := iconCopy, "复制"
+				btnIcon, btnLabel := iconCopy, localized("Copy")
 				if justRecopied {
 					btnBg, btnBorder, btnFg = p.btnSuccessBg, p.btnSuccessBorder, p.btnSuccessText
-					btnIcon, btnLabel = iconCheck, "已复制"
+					btnIcon, btnLabel = iconCheck, localized("Copied")
 				} else if copyBtn.Pressed() {
 					btnBg, btnBorder, btnFg = accent.Alpha(0.19), accent.Alpha(0.45), accent
 				} else if copyBtn.Hovered() {
