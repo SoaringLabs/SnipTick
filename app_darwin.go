@@ -73,7 +73,7 @@ func (a *snipTick) ready() {
 	a.permission = C.SNPHasCaptureAccess() != 0
 
 	a.settings = mygo.NewWindow(mygo.WindowOptions{
-		Title: "SnipTick 设置", Width: 470, Height: 400, UseContentSize: true,
+		Title: "SnipTick 设置", Width: 470, Height: 437, UseContentSize: true,
 		Hidden: true, DisableResize: true, DisableMinimize: true, DisableMaximize: true,
 		DisableFullScreen: true, Content: ui.View(a.settingsView),
 	})
@@ -236,6 +236,9 @@ func (a *snipTick) result(png, thumbnail []byte, width, height int, display uint
 	}
 
 	copied := writeClipboard(png)
+	if a.prefs.CaptureSound {
+		C.SNPPlayCaptureSound()
+	}
 	a.previews.add(a, png, thumbnail, width, height, display, copied)
 }
 

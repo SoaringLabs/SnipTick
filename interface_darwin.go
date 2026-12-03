@@ -59,6 +59,13 @@ func (a *snipTick) settingsView(c *ui.Context) {
 					a.setShortcut(defaultShortcut)
 				})
 		})
+		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "截图成功提示音").FontSize(13).Bold().Grow(1)
+			if ui.Switch(c, &a.prefs.CaptureSound).Label("截图成功提示音").Changed() {
+				a.status = ""
+				a.savePreferences()
+			}
+		})
 		ui.Divider(c)
 		ui.Column(c).Gap(7).Children(func() {
 			ui.Text(c, "屏幕截图权限").FontSize(13).Bold()
