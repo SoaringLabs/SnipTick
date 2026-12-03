@@ -11,7 +11,7 @@ void SNPShowAbout(void);
 int SNPHasCaptureAccess(void);
 void SNPRequestCaptureAccess(void);
 void SNPOpenCaptureSettings(void);
-void SNPBeginSelection(double eventTime, int windowMode);
+void SNPBeginSelection(double eventTime, int windowMode, uintptr_t settingsHandle);
 int SNPRegisterShortcut(unsigned key, unsigned modifiers);
 void SNPRecordShortcut(uintptr_t window);
 void SNPStopRecording(void);
