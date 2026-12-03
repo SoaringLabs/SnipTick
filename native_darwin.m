@@ -10,6 +10,7 @@
 static BOOL selecting;
 static BOOL capturing;
 static BOOL windowMode;
+static CGWindowID settingsWindowID;
 static uint64_t windowCatalogVersion;
 static NSArray<NSDictionary *> *windowCatalog;
 static CGWindowID highlightedWindow;
@@ -322,7 +323,7 @@ void SNPOpenCaptureSettings(void) {
     [NSWorkspace.sharedWorkspace openURL:url];
 }
 
-void SNPBeginSelection(double eventTime, int startInWindowMode) {
+void SNPBeginSelection(double eventTime, int startInWindowMode, uintptr_t settingsHandle) {
     if (selecting || capturing || panels.count == 0) {
         SNPSelectionCancelled();
         return;
@@ -332,6 +333,9 @@ void SNPBeginSelection(double eventTime, int startInWindowMode) {
     loggedFirstPaint = NO;
     windowMode = NO;
     selecting = YES;
+    NSWindow *settingsWindow = (__bridge NSWindow *)(void *)settingsHandle;
+    NSInteger number = settingsWindow.windowNumber;
+    settingsWindowID = number > 0 ? (CGWindowID)number : kCGNullWindowID;
 
     CGPoint pointer = NSEvent.mouseLocation;
     SNPSelectionPanel *active = nil;
@@ -493,6 +497,7 @@ static void CaptureRegion(NSScreen *screen, CGRect region) {
     capturing = YES;
     CGDirectDisplayID displayID = DisplayID(screen).unsignedIntValue;
     CGRect displayFrame = screen.frame;
+    CGWindowID visibleSettingsCandidate = settingsWindowID;
     [SCShareableContent getShareableContentExcludingDesktopWindows:NO onScreenWindowsOnly:NO
         completionHandler:^(SCShareableContent *content, NSError *error) {
         if (error) {
@@ -517,7 +522,18 @@ static void CaptureRegion(NSScreen *screen, CGRect region) {
         for (SCRunningApplication *app in content.applications) {
             if (app.processID == pid) [excluded addObject:app];
         }
-        SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:display excludingApplications:excluded exceptingWindows:@[]];
+        // Keep capture UI out of the image, but include a visible Settings window.
+        NSArray<SCWindow *> *exceptions = @[];
+        if (visibleSettingsCandidate != kCGNullWindowID) {
+            for (SCWindow *window in content.windows) {
+                if (window.windowID != visibleSettingsCandidate || window.owningApplication.processID != pid ||
+                    !window.isOnScreen) continue;
+                exceptions = @[window];
+                break;
+            }
+        }
+        SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:display
+                                                     excludingApplications:excluded exceptingWindows:exceptions];
         filter.includeMenuBar = YES;
         CGFloat scale = filter.pointPixelScale;
         if (scale <= 0) {
