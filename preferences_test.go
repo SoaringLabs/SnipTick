@@ -15,6 +15,7 @@ func TestPreferencesRoundTrip(t *testing.T) {
 	}
 
 	want.Shortcut = shortcut{Key: 0x16, Modifiers: modControl | modOption, Label: "6"}
+	want.CaptureSound = false
 	if err := savePreferences(path, want); err != nil {
 		t.Fatal(err)
 	}
@@ -53,5 +54,8 @@ func TestPreferencesKeepShortcutFromOldResultModes(t *testing.T) {
 	want := shortcut{Key: 25, Modifiers: modControl | modOption, Label: "9"}
 	if err != nil || got.Shortcut != want {
 		t.Fatalf("legacy preferences: got %+v, %v, want %+v", got, err, want)
+	}
+	if !got.CaptureSound {
+		t.Fatal("legacy preferences should use the default capture sound setting")
 	}
 }

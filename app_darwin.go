@@ -78,7 +78,7 @@ func (a *snipTick) ready() {
 	a.initializeLoginItem()
 
 	a.settings = mygo.NewWindow(mygo.WindowOptions{
-		Title: "SnipTick 设置", Width: 470, Height: 460, UseContentSize: true,
+		Title: "SnipTick 设置", Width: 470, Height: 497, UseContentSize: true,
 		Hidden: true, DisableResize: true, DisableMinimize: true, DisableMaximize: true,
 		DisableFullScreen: true, Content: ui.View(a.settingsView),
 	})
@@ -174,7 +174,7 @@ func (a *snipTick) beginCapture(trigger float64, windowMode bool) {
 	if windowMode {
 		mode = 1
 	}
-	C.SNPBeginSelection(C.double(trigger), C.int(mode))
+	C.SNPBeginSelection(C.double(trigger), C.int(mode), C.uintptr_t(a.settings.NativeHandle()))
 	if len(a.previews.items) > 0 {
 		a.preview.Hide()
 	}
@@ -240,6 +240,9 @@ func (a *snipTick) result(png, thumbnail []byte, width, height int, display uint
 	}
 
 	copied := writeClipboard(png)
+	if a.prefs.CaptureSound {
+		C.SNPPlayCaptureSound()
+	}
 	a.previews.add(a, png, thumbnail, width, height, display, copied)
 }
 
