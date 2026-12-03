@@ -103,13 +103,16 @@ func (a *snipTick) ready() {
 		}
 	})
 
-	a.captureItem = &mygo.MenuItem{Label: "区域截图", Click: func(*mygo.MenuItem, *mygo.Window) {
-		a.settings.Update(func() { a.beginCapture(0, false) })
+	a.captureItem = &mygo.MenuItem{Label: "截图", Click: func(*mygo.MenuItem, *mygo.Window) {
+		a.settings.Update(func() { a.beginCapture(0, C.SNPSelectionModeAutomatic) })
 	}}
 	menu := mygo.NewMenu([]*mygo.MenuItem{
 		a.captureItem,
-		{Label: "整窗截图", Click: func(*mygo.MenuItem, *mygo.Window) {
-			a.settings.Update(func() { a.beginCapture(0, true) })
+		{Label: "区域截图", Click: func(*mygo.MenuItem, *mygo.Window) {
+			a.settings.Update(func() { a.beginCapture(0, C.SNPSelectionModeRegion) })
+		}},
+		{Label: "窗口截图", Click: func(*mygo.MenuItem, *mygo.Window) {
+			a.settings.Update(func() { a.beginCapture(0, C.SNPSelectionModeWindow) })
 		}},
 		{Label: "设置…", Click: func(*mygo.MenuItem, *mygo.Window) {
 			a.settings.Update(a.showSettings)
@@ -153,7 +156,7 @@ func (a *snipTick) hideSettings() {
 	a.settings.Hide()
 }
 
-func (a *snipTick) beginCapture(trigger float64, windowMode bool) {
+func (a *snipTick) beginCapture(trigger float64, mode C.SNPSelectionMode) {
 	if a.capturing {
 		return
 	}
@@ -166,11 +169,7 @@ func (a *snipTick) beginCapture(trigger float64, windowMode bool) {
 	}
 	a.stopRecording()
 	a.capturing = true
-	mode := 0
-	if windowMode {
-		mode = 1
-	}
-	C.SNPBeginSelection(C.double(trigger), C.int(mode), C.uintptr_t(a.settings.NativeHandle()))
+	C.SNPBeginSelection(C.double(trigger), mode, C.uintptr_t(a.settings.NativeHandle()))
 	if len(a.previews.items) > 0 {
 		a.preview.Hide()
 	}
@@ -189,7 +188,7 @@ func (a *snipTick) installShortcut(next shortcut) bool {
 		return false
 	}
 	a.registered = true
-	a.captureItem.SetLabel("区域截图    " + next.String())
+	a.captureItem.SetLabel("截图    " + next.String())
 	return true
 }
 
@@ -248,7 +247,7 @@ func writeClipboard(png []byte) bool {
 
 //export SNPShortcutPressed
 func SNPShortcutPressed(trigger C.double) {
-	app.beginCapture(float64(trigger), false)
+	app.beginCapture(float64(trigger), C.SNPSelectionModeAutomatic)
 }
 
 //export SNPShortcutRecorded

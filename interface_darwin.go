@@ -40,7 +40,7 @@ func (a *snipTick) settingsView(c *ui.Context) {
 			}
 			ui.Column(c).Gap(3).Grow(1).Children(func() {
 				ui.Text(c, "SnipTick").FontSize(29).Bold()
-				ui.Text(c, "拖动截取区域，按空格切换整窗截图，按 Esc 取消。").
+				ui.Text(c, "点击截取窗口，拖动截取区域，按 Esc 取消。").
 					FontSize(12).TextColor(t.TextMuted).Wrap()
 			})
 		})
