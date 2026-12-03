@@ -1,0 +1,101 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+)
+
+const (
+	modCommand = 1 << 8
+	modShift   = 1 << 9
+	modOption  = 1 << 11
+	modControl = 1 << 12
+)
+
+type shortcut struct {
+	Key       uint32 `json:"key"`
+	Modifiers uint32 `json:"modifiers"`
+	Label     string `json:"label"`
+}
+
+var defaultShortcut = shortcut{Key: 0x15, Modifiers: modOption | modShift, Label: "4"}
+
+func (s shortcut) valid() bool {
+	const known = modCommand | modShift | modOption | modControl
+	return s.Key <= 127 && s.Modifiers & ^uint32(known) == 0 &&
+		s.Modifiers&(modCommand|modOption|modControl) != 0 && s.Label != ""
+}
+
+func (s shortcut) String() string {
+	var keys string
+	if s.Modifiers&modControl != 0 {
+		keys += "⌃"
+	}
+	if s.Modifiers&modOption != 0 {
+		keys += "⌥"
+	}
+	if s.Modifiers&modShift != 0 {
+		keys += "⇧"
+	}
+	if s.Modifiers&modCommand != 0 {
+		keys += "⌘"
+	}
+	return keys + s.Label
+}
+
+type preferences struct {
+	Shortcut shortcut `json:"shortcut"`
+}
+
+func defaultPreferences() preferences {
+	return preferences{Shortcut: defaultShortcut}
+}
+
+func preferencesPath() (string, error) {
+	base, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(base, "SnipTick", "preferences.json"), nil
+}
+
+func loadPreferences(path string) (preferences, error) {
+	prefs := defaultPreferences()
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return prefs, nil
+	}
+	if err != nil {
+		return prefs, err
+	}
+	if err := json.Unmarshal(data, &prefs); err != nil {
+		return defaultPreferences(), err
+	}
+	if !prefs.Shortcut.valid() {
+		return defaultPreferences(), fmt.Errorf("invalid saved settings at %s", path)
+	}
+	return prefs, nil
+}
+
+func savePreferences(path string, prefs preferences) error {
+	if path == "" {
+		return errors.New("missing preferences path")
+	}
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	file, err := os.CreateTemp(dir, ".preferences-*.json")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	writeErr := json.NewEncoder(file).Encode(prefs)
+	if err := errors.Join(writeErr, file.Close()); err != nil {
+		return err
+	}
+	return os.Rename(file.Name(), path)
+}
