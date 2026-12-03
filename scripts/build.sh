@@ -13,8 +13,9 @@ if [[ -z "$sign_identity" && -f .sniptick-signing-identity ]]; then
 fi
 sign_identity=${sign_identity:--}
 
-mkdir -p dist
-staging=$(mktemp -d "dist/.build.XXXXXX")
+output_dir=dist/Builds.noindex
+mkdir -p "$output_dir"
+staging=$(mktemp -d "$output_dir/.build.XXXXXX")
 trap 'rm -rf "$staging"' EXIT
 app="$staging/SnipTick.app"
 mkdir -p "$app/Contents/MacOS"
@@ -28,7 +29,7 @@ CGO_ENABLED=1 go build -trimpath \
 codesign --force --sign "$sign_identity" --timestamp=none --identifier dev.sniptick.mac "$app"
 codesign --verify --strict "$app"
 
-output=dist/SnipTick.app
+output="$output_dir/SnipTick.app"
 if [[ -e "$output" ]]; then
     mv "$output" "$staging/previous.app"
 fi
