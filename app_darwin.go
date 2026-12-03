@@ -40,6 +40,7 @@ type snipTick struct {
 	quitting    bool
 	status      string
 	previews    previewStack
+	language    string
 
 	loginItemStatus  int
 	loginItemEnabled bool
@@ -74,9 +75,10 @@ func (a *snipTick) ready() {
 	a.version = mygo.App.Version()
 	a.permission = C.SNPHasCaptureAccess() != 0
 	a.initializeLoginItem()
+	a.language = settingsLanguageLabel(mygo.App.ChosenLocale())
 
 	a.settings = mygo.NewWindow(mygo.WindowOptions{
-		Title: localized("SnipTick Settings"), Width: 470, Height: 497, UseContentSize: true,
+		Title: localized("SnipTick Settings"), Width: 470, Height: 550, UseContentSize: true,
 		Hidden: true, DisableResize: true, DisableMinimize: true, DisableMaximize: true,
 		DisableFullScreen: true, Content: ui.View(a.settingsView),
 	})

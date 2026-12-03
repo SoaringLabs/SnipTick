@@ -11,11 +11,24 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 )
+
+var settingsLanguageTags = [...]string{"", "zh-Hans", "en"}
+
+func settingsLanguageLabels() [3]string {
+	return [3]string{localized("Follow System"), "简体中文", "English"}
+}
+
+func settingsLanguageLabel(tag string) string {
+	matched := i18n.Match([]string{tag}, settingsLanguageTags[1:])
+	return settingsLanguageLabels()[slices.Index(settingsLanguageTags[:], matched)]
+}
 
 func applySnipTickTheme(c *ui.Context) *ui.Theme {
 	accent := uint32(C.SNP_ACCENT_LIGHT)
@@ -46,6 +59,18 @@ func (a *snipTick) settingsView(c *ui.Context) {
 			})
 		})
 		ui.Divider(c)
+		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
+			label := localized("Language")
+			ui.Text(c, label).FontSize(13).Bold().Grow(1)
+			choices := settingsLanguageLabels()
+			if ui.Select(c, &a.language, choices[:]).Label(label).Width(148).Changed() {
+				tag := settingsLanguageTags[slices.Index(choices[:], a.language)]
+				a.settings.Update(func() {
+					mygo.App.SetLocale(tag)
+					mygo.App.Relaunch("--settings")
+				})
+			}
+		})
 		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, localized("Screenshot Shortcut")).FontSize(13).Bold().Grow(1)
 			label := a.prefs.Shortcut.displayLabel()
