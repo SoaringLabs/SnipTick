@@ -10,6 +10,8 @@
     <string>SnipTick</string>
     <key>CFBundleDisplayName</key>
     <string>SnipTick</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleVersion</key>

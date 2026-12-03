@@ -34,10 +34,15 @@ func (a *snipTick) settingsView(c *ui.Context) {
 	c.OnShortcut(ui.Cmd, ui.KeyW, a.hideSettings)
 
 	ui.Column(c).Fill().Padding(24, 26).Gap(17).Children(func() {
-		ui.Column(c).Gap(3).Children(func() {
-			ui.Text(c, "SnipTick").FontSize(29).Bold()
-			ui.Text(c, "拖动截取区域，按空格切换整窗截图，按 Esc 取消。").
-				FontSize(12).TextColor(t.TextMuted).Wrap()
+		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
+			if logo := appLogoBitmap(); logo != nil {
+				ui.Image(c, logo).Size(56, 56).Fit(ui.Contain).Label("SnipTick Logo")
+			}
+			ui.Column(c).Gap(3).Grow(1).Children(func() {
+				ui.Text(c, "SnipTick").FontSize(29).Bold()
+				ui.Text(c, "拖动截取区域，按空格切换整窗截图，按 Esc 取消。").
+					FontSize(12).TextColor(t.TextMuted).Wrap()
+			})
 		})
 		ui.Divider(c)
 		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {

@@ -10,11 +10,7 @@ package main
 import "C"
 
 import (
-	"bytes"
 	"fmt"
-	"image"
-	"image/color"
-	"image/png"
 	"log"
 	"os"
 	"unsafe"
@@ -287,23 +283,4 @@ func SNPSelectionCancelled() {
 //export SNPSelectionFinished
 func SNPSelectionFinished(png unsafe.Pointer, pngSize C.int, thumb unsafe.Pointer, thumbSize, width, height C.int, display C.uint, message *C.char) {
 	app.result(C.GoBytes(png, pngSize), C.GoBytes(thumb, thumbSize), int(width), int(height), uint(display), C.GoString(message))
-}
-
-func trayIcon() []byte {
-	icon := image.NewRGBA(image.Rect(0, 0, 36, 36))
-	ink := color.RGBA{A: 255}
-	for y := 5; y < 31; y++ {
-		for x := 5; x < 31; x++ {
-			dx, dy := min(x-5, 30-x), min(y-5, 30-y)
-			corner := dx < 3 && dy < 10 || dy < 3 && dx < 10
-			crosshair := (x == 17 || x == 18) && y >= 12 && y <= 23 ||
-				(y == 17 || y == 18) && x >= 12 && x <= 23
-			if corner || crosshair {
-				icon.SetRGBA(x, y, ink)
-			}
-		}
-	}
-	var out bytes.Buffer
-	_ = png.Encode(&out, icon)
-	return out.Bytes()
 }
