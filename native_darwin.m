@@ -283,7 +283,7 @@ void SNPShowAbout(void) {
 
 void SNPPlayCaptureSound(void) {
     static NSSound *sound;
-    if (!sound) sound = [NSSound soundNamed:@"Tink"];
+    if (!sound) sound = [NSSound soundNamed:@"Pop"];
     if (sound.isPlaying) [sound stop];
     [sound play];
 }
