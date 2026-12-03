@@ -28,6 +28,11 @@ static BOOL SelectsWindows(void) {
     return selectionMode != SNPSelectionModeRegion;
 }
 
+static NSCursor *SelectionCursor(void) {
+    if (hoverMode == SNPSelectionModeAutomatic) return NSCursor.arrowCursor;
+    return SelectsWindows() ? windowCursor : NSCursor.crosshairCursor;
+}
+
 static NSNumber *DisplayID(NSScreen *screen) {
     return screen.deviceDescription[@"NSScreenNumber"];
 }
@@ -167,7 +172,7 @@ static void HighlightWindowAt(CGPoint mouse);
 
 - (void)resetCursorRects {
     [super resetCursorRects];
-    [self addCursorRect:self.bounds cursor:SelectsWindows() ? windowCursor : NSCursor.crosshairCursor];
+    [self addCursorRect:self.bounds cursor:SelectionCursor()];
 }
 
 - (void)updateTrackingAreas {
@@ -583,7 +588,7 @@ static void SetSelectionMode(SNPSelectionMode mode) {
         [view updateOverlay];
         [panel invalidateCursorRectsForView:view];
     }
-    [(SelectsWindows() ? windowCursor : NSCursor.crosshairCursor) set];
+    [SelectionCursor() set];
     if (!SelectsWindows()) return;
 
     // CGWindowList is in front-to-back order. Read it only in window mode
