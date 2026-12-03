@@ -32,6 +32,10 @@ type snipTick struct {
 	preview     *mygo.Window
 	tray        *mygo.Tray
 	captureItem *mygo.MenuItem
+	version     string
+	checking    bool
+	updateText  string
+	updateURL   string
 	permission  bool
 	capturing   bool
 	recording   bool
@@ -65,10 +69,11 @@ func main() {
 
 func (a *snipTick) ready() {
 	C.SNPPrepare()
+	a.version = mygo.App.Version()
 	a.permission = C.SNPHasCaptureAccess() != 0
 
 	a.settings = mygo.NewWindow(mygo.WindowOptions{
-		Title: "SnipTick 设置", Width: 470, Height: 302, UseContentSize: true,
+		Title: "SnipTick 设置", Width: 470, Height: 400, UseContentSize: true,
 		Hidden: true, DisableResize: true, DisableMinimize: true, DisableMaximize: true,
 		DisableFullScreen: true, Content: ui.View(a.settingsView),
 	})
