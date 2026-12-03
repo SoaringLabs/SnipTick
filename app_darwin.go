@@ -169,10 +169,10 @@ func (a *snipTick) beginCapture(trigger float64, mode C.SNPSelectionMode) {
 	}
 	a.stopRecording()
 	a.capturing = true
-	C.SNPBeginSelection(C.double(trigger), mode, C.uintptr_t(a.settings.NativeHandle()))
 	if len(a.previews.items) > 0 {
 		a.preview.Hide()
 	}
+	C.SNPBeginSelection(C.double(trigger), mode, C.uintptr_t(a.settings.NativeHandle()))
 }
 
 func (a *snipTick) installShortcut(next shortcut) bool {
@@ -248,6 +248,15 @@ func writeClipboard(png []byte) bool {
 //export SNPShortcutPressed
 func SNPShortcutPressed(trigger C.double) {
 	app.beginCapture(float64(trigger), C.SNPSelectionModeAutomatic)
+}
+
+//export SNPShortcutRestoreFailed
+func SNPShortcutRestoreFailed(status C.int) {
+	log.Printf("restore shortcut %s after menu tracking: OSStatus %d", app.prefs.Shortcut, int(status))
+	app.registered = false
+	app.captureItem.SetLabel("截图")
+	app.status = fmt.Sprintf("无法重新注册 %s，请设置其他快捷键。", app.prefs.Shortcut)
+	app.settings.Invalidate()
 }
 
 //export SNPShortcutRecorded
