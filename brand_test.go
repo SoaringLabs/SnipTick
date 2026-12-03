@@ -72,13 +72,22 @@ func TestBrandAssetsValid(t *testing.T) {
 		t.Fatalf("assets/AppIcon.icns missing icns header")
 	}
 
+	car, err := os.ReadFile("assets/Assets.car")
+	if err != nil {
+		t.Fatalf("read assets/Assets.car: %v", err)
+	}
+	if len(car) < 8 || string(car[:4]) != "BOMStore"[:4] {
+		t.Fatalf("assets/Assets.car missing BOMStore header")
+	}
+
 	plist, err := os.ReadFile("Info.plist")
 	if err != nil {
 		t.Fatalf("read Info.plist: %v", err)
 	}
 	if !strings.Contains(string(plist), "<key>CFBundleIconFile</key>") ||
+		!strings.Contains(string(plist), "<key>CFBundleIconName</key>") ||
 		!strings.Contains(string(plist), "<string>AppIcon</string>") {
-		t.Fatalf("Info.plist missing CFBundleIconFile AppIcon entry")
+		t.Fatalf("Info.plist missing CFBundleIconFile/CFBundleIconName AppIcon entries")
 	}
 }
 
