@@ -108,12 +108,6 @@ func (a *snipTick) ready() {
 	}}
 	menu := mygo.NewMenu([]*mygo.MenuItem{
 		a.captureItem,
-		{Label: "区域截图", Click: func(*mygo.MenuItem, *mygo.Window) {
-			a.settings.Update(func() { a.beginCapture(0, C.SNPSelectionModeRegion) })
-		}},
-		{Label: "窗口截图", Click: func(*mygo.MenuItem, *mygo.Window) {
-			a.settings.Update(func() { a.beginCapture(0, C.SNPSelectionModeWindow) })
-		}},
 		{Label: "设置…", Click: func(*mygo.MenuItem, *mygo.Window) {
 			a.settings.Update(a.showSettings)
 		}},
