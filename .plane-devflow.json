@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "states": {},
+  "status_sync": {
+    "enabled": false
+  },
+  "plane": {
+    "api_url": "https://api.plane.so",
+    "app_url": "https://app.plane.so",
+    "workspace": "soaring-labs",
+    "project_id": "891752bf-043e-4113-b52b-26b0e9895bd9",
+    "project_identifier": "SNIPTICK"
+  },
+  "github": {
+    "repository": "SoaringLabs/SnipTick",
+    "base_branch": "main"
+  },
+  "completion": {
+    "policy": "manual",
+    "manual_label": "manual-acceptance"
+  }
+}
