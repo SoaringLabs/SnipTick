@@ -3,7 +3,6 @@
 #include <stdint.h>
 
 void SNPPrepare(void);
-void SNPShowAbout(void);
 int SNPHasCaptureAccess(void);
 void SNPRequestCaptureAccess(void);
 void SNPOpenCaptureSettings(void);

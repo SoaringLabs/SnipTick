@@ -119,9 +119,6 @@ func (a *snipTick) ready() {
 			a.settings.Update(a.showSettings)
 		}},
 		mygo.Separator(),
-		{Label: "关于 SnipTick", Click: func(*mygo.MenuItem, *mygo.Window) {
-			a.settings.Update(func() { C.SNPShowAbout() })
-		}},
 		{Label: "退出 SnipTick", Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
 	})
 	var err error

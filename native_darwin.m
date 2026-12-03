@@ -276,11 +276,6 @@ void SNPPrepare(void) {
     }];
 }
 
-void SNPShowAbout(void) {
-    [NSApp orderFrontStandardAboutPanel:nil];
-    [NSApp activate];
-}
-
 int SNPHasCaptureAccess(void) { return CGPreflightScreenCaptureAccess(); }
 
 void SNPRequestCaptureAccess(void) {

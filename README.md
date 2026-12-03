@@ -2,7 +2,7 @@
 
 SnipTick 是一个常驻菜单栏的 macOS 截图工具。截取区域或窗口后，即可将 PNG 粘贴到其他应用。
 
-首个 GitHub Release 为 **v0.2.0（构建 2）**。在菜单栏选择「关于 SnipTick」可查看已运行的版本。历次变更见 [更新记录](CHANGELOG.md)。
+首个 GitHub Release 为 **v0.2.0（构建 2）**。历次变更见 [更新记录](CHANGELOG.md)。
 
 ## 使用
 
