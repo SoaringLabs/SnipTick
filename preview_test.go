@@ -47,7 +47,7 @@ func TestPreviewCountdownRingDrainsAroundClickableCloseButton(t *testing.T) {
 	h := previewContentHeight(1)
 	a := snipTick{previews: previewStack{items: []*previewItem{item}, height: h}}
 	view := ui.NewTesterWith(a.previewView, previewWidth, h, ui.TesterOptions{Now: start.Add(time.Second)})
-	const closeLabel = "移除这张截图预览"
+	closeLabel := localized("Dismiss Screenshot Preview")
 	button, ok := view.Find(closeLabel)
 	if !ok {
 		t.Fatal("close button is missing")

@@ -13,6 +13,7 @@ typedef enum {
 } SNPSelectionMode;
 
 void SNPPrepare(void);
+char *SNPCopyLocalizedString(const char *english);
 int SNPHasCaptureAccess(void);
 void SNPRequestCaptureAccess(void);
 void SNPOpenCaptureSettings(void);

@@ -4,8 +4,20 @@
 #import <QuartzCore/QuartzCore.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <os/log.h>
+#include <string.h>
 #include "native.h"
 #include "_cgo_export.h"
+
+static NSString *SNPLocalized(NSString *english) {
+    return [NSBundle.mainBundle localizedStringForKey:english value:english table:nil];
+}
+
+char *SNPCopyLocalizedString(const char *english) {
+    @autoreleasepool {
+        NSString *translation = SNPLocalized([NSString stringWithUTF8String:english]);
+        return strdup(translation.UTF8String);
+    }
+}
 
 static BOOL selecting;
 static BOOL capturing;
@@ -252,16 +264,16 @@ static void FreezeMenuDisplays(double eventTime, SNPSelectionMode mode, uintptr_
             NSString *detail;
             switch (selectionMode) {
                 case SNPSelectionModeAutomatic:
-                    title = @"截图";
-                    detail = @"点击截取窗口 · 拖动截取区域 · Esc 取消";
+                    title = SNPLocalized(@"Screenshot");
+                    detail = SNPLocalized(@"Click a window · Drag to select an area · Esc to cancel");
                     break;
                 case SNPSelectionModeWindow:
-                    title = @"窗口截图";
-                    detail = @"点击窗口 · 空格切换模式 · Esc 取消";
+                    title = SNPLocalized(@"Window Screenshot");
+                    detail = SNPLocalized(@"Click a window · Space to switch modes · Esc to cancel");
                     break;
                 case SNPSelectionModeRegion:
-                    title = @"区域截图";
-                    detail = @"拖动选择区域 · 空格切换模式 · Esc 取消";
+                    title = SNPLocalized(@"Area Screenshot");
+                    detail = SNPLocalized(@"Drag to select an area · Space to switch modes · Esc to cancel");
                     break;
             }
             _guideBadge.title = [[NSAttributedString alloc] initWithString:title
@@ -714,14 +726,14 @@ static void ReturnCapture(NSData *png, NSData *thumbnail, size_t width, size_t h
 
 static void EncodeCapture(CGImageRef image, NSError *error, CGDirectDisplayID displayID) {
     if (!image || error) {
-        ReturnCapture(nil, nil, 0, 0, displayID, error.localizedDescription ?: @"系统未返回截图。");
+        ReturnCapture(nil, nil, 0, 0, displayID, error.localizedDescription ?: SNPLocalized(@"The system didn’t return a screenshot."));
         return;
     }
     // Also keep fully transparent pixels intact in whole-window PNGs.
     NSData *png = PNGData(image);
     NSData *thumbnail = png ? ThumbnailData(image) : nil;
     ReturnCapture(png, thumbnail, CGImageGetWidth(image), CGImageGetHeight(image), displayID,
-                  png ? nil : @"无法生成 PNG 截图。");
+                  png ? nil : SNPLocalized(@"Couldn’t create a PNG screenshot."));
 }
 
 static void TakeScreenshot(SCContentFilter *filter, SCStreamConfiguration *config, CGDirectDisplayID displayID) {
@@ -748,7 +760,7 @@ static void CaptureDisplayRegion(NSScreen *screen, CGRect region, BOOL preserveM
         CGRect pixels = CGRectIntersection(CGRectIntegral(CGRectApplyAffineTransform(region, toPixels)),
                                            CGRectIntegral(CGRectApplyAffineTransform(bounds, toPixels)));
         if (CGRectIsEmpty(pixels)) {
-            completion(NULL, DisplayCaptureError(@"选区所在的显示器已断开或选区为空。"));
+            completion(NULL, DisplayCaptureError(SNPLocalized(@"The selected display disconnected or the selection is empty.")));
             return;
         }
         CGRect rect = CGRectApplyAffineTransform(pixels, CGAffineTransformMakeScale(1 / scale, 1 / scale));
@@ -774,7 +786,7 @@ static void CaptureDisplayRegion(NSScreen *screen, CGRect region, BOOL preserveM
             }
         }
         if (!display) {
-            completion(NULL, DisplayCaptureError(@"选区所在的显示器已断开。"));
+            completion(NULL, DisplayCaptureError(SNPLocalized(@"The selected display disconnected.")));
             return;
         }
 
@@ -800,14 +812,14 @@ static void CaptureDisplayRegion(NSScreen *screen, CGRect region, BOOL preserveM
         filter.includeMenuBar = YES;
         CGFloat scale = filter.pointPixelScale;
         if (scale <= 0) {
-            completion(NULL, DisplayCaptureError(@"无法读取显示器的像素比例。"));
+            completion(NULL, DisplayCaptureError(SNPLocalized(@"Couldn’t read the display’s pixel scale.")));
             return;
         }
         CGRect displayBounds = CGRectMake(0, 0, displayFrame.size.width, displayFrame.size.height);
         CGRect pixelRegion = CGRectIntegral(CGRectApplyAffineTransform(region, CGAffineTransformMakeScale(scale, scale)));
         pixelRegion = CGRectIntersection(pixelRegion, CGRectIntegral(CGRectApplyAffineTransform(displayBounds, CGAffineTransformMakeScale(scale, scale))));
         if (CGRectIsEmpty(pixelRegion)) {
-            completion(NULL, DisplayCaptureError(@"选区所在的显示器已断开或选区为空。"));
+            completion(NULL, DisplayCaptureError(SNPLocalized(@"The selected display disconnected or the selection is empty.")));
             return;
         }
         SCStreamConfiguration *config = [[SCStreamConfiguration alloc] init];
@@ -838,7 +850,7 @@ static void FreezeMenuDisplays(double eventTime, SNPSelectionMode mode, uintptr_
                 if (image && !error) {
                     images[display] = (__bridge id)image;
                 } else if (!firstError) {
-                    firstError = error ?: DisplayCaptureError(@"无法保留展开的菜单画面。");
+                    firstError = error ?: DisplayCaptureError(SNPLocalized(@"Couldn’t preserve the open menu."));
                 }
             }
             dispatch_group_leave(pending);
@@ -918,14 +930,14 @@ static void CaptureWindow(CGWindowID windowID, CGDirectDisplayID displayID) {
             }
         }
         if (!target) {
-            ReturnCapture(nil, nil, 0, 0, displayID, @"选中的窗口已关闭或无法截图。");
+            ReturnCapture(nil, nil, 0, 0, displayID, SNPLocalized(@"The selected window closed or couldn’t be captured."));
             return;
         }
         SCContentFilter *filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:target];
         CGSize size = filter.contentRect.size;
         CGFloat scale = filter.pointPixelScale;
         if (size.width <= 0 || size.height <= 0 || scale <= 0) {
-            ReturnCapture(nil, nil, 0, 0, displayID, @"无法读取选中窗口的像素尺寸。");
+            ReturnCapture(nil, nil, 0, 0, displayID, SNPLocalized(@"Couldn’t read the selected window’s pixel dimensions."));
             return;
         }
         SCStreamConfiguration *config = [[SCStreamConfiguration alloc] init];
