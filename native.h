@@ -6,11 +6,17 @@
 #define SNP_ACCENT_LIGHT 0x5145CD
 #define SNP_ACCENT_DARK 0xA5B4FC
 
+typedef enum {
+    SNPSelectionModeRegion,
+    SNPSelectionModeWindow,
+    SNPSelectionModeAutomatic,
+} SNPSelectionMode;
+
 void SNPPrepare(void);
 int SNPHasCaptureAccess(void);
 void SNPRequestCaptureAccess(void);
 void SNPOpenCaptureSettings(void);
-void SNPBeginSelection(double eventTime, int windowMode, uintptr_t settingsHandle);
+void SNPBeginSelection(double eventTime, SNPSelectionMode mode, uintptr_t settingsHandle);
 int SNPRegisterShortcut(unsigned key, unsigned modifiers);
 void SNPRecordShortcut(uintptr_t window);
 void SNPStopRecording(void);

@@ -9,7 +9,11 @@
 
 static BOOL selecting;
 static BOOL capturing;
-static BOOL windowMode;
+static SNPSelectionMode selectionMode;
+static SNPSelectionMode hoverMode;
+static BOOL windowPressed;
+static CGPoint windowPressPoint;
+static const CGFloat regionDragThreshold = 3;
 static CGWindowID settingsWindowID;
 static uint64_t windowCatalogVersion;
 static NSArray<NSDictionary *> *windowCatalog;
@@ -19,6 +23,15 @@ static NSCursor *windowCursor;
 static double selectionStarted;
 static BOOL loggedFirstPaint;
 static os_log_t timingLog;
+
+static BOOL SelectsWindows(void) {
+    return selectionMode != SNPSelectionModeRegion;
+}
+
+static NSCursor *SelectionCursor(void) {
+    if (hoverMode == SNPSelectionModeAutomatic) return NSCursor.arrowCursor;
+    return SelectsWindows() ? windowCursor : NSCursor.crosshairCursor;
+}
 
 static NSNumber *DisplayID(NSScreen *screen) {
     return screen.deviceDescription[@"NSScreenNumber"];
@@ -62,7 +75,8 @@ static NSMutableDictionary<NSNumber *, SNPSelectionPanel *> *panels;
 static void FinishSelection(void);
 static void CaptureRegion(NSScreen *screen, CGRect region);
 static void CaptureWindow(CGWindowID windowID, CGDirectDisplayID displayID);
-static void SetWindowMode(BOOL enabled);
+static void SetSelectionMode(SNPSelectionMode mode);
+static NSArray<NSDictionary *> *ReadWindowCatalog(void);
 static void HighlightWindowAt(CGPoint mouse);
 
 @implementation SNPSelectionBadgeView
@@ -101,7 +115,7 @@ static void HighlightWindowAt(CGPoint mouse);
     CALayer *_accentOutline;
     SNPSelectionBadgeView *_guideBadge;
     SNPSelectionBadgeView *_sizeBadge;
-    BOOL _guideShowsWindowMode;
+    SNPSelectionMode _guideMode;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -158,7 +172,7 @@ static void HighlightWindowAt(CGPoint mouse);
 
 - (void)resetCursorRects {
     [super resetCursorRects];
-    [self addCursorRect:self.bounds cursor:windowMode ? windowCursor : NSCursor.crosshairCursor];
+    [self addCursorRect:self.bounds cursor:SelectionCursor()];
 }
 
 - (void)updateTrackingAreas {
@@ -169,7 +183,7 @@ static void HighlightWindowAt(CGPoint mouse);
 }
 
 - (void)mouseMoved:(NSEvent *)event {
-    if (selecting && windowMode) HighlightWindowAt(NSEvent.mouseLocation);
+    if (selecting && SelectsWindows() && !windowPressed) HighlightWindowAt(NSEvent.mouseLocation);
 }
 
 - (void)updateOverlay {
@@ -178,6 +192,7 @@ static void HighlightWindowAt(CGPoint mouse);
 
     NSRect overlayBounds = _overlay.bounds;
     BOOL hasSelection = !CGRectIsEmpty(self.selection);
+    BOOL windowMode = SelectsWindows();
     // Align the common edges of the four rectangles to the same backing pixels.
     CGRect selection = [_overlay convertRect:self.selection fromView:self];
     CGRect hole = CGRectIntersection(overlayBounds, [_overlay backingAlignedRect:selection options:NSAlignAllEdgesNearest]);
@@ -211,16 +226,30 @@ static void HighlightWindowAt(CGPoint mouse);
     BOOL showGuide = self.showsModeGuide && !self.dragging;
     _guideBadge.hidden = !showGuide;
     if (showGuide) {
-        if (!_guideBadge.title || _guideShowsWindowMode != windowMode) {
-            _guideShowsWindowMode = windowMode;
-            _guideBadge.title = [[NSAttributedString alloc] initWithString:(windowMode ? @"整窗截图" : @"区域截图")
+        if (!_guideBadge.title || _guideMode != selectionMode) {
+            _guideMode = selectionMode;
+            NSString *title;
+            NSString *detail;
+            switch (selectionMode) {
+                case SNPSelectionModeAutomatic:
+                    title = @"截图";
+                    detail = @"点击截取窗口 · 拖动截取区域 · Esc 取消";
+                    break;
+                case SNPSelectionModeWindow:
+                    title = @"窗口截图";
+                    detail = @"点击窗口 · 空格切换模式 · Esc 取消";
+                    break;
+                case SNPSelectionModeRegion:
+                    title = @"区域截图";
+                    detail = @"拖动选择区域 · 空格切换模式 · Esc 取消";
+                    break;
+            }
+            _guideBadge.title = [[NSAttributedString alloc] initWithString:title
                 attributes:@{
                     NSFontAttributeName: [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold],
                     NSForegroundColorAttributeName: NSColor.whiteColor
                 }];
-            _guideBadge.detail = [[NSAttributedString alloc] initWithString:(windowMode
-                ? @"点击窗口 · 空格切换模式 · Esc 取消"
-                : @"拖动选择区域 · 空格切换模式 · Esc 取消")
+            _guideBadge.detail = [[NSAttributedString alloc] initWithString:detail
                 attributes:@{
                     NSFontAttributeName: [NSFont systemFontOfSize:11],
                     NSForegroundColorAttributeName: [NSColor colorWithWhite:0.88 alpha:1]
@@ -264,16 +293,29 @@ static void HighlightWindowAt(CGPoint mouse);
     if (!selecting) return;
     [self.window makeKeyWindow];
     [self.window makeFirstResponder:self];
-    if (windowMode) return;
-    self.dragging = YES;
-    self.moving = NO;
+    if (selectionMode == SNPSelectionModeWindow) return;
     self.pointer = [self pointForEvent:event];
     self.anchor = self.pointer;
+    if (selectionMode == SNPSelectionModeAutomatic) {
+        windowPressed = YES;
+        windowPressPoint = [self.window convertPointToScreen:event.locationInWindow];
+        HighlightWindowAt(windowPressPoint);
+        return;
+    }
+    self.dragging = YES;
+    self.moving = NO;
     self.selection = CGRectZero;
     [self updateOverlay];
 }
 
 - (void)mouseDragged:(NSEvent *)event {
+    if (windowPressed) {
+        // Measure before clamping to the display so a drag at its edge is still a drag.
+        CGPoint point = [self.window convertPointToScreen:event.locationInWindow];
+        if (hypot(point.x - windowPressPoint.x, point.y - windowPressPoint.y) < regionDragThreshold) return;
+        self.dragging = YES;
+        SetSelectionMode(SNPSelectionModeRegion);
+    }
     if (!self.dragging) return;
     self.pointer = [self pointForEvent:event];
     if (self.moving) {
@@ -293,18 +335,26 @@ static void HighlightWindowAt(CGPoint mouse);
 
 - (void)mouseUp:(NSEvent *)event {
     if (!selecting) return;
-    if (windowMode) {
-        HighlightWindowAt([self.window convertPointToScreen:event.locationInWindow]);
+    if (windowPressed || self.dragging) [self mouseDragged:event];
+    if (SelectsWindows()) {
+        if (selectionMode == SNPSelectionModeAutomatic && !windowPressed) return;
+        CGPoint releasePoint = [self.window convertPointToScreen:event.locationInWindow];
+        CGPoint targetPoint = windowPressed ? windowPressPoint : releasePoint;
+        windowPressed = NO;
+        // An immediate click can beat the background catalog. Dragging never waits for it.
+        if (!windowCatalog) windowCatalog = ReadWindowCatalog();
+        HighlightWindowAt(targetPoint);
         if (highlightedWindow != kCGNullWindowID) {
             CGWindowID target = highlightedWindow;
             CGDirectDisplayID displayID = DisplayID(self.window.screen).unsignedIntValue;
             FinishSelection();
             CaptureWindow(target, displayID);
+        } else {
+            HighlightWindowAt(releasePoint);
         }
         return;
     }
     if (!self.dragging) return;
-    [self mouseDragged:event];
     CGRect region = self.selection;
     NSScreen *screen = self.window.screen;
     FinishSelection();
@@ -331,8 +381,8 @@ static void HighlightWindowAt(CGPoint mouse);
                 self.moveStart = self.pointer;
                 self.moveRect = self.selection;
             }
-        } else if (!event.isARepeat && selecting) {
-            SetWindowMode(!windowMode);
+        } else if (!event.isARepeat && selecting && !windowPressed) {
+            SetSelectionMode(SelectsWindows() ? SNPSelectionModeRegion : hoverMode);
         }
     }
 }
@@ -433,7 +483,7 @@ void SNPOpenCaptureSettings(void) {
     [NSWorkspace.sharedWorkspace openURL:url];
 }
 
-void SNPBeginSelection(double eventTime, int startInWindowMode, uintptr_t settingsHandle) {
+void SNPBeginSelection(double eventTime, SNPSelectionMode mode, uintptr_t settingsHandle) {
     if (selecting || capturing || panels.count == 0) {
         SNPSelectionCancelled();
         return;
@@ -441,7 +491,7 @@ void SNPBeginSelection(double eventTime, int startInWindowMode, uintptr_t settin
 
     selectionStarted = eventTime > 0 ? eventTime : CACurrentMediaTime();
     loggedFirstPaint = NO;
-    windowMode = NO;
+    hoverMode = mode == SNPSelectionModeAutomatic ? SNPSelectionModeAutomatic : SNPSelectionModeWindow;
     selecting = YES;
     NSWindow *settingsWindow = (__bridge NSWindow *)(void *)settingsHandle;
     NSInteger number = settingsWindow.windowNumber;
@@ -456,24 +506,22 @@ void SNPBeginSelection(double eventTime, int startInWindowMode, uintptr_t settin
     if (!active) active = visiblePanels.firstObject;
     for (SNPSelectionPanel *panel in visiblePanels) {
         SNPSelectionView *view = (SNPSelectionView *)panel.contentView;
-        view.selection = CGRectZero;
         view.dragging = NO;
         view.moving = NO;
         view.showsModeGuide = panel == active;
-        [view updateOverlay];
-        [panel orderFrontRegardless];
     }
+    SetSelectionMode(mode);
+    for (SNPSelectionPanel *panel in visiblePanels) [panel orderFrontRegardless];
     [active makeKeyWindow];
     [active makeFirstResponder:active.contentView];
-    [NSCursor.crosshairCursor set];
     os_log(timingLog, "selection windows ordered %{public}.2f ms after trigger",
            (CACurrentMediaTime() - selectionStarted) * 1000);
-    if (startInWindowMode) SetWindowMode(YES);
 }
 
 static void FinishSelection(void) {
     selecting = NO;
-    windowMode = NO;
+    selectionMode = SNPSelectionModeRegion;
+    windowPressed = NO;
     windowCatalogVersion++;
     windowCatalog = nil;
     highlightedWindow = kCGNullWindowID;
@@ -512,8 +560,24 @@ static void HighlightWindowAt(CGPoint mouse) {
     }
 }
 
-static void SetWindowMode(BOOL enabled) {
-    windowMode = enabled;
+static NSArray<NSDictionary *> *ReadWindowCatalog(void) {
+    NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly |
+                                      kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+    NSMutableArray<NSDictionary *> *eligible = [NSMutableArray array];
+    for (NSDictionary *window in windows) {
+        if ([window[(id)kCGWindowOwnerPID] intValue] == getpid() ||
+            [window[(id)kCGWindowLayer] intValue] != 0 ||
+            [window[(id)kCGWindowAlpha] doubleValue] <= 0) continue;
+        CGRect bounds;
+        if (CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)window[(id)kCGWindowBounds], &bounds) &&
+            bounds.size.width >= 24 && bounds.size.height >= 24) [eligible addObject:window];
+    }
+    return eligible;
+}
+
+static void SetSelectionMode(SNPSelectionMode mode) {
+    selectionMode = mode;
+    windowPressed = NO;
     uint64_t version = ++windowCatalogVersion;
     windowCatalog = nil;
     highlightedWindow = kCGNullWindowID;
@@ -524,27 +588,17 @@ static void SetWindowMode(BOOL enabled) {
         [view updateOverlay];
         [panel invalidateCursorRectsForView:view];
     }
-    [(enabled ? windowCursor : NSCursor.crosshairCursor) set];
-    if (!enabled) return;
+    [SelectionCursor() set];
+    if (!SelectsWindows()) return;
 
     // CGWindowList is in front-to-back order. Read it only in window mode
     // and off the main queue so the first selection frame stays fast.
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
-        NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly |
-                                          kCGWindowListExcludeDesktopElements, kCGNullWindowID));
-        NSMutableArray<NSDictionary *> *eligible = [NSMutableArray array];
-        for (NSDictionary *window in windows) {
-            if ([window[(id)kCGWindowOwnerPID] intValue] == getpid() ||
-                [window[(id)kCGWindowLayer] intValue] != 0 ||
-                [window[(id)kCGWindowAlpha] doubleValue] <= 0) continue;
-            CGRect bounds;
-            if (CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)window[(id)kCGWindowBounds], &bounds) &&
-                bounds.size.width >= 24 && bounds.size.height >= 24) [eligible addObject:window];
-        }
+        NSArray<NSDictionary *> *eligible = ReadWindowCatalog();
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (!selecting || !windowMode || version != windowCatalogVersion) return;
+            if (!selecting || version != windowCatalogVersion || windowCatalog) return;
             windowCatalog = eligible;
-            HighlightWindowAt(NSEvent.mouseLocation);
+            HighlightWindowAt(windowPressed ? windowPressPoint : NSEvent.mouseLocation);
         });
     });
 }
