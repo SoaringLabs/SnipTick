@@ -170,7 +170,7 @@ func (a *snipTick) beginCapture(trigger float64, windowMode bool) {
 	if windowMode {
 		mode = 1
 	}
-	C.SNPBeginSelection(C.double(trigger), C.int(mode))
+	C.SNPBeginSelection(C.double(trigger), C.int(mode), C.uintptr_t(a.settings.NativeHandle()))
 	if len(a.previews.items) > 0 {
 		a.preview.Hide()
 	}

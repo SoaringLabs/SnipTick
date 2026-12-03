@@ -10,6 +10,7 @@
 static BOOL selecting;
 static BOOL capturing;
 static BOOL windowMode;
+static CGWindowID settingsWindowID;
 static uint64_t windowCatalogVersion;
 static NSArray<NSDictionary *> *windowCatalog;
 static CGWindowID highlightedWindow;
@@ -23,9 +24,18 @@ static NSNumber *DisplayID(NSScreen *screen) {
     return screen.deviceDescription[@"NSScreenNumber"];
 }
 
+static NSColor *SelectionAccent(NSAppearance *appearance) {
+    NSString *match = [appearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
+    uint32_t rgb = [match isEqualToString:NSAppearanceNameDarkAqua] ? SNP_ACCENT_DARK : SNP_ACCENT_LIGHT;
+    return [NSColor colorWithSRGBRed:((rgb >> 16) & 255) / 255.0
+                              green:((rgb >> 8) & 255) / 255.0
+                               blue:(rgb & 255) / 255.0 alpha:1];
+}
+
 @interface SNPSelectionView : NSView
 @property BOOL dragging;
 @property BOOL moving;
+@property BOOL showsModeGuide;
 @property CGPoint anchor;
 @property CGPoint pointer;
 @property CGPoint moveStart;
@@ -47,6 +57,30 @@ static void CaptureRegion(NSScreen *screen, CGRect region);
 static void CaptureWindow(CGWindowID windowID, CGDirectDisplayID displayID);
 static void SetWindowMode(BOOL enabled);
 static void HighlightWindowAt(CGPoint mouse);
+
+static void DrawModeGuide(NSRect bounds) {
+    NSString *title = windowMode ? @"整窗截图" : @"区域截图";
+    NSString *actions = windowMode ? @"点击窗口 · 空格切换模式 · Esc 取消"
+                                   : @"拖动选择区域 · 空格切换模式 · Esc 取消";
+    NSDictionary *titleStyle = @{
+        NSFontAttributeName: [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold],
+        NSForegroundColorAttributeName: NSColor.whiteColor
+    };
+    NSDictionary *actionsStyle = @{
+        NSFontAttributeName: [NSFont systemFontOfSize:11],
+        NSForegroundColorAttributeName: [NSColor colorWithWhite:0.88 alpha:1]
+    };
+    NSSize titleSize = [title sizeWithAttributes:titleStyle];
+    NSSize actionsSize = [actions sizeWithAttributes:actionsStyle];
+    CGFloat width = MAX(234, ceil(actionsSize.width) + 24);
+    NSRect box = NSMakeRect(round(NSMidX(bounds) - width / 2), NSMinY(bounds) + 56, width, 48);
+    [[NSColor colorWithWhite:0.09 alpha:0.94] setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:box xRadius:9 yRadius:9] fill];
+    [title drawAtPoint:NSMakePoint(round(NSMidX(box) - titleSize.width / 2), NSMinY(box) + 7)
+        withAttributes:titleStyle];
+    [actions drawAtPoint:NSMakePoint(round(NSMidX(box) - actionsSize.width / 2), NSMinY(box) + 27)
+        withAttributes:actionsStyle];
+}
 
 @implementation SNPSelectionView
 - (BOOL)isFlipped { return YES; }
@@ -85,27 +119,30 @@ static void HighlightWindowAt(CGPoint mouse);
     [[NSColor colorWithWhite:0 alpha:0.23] setFill];
     [shade fill];
 
-    if (CGRectIsEmpty(self.selection)) return;
+    if (CGRectIsEmpty(self.selection)) {
+        if (self.showsModeGuide && !self.dragging) DrawModeGuide(self.bounds);
+        return;
+    }
 
+    NSColor *accent = SelectionAccent(self.effectiveAppearance);
     if (windowMode) {
-        NSColor *accent = NSColor.controlAccentColor;
         [[accent colorWithAlphaComponent:0.20] setFill];
         NSRectFillUsingOperation(self.selection, NSCompositingOperationSourceOver);
-        [accent setStroke];
-        NSBezierPath *edge = [NSBezierPath bezierPathWithRect:CGRectInset(self.selection, 1, 1)];
-        edge.lineWidth = 2;
-        [edge stroke];
-        return;
     }
 
     [[NSColor colorWithWhite:0 alpha:0.55] setStroke];
     NSBezierPath *outline = [NSBezierPath bezierPathWithRect:CGRectInset(self.selection, -0.5, -0.5)];
     outline.lineWidth = 2;
     [outline stroke];
-    [NSColor.whiteColor setStroke];
-    outline = [NSBezierPath bezierPathWithRect:self.selection];
-    outline.lineWidth = 1;
+    [accent setStroke];
+    CGFloat inset = windowMode ? 1 : 0;
+    outline = [NSBezierPath bezierPathWithRect:CGRectInset(self.selection, inset, inset)];
+    outline.lineWidth = windowMode ? 2 : 1;
     [outline stroke];
+    if (windowMode) {
+        if (self.showsModeGuide) DrawModeGuide(self.bounds);
+        return;
+    }
 
     CGRect pixels = [self convertRectToBacking:self.selection];
     NSString *label = [NSString stringWithFormat:@"%ld × %ld",
@@ -300,7 +337,7 @@ void SNPOpenCaptureSettings(void) {
     [NSWorkspace.sharedWorkspace openURL:url];
 }
 
-void SNPBeginSelection(double eventTime, int startInWindowMode) {
+void SNPBeginSelection(double eventTime, int startInWindowMode, uintptr_t settingsHandle) {
     if (selecting || capturing || panels.count == 0) {
         SNPSelectionCancelled();
         return;
@@ -310,6 +347,9 @@ void SNPBeginSelection(double eventTime, int startInWindowMode) {
     loggedFirstPaint = NO;
     windowMode = NO;
     selecting = YES;
+    NSWindow *settingsWindow = (__bridge NSWindow *)(void *)settingsHandle;
+    NSInteger number = settingsWindow.windowNumber;
+    settingsWindowID = number > 0 ? (CGWindowID)number : kCGNullWindowID;
 
     CGPoint pointer = NSEvent.mouseLocation;
     SNPSelectionPanel *active = nil;
@@ -318,11 +358,13 @@ void SNPBeginSelection(double eventTime, int startInWindowMode) {
         view.selection = CGRectZero;
         view.dragging = NO;
         view.moving = NO;
+        view.showsModeGuide = NO;
         view.needsDisplay = YES;
         [panel orderFrontRegardless];
         if (CGRectContainsPoint(panel.frame, pointer)) active = panel;
     }
     if (!active) active = panels.allValues.firstObject;
+    ((SNPSelectionView *)active.contentView).showsModeGuide = YES;
     [active makeKeyWindow];
     [active makeFirstResponder:active.contentView];
     [NSCursor.crosshairCursor set];
@@ -450,25 +492,53 @@ static void ReturnCapture(NSData *png, NSData *thumbnail, size_t width, size_t h
     });
 }
 
+static void EncodeCapture(CGImageRef image, NSError *error, CGDirectDisplayID displayID) {
+    if (!image || error) {
+        ReturnCapture(nil, nil, 0, 0, displayID, error.localizedDescription ?: @"系统未返回截图。");
+        return;
+    }
+    // Also keep fully transparent pixels intact in whole-window PNGs.
+    NSData *png = PNGData(image);
+    NSData *thumbnail = png ? ThumbnailData(image) : nil;
+    ReturnCapture(png, thumbnail, CGImageGetWidth(image), CGImageGetHeight(image), displayID,
+                  png ? nil : @"无法生成 PNG 截图。");
+}
+
 static void TakeScreenshot(SCContentFilter *filter, SCStreamConfiguration *config, CGDirectDisplayID displayID) {
     [SCScreenshotManager captureImageWithFilter:filter configuration:config
         completionHandler:^(CGImageRef image, NSError *error) {
-        if (!image || error) {
-            ReturnCapture(nil, nil, 0, 0, displayID, error.localizedDescription ?: @"系统未返回截图。");
-            return;
-        }
-        // Also keep fully transparent pixels intact in whole-window PNGs.
-        NSData *png = PNGData(image);
-        NSData *thumbnail = png ? ThumbnailData(image) : nil;
-        ReturnCapture(png, thumbnail, CGImageGetWidth(image), CGImageGetHeight(image), displayID,
-                      png ? nil : @"无法生成 PNG 截图。");
+        EncodeCapture(image, error, displayID);
     }];
 }
 
 static void CaptureRegion(NSScreen *screen, CGRect region) {
     capturing = YES;
     CGDirectDisplayID displayID = DisplayID(screen).unsignedIntValue;
+    if (@available(macOS 15.2, *)) {
+        // Capture the composited desktop so system borders and shadows survive.
+        CGRect display = CGDisplayBounds(displayID);
+        CGFloat scale = screen.backingScaleFactor;
+        CGAffineTransform toPixels = CGAffineTransformMakeScale(scale, scale);
+        CGRect bounds = CGRectMake(0, 0, CGRectGetWidth(display), CGRectGetHeight(display));
+        CGRect pixels = CGRectIntersection(CGRectIntegral(CGRectApplyAffineTransform(region, toPixels)),
+                                           CGRectIntegral(CGRectApplyAffineTransform(bounds, toPixels)));
+        if (CGRectIsEmpty(pixels)) {
+            ReturnCapture(nil, nil, 0, 0, displayID, @"选区所在的显示器已断开或选区为空。");
+            return;
+        }
+        CGRect rect = CGRectApplyAffineTransform(pixels, CGAffineTransformMakeScale(1 / scale, 1 / scale));
+        rect = CGRectOffset(rect, CGRectGetMinX(display), CGRectGetMinY(display));
+        // Let the current mouse event finish ordering the selection panels out.
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [SCScreenshotManager captureImageInRect:rect completionHandler:^(CGImageRef image, NSError *error) {
+                EncodeCapture(image, error, displayID);
+            }];
+        });
+        return;
+    }
+
     CGRect displayFrame = screen.frame;
+    CGWindowID visibleSettingsCandidate = settingsWindowID;
     [SCShareableContent getShareableContentExcludingDesktopWindows:NO onScreenWindowsOnly:NO
         completionHandler:^(SCShareableContent *content, NSError *error) {
         if (error) {
@@ -493,7 +563,18 @@ static void CaptureRegion(NSScreen *screen, CGRect region) {
         for (SCRunningApplication *app in content.applications) {
             if (app.processID == pid) [excluded addObject:app];
         }
-        SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:display excludingApplications:excluded exceptingWindows:@[]];
+        // Keep capture UI out of the image, but include a visible Settings window.
+        NSArray<SCWindow *> *exceptions = @[];
+        if (visibleSettingsCandidate != kCGNullWindowID) {
+            for (SCWindow *window in content.windows) {
+                if (window.windowID != visibleSettingsCandidate || window.owningApplication.processID != pid ||
+                    !window.isOnScreen) continue;
+                exceptions = @[window];
+                break;
+            }
+        }
+        SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:display
+                                                     excludingApplications:excluded exceptingWindows:exceptions];
         filter.includeMenuBar = YES;
         CGFloat scale = filter.pointPixelScale;
         if (scale <= 0) {
