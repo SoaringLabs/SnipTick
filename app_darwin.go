@@ -43,6 +43,10 @@ type snipTick struct {
 	quitting    bool
 	status      string
 	previews    previewStack
+
+	loginItemStatus  int
+	loginItemEnabled bool
+	loginItemFailed  bool
 }
 
 var app snipTick
@@ -71,9 +75,10 @@ func (a *snipTick) ready() {
 	C.SNPPrepare()
 	a.version = mygo.App.Version()
 	a.permission = C.SNPHasCaptureAccess() != 0
+	a.initializeLoginItem()
 
 	a.settings = mygo.NewWindow(mygo.WindowOptions{
-		Title: "SnipTick 设置", Width: 470, Height: 400, UseContentSize: true,
+		Title: "SnipTick 设置", Width: 470, Height: 460, UseContentSize: true,
 		Hidden: true, DisableResize: true, DisableMinimize: true, DisableMaximize: true,
 		DisableFullScreen: true, Content: ui.View(a.settingsView),
 	})
@@ -85,6 +90,7 @@ func (a *snipTick) ready() {
 	})
 	a.settings.OnFocus(func() {
 		a.permission = C.SNPHasCaptureAccess() != 0
+		a.refreshLoginItem()
 		a.settings.Invalidate()
 	})
 	a.settings.OnBlur(a.stopRecording)
@@ -144,6 +150,7 @@ func (a *snipTick) ready() {
 
 func (a *snipTick) showSettings() {
 	a.permission = C.SNPHasCaptureAccess() != 0
+	a.refreshLoginItem()
 	a.settings.Invalidate()
 	a.settings.Show()
 }
