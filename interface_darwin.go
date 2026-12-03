@@ -7,7 +7,14 @@ package main
 */
 import "C"
 
-import "github.com/egoist/mygo/ui"
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+)
 
 func (a *snipTick) settingsView(c *ui.Context) {
 	t := c.Theme()
@@ -56,5 +63,65 @@ func (a *snipTick) settingsView(c *ui.Context) {
 		if a.status != "" {
 			ui.Text(c, a.status).FontSize(12).TextColor(t.Danger).Wrap()
 		}
+		ui.Divider(c)
+		ui.Column(c).Gap(7).Children(func() {
+			ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
+				version := "版本未知"
+				if a.version != "" {
+					version = "当前版本 " + a.version
+				}
+				ui.Text(c, version).FontSize(13).Bold().Grow(1)
+				checkLabel := "检查更新"
+				if a.checking {
+					checkLabel = "正在检查…"
+				}
+				ui.Button(c, checkLabel).Disabled(a.checking || a.version == "").OnClick(a.checkForUpdate)
+			})
+			if a.updateText != "" {
+				ui.Text(c, a.updateText).FontSize(12).TextColor(t.TextMuted).Wrap()
+			}
+			if a.updateURL != "" {
+				releaseURL := a.updateURL
+				ui.Button(c, "查看 GitHub 发布页").OnClick(func() {
+					if err := mygo.Shell.OpenExternal(releaseURL); err != nil {
+						a.updateText = "无法打开发布页，请重试。"
+						a.settings.Invalidate()
+					}
+				})
+			}
+		})
 	})
+}
+
+func (a *snipTick) checkForUpdate() {
+	if a.checking {
+		return
+	}
+	a.checking = true
+	a.updateText, a.updateURL = "", ""
+	a.settings.Invalidate()
+	go func(version string) {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		tag, err := findUpdate(ctx, version, githubReleaseAPI, authenticatedLatestRelease)
+		a.settings.Update(func() {
+			if a.quitting {
+				return
+			}
+			a.checking = false
+			switch {
+			case errors.Is(err, errReleaseAccess):
+				a.updateText = "无法读取发布记录。私有仓库需用已获授权的 GitHub CLI 登录。"
+			case errors.Is(err, errReleaseVersion):
+				a.updateText = "无法识别版本号，请稍后重试。"
+			case err != nil:
+				a.updateText = "检查更新失败，请检查网络后重试。"
+			case tag == "":
+				a.updateText = "当前没有可用更新。"
+			default:
+				a.updateText = "发现新版本 " + tag
+				a.updateURL = githubReleasePage + tag
+			}
+		})
+	}(a.version)
 }
