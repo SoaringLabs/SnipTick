@@ -17,8 +17,12 @@ static const CGFloat regionDragThreshold = 3;
 static CGWindowID settingsWindowID;
 static uint64_t windowCatalogVersion;
 static NSArray<NSDictionary *> *windowCatalog;
+static NSArray<NSDictionary *> *frozenMenus;
+static NSDictionary<NSNumber *, id> *frozenDisplays;
+static NSMenu *trackingMenu;
 static CGWindowID highlightedWindow;
 static CGRect highlightedFrame;
+static BOOL highlightedMenu;
 static NSCursor *windowCursor;
 static double selectionStarted;
 static BOOL loggedFirstPaint;
@@ -55,6 +59,7 @@ static NSColor *SelectionAccent(NSAppearance *appearance) {
 @property CGRect moveRect;
 @property CGRect selection;
 - (void)updateOverlay;
+- (void)setFrozenImage:(id)image;
 @end
 
 @interface SNPSelectionBadgeView : NSView
@@ -73,11 +78,14 @@ static NSColor *SelectionAccent(NSAppearance *appearance) {
 
 static NSMutableDictionary<NSNumber *, SNPSelectionPanel *> *panels;
 static void FinishSelection(void);
-static void CaptureRegion(NSScreen *screen, CGRect region);
+static void FinishRegionSelection(NSScreen *screen, CGRect region);
 static void CaptureWindow(CGWindowID windowID, CGDirectDisplayID displayID);
 static void SetSelectionMode(SNPSelectionMode mode);
-static NSArray<NSDictionary *> *ReadWindowCatalog(void);
+static NSArray<NSDictionary *> *ReadWindowCatalog(NSArray<NSDictionary *> *menus);
 static void HighlightWindowAt(CGPoint mouse);
+static void ObserveMenuShortcuts(void);
+static void FreezeMenuDisplays(double eventTime, SNPSelectionMode mode, uintptr_t settingsHandle,
+                               NSArray<NSDictionary *> *menus, NSArray<NSScreen *> *screens);
 
 @implementation SNPSelectionBadgeView
 - (BOOL)isFlipped { return YES; }
@@ -108,6 +116,7 @@ static void HighlightWindowAt(CGPoint mouse);
 @end
 
 @implementation SNPSelectionView {
+    CALayer *_frozenBackground;
     NSView *_overlay;
     CALayer *_shade[4];
     CALayer *_windowTint;
@@ -122,6 +131,9 @@ static void HighlightWindowAt(CGPoint mouse);
     self = [super initWithFrame:frame];
     if (!self) return nil;
     self.wantsLayer = YES;
+    _frozenBackground = [CALayer layer];
+    _frozenBackground.contentsGravity = kCAGravityResize;
+    [self.layer addSublayer:_frozenBackground];
 
     // Keep the full-screen surfaces in the compositor. Only the small badges draw pixels.
     _overlay = [[NSView alloc] initWithFrame:self.bounds];
@@ -159,6 +171,14 @@ static void HighlightWindowAt(CGPoint mouse);
 - (BOOL)acceptsFirstResponder { return YES; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
 - (NSView *)hitTest:(NSPoint)point { return [super hitTest:point] ? self : nil; }
+
+- (void)setFrozenImage:(id)image {
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _frozenBackground.frame = self.bounds;
+    _frozenBackground.contents = image;
+    [CATransaction commit];
+}
 
 - (void)setFrameSize:(NSSize)newSize {
     [super setFrameSize:newSize];
@@ -342,9 +362,11 @@ static void HighlightWindowAt(CGPoint mouse);
         CGPoint targetPoint = windowPressed ? windowPressPoint : releasePoint;
         windowPressed = NO;
         // An immediate click can beat the background catalog. Dragging never waits for it.
-        if (!windowCatalog) windowCatalog = ReadWindowCatalog();
+        if (!windowCatalog) windowCatalog = ReadWindowCatalog(frozenMenus);
         HighlightWindowAt(targetPoint);
-        if (highlightedWindow != kCGNullWindowID) {
+        if (highlightedMenu) {
+            FinishRegionSelection(self.window.screen, self.selection);
+        } else if (highlightedWindow != kCGNullWindowID) {
             CGWindowID target = highlightedWindow;
             CGDirectDisplayID displayID = DisplayID(self.window.screen).unsignedIntValue;
             FinishSelection();
@@ -355,14 +377,7 @@ static void HighlightWindowAt(CGPoint mouse);
         return;
     }
     if (!self.dragging) return;
-    CGRect region = self.selection;
-    NSScreen *screen = self.window.screen;
-    FinishSelection();
-    if (region.size.width >= 2 && region.size.height >= 2 && screen) {
-        CaptureRegion(screen, region);
-    } else {
-        SNPSelectionCancelled();
-    }
+    FinishRegionSelection(self.window.screen, self.selection);
 }
 
 - (void)rightMouseDown:(NSEvent *)event {
@@ -442,6 +457,7 @@ void SNPPrepare(void) {
     }
 
     timingLog = os_log_create("dev.sniptick.mac", "capture");
+    ObserveMenuShortcuts();
     (void)NSCursor.crosshairCursor;
     NSImage *camera = [NSImage imageWithSystemSymbolName:@"camera.fill" accessibilityDescription:nil];
     if (camera) {
@@ -483,12 +499,7 @@ void SNPOpenCaptureSettings(void) {
     [NSWorkspace.sharedWorkspace openURL:url];
 }
 
-void SNPBeginSelection(double eventTime, SNPSelectionMode mode, uintptr_t settingsHandle) {
-    if (selecting || capturing || panels.count == 0) {
-        SNPSelectionCancelled();
-        return;
-    }
-
+static void ShowSelection(double eventTime, SNPSelectionMode mode, uintptr_t settingsHandle) {
     selectionStarted = eventTime > 0 ? eventTime : CACurrentMediaTime();
     loggedFirstPaint = NO;
     hoverMode = mode == SNPSelectionModeAutomatic ? SNPSelectionModeAutomatic : SNPSelectionModeWindow;
@@ -504,8 +515,10 @@ void SNPBeginSelection(double eventTime, SNPSelectionMode mode, uintptr_t settin
         if (CGRectContainsPoint(panel.frame, pointer)) active = panel;
     }
     if (!active) active = visiblePanels.firstObject;
-    for (SNPSelectionPanel *panel in visiblePanels) {
+    for (NSNumber *display in panels) {
+        SNPSelectionPanel *panel = panels[display];
         SNPSelectionView *view = (SNPSelectionView *)panel.contentView;
+        [view setFrozenImage:frozenDisplays[display]];
         view.dragging = NO;
         view.moving = NO;
         view.showsModeGuide = panel == active;
@@ -518,15 +531,67 @@ void SNPBeginSelection(double eventTime, SNPSelectionMode mode, uintptr_t settin
            (CACurrentMediaTime() - selectionStarted) * 1000);
 }
 
+static CGRect WindowBounds(NSDictionary *window) {
+    CGRect bounds;
+    return CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)window[(id)kCGWindowBounds], &bounds)
+        ? bounds : CGRectZero;
+}
+
+void SNPBeginSelection(double eventTime, SNPSelectionMode mode, uintptr_t settingsHandle) {
+    if (selecting || capturing || panels.count == 0) {
+        SNPSelectionCancelled();
+        return;
+    }
+
+    if (eventTime > 0) {
+        NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly |
+                                            kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+        NSMutableArray<NSDictionary *> *menus = [NSMutableArray array];
+        NSMutableOrderedSet<NSScreen *> *screens = [NSMutableOrderedSet orderedSet];
+        NSArray<NSScreen *> *activeScreens = NSScreen.screens;
+        for (NSDictionary *window in windows) {
+            if ([window[(id)kCGWindowLayer] intValue] != NSPopUpMenuWindowLevel ||
+                [window[(id)kCGWindowAlpha] doubleValue] <= 0) continue;
+            CGRect bounds = WindowBounds(window);
+            if (CGRectIsEmpty(bounds)) continue;
+            [menus addObject:window];
+            for (NSScreen *screen in activeScreens) {
+                if (CGRectIntersectsRect(bounds, CGDisplayBounds(DisplayID(screen).unsignedIntValue))) {
+                    [screens addObject:screen];
+                }
+            }
+        }
+        if (trackingMenu && !screens.count) {
+            // AppKit can begin tracking before the menu window appears in the window list.
+            CGPoint pointer = NSEvent.mouseLocation;
+            for (NSScreen *screen in activeScreens) {
+                if (CGRectContainsPoint(screen.frame, pointer)) {
+                    [screens addObject:screen];
+                    break;
+                }
+            }
+            if (!screens.count && NSScreen.mainScreen) [screens addObject:NSScreen.mainScreen];
+        }
+        if (screens.count) {
+            FreezeMenuDisplays(eventTime, mode, settingsHandle, menus, screens.array);
+            return;
+        }
+    }
+    ShowSelection(eventTime, mode, settingsHandle);
+}
+
 static void FinishSelection(void) {
     selecting = NO;
     selectionMode = SNPSelectionModeRegion;
     windowPressed = NO;
     windowCatalogVersion++;
     windowCatalog = nil;
+    frozenMenus = nil;
+    frozenDisplays = nil;
     highlightedWindow = kCGNullWindowID;
     for (SNPSelectionPanel *panel in panels.allValues) {
         [panel orderOut:nil];
+        [(SNPSelectionView *)panel.contentView setFrozenImage:nil];
     }
     [NSCursor.arrowCursor set];
 }
@@ -538,17 +603,19 @@ static void HighlightWindowAt(CGPoint mouse) {
     CGPoint quartzPoint = CGPointMake(mouse.x, desktopTop - mouse.y);
     CGWindowID candidate = kCGNullWindowID;
     CGRect frame = CGRectZero;
+    BOOL isMenu = NO;
     for (NSDictionary *window in windowCatalog) {
-        CGRect bounds;
-        if (!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)window[(id)kCGWindowBounds], &bounds) ||
-            !CGRectContainsPoint(bounds, quartzPoint)) continue;
+        CGRect bounds = WindowBounds(window);
+        if (!CGRectContainsPoint(bounds, quartzPoint)) continue;
         candidate = [window[(id)kCGWindowNumber] unsignedIntValue];
         frame = CGRectMake(bounds.origin.x, desktopTop - CGRectGetMaxY(bounds), bounds.size.width, bounds.size.height);
+        isMenu = [window[(id)kCGWindowLayer] intValue] == NSPopUpMenuWindowLevel;
         break;
     }
     if (highlightedWindow == candidate && CGRectEqualToRect(highlightedFrame, frame)) return;
     highlightedWindow = candidate;
     highlightedFrame = frame;
+    highlightedMenu = isMenu;
 
     for (SNPSelectionPanel *panel in panels.allValues) {
         SNPSelectionView *view = (SNPSelectionView *)panel.contentView;
@@ -560,17 +627,16 @@ static void HighlightWindowAt(CGPoint mouse) {
     }
 }
 
-static NSArray<NSDictionary *> *ReadWindowCatalog(void) {
+static NSArray<NSDictionary *> *ReadWindowCatalog(NSArray<NSDictionary *> *menus) {
     NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly |
                                       kCGWindowListExcludeDesktopElements, kCGNullWindowID));
-    NSMutableArray<NSDictionary *> *eligible = [NSMutableArray array];
+    NSMutableArray<NSDictionary *> *eligible = menus ? [menus mutableCopy] : [NSMutableArray array];
     for (NSDictionary *window in windows) {
         if ([window[(id)kCGWindowOwnerPID] intValue] == getpid() ||
             [window[(id)kCGWindowLayer] intValue] != 0 ||
             [window[(id)kCGWindowAlpha] doubleValue] <= 0) continue;
-        CGRect bounds;
-        if (CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)window[(id)kCGWindowBounds], &bounds) &&
-            bounds.size.width >= 24 && bounds.size.height >= 24) [eligible addObject:window];
+        CGRect bounds = WindowBounds(window);
+        if (bounds.size.width >= 24 && bounds.size.height >= 24) [eligible addObject:window];
     }
     return eligible;
 }
@@ -582,6 +648,7 @@ static void SetSelectionMode(SNPSelectionMode mode) {
     windowCatalog = nil;
     highlightedWindow = kCGNullWindowID;
     highlightedFrame = CGRectZero;
+    highlightedMenu = NO;
     for (SNPSelectionPanel *panel in panels.allValues) {
         SNPSelectionView *view = (SNPSelectionView *)panel.contentView;
         view.selection = CGRectZero;
@@ -593,8 +660,9 @@ static void SetSelectionMode(SNPSelectionMode mode) {
 
     // CGWindowList is in front-to-back order. Read it only in window mode
     // and off the main queue so the first selection frame stays fast.
+    NSArray<NSDictionary *> *menus = frozenMenus;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
-        NSArray<NSDictionary *> *eligible = ReadWindowCatalog();
+        NSArray<NSDictionary *> *eligible = ReadWindowCatalog(menus);
         dispatch_async(dispatch_get_main_queue(), ^{
             if (!selecting || version != windowCatalogVersion || windowCatalog) return;
             windowCatalog = eligible;
@@ -663,11 +731,16 @@ static void TakeScreenshot(SCContentFilter *filter, SCStreamConfiguration *confi
     }];
 }
 
-static void CaptureRegion(NSScreen *screen, CGRect region) {
-    capturing = YES;
+static NSError *DisplayCaptureError(NSString *message) {
+    return [NSError errorWithDomain:@"dev.sniptick.mac.capture" code:1
+                           userInfo:@{NSLocalizedDescriptionKey: message}];
+}
+
+static void CaptureDisplayRegion(NSScreen *screen, CGRect region, BOOL preserveMenus,
+                                 void (^completion)(CGImageRef, NSError *)) {
     CGDirectDisplayID displayID = DisplayID(screen).unsignedIntValue;
     if (@available(macOS 15.2, *)) {
-        // Capture the composited desktop so system borders and shadows survive.
+        // Capture the composited desktop so menus, system borders and shadows survive.
         CGRect display = CGDisplayBounds(displayID);
         CGFloat scale = screen.backingScaleFactor;
         CGAffineTransform toPixels = CGAffineTransformMakeScale(scale, scale);
@@ -675,17 +748,12 @@ static void CaptureRegion(NSScreen *screen, CGRect region) {
         CGRect pixels = CGRectIntersection(CGRectIntegral(CGRectApplyAffineTransform(region, toPixels)),
                                            CGRectIntegral(CGRectApplyAffineTransform(bounds, toPixels)));
         if (CGRectIsEmpty(pixels)) {
-            ReturnCapture(nil, nil, 0, 0, displayID, @"选区所在的显示器已断开或选区为空。");
+            completion(NULL, DisplayCaptureError(@"选区所在的显示器已断开或选区为空。"));
             return;
         }
         CGRect rect = CGRectApplyAffineTransform(pixels, CGAffineTransformMakeScale(1 / scale, 1 / scale));
         rect = CGRectOffset(rect, CGRectGetMinX(display), CGRectGetMinY(display));
-        // Let the current mouse event finish ordering the selection panels out.
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [SCScreenshotManager captureImageInRect:rect completionHandler:^(CGImageRef image, NSError *error) {
-                EncodeCapture(image, error, displayID);
-            }];
-        });
+        [SCScreenshotManager captureImageInRect:rect completionHandler:completion];
         return;
     }
 
@@ -694,7 +762,7 @@ static void CaptureRegion(NSScreen *screen, CGRect region) {
     [SCShareableContent getShareableContentExcludingDesktopWindows:NO onScreenWindowsOnly:NO
         completionHandler:^(SCShareableContent *content, NSError *error) {
         if (error) {
-            ReturnCapture(nil, nil, 0, 0, displayID, error.localizedDescription);
+            completion(NULL, error);
             return;
         }
 
@@ -706,23 +774,25 @@ static void CaptureRegion(NSScreen *screen, CGRect region) {
             }
         }
         if (!display) {
-            ReturnCapture(nil, nil, 0, 0, displayID, @"选区所在的显示器已断开。");
+            completion(NULL, DisplayCaptureError(@"选区所在的显示器已断开。"));
             return;
         }
 
         NSMutableArray<SCRunningApplication *> *excluded = [NSMutableArray array];
-        pid_t pid = getpid();
-        for (SCRunningApplication *app in content.applications) {
-            if (app.processID == pid) [excluded addObject:app];
-        }
-        // Keep capture UI out of the image, but include a visible Settings window.
         NSArray<SCWindow *> *exceptions = @[];
-        if (visibleSettingsCandidate != kCGNullWindowID) {
-            for (SCWindow *window in content.windows) {
-                if (window.windowID != visibleSettingsCandidate || window.owningApplication.processID != pid ||
-                    !window.isOnScreen) continue;
-                exceptions = @[window];
-                break;
+        if (!preserveMenus) {
+            pid_t pid = getpid();
+            for (SCRunningApplication *app in content.applications) {
+                if (app.processID == pid) [excluded addObject:app];
+            }
+            // Keep capture UI out of the image, but include a visible Settings window.
+            if (visibleSettingsCandidate != kCGNullWindowID) {
+                for (SCWindow *window in content.windows) {
+                    if (window.windowID != visibleSettingsCandidate || window.owningApplication.processID != pid ||
+                        !window.isOnScreen) continue;
+                    exceptions = @[window];
+                    break;
+                }
             }
         }
         SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:display
@@ -730,12 +800,16 @@ static void CaptureRegion(NSScreen *screen, CGRect region) {
         filter.includeMenuBar = YES;
         CGFloat scale = filter.pointPixelScale;
         if (scale <= 0) {
-            ReturnCapture(nil, nil, 0, 0, displayID, @"无法读取显示器的像素比例。");
+            completion(NULL, DisplayCaptureError(@"无法读取显示器的像素比例。"));
             return;
         }
         CGRect displayBounds = CGRectMake(0, 0, displayFrame.size.width, displayFrame.size.height);
         CGRect pixelRegion = CGRectIntegral(CGRectApplyAffineTransform(region, CGAffineTransformMakeScale(scale, scale)));
         pixelRegion = CGRectIntersection(pixelRegion, CGRectIntegral(CGRectApplyAffineTransform(displayBounds, CGAffineTransformMakeScale(scale, scale))));
+        if (CGRectIsEmpty(pixelRegion)) {
+            completion(NULL, DisplayCaptureError(@"选区所在的显示器已断开或选区为空。"));
+            return;
+        }
         SCStreamConfiguration *config = [[SCStreamConfiguration alloc] init];
         config.sourceRect = CGRectApplyAffineTransform(pixelRegion, CGAffineTransformMakeScale(1 / scale, 1 / scale));
         config.width = (size_t)pixelRegion.size.width;
@@ -743,8 +817,89 @@ static void CaptureRegion(NSScreen *screen, CGRect region) {
         config.showsCursor = NO;
         config.colorSpaceName = kCGColorSpaceSRGB;
 
-        TakeScreenshot(filter, config, displayID);
+        [SCScreenshotManager captureImageWithFilter:filter configuration:config completionHandler:completion];
     }];
+}
+
+static void FreezeMenuDisplays(double eventTime, SNPSelectionMode mode, uintptr_t settingsHandle,
+                               NSArray<NSDictionary *> *menus, NSArray<NSScreen *> *screens) {
+    capturing = YES;
+    NSMenu *menu = trackingMenu;
+    NSDictionary *initialPanels = panels;
+    dispatch_group_t pending = dispatch_group_create();
+    NSMutableDictionary<NSNumber *, id> *images = [NSMutableDictionary dictionary];
+    __block NSError *firstError = nil;
+    for (NSScreen *screen in screens) {
+        NSNumber *display = DisplayID(screen);
+        CGRect bounds = CGRectMake(0, 0, NSWidth(screen.frame), NSHeight(screen.frame));
+        dispatch_group_enter(pending);
+        CaptureDisplayRegion(screen, bounds, YES, ^(CGImageRef image, NSError *error) {
+            @synchronized (images) {
+                if (image && !error) {
+                    images[display] = (__bridge id)image;
+                } else if (!firstError) {
+                    firstError = error ?: DisplayCaptureError(@"无法保留展开的菜单画面。");
+                }
+            }
+            dispatch_group_leave(pending);
+        });
+    }
+
+    dispatch_group_notify(pending, dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
+        CFRunLoopRef loop = CFRunLoopGetMain();
+        NSArray *modes = @[NSDefaultRunLoopMode, NSEventTrackingRunLoopMode];
+        CFRunLoopPerformBlock(loop, (__bridge CFArrayRef)modes, ^{
+            if (panels != initialPanels) {
+                capturing = NO;
+                SNPSelectionCancelled();
+                return;
+            }
+            if (firstError) {
+                ReturnCapture(nil, nil, 0, 0, DisplayID(screens.firstObject).unsignedIntValue, firstError.localizedDescription);
+                return;
+            }
+
+            // The image is ready before the selection takes focus and ends menu tracking.
+            if (menu && menu == trackingMenu) [menu cancelTrackingWithoutAnimation];
+            CFRunLoopPerformBlock(loop, kCFRunLoopDefaultMode, ^{
+                capturing = NO;
+                frozenMenus = [menus copy];
+                frozenDisplays = [images copy];
+                ShowSelection(eventTime, mode, settingsHandle);
+            });
+        });
+        CFRunLoopWakeUp(loop);
+    });
+}
+
+static void FinishRegionSelection(NSScreen *screen, CGRect region) {
+    NSNumber *display = screen ? DisplayID(screen) : nil;
+    id frozenImage = display ? frozenDisplays[display] : nil;
+    FinishSelection();
+    if (!display || region.size.width < 2 || region.size.height < 2) {
+        SNPSelectionCancelled();
+        return;
+    }
+    capturing = YES;
+    CGDirectDisplayID displayID = display.unsignedIntValue;
+    if (frozenImage) {
+        NSSize screenSize = screen.frame.size;
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
+            CGImageRef original = (__bridge CGImageRef)frozenImage;
+            CGAffineTransform scale = CGAffineTransformMakeScale(CGImageGetWidth(original) / screenSize.width,
+                                                                 CGImageGetHeight(original) / screenSize.height);
+            CGImageRef selection = CGImageCreateWithImageInRect(original, CGRectIntegral(CGRectApplyAffineTransform(region, scale)));
+            EncodeCapture(selection, nil, displayID);
+            if (selection) CGImageRelease(selection);
+        });
+        return;
+    }
+    // Let the mouse event finish ordering the selection panels out before reading live pixels.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        CaptureDisplayRegion(screen, region, NO, ^(CGImageRef image, NSError *error) {
+            EncodeCapture(image, error, displayID);
+        });
+    });
 }
 
 static void CaptureWindow(CGWindowID windowID, CGDirectDisplayID displayID) {
@@ -790,12 +945,24 @@ static unsigned currentKey;
 static unsigned currentModifiers;
 static UInt32 currentShortcutID;
 static id recordingMonitor;
+static id menuKeyMonitor;
+static CFRunLoopObserverRef menuKeyObserver;
+
+static unsigned ShortcutModifiers(NSEvent *event) {
+    NSEventModifierFlags flags = event.modifierFlags;
+    unsigned mods = 0;
+    if (flags & NSEventModifierFlagControl) mods |= controlKey;
+    if (flags & NSEventModifierFlagOption) mods |= optionKey;
+    if (flags & NSEventModifierFlagShift) mods |= shiftKey;
+    if (flags & NSEventModifierFlagCommand) mods |= cmdKey;
+    return mods;
+}
 
 static OSStatus HandleShortcut(EventHandlerCallRef next, EventRef event, void *context) {
     EventHotKeyID keyID;
     if (GetEventParameter(event, kEventParamDirectObject, typeEventHotKeyID,
                           NULL, sizeof(keyID), NULL, &keyID) != noErr ||
-        keyID.signature != 'SnTk' || keyID.id != currentShortcutID) return eventNotHandledErr;
+        !shortcut || keyID.signature != 'SnTk' || keyID.id != currentShortcutID) return eventNotHandledErr;
     if (selecting || capturing) return noErr;
     if (recordingMonitor) {
         SNPStopRecording();
@@ -826,6 +993,61 @@ int SNPRegisterShortcut(unsigned key, unsigned modifiers) {
     return noErr;
 }
 
+static BOOL MatchesMenuShortcut(NSEvent *event) {
+    return trackingMenu && event.type == NSEventTypeKeyDown &&
+           event.keyCode == currentKey && ShortcutModifiers(event) == currentModifiers;
+}
+
+static void CaptureFromMenuShortcut(NSEvent *event) {
+    if (event.isARepeat || selecting || capturing) return;
+
+    double trigger = CACurrentMediaTime() - MAX(0, NSProcessInfo.processInfo.systemUptime - event.timestamp);
+    SNPShortcutPressed(trigger);
+}
+
+static void ObserveMenuShortcuts(void) {
+    CFRunLoopRef loop = CFRunLoopGetMain();
+    CFRunLoopMode menuMode = (__bridge CFRunLoopMode)NSEventTrackingRunLoopMode;
+    menuKeyObserver = CFRunLoopObserverCreateWithHandler(NULL, kCFRunLoopBeforeSources, true, 0,
+                                                       ^(CFRunLoopObserverRef observer, CFRunLoopActivity activity) {
+        // Menus can consume key events inside their tracking loop before local monitors see them.
+        // Leave other events in the queue so that AppKit handles them in order.
+        NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:nil
+                                              inMode:NSEventTrackingRunLoopMode dequeue:NO];
+        if (!MatchesMenuShortcut(event)) return;
+        event = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:nil
+                                      inMode:NSEventTrackingRunLoopMode dequeue:YES];
+        CaptureFromMenuShortcut(event);
+    });
+
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    [center addObserverForName:NSMenuDidBeginTrackingNotification object:nil queue:nil
+                    usingBlock:^(NSNotification *note) {
+        // A registered Carbon hotkey intercepts the key press while AppKit tracks a menu.
+        // Suspend it so the menu's run loop receives the original key event.
+        if (trackingMenu || !shortcut || UnregisterEventHotKey(shortcut) != noErr) return;
+        shortcut = NULL;
+        trackingMenu = note.object;
+        CFRunLoopAddObserver(loop, menuKeyObserver, menuMode);
+        menuKeyMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown
+                                                             handler:^NSEvent *(NSEvent *event) {
+            if (!MatchesMenuShortcut(event)) return event;
+            CaptureFromMenuShortcut(event);
+            return nil;
+        }];
+    }];
+    [center addObserverForName:NSMenuDidEndTrackingNotification object:nil queue:nil
+                    usingBlock:^(NSNotification *note) {
+        if (note.object != trackingMenu) return;
+        trackingMenu = nil;
+        CFRunLoopRemoveObserver(loop, menuKeyObserver, menuMode);
+        [NSEvent removeMonitor:menuKeyMonitor];
+        menuKeyMonitor = nil;
+        OSStatus status = SNPRegisterShortcut(currentKey, currentModifiers);
+        if (status != noErr) SNPShortcutRestoreFailed(status);
+    }];
+}
+
 void SNPStopRecording(void) {
     if (!recordingMonitor) return;
     [NSEvent removeMonitor:recordingMonitor];
@@ -844,12 +1066,7 @@ void SNPRecordShortcut(uintptr_t handle) {
             return nil;
         }
 
-        NSEventModifierFlags flags = event.modifierFlags;
-        unsigned mods = 0;
-        if (flags & NSEventModifierFlagControl) mods |= controlKey;
-        if (flags & NSEventModifierFlagOption) mods |= optionKey;
-        if (flags & NSEventModifierFlagShift) mods |= shiftKey;
-        if (flags & NSEventModifierFlagCommand) mods |= cmdKey;
+        unsigned mods = ShortcutModifiers(event);
         if (!(mods & (cmdKey | controlKey | optionKey))) {
             SNPShortcutRecordInvalid();
             return nil;
