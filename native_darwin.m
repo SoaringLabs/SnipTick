@@ -23,6 +23,14 @@ static NSNumber *DisplayID(NSScreen *screen) {
     return screen.deviceDescription[@"NSScreenNumber"];
 }
 
+static NSColor *SelectionAccent(NSAppearance *appearance) {
+    NSString *match = [appearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
+    uint32_t rgb = [match isEqualToString:NSAppearanceNameDarkAqua] ? SNP_ACCENT_DARK : SNP_ACCENT_LIGHT;
+    return [NSColor colorWithSRGBRed:((rgb >> 16) & 255) / 255.0
+                              green:((rgb >> 8) & 255) / 255.0
+                               blue:(rgb & 255) / 255.0 alpha:1];
+}
+
 @interface SNPSelectionView : NSView
 @property BOOL dragging;
 @property BOOL moving;
@@ -87,25 +95,22 @@ static void HighlightWindowAt(CGPoint mouse);
 
     if (CGRectIsEmpty(self.selection)) return;
 
+    NSColor *accent = SelectionAccent(self.effectiveAppearance);
     if (windowMode) {
-        NSColor *accent = NSColor.controlAccentColor;
         [[accent colorWithAlphaComponent:0.20] setFill];
         NSRectFillUsingOperation(self.selection, NSCompositingOperationSourceOver);
-        [accent setStroke];
-        NSBezierPath *edge = [NSBezierPath bezierPathWithRect:CGRectInset(self.selection, 1, 1)];
-        edge.lineWidth = 2;
-        [edge stroke];
-        return;
     }
 
     [[NSColor colorWithWhite:0 alpha:0.55] setStroke];
     NSBezierPath *outline = [NSBezierPath bezierPathWithRect:CGRectInset(self.selection, -0.5, -0.5)];
     outline.lineWidth = 2;
     [outline stroke];
-    [NSColor.whiteColor setStroke];
-    outline = [NSBezierPath bezierPathWithRect:self.selection];
-    outline.lineWidth = 1;
+    [accent setStroke];
+    CGFloat inset = windowMode ? 1 : 0;
+    outline = [NSBezierPath bezierPathWithRect:CGRectInset(self.selection, inset, inset)];
+    outline.lineWidth = windowMode ? 2 : 1;
     [outline stroke];
+    if (windowMode) return;
 
     CGRect pixels = [self convertRectToBacking:self.selection];
     NSString *label = [NSString stringWithFormat:@"%ld × %ld",

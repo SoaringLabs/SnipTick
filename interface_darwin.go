@@ -16,8 +16,21 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func applySnipTickTheme(c *ui.Context) *ui.Theme {
+	accent := uint32(C.SNP_ACCENT_LIGHT)
+	if c.Theme().Dark {
+		accent = C.SNP_ACCENT_DARK
+	}
+	t := c.Theme().WithAccent(ui.RGB(uint8(accent>>16), uint8(accent>>8), uint8(accent)))
+	if c.Preferences().HighContrast {
+		t.Focus = t.Accent
+	}
+	c.SetTheme(t)
+	return t
+}
+
 func (a *snipTick) settingsView(c *ui.Context) {
-	t := c.Theme()
+	t := applySnipTickTheme(c)
 	c.OnShortcut(ui.Cmd, ui.KeyW, a.hideSettings)
 
 	ui.Column(c).Fill().Padding(24, 26).Gap(17).Children(func() {
@@ -75,7 +88,7 @@ func (a *snipTick) settingsView(c *ui.Context) {
 				if a.checking {
 					checkLabel = "正在检查…"
 				}
-				ui.Button(c, checkLabel).Disabled(a.checking || a.version == "").OnClick(a.checkForUpdate)
+				ui.PrimaryButton(c, checkLabel).Disabled(a.checking || a.version == "").OnClick(a.checkForUpdate)
 			})
 			if a.updateText != "" {
 				ui.Text(c, a.updateText).FontSize(12).TextColor(t.TextMuted).Wrap()

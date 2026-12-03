@@ -2,6 +2,10 @@
 
 #include <stdint.h>
 
+// Shared sRGB accent tokens for MyGo widgets and the AppKit overlay.
+#define SNP_ACCENT_LIGHT 0x5145CD
+#define SNP_ACCENT_DARK 0xA5B4FC
+
 void SNPPrepare(void);
 void SNPShowAbout(void);
 int SNPHasCaptureAccess(void);
