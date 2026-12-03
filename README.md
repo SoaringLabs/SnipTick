@@ -2,7 +2,7 @@
 
 SnipTick 是一个常驻菜单栏的 macOS 截图工具。截取区域或窗口后，即可将 PNG 粘贴到其他应用。
 
-首个 GitHub Release 为 **v0.2.0（构建 2）**。在菜单栏选择「关于 SnipTick」可查看已运行的版本。历次变更见 [更新记录](CHANGELOG.md)。
+首个 GitHub Release 为 **v0.2.0（构建 2）**。历次变更见 [更新记录](CHANGELOG.md)。
 
 ## 使用
 
@@ -21,6 +21,8 @@ SnipTick 是一个常驻菜单栏的 macOS 截图工具。截取区域或窗口�
 需要 macOS 14.2 或更新版本。首版提供 Apple 芯片版（arm64）。从 [v0.2.0 Release](https://github.com/SoaringLabs/SnipTick/releases/tag/v0.2.0) 下载 ZIP，解压后将 `SnipTick.app` 移到「应用程序」。该构建用于内部测试，采用临时签名，未经 Apple 公证。若 macOS 阻止打开，可以按下文在本机从源码构建。
 
 首次截图时，SnipTick 会引导你授予屏幕截图权限。点击「请求授权」，按照系统提示操作。授权后如果 macOS 提示重新打开应用，从菜单栏退出 SnipTick 再重新启动。
+
+将 SnipTick 移到「应用程序」并首次打开后，默认在你登录 macOS 时启动。在 SnipTick 设置中可以关闭「登录时启动」。如果系统要求批准，可从该设置打开 macOS 的登录项页面。
 
 ## 从源码构建
 

@@ -80,6 +80,8 @@ func (a *snipTick) settingsView(c *ui.Context) {
 				})
 			}
 		})
+		ui.Divider(c)
+		ui.Column(c).Gap(7).Children(func() { a.loginItemView(c) })
 		if a.status != "" {
 			ui.Text(c, a.status).FontSize(12).TextColor(t.Danger).Wrap()
 		}

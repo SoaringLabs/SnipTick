@@ -43,6 +43,10 @@ type snipTick struct {
 	quitting    bool
 	status      string
 	previews    previewStack
+
+	loginItemStatus  int
+	loginItemEnabled bool
+	loginItemFailed  bool
 }
 
 var app snipTick
@@ -71,9 +75,10 @@ func (a *snipTick) ready() {
 	C.SNPPrepare()
 	a.version = mygo.App.Version()
 	a.permission = C.SNPHasCaptureAccess() != 0
+	a.initializeLoginItem()
 
 	a.settings = mygo.NewWindow(mygo.WindowOptions{
-		Title: "SnipTick 设置", Width: 470, Height: 437, UseContentSize: true,
+		Title: "SnipTick 设置", Width: 470, Height: 497, UseContentSize: true,
 		Hidden: true, DisableResize: true, DisableMinimize: true, DisableMaximize: true,
 		DisableFullScreen: true, Content: ui.View(a.settingsView),
 	})
@@ -85,6 +90,7 @@ func (a *snipTick) ready() {
 	})
 	a.settings.OnFocus(func() {
 		a.permission = C.SNPHasCaptureAccess() != 0
+		a.refreshLoginItem()
 		a.settings.Invalidate()
 	})
 	a.settings.OnBlur(a.stopRecording)
@@ -113,9 +119,6 @@ func (a *snipTick) ready() {
 			a.settings.Update(a.showSettings)
 		}},
 		mygo.Separator(),
-		{Label: "关于 SnipTick", Click: func(*mygo.MenuItem, *mygo.Window) {
-			a.settings.Update(func() { C.SNPShowAbout() })
-		}},
 		{Label: "退出 SnipTick", Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
 	})
 	var err error
@@ -144,6 +147,7 @@ func (a *snipTick) ready() {
 
 func (a *snipTick) showSettings() {
 	a.permission = C.SNPHasCaptureAccess() != 0
+	a.refreshLoginItem()
 	a.settings.Invalidate()
 	a.settings.Show()
 }

@@ -7,7 +7,6 @@
 #define SNP_ACCENT_DARK 0xA5B4FC
 
 void SNPPrepare(void);
-void SNPShowAbout(void);
 int SNPHasCaptureAccess(void);
 void SNPRequestCaptureAccess(void);
 void SNPOpenCaptureSettings(void);
