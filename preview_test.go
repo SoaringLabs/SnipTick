@@ -105,15 +105,6 @@ func TestPreviewHoverFreezesRingAndOnlyItsOwnDeadline(t *testing.T) {
 	s := &a.previews
 	view := ui.NewTesterWith(a.previewView, previewWidth, h, ui.TesterOptions{Now: start.Add(4 * time.Second)})
 
-	// Move over the card, not its close button.
-	secondY := float32(previewPadTop + placeholderCardHeight + previewGap + placeholderCardHeight/2)
-	view.Move(previewPadX+36, secondY)
-	if !first.pausedAt.IsZero() || !second.pausedAt.Equal(view.Now()) {
-		t.Fatalf("expected only the hovered second card to pause")
-	}
-
-	view.Advance(previewPauseFade)
-
 	// Read the lower card's ring pixels without requiring an exact color.
 	closeLabel := localized("Dismiss Screenshot Preview")
 	firstClose, ok := view.Find(closeLabel)
@@ -124,13 +115,23 @@ func TestPreviewHoverFreezesRingAndOnlyItsOwnDeadline(t *testing.T) {
 	ring := view.Image().Rect
 	ring.Min.X, ring.Min.Y = int(firstClose.X), y
 	ring.Max.X, ring.Max.Y = ring.Min.X+int(firstClose.W), ring.Min.Y+int(firstClose.H)
-	pausedPixels := view.Image().SubImage(ring).(*image.RGBA)
+	before := view.Image().SubImage(ring).(*image.RGBA)
+	// Move over the card, not its close button.
+	secondY := float32(previewPadTop + placeholderCardHeight + previewGap + placeholderCardHeight/2)
+	view.Move(previewPadX+36, secondY)
+	if !first.pausedAt.IsZero() || !second.pausedAt.Equal(view.Now()) {
+		t.Fatalf("expected only the hovered second card to pause")
+	}
+
+	if view.HasText("Paused") || view.HasText("已暂停") {
+		t.Fatal("hovering should not add a pause label")
+	}
 	view.Advance(17 * time.Second)
 	after := view.Image().SubImage(ring).(*image.RGBA)
 	for row := range ring.Dy() {
-		from := row * pausedPixels.Stride
+		from := row * before.Stride
 		width := ring.Dx() * 4
-		if !bytes.Equal(pausedPixels.Pix[from:from+width], after.Pix[from:from+width]) {
+		if !bytes.Equal(before.Pix[from:from+width], after.Pix[from:from+width]) {
 			t.Fatal("hovering changed the countdown ring pixels")
 		}
 	}

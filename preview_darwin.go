@@ -39,7 +39,6 @@ const (
 	previewCopyFeedback        = 1400 * time.Millisecond
 	previewInitialCopyFeedback = 2400 * time.Millisecond
 	previewStatusFade          = 300 * time.Millisecond
-	previewPauseFade           = 150 * time.Millisecond
 	previewSlide               = 28
 	previewEnter               = 230 * time.Millisecond
 	previewExit                = 180 * time.Millisecond
@@ -64,9 +63,6 @@ var (
 	iconClose = ui.MustParseSVG([]byte(
 		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4.5 4.5 11.5 11.5M11.5 4.5 4.5 11.5"/></svg>`,
 	))
-	iconPause = ui.MustParseSVG([]byte(
-		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 2.5v7m4-7v7"/></svg>`,
-	))
 	iconImagePlaceholder = ui.MustParseSVG([]byte(
 		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2.75" y="3.75" width="14.5" height="12.5" rx="2.2"/><circle cx="7.2" cy="8" r="1.2"/><path d="m17.2 13-3.7-3.7a1.2 1.2 0 0 0-1.7 0L5.5 15.6"/></svg>`,
 	))
@@ -87,7 +83,6 @@ type previewPalette struct {
 	thumbFrameBg     ui.Color
 	thumbFrameBorder ui.Color
 	thumbFrameShadow ui.Color
-	overlayText      ui.Color
 	textMuted        ui.Color
 	overlayBg        ui.Color
 	overlayBorder    ui.Color
@@ -126,7 +121,6 @@ func paletteForPreview(dark bool) previewPalette {
 			thumbFrameBg:     ui.RGB(28, 30, 36),
 			thumbFrameBorder: ui.RGBA(255, 255, 255, 0.12),
 			thumbFrameShadow: ui.RGBA(0, 0, 0, 0.48),
-			overlayText:      ui.RGB(226, 232, 240),
 			textMuted:        ui.RGB(154, 162, 177),
 			overlayBg:        ui.RGBA(22, 24, 31, 0.86),
 			overlayBorder:    ui.RGBA(255, 255, 255, 0.16),
@@ -163,7 +157,6 @@ func paletteForPreview(dark bool) previewPalette {
 		thumbFrameBg:     ui.RGB(255, 255, 255),
 		thumbFrameBorder: ui.RGBA(15, 23, 42, 0.10),
 		thumbFrameShadow: ui.RGBA(15, 23, 42, 0.15),
-		overlayText:      ui.RGB(71, 85, 105),
 		textMuted:        ui.RGB(100, 116, 139),
 		overlayBg:        ui.RGBA(255, 255, 255, 0.90),
 		overlayBorder:    ui.RGBA(15, 23, 42, 0.14),
@@ -488,7 +481,6 @@ func (p *previewItem) drawCountdown(painter *ui.Painter, bounds ui.Rect, track, 
 	now := painter.Now()
 	if !p.pausedAt.IsZero() {
 		now = p.pausedAt
-		accent = accent.Alpha(0.42)
 	} else if !p.leaveAt.IsZero() {
 		now = p.leaveAt
 	}
@@ -743,7 +735,7 @@ func (a *snipTick) previewCard(c *ui.Context, item *previewItem, p previewPalett
 						ui.Icon(c, iconImagePlaceholder).Size(28, 28).TextColor(p.textMuted.Alpha(0.45))
 					}
 					previewStatus(c, item, p, reduceMotion)
-					a.previewCloseControls(c, item, p, accent, reduceMotion)
+					a.previewCloseButton(c, item, p, accent, reduceMotion)
 				})
 
 			ui.Box(c).FillWidth().Height(1).Shrink(0).Background(p.toolbarDivider)
@@ -782,49 +774,31 @@ func previewStatus(c *ui.Context, item *previewItem, p previewPalette, reduceMot
 		})
 }
 
-func (a *snipTick) previewCloseControls(c *ui.Context, item *previewItem, p previewPalette, accent ui.Color, reduceMotion bool) {
-	ui.Row(c).Absolute().Top(8).Right(8).Gap(6).AlignItems(ui.Center).Children(func() {
-		if !item.pausedAt.IsZero() && item.leaveAt.IsZero() {
-			opacity := float32(1)
-			if !reduceMotion {
-				opacity = easeOut(c.Now(), item.pausedAt, previewPauseFade)
-				if opacity < 1 {
-					c.AnimationFrame()
-				}
-			}
-			ui.Row(c.Key("paused")).Height(20).PaddingLeft(6).PaddingRight(7).Gap(4).
-				AlignItems(ui.Center).Radius(10).Opacity(opacity).
-				Background(p.overlayBg).Border(1, p.overlayBorder).Shadow(0, 2, 8, 0, p.overlayShadow).
-				Children(func() {
-					ui.Icon(c, iconPause).Size(8, 8).TextColor(p.overlayText)
-					ui.Text(c, localized("Paused")).FontSize(10).FontWeight(500).TextColor(p.overlayText).SingleLine()
-				})
-		}
+func (a *snipTick) previewCloseButton(c *ui.Context, item *previewItem, p previewPalette, accent ui.Color, reduceMotion bool) {
+	closeBtn := ui.ButtonBase(c).
+		Absolute().Top(8).Right(8).
+		Size(26, 26).
+		Radius(13).
+		Center().
+		Shrink(0).
+		Cursor(ui.CursorPointer).
+		Label(localized("Dismiss Screenshot Preview")).
+		Tooltip(localized("Close")).
+		OnClick(func() { a.previews.dismiss(a, item) })
 
-		closeBtn := ui.ButtonBase(c.Key("close")).
-			Size(26, 26).
-			Radius(13).
-			Center().
-			Shrink(0).
-			Cursor(ui.CursorPointer).
-			Label(localized("Dismiss Screenshot Preview")).
-			Tooltip(localized("Close")).
-			OnClick(func() { a.previews.dismiss(a, item) })
-
-		bg, fg := p.overlayBg, p.closeIcon
-		if closeBtn.Pressed() {
-			bg, fg = p.closePressed, p.closeIconHover
-		} else if closeBtn.Hovered() {
-			bg, fg = p.closeHover, p.closeIconHover
-		}
-		closeBtn.Background(bg).Border(1, p.overlayBorder).Shadow(0, 2, 8, 0, p.overlayShadow).
-			Draw(func(painter *ui.Painter, bounds ui.Rect) {
-				item.drawCountdown(painter, bounds, p.countdownTrack, accent, reduceMotion)
-			}).
-			Children(func() {
-				ui.Icon(c, iconClose).Size(10, 10).TextColor(fg)
-			})
-	})
+	bg, fg := p.overlayBg, p.closeIcon
+	if closeBtn.Pressed() {
+		bg, fg = p.closePressed, p.closeIconHover
+	} else if closeBtn.Hovered() {
+		bg, fg = p.closeHover, p.closeIconHover
+	}
+	closeBtn.Background(bg).Border(1, p.overlayBorder).Shadow(0, 2, 8, 0, p.overlayShadow).
+		Draw(func(painter *ui.Painter, bounds ui.Rect) {
+			item.drawCountdown(painter, bounds, p.countdownTrack, accent, reduceMotion)
+		}).
+		Children(func() {
+			ui.Icon(c, iconClose).Size(10, 10).TextColor(fg)
+		})
 }
 
 func (a *snipTick) previewToolbar(c *ui.Context, item *previewItem, p previewPalette, accent ui.Color) {
