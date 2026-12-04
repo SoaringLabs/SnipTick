@@ -1692,7 +1692,6 @@ static void CaptureDisplayRegion(NSScreen *screen, CGRect region, BOOL preserveM
         }
     }
 
-    CGRect displayFrame = screen.frame;
     CGWindowID visibleSettingsCandidate = settingsWindowID;
     [SCShareableContent getShareableContentExcludingDesktopWindows:NO onScreenWindowsOnly:YES
         completionHandler:^(SCShareableContent *content, NSError *error) {
@@ -1738,21 +1737,34 @@ static void CaptureDisplayRegion(NSScreen *screen, CGRect region, BOOL preserveM
             completion(NULL, DisplayCaptureError(SNPLocalized(@"Couldn’t read the display’s pixel scale.")));
             return;
         }
-        CGRect displayBounds = CGRectMake(0, 0, displayFrame.size.width, displayFrame.size.height);
-        CGRect pixelRegion = CGRectIntegral(CGRectApplyAffineTransform(region, CGAffineTransformMakeScale(scale, scale)));
-        pixelRegion = CGRectIntersection(pixelRegion, CGRectIntegral(CGRectApplyAffineTransform(displayBounds, CGAffineTransformMakeScale(scale, scale))));
-        if (CGRectIsEmpty(pixelRegion)) {
+        // ScreenCaptureKit resamples regions with fractional point edges even when
+        // they align to backing pixels. Grab whole points and crop the extra pixels.
+        CGRect captureRegion = CGRectIntegral(region);
+        long width = lround(CGRectGetWidth(captureRegion) * scale);
+        long height = lround(CGRectGetHeight(captureRegion) * scale);
+        if (width <= 0 || height <= 0) {
             completion(NULL, DisplayCaptureError(SNPLocalized(@"The selected display disconnected or the selection is empty.")));
             return;
         }
         SCStreamConfiguration *config = [[SCStreamConfiguration alloc] init];
-        config.sourceRect = CGRectApplyAffineTransform(pixelRegion, CGAffineTransformMakeScale(1 / scale, 1 / scale));
-        config.width = (size_t)pixelRegion.size.width;
-        config.height = (size_t)pixelRegion.size.height;
+        config.sourceRect = captureRegion;
+        config.width = (size_t)width;
+        config.height = (size_t)height;
         config.showsCursor = NO;
         config.colorSpaceName = kCGColorSpaceSRGB;
 
-        [SCScreenshotManager captureImageWithFilter:filter configuration:config completionHandler:completion];
+        if (CGRectEqualToRect(captureRegion, region)) {
+            [SCScreenshotManager captureImageWithFilter:filter configuration:config completionHandler:completion];
+            return;
+        }
+        CGRect localRegion = CGRectOffset(region, -CGRectGetMinX(captureRegion), -CGRectGetMinY(captureRegion));
+        CGRect crop = CGRectIntegral(CGRectApplyAffineTransform(localRegion, CGAffineTransformMakeScale(scale, scale)));
+        [SCScreenshotManager captureImageWithFilter:filter configuration:config
+                                 completionHandler:^(CGImageRef image, NSError *captureError) {
+            CGImageRef cropped = image && !captureError ? CGImageCreateWithImageInRect(image, crop) : NULL;
+            completion(cropped, captureError);
+            if (cropped) CGImageRelease(cropped);
+        }];
     }];
 }
 
@@ -1810,28 +1822,35 @@ static void FreezeMenuDisplays(double eventTime, SNPSelectionMode mode, uintptr_
 
 static void FinishRegionSelection(NSScreen *screen, CGRect region) {
     NSNumber *display = screen ? DisplayID(screen) : nil;
-    id frozenImage = display ? frozenDisplays[display] : nil;
     if (!display) {
         FinishSelection();
         SNPSelectionCancelled();
         return;
     }
-    region = CGRectIntersection(region, CGRectMake(0, 0, NSWidth(screen.frame), NSHeight(screen.frame)));
+    CGRect displayFrame = screen.frame;
+    CGFloat screenWidth = CGRectGetWidth(displayFrame);
+    CGFloat screenHeight = CGRectGetHeight(displayFrame);
+    region = CGRectIntersection(region, CGRectMake(0, 0, screenWidth, screenHeight));
     if (CGRectIsEmpty(region) || region.size.width < 2 || region.size.height < 2) {
         FinishSelection();
         SNPSelectionCancelled();
         return;
     }
-    CGRect screenFrame = CGRectOffset(region, CGRectGetMinX(screen.frame), 0);
-    screenFrame.origin.y = CGRectGetMaxY(screen.frame) - CGRectGetMaxY(region);
+    id frozenImage = frozenDisplays[display];
+    CGFloat scale = screen.backingScaleFactor;
+    CGFloat pixelWidth = frozenImage ? CGImageGetWidth((__bridge CGImageRef)frozenImage) : round(screenWidth * scale);
+    CGFloat pixelHeight = frozenImage ? CGImageGetHeight((__bridge CGImageRef)frozenImage) : round(screenHeight * scale);
+    CGAffineTransform toPixels = CGAffineTransformMakeScale(pixelWidth / screenWidth, pixelHeight / screenHeight);
+    CGRect pixels = CGRectIntersection(CGRectIntegral(CGRectApplyAffineTransform(region, toPixels)),
+                                       CGRectMake(0, 0, pixelWidth, pixelHeight));
+    // Show the same area that gets captured, including the pixels at fractional selection edges.
+    region = CGRectApplyAffineTransform(pixels, CGAffineTransformInvert(toPixels));
+    CGRect screenFrame = CGRectOffset(region, CGRectGetMinX(displayFrame), 0);
+    screenFrame.origin.y = CGRectGetMaxY(displayFrame) - CGRectGetMaxY(region);
     SNPMarkupCapture *capture = BeginMarkupCapture(screen, screenFrame);
     if (!capture) return;
     if (frozenImage) {
-        NSSize screenSize = screen.frame.size;
-        CGImageRef original = (__bridge CGImageRef)frozenImage;
-        CGAffineTransform scale = CGAffineTransformMakeScale(CGImageGetWidth(original) / screenSize.width,
-                                                             CGImageGetHeight(original) / screenSize.height);
-        CGImageRef selection = CGImageCreateWithImageInRect(original, CGRectIntegral(CGRectApplyAffineTransform(region, scale)));
+        CGImageRef selection = CGImageCreateWithImageInRect((__bridge CGImageRef)frozenImage, pixels);
         SupplyMarkupCapture(capture, selection, nil);
         if (selection) CGImageRelease(selection);
         return;
