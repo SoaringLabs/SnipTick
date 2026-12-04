@@ -33,14 +33,19 @@ const (
 	previewStageMaxHeight   = 180
 	previewPlaceholderStage = 148
 	previewToolbarHeight    = 40
+	previewActionHeight     = 26
+	previewCopyWidth        = 70
+	previewSaveWidth        = 62
 	previewThumbWidth       = previewCardWidth - 2*previewStagePadding
 	previewThumbHeight      = previewStageMaxHeight - 2*previewStagePadding
 
 	previewLifetime            = 20 * time.Second
 	previewCopyFeedback        = 1400 * time.Millisecond
+	previewCopyFade            = 250 * time.Millisecond
 	previewSaveFeedback        = 3 * time.Second
-	previewInitialCopyFeedback = 2400 * time.Millisecond
-	previewStatusFade          = 300 * time.Millisecond
+	previewInitialCopyFeedback = 1800 * time.Millisecond
+	previewInitialCopyFade     = 300 * time.Millisecond
+	previewCopyFailurePulse    = 200 * time.Millisecond
 	previewSlide               = 28
 	previewEnter               = 230 * time.Millisecond
 	previewExit                = 180 * time.Millisecond
@@ -67,6 +72,9 @@ var (
 	))
 	iconPin = ui.MustParseSVG([]byte(
 		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m9.5 2 4.5 4.5-2.5.8-2 2 .1 2.7L4 6.4l2.7.1 2-2 .8-2.5ZM6.8 9.2 3 13"/></svg>`,
+	))
+	iconPinFilled = ui.MustParseSVG([]byte(
+		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor"><path d="M5 1.75h6a.75.75 0 0 1 .32 1.43l-.99.47v3.2l1.5 1.5a.75.75 0 0 1-.53 1.28H8.75v3.7L8 15l-.75-1.67v-3.7H4.7a.75.75 0 0 1-.53-1.28l1.5-1.5v-3.2l-.99-.47A.75.75 0 0 1 5 1.75Z"/></svg>`,
 	))
 	iconClose = ui.MustParseSVG([]byte(
 		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4.5 4.5 11.5 11.5M11.5 4.5 4.5 11.5"/></svg>`,
@@ -96,7 +104,6 @@ type previewPalette struct {
 	overlayBorder    ui.Color
 	overlayShadow    ui.Color
 	countdownTrack   ui.Color
-	successFg        ui.Color
 	dangerBg         ui.Color
 	dangerBorder     ui.Color
 	dangerFg         ui.Color
@@ -104,7 +111,6 @@ type previewPalette struct {
 	btnBorder        ui.Color
 	btnText          ui.Color
 	btnSuccessBg     ui.Color
-	btnSuccessBorder ui.Color
 	btnSuccessText   ui.Color
 	closeHover       ui.Color
 	closePressed     ui.Color
@@ -134,7 +140,6 @@ func paletteForPreview(dark bool) previewPalette {
 			overlayBorder:    ui.RGBA(255, 255, 255, 0.16),
 			overlayShadow:    ui.RGBA(0, 0, 0, 0.45),
 			countdownTrack:   ui.RGBA(255, 255, 255, 0.20),
-			successFg:        ui.RGB(52, 211, 153),
 			dangerBg:         ui.RGBA(48, 22, 26, 0.92),
 			dangerBorder:     ui.RGBA(248, 113, 113, 0.40),
 			dangerFg:         ui.RGB(252, 165, 165),
@@ -142,7 +147,6 @@ func paletteForPreview(dark bool) previewPalette {
 			btnBorder:        ui.RGBA(255, 255, 255, 0.11),
 			btnText:          ui.RGB(241, 245, 249),
 			btnSuccessBg:     ui.RGBA(52, 211, 153, 0.17),
-			btnSuccessBorder: ui.RGBA(52, 211, 153, 0.34),
 			btnSuccessText:   ui.RGB(110, 231, 183),
 			closeHover:       ui.RGBA(34, 37, 46, 0.94),
 			closePressed:     ui.RGBA(45, 49, 61, 0.98),
@@ -170,7 +174,6 @@ func paletteForPreview(dark bool) previewPalette {
 		overlayBorder:    ui.RGBA(15, 23, 42, 0.14),
 		overlayShadow:    ui.RGBA(15, 23, 42, 0.16),
 		countdownTrack:   ui.RGBA(15, 23, 42, 0.14),
-		successFg:        ui.RGB(21, 128, 61),
 		dangerBg:         ui.RGBA(254, 242, 242, 0.95),
 		dangerBorder:     ui.RGBA(220, 38, 38, 0.28),
 		dangerFg:         ui.RGB(185, 28, 28),
@@ -178,7 +181,6 @@ func paletteForPreview(dark bool) previewPalette {
 		btnBorder:        ui.RGBA(15, 23, 42, 0.09),
 		btnText:          ui.RGB(30, 41, 59),
 		btnSuccessBg:     ui.RGBA(22, 163, 74, 0.13),
-		btnSuccessBorder: ui.RGBA(22, 163, 74, 0.28),
 		btnSuccessText:   ui.RGB(21, 128, 61),
 		closeHover:       ui.RGBA(255, 255, 255, 0.98),
 		closePressed:     ui.RGB(241, 245, 249),
@@ -188,24 +190,26 @@ func paletteForPreview(dark bool) previewPalette {
 }
 
 type previewItem struct {
-	id                                     uint64
-	png                                    []byte
-	bitmap                                 *ui.Bitmap
-	width, height                          int
-	dimensions                             string
-	meta                                   string
-	copied                                 bool
-	pinned                                 bool
-	created, leaveAt, reflowAt, recopiedAt time.Time
-	saveFeedbackAt                         time.Time
-	saveFailed                             bool
-	pausedAt                               time.Time
-	pausedDuration                         time.Duration
-	reflowFrom                             float32
-	dragOffset                             ui.Point
-	dragging                               bool
-	swipedOut                              bool
-	swipeStartOpacity                      float32
+	id                         uint64
+	png                        []byte
+	bitmap                     *ui.Bitmap
+	width, height              int
+	dimensions                 string
+	meta                       string
+	clipboard                  clipboardResult
+	copyFeedbackAt             time.Time
+	copyFeedbackManual         bool
+	pinned                     bool
+	created, leaveAt, reflowAt time.Time
+	saveFeedbackAt             time.Time
+	saveFailed                 bool
+	pausedAt                   time.Time
+	pausedDuration             time.Duration
+	reflowFrom                 float32
+	dragOffset                 ui.Point
+	dragging                   bool
+	swipedOut                  bool
+	swipeStartOpacity          float32
 }
 
 type previewStack struct {
@@ -231,7 +235,7 @@ func bitmapFromPremultipliedRGBA(pixels []byte, width, height int) *ui.Bitmap {
 	})
 }
 
-func (s *previewStack) add(a *snipTick, png, thumbPixels []byte, thumbW, thumbH, width, height int, display uint, copied bool) {
+func (s *previewStack) add(a *snipTick, png, thumbPixels []byte, thumbW, thumbH, width, height int, display uint, clipboard clipboardResult) {
 	now := time.Now()
 	s.nextID++
 	dimensions := fmt.Sprintf("%d × %d", width, height)
@@ -247,9 +251,9 @@ func (s *previewStack) add(a *snipTick, png, thumbPixels []byte, thumbW, thumbH,
 		height:     height,
 		dimensions: dimensions,
 		meta:       meta,
-		copied:     copied,
 		created:    now,
 	}
+	item.setCopyFeedback(now, clipboard, false)
 	s.display = display
 	next := append(slices.Clone(s.items), item)
 	s.layout(next, s.heightLimit(), true, now)
@@ -353,12 +357,6 @@ func (s *previewStack) schedule(a *snipTick, now time.Time) {
 		} else if item.pausedAt.IsZero() {
 			pick(item.expiresAt())
 		}
-		if !item.recopiedAt.IsZero() {
-			resetAt := item.recopiedAt.Add(previewCopyFeedback)
-			if resetAt.After(now) {
-				pick(resetAt)
-			}
-		}
 	}
 	if next.IsZero() {
 		return
@@ -432,18 +430,17 @@ func (s *previewStack) dismissAll(a *snipTick) {
 	s.schedule(a, now)
 }
 
-func (s *previewStack) copy(a *snipTick, item *previewItem) {
-	now := time.Now()
-	item.copied = writeClipboard(item.png)
-	if item.copied {
-		item.recopiedAt = now
-	} else {
-		item.recopiedAt = time.Time{}
-	}
+func (p *previewItem) setCopyFeedback(now time.Time, result clipboardResult, manual bool) {
+	p.copyFeedbackAt = now
+	p.copyFeedbackManual = manual
+	p.clipboard = result
+}
+
+func (s *previewStack) copy(a *snipTick, item *previewItem, now time.Time) {
+	item.setCopyFeedback(now, writeClipboard(item.png), true)
 	if a.preview != nil {
 		a.preview.Invalidate()
 	}
-	s.schedule(a, now)
 }
 
 func (s *previewStack) openLargePreview(a *snipTick, item *previewItem, now time.Time) {
@@ -630,7 +627,7 @@ func (a *snipTick) previewView(c *ui.Context) {
 	c.OnShortcut(ui.Cmd, ui.KeyC, func() {
 		for _, item := range slices.Backward(s.items) {
 			if item.leaveAt.IsZero() {
-				s.copy(a, item)
+				s.copy(a, item, c.Now())
 				return
 			}
 		}
@@ -788,12 +785,13 @@ func (a *snipTick) previewCard(c *ui.Context, item *previewItem, p previewPalett
 			}
 			stage.Children(func() {
 				a.previewImageButton(c, item, p)
-				previewStatus(c, item, p, reduceMotion)
+				previewClipboardError(c, item, p)
+				a.previewPinButton(c, item, p, hovered)
 				a.previewCloseButton(c, item, p, accent, reduceMotion)
 			})
 
 			ui.Box(c).FillWidth().Height(1).Shrink(0).Background(p.toolbarDivider)
-			a.previewToolbar(c, item, p, accent, hovered)
+			a.previewToolbar(c, item, p, accent)
 		})
 	})
 }
@@ -833,54 +831,46 @@ func (a *snipTick) previewImageButton(c *ui.Context, item *previewItem, p previe
 	})
 }
 
-func previewStatus(c *ui.Context, item *previewItem, p previewPalette, reduceMotion bool) {
-	opacity := float32(1)
-	bg, border, fg, icon, label := p.overlayBg, p.overlayBorder, p.successFg, iconCheck, localized("Copied")
-	if !item.copied {
-		bg, border, fg, icon, label = p.dangerBg, p.dangerBorder, p.dangerFg, iconAlert, localized("Copy Failed")
-	} else {
-		if !item.recopiedAt.IsZero() {
-			return
-		}
-		fadeAt := item.created.Add(previewInitialCopyFeedback)
-		switch {
-		case c.Now().Before(fadeAt):
-			c.After(fadeAt.Sub(c.Now()))
-		case reduceMotion || !c.Now().Before(fadeAt.Add(previewStatusFade)):
-			return
-		default:
-			opacity = 1 - easeOut(c.Now(), fadeAt, previewStatusFade)
-			c.AnimationFrame()
-		}
+func previewClipboardError(c *ui.Context, item *previewItem, p previewPalette) {
+	if item.clipboard != clipboardFailed {
+		return
 	}
-	ui.Row(c).Absolute().Top(8).Left(8).
-		Height(22).PaddingLeft(7).PaddingRight(8).Gap(4).
-		AlignItems(ui.Center).Radius(11).Opacity(opacity).
-		Background(bg).Border(1, border).Shadow(0, 2, 8, 0, p.overlayShadow).
+	ui.Box(c).Absolute().Bottom(8).Left(0).Right(0).Center().IgnoreInput(true).
 		Children(func() {
-			ui.Icon(c, icon).Size(10, 10).TextColor(fg)
-			ui.Text(c, label).FontSize(10.5).FontWeight(600).TextColor(fg).SingleLine()
+			ui.Row(c).Height(22).PaddingLeft(7).PaddingRight(8).Gap(4).
+				AlignItems(ui.Center).Radius(11).
+				Background(p.dangerBg).Border(1, p.dangerBorder).Shadow(0, 2, 8, 0, p.overlayShadow).
+				Children(func() {
+					ui.Icon(c, iconAlert).Size(10, 10).TextColor(p.dangerFg)
+					ui.Text(c, localized("Clipboard Write Failed")).
+						FontSize(10.5).FontWeight(600).TextColor(p.dangerFg).SingleLine()
+				})
 		})
 }
 
+func previewCornerButton(c *ui.Context) ui.Element {
+	return ui.ButtonBase(c).Absolute().Top(8).Size(26, 26).Radius(13).
+		Center().Shrink(0).Cursor(ui.CursorPointer)
+}
+
+func previewCornerColors(button ui.Element, p previewPalette) (bg, fg ui.Color) {
+	switch {
+	case button.Pressed():
+		return p.closePressed, p.closeIconHover
+	case button.Hovered():
+		return p.closeHover, p.closeIconHover
+	default:
+		return p.overlayBg, p.closeIcon
+	}
+}
+
 func (a *snipTick) previewCloseButton(c *ui.Context, item *previewItem, p previewPalette, accent ui.Color, reduceMotion bool) {
-	closeBtn := ui.ButtonBase(c).
-		Absolute().Top(8).Right(8).
-		Size(26, 26).
-		Radius(13).
-		Center().
-		Shrink(0).
-		Cursor(ui.CursorPointer).
+	closeBtn := previewCornerButton(c).Right(8).
 		Label(localized("Dismiss Screenshot Preview")).
 		Tooltip(localized("Close")).
 		OnClick(func() { a.previews.dismiss(a, item) })
 
-	bg, fg := p.overlayBg, p.closeIcon
-	if closeBtn.Pressed() {
-		bg, fg = p.closePressed, p.closeIconHover
-	} else if closeBtn.Hovered() {
-		bg, fg = p.closeHover, p.closeIconHover
-	}
+	bg, fg := previewCornerColors(closeBtn, p)
 	closeBtn.Background(bg).Border(1, p.overlayBorder).Shadow(0, 2, 8, 0, p.overlayShadow).
 		Draw(func(painter *ui.Painter, bounds ui.Rect) {
 			item.drawCountdown(painter, bounds, p.countdownTrack, accent, reduceMotion)
@@ -890,7 +880,7 @@ func (a *snipTick) previewCloseButton(c *ui.Context, item *previewItem, p previe
 		})
 }
 
-func (a *snipTick) previewToolbar(c *ui.Context, item *previewItem, p previewPalette, accent ui.Color, hovered bool) {
+func (a *snipTick) previewToolbar(c *ui.Context, item *previewItem, p previewPalette, accent ui.Color) {
 	ui.Row(c).FillWidth().Height(previewToolbarHeight).Shrink(0).
 		PaddingLeft(12).PaddingRight(10).Gap(8).
 		AlignItems(ui.Center).Justify(ui.SpaceBetween).
@@ -904,93 +894,135 @@ func (a *snipTick) previewToolbar(c *ui.Context, item *previewItem, p previewPal
 				FontSize(11).FontFeatures("tnum").TextColor(p.textMuted).
 				SingleLine().TruncateMiddle()
 
-			label := localized("Copy")
-			if !item.copied {
-				label = localized("Retry")
-			}
-			copyBtn := ui.ButtonBase(c).
-				Height(26).MinWidth(74).Shrink(0).
-				PaddingLeft(9).PaddingRight(10).Gap(5).
-				Radius(7).Center().
-				Cursor(ui.CursorPointer).
-				Label(label).
-				OnClick(func() { a.previews.copy(a, item) })
-
-			bg, border, fg, icon := p.btnBg, p.btnBorder, p.btnText, iconCopy
-			switch {
-			case !item.recopiedAt.IsZero() && c.Now().Before(item.recopiedAt.Add(previewCopyFeedback)):
-				bg, border, fg, icon, label = p.btnSuccessBg, p.btnSuccessBorder, p.btnSuccessText, iconCheck, localized("Copied")
-			case copyBtn.Pressed():
-				bg, border, fg = accent.Alpha(0.19), accent.Alpha(0.45), accent
-			case copyBtn.Hovered() || !item.copied:
-				bg, border, fg = accent.Alpha(0.12), accent.Alpha(0.32), accent
-			}
-
-			copyBtn.Background(bg).Border(1, border).Children(func() {
-				ui.Icon(c, icon).Size(12, 12).TextColor(fg)
-				ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(fg).SingleLine()
-			})
-
-			a.previewSaveButton(c, item, p, accent)
-			a.previewPinButton(c, item, p, accent, hovered)
+			ui.Row(c).Height(previewActionHeight).Shrink(0).Radius(7).Clip().
+				Background(p.btnBg).Border(1, p.btnBorder).
+				Children(func() {
+					a.previewCopyButton(c, item, p, accent)
+					ui.Box(c).Width(1).FillHeight().Shrink(0).Background(p.btnBorder)
+					a.previewSaveButton(c, item, p, accent)
+				})
 		})
 }
 
-func (a *snipTick) previewPinButton(c *ui.Context, item *previewItem, p previewPalette, accent ui.Color, hovered bool) {
+func (a *snipTick) previewPinButton(c *ui.Context, item *previewItem, p previewPalette, hovered bool) {
 	label, tooltip := localized("Pin"), localized("Pin Screenshot Preview")
+	icon := iconPin
 	if item.pinned {
 		label, tooltip = localized("Pinned"), localized("Unpin Screenshot Preview")
+		icon = iconPinFilled
 	}
-	button := ui.ButtonBase(c).
-		Height(26).Shrink(0).PaddingLeft(7).PaddingRight(8).Gap(4).
-		Radius(7).Center().Cursor(ui.CursorPointer).
+	button := previewCornerButton(c).Left(8).
 		Role(ui.RoleToggleButton).Checked(item.pinned).
 		Label(label).Tooltip(tooltip).
 		OnClick(func() { a.previews.togglePin(a, item, c.Now(), hovered || item.dragging) })
 
-	bg, border, fg := p.btnBg, p.btnBorder, p.btnText
-	switch {
-	case button.Pressed() || item.pinned:
-		bg, border, fg = accent.Alpha(0.19), accent.Alpha(0.45), accent
-	case button.Hovered():
-		bg, border, fg = accent.Alpha(0.12), accent.Alpha(0.32), accent
+	bg, fg := previewCornerColors(button, p)
+	border := p.overlayBorder
+	if item.pinned {
+		theme := c.Theme()
+		bg, border, fg = theme.Accent, theme.Accent, theme.AccentText
+		if button.Pressed() {
+			bg = theme.AccentPressed
+		} else if button.Hovered() {
+			bg = theme.AccentHover
+		}
 	}
-	button.Background(bg).Border(1, border).Children(func() {
-		ui.Icon(c, iconPin).Size(12, 12).TextColor(fg)
+	button.Background(bg).Border(1, border).Shadow(0, 2, 8, 0, p.overlayShadow).
+		Children(func() { ui.Icon(c, icon).Size(13, 13).TextColor(fg) })
+}
+
+func previewActionButton(c *ui.Context, width float32) ui.Element {
+	return ui.ButtonBase(c).FillHeight().Width(width).Shrink(0).
+		FocusRingOffset(-1).Gap(4).Center().Cursor(ui.CursorPointer)
+}
+
+func previewActionColors(button ui.Element, p previewPalette, accent ui.Color) (bg, fg ui.Color) {
+	switch {
+	case button.Pressed():
+		return accent.Alpha(0.19), accent
+	case button.Hovered():
+		return accent.Alpha(0.12), accent
+	default:
+		return ui.Transparent, p.btnText
+	}
+}
+
+func (p *previewItem) copyConfirmation(c *ui.Context) float32 {
+	if p.clipboard != clipboardCopied {
+		return 0
+	}
+	hold, fade := previewInitialCopyFeedback, previewInitialCopyFade
+	if p.copyFeedbackManual {
+		hold, fade = previewCopyFeedback, previewCopyFade
+	}
+	fadeAt := p.copyFeedbackAt.Add(hold)
+	now := c.Now()
+	switch {
+	case now.Before(fadeAt):
+		c.After(fadeAt.Sub(now))
+		return 1
+	case c.Preferences().ReduceMotion || !now.Before(fadeAt.Add(fade)):
+		return 0
+	default:
+		c.AnimationFrame()
+		return 1 - easeOut(now, fadeAt, fade)
+	}
+}
+
+func (a *snipTick) previewCopyButton(c *ui.Context, item *previewItem, p previewPalette, accent ui.Color) {
+	button := previewActionButton(c, previewCopyWidth).
+		Disabled(len(item.png) == 0).
+		OnClick(func() { a.previews.copy(a, item, c.Now()) })
+	bg, fg := previewActionColors(button, p, accent)
+	label, icon := localized("Copy"), iconCopy
+	switch {
+	case item.clipboard == clipboardFailed:
+		bg, fg, label, icon = p.dangerBg, p.dangerFg, localized("Retry"), iconAlert
+		if item.copyFeedbackManual && !c.Preferences().ReduceMotion &&
+			c.Now().Before(item.copyFeedbackAt.Add(previewCopyFailurePulse)) {
+			pulse := 1 - easeOut(c.Now(), item.copyFeedbackAt, previewCopyFailurePulse)
+			bg = bg.Mix(p.dangerBorder, 0.5*pulse)
+			c.AnimationFrame()
+		}
+	default:
+		if confirmation := item.copyConfirmation(c); confirmation > 0 {
+			successBg := p.btnSuccessBg
+			if !item.copyFeedbackManual {
+				successBg = successBg.Alpha(0.72)
+			}
+			bg = bg.Mix(successBg, confirmation)
+			if confirmation > 0.5 {
+				label, icon, fg = localized("Copied"), iconCheck, p.btnSuccessText
+			}
+		}
+	}
+	button.Label(label).Background(bg).Children(func() {
+		ui.Icon(c, icon).Size(12, 12).TextColor(fg)
 		ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(fg).SingleLine()
 	})
 }
 
 func (a *snipTick) previewSaveButton(c *ui.Context, item *previewItem, p previewPalette, accent ui.Color) {
 	saveLabel := localized("Save Screenshot as PNG")
-	button := ui.ButtonBase(c).
-		Height(26).MinWidth(74).Shrink(0).
-		PaddingLeft(9).PaddingRight(10).Gap(5).
-		Radius(7).Center().
-		Cursor(ui.CursorPointer).
+	button := previewActionButton(c, previewSaveWidth).
 		Tooltip(saveLabel).
 		Disabled(a.previews.saving != nil || len(item.png) == 0).
 		OnClick(func() { a.previews.save(a, item) })
 
-	bg, border, fg, icon, label := p.btnBg, p.btnBorder, p.btnText, iconSave, localized("Save")
+	bg, fg := previewActionColors(button, p, accent)
+	icon, label := iconSave, localized("Save")
 	remaining := item.saveFeedbackAt.Add(previewSaveFeedback).Sub(c.Now())
-	switch {
-	case remaining > 0:
+	if remaining > 0 {
 		c.After(remaining)
 		if item.saveFailed {
-			bg, border, fg, icon, label = p.dangerBg, p.dangerBorder, p.dangerFg, iconAlert, localized("Save Failed")
+			bg, fg, icon, label = p.dangerBg, p.dangerFg, iconAlert, localized("Failed")
+			saveLabel = localized("Save Failed")
 		} else {
-			bg, border, fg, icon, label = p.btnSuccessBg, p.btnSuccessBorder, p.btnSuccessText, iconCheck, localized("Saved")
+			bg, fg, icon, label = p.btnSuccessBg, p.btnSuccessText, iconCheck, localized("Saved")
+			saveLabel = label
 		}
-	case button.Pressed():
-		bg, border, fg = accent.Alpha(0.19), accent.Alpha(0.45), accent
-	case button.Hovered():
-		bg, border, fg = accent.Alpha(0.12), accent.Alpha(0.32), accent
 	}
-	if remaining > 0 {
-		saveLabel = label
-	}
-	button.Label(saveLabel).Background(bg).Border(1, border).Children(func() {
+	button.Label(saveLabel).Background(bg).Children(func() {
 		ui.Icon(c, icon).Size(12, 12).TextColor(fg)
 		ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(fg).SingleLine()
 	})

@@ -30,7 +30,7 @@ func TestPreviewImageFitsWideAndTallCards(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			item := &previewItem{
-				id: 1, copied: true, created: time.Now().Add(-time.Second),
+				id: 1, created: time.Now().Add(-time.Second),
 				png:    []byte{1},
 				bitmap: ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, tc.sourceW, tc.sourceH))),
 			}
@@ -56,8 +56,8 @@ func TestPreviewImageFitsWideAndTallCards(t *testing.T) {
 
 func TestPreviewSaveFeedbackStaysWithItsCard(t *testing.T) {
 	now := time.Now()
-	first := &previewItem{id: 1, created: now.Add(-time.Second), copied: true, png: []byte{1}}
-	second := &previewItem{id: 2, created: first.created, copied: true, png: []byte{1}, saveFeedbackAt: now, saveFailed: true}
+	first := &previewItem{id: 1, created: now.Add(-time.Second), png: []byte{1}}
+	second := &previewItem{id: 2, created: first.created, png: []byte{1}, saveFeedbackAt: now, saveFailed: true}
 	h := testPreviewHeight(first, second)
 	a := snipTick{previews: previewStack{items: []*previewItem{first, second}, height: h}}
 	view := ui.NewTesterWith(a.previewView, previewWidth, h, ui.TesterOptions{Now: now})
@@ -75,6 +75,74 @@ func TestPreviewSaveFeedbackStaysWithItsCard(t *testing.T) {
 	view.Advance(previewSaveFeedback)
 	if view.HasText(localized("Saved")) || view.HasText(localized("Save Failed")) {
 		t.Fatal("save feedback did not reset")
+	}
+}
+
+func TestPreviewClipboardFeedbackKeepsActionsAndCornersInPlace(t *testing.T) {
+	start := time.Now()
+	item := &previewItem{
+		id: 1, created: start.Add(-time.Second), png: []byte{1},
+		meta: "3383 × 2160 · 399 KB",
+	}
+	h := testPreviewHeight(item)
+	a := snipTick{previews: previewStack{items: []*previewItem{item}, height: h}}
+	view := ui.NewTesterWith(a.previewView, previewWidth, h, ui.TesterOptions{Now: start})
+	bounds := func(label string) ui.Rect {
+		t.Helper()
+		rect, ok := view.Find(localized(label))
+		if !ok {
+			t.Fatalf("missing %q", label)
+		}
+		return rect
+	}
+	pin, closeButton := bounds("Pin"), bounds("Dismiss Screenshot Preview")
+	if pin.Y != closeButton.Y || pin.W != closeButton.W || pin.H != closeButton.H ||
+		pin.X-previewPadX != previewPadX+previewCardWidth-closeButton.X-closeButton.W {
+		t.Fatalf("corner controls are not symmetric: pin %v, close %v", pin, closeButton)
+	}
+	copyButton, saveButton := bounds("Copy"), bounds("Save Screenshot as PNG")
+	meta := bounds(item.meta)
+	if meta.W < 150 || copyButton.X+copyButton.W+1 != saveButton.X || copyButton.Y != saveButton.Y {
+		t.Fatalf("metadata or grouped action bounds: metadata %v, copy %v, save %v", meta, copyButton, saveButton)
+	}
+
+	// A skipped automatic copy protects a newer clipboard item.
+	item.setCopyFeedback(start, clipboardSkipped, false)
+	view.Frame()
+	if view.HasText(localized("Clipboard Write Failed")) || bounds("Copy") != copyButton {
+		t.Fatal("skipped auto-copy should be neutral")
+	}
+	item.setCopyFeedback(view.Now(), clipboardCopied, false)
+	view.Frame()
+	if bounds("Copied") != copyButton {
+		t.Fatal("automatic copy feedback should stay inside the Copy segment")
+	}
+	view.Advance(previewInitialCopyFeedback + previewInitialCopyFade)
+	if bounds("Copy") != copyButton {
+		t.Fatal("the Copy segment should return to its original position")
+	}
+
+	item.setCopyFeedback(view.Now(), clipboardFailed, false)
+	view.Advance(previewInitialCopyFeedback)
+	message := bounds("Clipboard Write Failed")
+	if message.Y <= pin.Y+pin.H || message.Y+message.H >= copyButton.Y || bounds("Retry") != copyButton {
+		t.Fatalf("expected persistent failure near the bottom of the stage with a retry action: %v", message)
+	}
+	if err := view.Click(localized("Pin")); err != nil {
+		t.Fatal(err)
+	}
+	if !item.pinned || bounds("Pinned") != pin {
+		t.Fatal("copy failure should leave the pin independently operable")
+	}
+
+	item.setCopyFeedback(view.Now(), clipboardCopied, true)
+	view.Frame()
+	if view.HasText(localized("Clipboard Write Failed")) || bounds("Copied") != copyButton {
+		t.Fatal("successful retry should replace the error with in-place confirmation")
+	}
+	view.Advance(previewCopyFeedback + previewCopyFade)
+	if bounds("Copy") != copyButton || bounds("Save Screenshot as PNG") != saveButton || bounds(item.meta) != meta {
+		t.Fatal("manual copy feedback moved an action or the metadata")
 	}
 }
 
@@ -128,8 +196,8 @@ func TestPreviewStackExpiresEachCardAfterTwentySeconds(t *testing.T) {
 
 func TestPreviewHoverFreezesRingAndOnlyItsOwnDeadline(t *testing.T) {
 	start := time.Now()
-	first := &previewItem{id: 1, created: start, copied: true}
-	second := &previewItem{id: 2, created: start, copied: true}
+	first := &previewItem{id: 1, created: start}
+	second := &previewItem{id: 2, created: start}
 	h := testPreviewHeight(first, second)
 	a := snipTick{previews: previewStack{items: []*previewItem{first, second}, height: h}}
 	s := &a.previews
@@ -241,7 +309,7 @@ func TestPreviewPinPreservesRemainingTimeAcrossCaptureAndSave(t *testing.T) {
 
 func TestPreviewPinControlAndManualDismissal(t *testing.T) {
 	now := time.Now()
-	item := &previewItem{id: 1, created: now.Add(-time.Second), copied: true, png: []byte{1}}
+	item := &previewItem{id: 1, created: now.Add(-time.Second), png: []byte{1}}
 	h := testPreviewHeight(item)
 	a := snipTick{previews: previewStack{items: []*previewItem{item}, height: h}}
 	view := ui.NewTesterWith(a.previewView, previewWidth, h, ui.TesterOptions{Now: now})
@@ -271,8 +339,8 @@ func TestPreviewPinControlAndManualDismissal(t *testing.T) {
 
 func TestPreviewEscapeDismissesTheStackWhileHovered(t *testing.T) {
 	start := time.Now()
-	first := &previewItem{id: 1, created: start, copied: true}
-	second := &previewItem{id: 2, created: start, copied: true}
+	first := &previewItem{id: 1, created: start}
+	second := &previewItem{id: 2, created: start}
 	h := testPreviewHeight(first, second)
 	a := snipTick{previews: previewStack{items: []*previewItem{first, second}, height: h}}
 	view := ui.NewTesterWith(a.previewView, previewWidth, h, ui.TesterOptions{Now: start.Add(time.Second)})
@@ -299,7 +367,7 @@ func TestPreviewCountdownResumesWhenCaptureHidesPanel(t *testing.T) {
 
 func TestPreviewCountdownRingDrainsAroundClickableCloseButton(t *testing.T) {
 	start := time.Now()
-	item := &previewItem{id: 1, created: start, copied: true}
+	item := &previewItem{id: 1, created: start}
 	h := testPreviewHeight(item)
 	a := snipTick{previews: previewStack{items: []*previewItem{item}, height: h}}
 	view := ui.NewTesterWith(a.previewView, previewWidth, h, ui.TesterOptions{Now: start.Add(time.Second)})
@@ -339,7 +407,7 @@ func TestPreviewStackFollowsNewestAndScrolls(t *testing.T) {
 	for id := range uint64(5) {
 		item := &previewItem{
 			id: id, created: now.Add(-time.Second),
-			copied: true, dimensions: fmt.Sprintf("%d × 48", 100+id),
+			dimensions: fmt.Sprintf("%d × 48", 100+id),
 		}
 		s.layout(append(s.items, item), previewMaxHeight, true, now)
 	}
@@ -375,7 +443,7 @@ func TestPreviewStackInsertionStartsExistingCardInPlace(t *testing.T) {
 
 func TestPreviewFadesInFromRightAndBackOut(t *testing.T) {
 	now := time.Now()
-	item := &previewItem{id: 1, created: now, copied: true}
+	item := &previewItem{id: 1, created: now}
 	h := testPreviewHeight(item)
 	a := snipTick{previews: previewStack{items: []*previewItem{item}, height: h}}
 	view := ui.NewTesterWith(a.previewView, previewWidth, h, ui.TesterOptions{Now: now})
@@ -444,7 +512,7 @@ func TestShouldDismissSwipeHeuristics(t *testing.T) {
 func TestPreviewSwipeRightDismissAndSnapBack(t *testing.T) {
 	newCardView := func() (*previewItem, *ui.Tester) {
 		now := time.Now()
-		item := &previewItem{id: 1, created: now.Add(-time.Second), copied: true, png: []byte{1}, dimensions: "800 × 600"}
+		item := &previewItem{id: 1, created: now.Add(-time.Second), png: []byte{1}, dimensions: "800 × 600"}
 		h := testPreviewHeight(item)
 		a := snipTick{previews: previewStack{items: []*previewItem{item}, height: h}}
 		view := ui.NewTesterWith(a.previewView, previewWidth, h, ui.TesterOptions{Now: now})

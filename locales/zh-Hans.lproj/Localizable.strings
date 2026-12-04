@@ -14,10 +14,10 @@
 "Click a window · Drag to select an area · Esc to cancel" = "点击截取窗口 · 拖动截取区域 · Esc 取消";
 "Click a window · Space to switch modes · Esc to cancel" = "点击窗口 · 空格切换模式 · Esc 取消";
 "Click to capture a window, drag to select an area, or press Esc to cancel." = "点击截取窗口，拖动截取区域，按 Esc 取消。";
+"Clipboard Write Failed" = "剪贴板写入失败";
 "Close" = "关闭";
 "Copied" = "已复制";
 "Copy" = "复制";
-"Copy Failed" = "复制失败";
 "Copy Screenshot" = "复制截图";
 "Couldn’t change the login item. Try again." = "无法更改登录时启动设置，请重试。";
 "Couldn’t check for updates. Check your connection and try again." = "检查更新失败，请检查网络后重试。";
@@ -39,6 +39,7 @@
 "Draw Circle on Screenshot" = "在截图上绘制圆形";
 "Draw Rectangle" = "绘制矩形";
 "Draw Rectangle on Screenshot" = "在截图上绘制矩形";
+"Failed" = "失败";
 "Follow System" = "跟随系统";
 "Green" = "绿色";
 "Drag to select an area · Space to switch modes · Esc to cancel" = "拖动选择区域 · 空格切换模式 · Esc 取消";

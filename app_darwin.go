@@ -226,7 +226,7 @@ func (a *snipTick) stopRecording() {
 	}
 }
 
-func (a *snipTick) result(png, thumbPixels []byte, thumbW, thumbH, width, height int, display uint, copied bool, message string) {
+func (a *snipTick) result(png, thumbPixels []byte, thumbW, thumbH, width, height int, display uint, clipboard clipboardResult, message string) {
 	a.capturing = false
 	if message != "" {
 		log.Print("capture: ", message)
@@ -239,11 +239,19 @@ func (a *snipTick) result(png, thumbPixels []byte, thumbW, thumbH, width, height
 	if a.prefs.CaptureSound {
 		C.SNPPlayCaptureSound()
 	}
-	a.previews.add(a, png, thumbPixels, thumbW, thumbH, width, height, display, copied)
+	a.previews.add(a, png, thumbPixels, thumbW, thumbH, width, height, display, clipboard)
 }
 
-func writeClipboard(png []byte) bool {
-	return len(png) > 0 && C.SNPWriteClipboard(unsafe.Pointer(unsafe.SliceData(png)), C.int(len(png))) != 0
+type clipboardResult = C.SNPClipboardResult
+
+const (
+	clipboardSkipped = C.SNPClipboardSkipped
+	clipboardCopied  = C.SNPClipboardCopied
+	clipboardFailed  = C.SNPClipboardFailed
+)
+
+func writeClipboard(png []byte) clipboardResult {
+	return C.SNPWriteClipboard(unsafe.Pointer(unsafe.SliceData(png)), C.int(len(png)))
 }
 
 func testCopyPNG(kind, width, height int) []byte {
@@ -318,7 +326,7 @@ func SNPSelectionCancelled() {
 }
 
 //export SNPSelectionFinished
-func SNPSelectionFinished(png unsafe.Pointer, pngSize C.int, thumb unsafe.Pointer, thumbW, thumbH, width, height C.int, display C.uint, copied C.int, message *C.char) {
+func SNPSelectionFinished(png unsafe.Pointer, pngSize C.int, thumb unsafe.Pointer, thumbW, thumbH, width, height C.int, display C.uint, clipboard C.SNPClipboardResult, message *C.char) {
 	var pngBytes []byte
 	if png != nil && pngSize > 0 {
 		pngBytes = C.GoBytes(png, pngSize)
@@ -327,5 +335,5 @@ func SNPSelectionFinished(png unsafe.Pointer, pngSize C.int, thumb unsafe.Pointe
 	if thumb != nil && thumbW > 0 && thumbH > 0 {
 		thumbPixels = C.GoBytes(thumb, thumbW*thumbH*4)
 	}
-	app.result(pngBytes, thumbPixels, int(thumbW), int(thumbH), int(width), int(height), uint(display), copied != 0, C.GoString(message))
+	app.result(pngBytes, thumbPixels, int(thumbW), int(thumbH), int(width), int(height), uint(display), clipboard, C.GoString(message))
 }
