@@ -31,6 +31,7 @@ func TestPreviewImageFitsWideAndTallCards(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			item := &previewItem{
 				id: 1, copied: true, created: time.Now().Add(-time.Second),
+				png:    []byte{1},
 				bitmap: ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, tc.sourceW, tc.sourceH))),
 			}
 			h := testPreviewHeight(item)
@@ -44,7 +45,36 @@ func TestPreviewImageFitsWideAndTallCards(t *testing.T) {
 			if !ok || int(copyButton.Y) < previewPadTop+tc.stageH || int(copyButton.Y+copyButton.H) > h-previewPadBottom {
 				t.Fatalf("Copy control is outside the toolbar: %v", copyButton)
 			}
+			saveButton, ok := view.Find(localized("Save Screenshot as PNG"))
+			if !ok || saveButton.Y != copyButton.Y || saveButton.X < copyButton.X+copyButton.W ||
+				saveButton.X+saveButton.W > previewPadX+previewCardWidth {
+				t.Fatalf("Save control is outside the toolbar or overlaps Copy: %v", saveButton)
+			}
 		})
+	}
+}
+
+func TestPreviewSaveFeedbackStaysWithItsCard(t *testing.T) {
+	now := time.Now()
+	first := &previewItem{id: 1, created: now.Add(-time.Second), copied: true, png: []byte{1}}
+	second := &previewItem{id: 2, created: first.created, copied: true, png: []byte{1}, saveFeedbackAt: now, saveFailed: true}
+	h := testPreviewHeight(first, second)
+	a := snipTick{previews: previewStack{items: []*previewItem{first, second}, height: h}}
+	view := ui.NewTesterWith(a.previewView, previewWidth, h, ui.TesterOptions{Now: now})
+
+	save, saveFound := view.Find(localized("Save Screenshot as PNG"))
+	failure, failureFound := view.Find(localized("Save Failed"))
+	if !saveFound || !failureFound || failure.Y <= save.Y {
+		t.Fatal("only the lower card should show the save error")
+	}
+	second.saveFailed = false
+	view.Frame()
+	if !view.HasText(localized("Saved")) {
+		t.Fatal("save success was not shown")
+	}
+	view.Advance(previewSaveFeedback)
+	if view.HasText(localized("Saved")) || view.HasText(localized("Save Failed")) {
+		t.Fatal("save feedback did not reset")
 	}
 }
 

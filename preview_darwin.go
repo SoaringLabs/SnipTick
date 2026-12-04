@@ -37,6 +37,7 @@ const (
 
 	previewLifetime            = 20 * time.Second
 	previewCopyFeedback        = 1400 * time.Millisecond
+	previewSaveFeedback        = 3 * time.Second
 	previewInitialCopyFeedback = 2400 * time.Millisecond
 	previewStatusFade          = 300 * time.Millisecond
 	previewSlide               = 28
@@ -59,6 +60,9 @@ var (
 	))
 	iconCopy = ui.MustParseSVG([]byte(
 		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="5.75" y="5.75" width="7.5" height="7.5" rx="1.6"/><path d="M3.75 10.25h-.5a1.5 1.5 0 0 1-1.5-1.5v-5.5a1.5 1.5 0 0 1 1.5-1.5h5.5a1.5 1.5 0 0 1 1.5 1.5v.5"/></svg>`,
+	))
+	iconSave = ui.MustParseSVG([]byte(
+		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v8m-3-3 3 3 3-3M2.5 11v1.5A1.5 1.5 0 0 0 4 14h8a1.5 1.5 0 0 0 1.5-1.5V11"/></svg>`,
 	))
 	iconClose = ui.MustParseSVG([]byte(
 		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4.5 4.5 11.5 11.5M11.5 4.5 4.5 11.5"/></svg>`,
@@ -188,6 +192,8 @@ type previewItem struct {
 	meta                                   string
 	copied                                 bool
 	created, leaveAt, reflowAt, recopiedAt time.Time
+	saveFeedbackAt                         time.Time
+	saveFailed                             bool
 	pausedAt                               time.Time
 	pausedDuration                         time.Duration
 	reflowFrom                             float32
@@ -199,6 +205,7 @@ type previewItem struct {
 
 type previewStack struct {
 	items   []*previewItem
+	saving  *previewItem
 	nextID  uint64
 	display uint
 	height  int
@@ -693,7 +700,7 @@ func (a *snipTick) previewCard(c *ui.Context, item *previewItem, p previewPalett
 	}
 
 	hovered := card.Hovered()
-	if !a.capturing && !leaving && item.setCountdownPaused(now, hovered || item.dragging) {
+	if !a.capturing && !leaving && item.setCountdownPaused(now, hovered || item.dragging || s.saving == item) {
 		s.schedule(a, now)
 	}
 
@@ -842,5 +849,42 @@ func (a *snipTick) previewToolbar(c *ui.Context, item *previewItem, p previewPal
 				ui.Icon(c, icon).Size(12, 12).TextColor(fg)
 				ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(fg).SingleLine()
 			})
+
+			a.previewSaveButton(c, item, p, accent)
 		})
+}
+
+func (a *snipTick) previewSaveButton(c *ui.Context, item *previewItem, p previewPalette, accent ui.Color) {
+	saveLabel := localized("Save Screenshot as PNG")
+	button := ui.ButtonBase(c).
+		Height(26).MinWidth(74).Shrink(0).
+		PaddingLeft(9).PaddingRight(10).Gap(5).
+		Radius(7).Center().
+		Cursor(ui.CursorPointer).
+		Tooltip(saveLabel).
+		Disabled(a.previews.saving != nil || len(item.png) == 0).
+		OnClick(func() { a.previews.save(a, item) })
+
+	bg, border, fg, icon, label := p.btnBg, p.btnBorder, p.btnText, iconSave, localized("Save")
+	remaining := item.saveFeedbackAt.Add(previewSaveFeedback).Sub(c.Now())
+	switch {
+	case remaining > 0:
+		c.After(remaining)
+		if item.saveFailed {
+			bg, border, fg, icon, label = p.dangerBg, p.dangerBorder, p.dangerFg, iconAlert, localized("Save Failed")
+		} else {
+			bg, border, fg, icon, label = p.btnSuccessBg, p.btnSuccessBorder, p.btnSuccessText, iconCheck, localized("Saved")
+		}
+	case button.Pressed():
+		bg, border, fg = accent.Alpha(0.19), accent.Alpha(0.45), accent
+	case button.Hovered():
+		bg, border, fg = accent.Alpha(0.12), accent.Alpha(0.32), accent
+	}
+	if remaining > 0 {
+		saveLabel = label
+	}
+	button.Label(saveLabel).Background(bg).Border(1, border).Children(func() {
+		ui.Icon(c, icon).Size(12, 12).TextColor(fg)
+		ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(fg).SingleLine()
+	})
 }
