@@ -604,6 +604,13 @@ static void RebuildPanels(void) {
     panels = updated;
 }
 
+static NSSound *LoadCaptureSound(void) {
+    // CoreAudio's screenshot sound is outside the directories searched by soundNamed:.
+    NSString *soundPath = @"/System/Library/Components/CoreAudio.component/Contents/SharedSupport/SystemSounds/system/Screen Capture.aif";
+    NSSound *sound = [[NSSound alloc] initWithContentsOfFile:soundPath byReference:NO];
+    return sound ?: [NSSound soundNamed:@"Pop"];
+}
+
 void SNPPrepare(void) {
     // MyGo installs its default macOS menu before the ready callback.
     NSMenu *appMenu = NSApp.mainMenu.itemArray.firstObject.submenu;
@@ -632,7 +639,7 @@ void SNPPrepare(void) {
         if (warm) CFRelease(warm);
     });
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (!captureSound) captureSound = [NSSound soundNamed:@"Pop"];
+        if (!captureSound) captureSound = LoadCaptureSound();
     });
     [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification
                                                      object:NSApp queue:nil usingBlock:^(NSNotification *note) {
@@ -650,7 +657,7 @@ void SNPPrepare(void) {
 }
 
 void SNPPlayCaptureSound(void) {
-    if (!captureSound) captureSound = [NSSound soundNamed:@"Pop"];
+    if (!captureSound) captureSound = LoadCaptureSound();
     if (captureSound.isPlaying) [captureSound stop];
     [captureSound play];
 }
