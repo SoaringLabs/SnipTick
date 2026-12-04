@@ -24,6 +24,8 @@ void SNPRecordShortcut(uintptr_t window);
 void SNPStopRecording(void);
 int SNPPreviewHeightLimit(unsigned displayID, int maximum);
 void SNPPlacePreview(uintptr_t window, unsigned displayID, int width, int height);
+int SNPShowLargePreview(const void *bytes, size_t size, unsigned displayID);
+void SNPHideLargePreview(void);
 int SNPWriteClipboard(const void *bytes, int size);
 typedef struct {
     double left, top, right, bottom;
