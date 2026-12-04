@@ -13,6 +13,7 @@ import (
 	"math"
 	"slices"
 	"time"
+	"unsafe"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -63,6 +64,9 @@ var (
 	))
 	iconSave = ui.MustParseSVG([]byte(
 		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v8m-3-3 3 3 3-3M2.5 11v1.5A1.5 1.5 0 0 0 4 14h8a1.5 1.5 0 0 0 1.5-1.5V11"/></svg>`,
+	))
+	iconPin = ui.MustParseSVG([]byte(
+		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m9.5 2 4.5 4.5-2.5.8-2 2 .1 2.7L4 6.4l2.7.1 2-2 .8-2.5ZM6.8 9.2 3 13"/></svg>`,
 	))
 	iconClose = ui.MustParseSVG([]byte(
 		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4.5 4.5 11.5 11.5M11.5 4.5 4.5 11.5"/></svg>`,
@@ -191,6 +195,7 @@ type previewItem struct {
 	dimensions                             string
 	meta                                   string
 	copied                                 bool
+	pinned                                 bool
 	created, leaveAt, reflowAt, recopiedAt time.Time
 	saveFeedbackAt                         time.Time
 	saveFailed                             bool
@@ -206,6 +211,7 @@ type previewItem struct {
 type previewStack struct {
 	items   []*previewItem
 	saving  *previewItem
+	viewing *previewItem
 	nextID  uint64
 	display uint
 	height  int
@@ -440,6 +446,32 @@ func (s *previewStack) copy(a *snipTick, item *previewItem) {
 	s.schedule(a, now)
 }
 
+func (s *previewStack) openLargePreview(a *snipTick, item *previewItem, now time.Time) {
+	if a.preview == nil || a.capturing || s.viewing != nil || s.saving != nil || !item.leaveAt.IsZero() || len(item.png) == 0 {
+		return
+	}
+	s.viewing = item
+	if C.SNPShowLargePreview(unsafe.Pointer(unsafe.SliceData(item.png)), C.size_t(len(item.png)), C.uint(s.display)) == 0 {
+		s.viewing = nil
+		return
+	}
+	s.updateCountdown(item, now, false)
+	s.schedule(a, now)
+}
+
+//export SNPLargePreviewClosed
+func SNPLargePreviewClosed() {
+	s := &app.previews
+	item := s.viewing
+	s.viewing = nil
+	if item != nil && !app.quitting {
+		now := time.Now()
+		s.updateCountdown(item, now, false)
+		app.preview.Invalidate()
+		s.schedule(&app, now)
+	}
+}
+
 func easeOut(now, start time.Time, duration time.Duration) float32 {
 	progress := min(1, max(0, float32(now.Sub(start))/float32(duration)))
 	rest := 1 - progress
@@ -473,12 +505,31 @@ func (p *previewItem) setCountdownPaused(now time.Time, paused bool) bool {
 
 func (s *previewStack) resumeCountdowns(a *snipTick, now time.Time) {
 	for _, item := range s.items {
-		item.setCountdownPaused(now, false)
+		s.updateCountdown(item, now, false)
+	}
+	s.schedule(a, now)
+}
+
+func (s *previewStack) updateCountdown(item *previewItem, now time.Time, interacting bool) bool {
+	return item.setCountdownPaused(now, interacting || item.pinned || s.saving == item || s.viewing == item)
+}
+
+func (s *previewStack) togglePin(a *snipTick, item *previewItem, now time.Time, interacting bool) {
+	if !item.leaveAt.IsZero() || (item.pausedAt.IsZero() && !now.Before(item.expiresAt())) {
+		return
+	}
+	item.pinned = !item.pinned
+	s.updateCountdown(item, now, interacting)
+	if a.preview != nil {
+		a.preview.Invalidate()
 	}
 	s.schedule(a, now)
 }
 
 func (p *previewItem) drawCountdown(painter *ui.Painter, bounds ui.Rect, track, accent ui.Color, reduceMotion bool) {
+	if p.pinned {
+		return
+	}
 	const stroke = 1.75
 	cx, cy := bounds.X+bounds.W/2, bounds.Y+bounds.H/2
 	var ring ui.Path
@@ -698,9 +749,18 @@ func (a *snipTick) previewCard(c *ui.Context, item *previewItem, p previewPalett
 	if item.dragging {
 		card.Cursor(ui.CursorGrabbing)
 	}
+	if len(item.png) > 0 && s.saving == nil {
+		// Let the same surface receive both a click and the existing swipe.
+		card.OnClick(func() {
+			_, y, over := card.PointerPosition()
+			if over && y >= 0 && y < stageHeight {
+				s.openLargePreview(a, item, c.Now())
+			}
+		})
+	}
 
 	hovered := card.Hovered()
-	if !a.capturing && !leaving && item.setCountdownPaused(now, hovered || item.dragging || s.saving == item) {
+	if !a.capturing && !leaving && s.updateCountdown(item, now, hovered || item.dragging) {
 		s.schedule(a, now)
 	}
 
@@ -716,38 +776,59 @@ func (a *snipTick) previewCard(c *ui.Context, item *previewItem, p previewPalett
 
 	card.Children(func() {
 		ui.Column(c).Fill().Radius(14).Clip().Children(func() {
-			ui.Box(c).
+			stage := ui.Box(c).
 				FillWidth().
 				Height(stageHeight).
 				Shrink(0).
 				Center().
-				Padding(previewStagePadding).
 				Background(p.stageBg).
-				InsetShadow(0, 1, 3, 0, p.stageInset).
-				Children(func() {
-					if w, h := item.thumbnailSize(); w > 0 && h > 0 {
-						radius := float32(6)
-						if min(w, h) < 32 {
-							radius = 4
-						}
-						ui.Box(c).Size(w, h).Radius(radius).
-							Background(p.thumbFrameBg).
-							Border(1, p.thumbFrameBorder).
-							Shadow(0, 2, 8, 0, p.thumbFrameShadow).
-							Children(func() {
-								ui.Box(c).Fill().Radius(radius).Clip().Children(func() {
-									ui.Image(c, item.bitmap).Fill().Fit(ui.Contain).Label(localized("Screenshot Thumbnail"))
-								})
-							})
-					} else {
-						ui.Icon(c, iconImagePlaceholder).Size(28, 28).TextColor(p.textMuted.Alpha(0.45))
-					}
-					previewStatus(c, item, p, reduceMotion)
-					a.previewCloseButton(c, item, p, accent, reduceMotion)
-				})
+				InsetShadow(0, 1, 3, 0, p.stageInset)
+			if len(item.png) > 0 && s.saving == nil && !item.dragging {
+				stage.Cursor(ui.CursorPointer)
+			}
+			stage.Children(func() {
+				a.previewImageButton(c, item, p)
+				previewStatus(c, item, p, reduceMotion)
+				a.previewCloseButton(c, item, p, accent, reduceMotion)
+			})
 
 			ui.Box(c).FillWidth().Height(1).Shrink(0).Background(p.toolbarDivider)
-			a.previewToolbar(c, item, p, accent)
+			a.previewToolbar(c, item, p, accent, hovered)
+		})
+	})
+}
+
+func (a *snipTick) previewImageButton(c *ui.Context, item *previewItem, p previewPalette) {
+	var stage ui.Element
+	if len(item.png) == 0 {
+		stage = ui.Box(c)
+	} else {
+		stage = ui.ButtonBase(c).
+			PassThrough().
+			Label(localized("Open Large Screenshot Preview")).
+			Disabled(a.previews.saving != nil).
+			OnClick(func() { a.previews.openLargePreview(a, item, c.Now()) })
+	}
+	stage.Fill().Children(func() {
+		ui.Box(c).Fill().Center().Padding(previewStagePadding).IgnoreInput(true).Children(func() {
+			w, h := item.thumbnailSize()
+			if w == 0 || h == 0 {
+				ui.Icon(c, iconImagePlaceholder).Size(28, 28).TextColor(p.textMuted.Alpha(0.45))
+				return
+			}
+			radius := float32(6)
+			if min(w, h) < 32 {
+				radius = 4
+			}
+			ui.Box(c).Size(w, h).Radius(radius).
+				Background(p.thumbFrameBg).
+				Border(1, p.thumbFrameBorder).
+				Shadow(0, 2, 8, 0, p.thumbFrameShadow).
+				Children(func() {
+					ui.Box(c).Fill().Radius(radius).Clip().Children(func() {
+						ui.Image(c, item.bitmap).Fill().Fit(ui.Contain).Label(localized("Screenshot Thumbnail"))
+					})
+				})
 		})
 	})
 }
@@ -809,7 +890,7 @@ func (a *snipTick) previewCloseButton(c *ui.Context, item *previewItem, p previe
 		})
 }
 
-func (a *snipTick) previewToolbar(c *ui.Context, item *previewItem, p previewPalette, accent ui.Color) {
+func (a *snipTick) previewToolbar(c *ui.Context, item *previewItem, p previewPalette, accent ui.Color, hovered bool) {
 	ui.Row(c).FillWidth().Height(previewToolbarHeight).Shrink(0).
 		PaddingLeft(12).PaddingRight(10).Gap(8).
 		AlignItems(ui.Center).Justify(ui.SpaceBetween).
@@ -851,7 +932,33 @@ func (a *snipTick) previewToolbar(c *ui.Context, item *previewItem, p previewPal
 			})
 
 			a.previewSaveButton(c, item, p, accent)
+			a.previewPinButton(c, item, p, accent, hovered)
 		})
+}
+
+func (a *snipTick) previewPinButton(c *ui.Context, item *previewItem, p previewPalette, accent ui.Color, hovered bool) {
+	label, tooltip := localized("Pin"), localized("Pin Screenshot Preview")
+	if item.pinned {
+		label, tooltip = localized("Pinned"), localized("Unpin Screenshot Preview")
+	}
+	button := ui.ButtonBase(c).
+		Height(26).Shrink(0).PaddingLeft(7).PaddingRight(8).Gap(4).
+		Radius(7).Center().Cursor(ui.CursorPointer).
+		Role(ui.RoleToggleButton).Checked(item.pinned).
+		Label(label).Tooltip(tooltip).
+		OnClick(func() { a.previews.togglePin(a, item, c.Now(), hovered || item.dragging) })
+
+	bg, border, fg := p.btnBg, p.btnBorder, p.btnText
+	switch {
+	case button.Pressed() || item.pinned:
+		bg, border, fg = accent.Alpha(0.19), accent.Alpha(0.45), accent
+	case button.Hovered():
+		bg, border, fg = accent.Alpha(0.12), accent.Alpha(0.32), accent
+	}
+	button.Background(bg).Border(1, border).Children(func() {
+		ui.Icon(c, iconPin).Size(12, 12).TextColor(fg)
+		ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(fg).SingleLine()
+	})
 }
 
 func (a *snipTick) previewSaveButton(c *ui.Context, item *previewItem, p previewPalette, accent ui.Color) {

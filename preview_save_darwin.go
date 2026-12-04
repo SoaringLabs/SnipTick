@@ -21,7 +21,7 @@ func (s *previewStack) save(a *snipTick, item *previewItem) {
 	}
 	s.saving = item
 	now := time.Now()
-	item.setCountdownPaused(now, true)
+	s.updateCountdown(item, now, false)
 	s.schedule(a, now)
 	a.preview.Invalidate()
 
@@ -51,7 +51,7 @@ func (s *previewStack) save(a *snipTick, item *previewItem) {
 			}
 			s.saving = nil
 			now := time.Now()
-			item.setCountdownPaused(now, false)
+			s.updateCountdown(item, now, false)
 			if path != "" || err != nil {
 				item.saveFeedbackAt = now
 				item.saveFailed = err != nil

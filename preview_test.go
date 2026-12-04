@@ -198,6 +198,77 @@ func TestPreviewHoverFreezesRingAndOnlyItsOwnDeadline(t *testing.T) {
 	}
 }
 
+func TestPreviewPinPreservesRemainingTimeAcrossCaptureAndSave(t *testing.T) {
+	start := time.Now()
+	pinned := &previewItem{created: start}
+	other := &previewItem{created: start}
+	a := snipTick{capturing: true, previews: previewStack{items: []*previewItem{pinned, other}}}
+	s := &a.previews
+	pinAt := start.Add(7 * time.Second)
+	s.togglePin(&a, pinned, pinAt, false)
+
+	s.saving = pinned
+	s.updateCountdown(pinned, pinAt.Add(time.Second), false)
+	s.saving = nil
+	s.updateCountdown(pinned, pinAt.Add(2*time.Second), false)
+	s.resumeCountdowns(&a, pinAt.Add(3*time.Second))
+	s.advance(&a, start.Add(previewLifetime))
+	if !pinned.pinned || !pinned.pausedAt.Equal(pinAt) || !pinned.leaveAt.IsZero() {
+		t.Fatal("save completion, capture, or the expiration timer resumed the pinned card")
+	}
+	if other.leaveAt.IsZero() {
+		t.Fatal("pinning one card kept another card alive")
+	}
+
+	unpinAt := start.Add(2 * previewLifetime)
+	s.togglePin(&a, pinned, unpinAt, true)
+	s.advance(&a, unpinAt)
+	if pinned.pinned || pinned.pausedAt.IsZero() {
+		t.Fatal("unpin should preserve the hover pause until the pointer leaves")
+	}
+	pointerLeft := unpinAt.Add(time.Second)
+	s.updateCountdown(pinned, pointerLeft, false)
+	deadline := pointerLeft.Add(previewLifetime - pinAt.Sub(start))
+	s.advance(&a, deadline.Add(-time.Millisecond))
+	if !pinned.leaveAt.IsZero() {
+		t.Fatal("unpinned card expired before its original remaining time elapsed")
+	}
+	s.advance(&a, deadline)
+	if !pinned.leaveAt.Equal(deadline) {
+		t.Fatal("unpinned card did not expire at the resumed deadline")
+	}
+}
+
+func TestPreviewPinControlAndManualDismissal(t *testing.T) {
+	now := time.Now()
+	item := &previewItem{id: 1, created: now.Add(-time.Second), copied: true, png: []byte{1}}
+	h := testPreviewHeight(item)
+	a := snipTick{previews: previewStack{items: []*previewItem{item}, height: h}}
+	view := ui.NewTesterWith(a.previewView, previewWidth, h, ui.TesterOptions{Now: now})
+
+	if err := view.Click(localized("Pin")); err != nil {
+		t.Fatal(err)
+	}
+	if !item.pinned || !view.HasText(localized("Pinned")) {
+		t.Fatal("Pin click did not show the pinned state")
+	}
+	if err := view.Click(localized("Pinned")); err != nil {
+		t.Fatal(err)
+	}
+	if item.pinned {
+		t.Fatal("clicking the pinned control did not unpin")
+	}
+	if err := view.Click(localized("Pin")); err != nil {
+		t.Fatal(err)
+	}
+	if err := view.Click(localized("Dismiss Screenshot Preview")); err != nil {
+		t.Fatal(err)
+	}
+	if !item.pinned || item.leaveAt.IsZero() {
+		t.Fatal("the close button should dismiss a pinned card")
+	}
+}
+
 func TestPreviewEscapeDismissesTheStackWhileHovered(t *testing.T) {
 	start := time.Now()
 	first := &previewItem{id: 1, created: start, copied: true}
@@ -373,7 +444,7 @@ func TestShouldDismissSwipeHeuristics(t *testing.T) {
 func TestPreviewSwipeRightDismissAndSnapBack(t *testing.T) {
 	newCardView := func() (*previewItem, *ui.Tester) {
 		now := time.Now()
-		item := &previewItem{id: 1, created: now.Add(-time.Second), copied: true, dimensions: "800 × 600"}
+		item := &previewItem{id: 1, created: now.Add(-time.Second), copied: true, png: []byte{1}, dimensions: "800 × 600"}
 		h := testPreviewHeight(item)
 		a := snipTick{previews: previewStack{items: []*previewItem{item}, height: h}}
 		view := ui.NewTesterWith(a.previewView, previewWidth, h, ui.TesterOptions{Now: now})

@@ -643,11 +643,13 @@ void SNPPrepare(void) {
     });
     [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification
                                                      object:NSApp queue:nil usingBlock:^(NSNotification *note) {
+        SNPHideLargePreview();
         RebuildPanels();
     }];
     [[[NSWorkspace sharedWorkspace] notificationCenter] addObserverForName:NSWorkspaceActiveSpaceDidChangeNotification
                                                                      object:nil queue:NSOperationQueue.mainQueue
                                                                  usingBlock:^(NSNotification *note) {
+        SNPHideLargePreview();
         SNPCancelMarkupEditor();
         if (selecting) {
             FinishSelection();
@@ -2130,6 +2132,90 @@ void SNPPlacePreview(uintptr_t handle, unsigned displayID, int width, int height
                                  CGRectGetMinY(area) + 2);
     NSRect frame = NSMakeRect(origin.x, origin.y, width, height);
     if (!CGRectEqualToRect(window.frame, frame)) [window setFrame:frame display:NO];
+}
+
+@interface SNPLargePreviewPanel : NSPanel
+@property (nonatomic, strong) NSImageView *screenshotView;
+@end
+
+static SNPLargePreviewPanel *largePreviewPanel;
+
+@implementation SNPLargePreviewPanel
+- (BOOL)canBecomeKeyWindow { return YES; }
+- (BOOL)canBecomeMainWindow { return NO; }
+
+- (void)sendEvent:(NSEvent *)event {
+    if (event.type == NSEventTypeKeyDown &&
+        (event.keyCode == kVK_Escape || event.keyCode == kVK_Space)) {
+        SNPHideLargePreview();
+        return;
+    }
+    if (event.type == NSEventTypeLeftMouseUp) {
+        NSPoint point = [self.contentView convertPoint:event.locationInWindow fromView:nil];
+        if (!NSPointInRect(point, self.screenshotView.frame)) {
+            SNPHideLargePreview();
+            return;
+        }
+    }
+    [super sendEvent:event];
+}
+
+- (void)resignKeyWindow {
+    [super resignKeyWindow];
+    if (largePreviewPanel == self) SNPHideLargePreview();
+}
+@end
+
+int SNPShowLargePreview(const void *bytes, size_t size, unsigned displayID) {
+    NSScreen *screen = PreviewScreen(displayID);
+    if (!screen || !bytes || !size || largePreviewPanel) return 0;
+    NSImage *image = [[NSImage alloc] initWithData:[NSData dataWithBytes:bytes length:size]];
+    NSSize imageSize = image.size;
+    if (imageSize.width <= 0 || imageSize.height <= 0) return 0;
+
+    NSRect frame = screen.visibleFrame;
+    CGFloat inset = MIN(36, MIN(frame.size.width, frame.size.height) / 8);
+    CGFloat scale = MIN(1, MIN((frame.size.width - 2 * inset) / imageSize.width,
+                              (frame.size.height - 2 * inset) / imageSize.height));
+    NSSize fitted = NSMakeSize(imageSize.width * scale, imageSize.height * scale);
+    NSRect imageFrame = NSMakeRect((frame.size.width - fitted.width) / 2,
+                                   (frame.size.height - fitted.height) / 2,
+                                   fitted.width, fitted.height);
+
+    SNPLargePreviewPanel *panel = [[SNPLargePreviewPanel alloc]
+        initWithContentRect:frame
+        styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+        backing:NSBackingStoreBuffered defer:NO screen:screen];
+    [panel setFrame:frame display:NO];
+    panel.title = SNPLocalized(@"SnipTick Screenshot Preview");
+    panel.opaque = NO;
+    panel.backgroundColor = [NSColor colorWithWhite:0 alpha:0.76];
+    panel.hasShadow = NO;
+    panel.animationBehavior = NSWindowAnimationBehaviorNone;
+    panel.level = NSModalPanelWindowLevel;
+    panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
+                               NSWindowCollectionBehaviorFullScreenAuxiliary |
+                               NSWindowCollectionBehaviorIgnoresCycle;
+
+    NSImageView *view = [[NSImageView alloc] initWithFrame:imageFrame];
+    view.image = image;
+    view.imageScaling = NSImageScaleProportionallyUpOrDown;
+    view.accessibilityLabel = SNPLocalized(@"Screenshot");
+    [panel.contentView addSubview:view];
+    panel.screenshotView = view;
+
+    largePreviewPanel = panel;
+    [panel orderFrontRegardless];
+    [panel makeKeyWindow];
+    return largePreviewPanel == panel;
+}
+
+void SNPHideLargePreview(void) {
+    SNPLargePreviewPanel *panel = largePreviewPanel;
+    if (!panel) return;
+    largePreviewPanel = nil;
+    [panel orderOut:nil];
+    SNPLargePreviewClosed();
 }
 
 int SNPWriteClipboard(const void *bytes, int size) {

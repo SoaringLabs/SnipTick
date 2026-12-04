@@ -169,6 +169,7 @@ func (a *snipTick) beginCapture(trigger float64, mode C.SNPSelectionMode) {
 	}
 	a.stopRecording()
 	a.capturing = true
+	C.SNPHideLargePreview()
 	if len(a.previews.items) > 0 {
 		a.previews.resumeCountdowns(a, time.Now())
 		a.preview.Hide()
