@@ -25,6 +25,10 @@ void SNPStopRecording(void);
 int SNPPreviewHeightLimit(unsigned displayID, int maximum);
 void SNPPlacePreview(uintptr_t window, unsigned displayID, int width, int height);
 int SNPWriteClipboard(const void *bytes, int size);
+int64_t SNPClipboardChangeCount(void);
+int SNPWriteClipboardIfUnchanged(const void *bytes, int size, int64_t changeCount);
+void *SNPCopyMarkedPNG(const void *bytes, size_t len, double left, double top, double right, double bottom,
+                       double strokeRatio, uint32_t color, int *outLen);
 void SNPPlayCaptureSound(void);
 void *SNPCopyTestPNG(int kind, int width, int height, size_t *outLen);
 void *SNPCopyTestThumbnailRGBA(int width, int height, int *outWidth, int *outHeight, size_t *outLen);

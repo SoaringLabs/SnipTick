@@ -5,6 +5,7 @@
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <os/log.h>
 #import <zlib.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 #include "native.h"
@@ -1287,6 +1288,74 @@ static NSData *PNGData(CGImageRef image) {
     return fast ?: ImageIOPNGData(image);
 }
 
+void *SNPCopyMarkedPNG(const void *bytes, size_t len, double left, double top, double right, double bottom,
+                       double strokeRatio, uint32_t color, int *outLen) {
+    *outLen = 0;
+    @autoreleasepool {
+        NSData *sourceData = [NSData dataWithBytesNoCopy:(void *)bytes length:len freeWhenDone:NO];
+        CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)sourceData, NULL);
+        if (!source) return NULL;
+        CGImageRef original = CGImageSourceCreateImageAtIndex(source, 0, NULL);
+        CFRelease(source);
+        if (!original) return NULL;
+
+        size_t width = CGImageGetWidth(original);
+        size_t height = CGImageGetHeight(original);
+        CGColorSpaceRef sRGB = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        if (!sRGB) {
+            CGImageRelease(original);
+            return NULL;
+        }
+        CGColorSpaceRef space = CGImageGetColorSpace(original);
+        if (!space || CGColorSpaceGetModel(space) != kCGColorSpaceModelRGB) space = sRGB;
+        size_t depth = CGImageGetBitsPerComponent(original) > 8 ? 16 : 8;
+        CGContextRef context = CGBitmapContextCreate(NULL, width, height, depth, 0, space,
+            (CGBitmapInfo)(kCGImageAlphaPremultipliedLast | (depth == 16 ? kCGBitmapByteOrder16Host : kCGBitmapByteOrder32Big)));
+        if (!context) {
+            CGImageRelease(original);
+            CGColorSpaceRelease(sRGB);
+            return NULL;
+        }
+
+        CGContextSetBlendMode(context, kCGBlendModeCopy);
+        CGContextDrawImage(context, CGRectMake(0, 0, width, height), original);
+        CGImageRelease(original);
+
+        // The preview uses top-left coordinates; Quartz draws from the lower-left.
+        CGFloat x = floor(left * width);
+        CGFloat y = height - ceil(bottom * height);
+        CGFloat w = ceil(right * width) - x;
+        CGFloat h = height - floor(top * height) - y;
+        CGFloat stroke = MIN(ceil(MIN(w, h) / 2), MAX(1, round(MIN(width, height) * strokeRatio)));
+        CGRect border[] = {
+            CGRectMake(x, y, w, stroke), CGRectMake(x, y+h-stroke, w, stroke),
+            CGRectMake(x, y, stroke, h), CGRectMake(x+w-stroke, y, stroke, h),
+        };
+        CGFloat components[] = {((color >> 16) & 255) / 255.0, ((color >> 8) & 255) / 255.0, (color & 255) / 255.0, 1};
+        CGColorRef ink = CGColorCreate(sRGB, components);
+        CGColorSpaceRelease(sRGB);
+        if (!ink) {
+            CGContextRelease(context);
+            return NULL;
+        }
+        CGContextSetFillColorWithColor(context, ink);
+        CGContextFillRects(context, border, sizeof(border) / sizeof(border[0]));
+        CGColorRelease(ink);
+
+        CGImageRef marked = CGBitmapContextCreateImage(context);
+        CGContextRelease(context);
+        if (!marked) return NULL;
+        NSData *png = PNGData(marked);
+        CGImageRelease(marked);
+        if (!png.length || png.length > INT_MAX) return NULL;
+        void *result = malloc(png.length);
+        if (!result) return NULL;
+        memcpy(result, png.bytes, png.length);
+        *outLen = (int)png.length;
+        return result;
+    }
+}
+
 static NSData *ThumbnailRGBA(CGImageRef image, int *outWidth, int *outHeight) {
     size_t width = CGImageGetWidth(image);
     size_t height = CGImageGetHeight(image);
@@ -1908,4 +1977,13 @@ void SNPPlacePreview(uintptr_t handle, unsigned displayID, int width, int height
 int SNPWriteClipboard(const void *bytes, int size) {
     if (!bytes || size <= 0) return 0;
     return WritePNGDataToClipboard([NSData dataWithBytes:bytes length:(NSUInteger)size]);
+}
+
+int64_t SNPClipboardChangeCount(void) {
+    return NSPasteboard.generalPasteboard.changeCount;
+}
+
+int SNPWriteClipboardIfUnchanged(const void *bytes, int size, int64_t changeCount) {
+    if (SNPClipboardChangeCount() != changeCount) return 0;
+    return SNPWriteClipboard(bytes, size);
 }

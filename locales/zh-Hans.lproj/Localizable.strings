@@ -2,8 +2,12 @@
 "Allow SnipTick to record your screen in System Settings. Reopen the app if prompted." = "在系统设置中允许 SnipTick 读取屏幕。授权后如有系统提示，请重新打开应用。";
 "Allowed" = "已授权";
 "Area Screenshot" = "区域截图";
+"Cancel" = "取消";
+"Cancel Rectangle" = "取消绘制矩形";
 "Check for Updates" = "检查更新";
 "Checking…" = "正在检查…";
+"Clear" = "清除";
+"Clear Rectangle" = "清除矩形标注";
 "Click a window · Drag to select an area · Esc to cancel" = "点击截取窗口 · 拖动截取区域 · Esc 取消";
 "Click a window · Space to switch modes · Esc to cancel" = "点击窗口 · 空格切换模式 · Esc 取消";
 "Click to capture a window, drag to select an area, or press Esc to cancel." = "点击截取窗口，拖动截取区域，按 Esc 取消。";
@@ -11,6 +15,7 @@
 "Copied" = "已复制";
 "Copy" = "复制";
 "Copy Failed" = "复制失败";
+"Copying…" = "正在复制…";
 "Couldn’t change the login item. Try again." = "无法更改登录时启动设置，请重试。";
 "Couldn’t check for updates. Check your connection and try again." = "检查更新失败，请检查网络后重试。";
 "Couldn’t create a PNG screenshot." = "无法生成 PNG 截图。";
@@ -27,6 +32,8 @@
 "Couldn’t restore %s. Choose a different shortcut." = "无法重新注册 %s，请设置其他快捷键。";
 "Couldn’t take a screenshot. Try again." = "截图失败，请重试。";
 "Dismiss Screenshot Preview" = "移除这张截图预览";
+"Draw Rectangle" = "绘制矩形";
+"Draw Rectangle on Screenshot" = "在截图上绘制矩形";
 "Follow System" = "跟随系统";
 "Drag to select an area · Space to switch modes · Esc to cancel" = "拖动选择区域 · 空格切换模式 · Esc 取消";
 "Include at least one modifier: ⌘, ⌥, or ⌃." = "请同时按住 ⌘、⌥ 或 ⌃ 中的至少一个键。";
@@ -34,12 +41,15 @@
 "Launch at Login" = "登录时启动";
 "Move SnipTick to Applications to launch it at login." = "将 SnipTick 移到「应用程序」后可设置登录时启动。";
 "New version available: %s" = "发现新版本 %s";
+"Not Copied" = "未复制";
 "Open Login Items" = "打开登录项";
 "Open System Settings" = "打开系统设置";
 "Play Capture Sound" = "截图成功提示音";
 "Press a shortcut…" = "请按下组合键…";
 "Quit SnipTick" = "退出 SnipTick";
 "Record Screenshot Shortcut" = "录制截图快捷键";
+"Rectangle" = "矩形";
+"Redraw Rectangle" = "重新绘制矩形";
 "Request Permission" = "请求授权";
 "Retry" = "重试";
 "Reset to Default" = "恢复默认";
@@ -53,6 +63,7 @@
 "SnipTick Screenshot Preview" = "SnipTick 截图预览";
 "SnipTick Settings" = "SnipTick 设置";
 "Space" = "空格";
+"Stop Drawing Rectangle" = "退出矩形绘制";
 "The selected display disconnected or the selection is empty." = "选区所在的显示器已断开或选区为空。";
 "The selected display disconnected." = "选区所在的显示器已断开。";
 "The selected window closed or couldn’t be captured." = "选中的窗口已关闭或无法截图。";
