@@ -69,134 +69,113 @@ var (
 )
 
 type previewPalette struct {
-	cardTop           ui.Color
-	cardBottom        ui.Color
-	cardBorder        ui.Color
-	cardBorderHover   ui.Color
-	cardHighlight     ui.Color
-	shadowContact     ui.Color
-	shadowAmbient     ui.Color
-	shadowHover       ui.Color
-	stageBg           ui.Color
-	toolbarDivider    ui.Color
-	stageInset        ui.Color
-	thumbFrameBg      ui.Color
-	thumbFrameBorder  ui.Color
-	thumbFrameShadow  ui.Color
-	textMuted         ui.Color
-	overlayBg         ui.Color
-	overlayBorder     ui.Color
-	overlayShadow     ui.Color
-	countdownTrack    ui.Color
-	successFg         ui.Color
-	dangerBg          ui.Color
-	dangerBorder      ui.Color
-	dangerFg          ui.Color
-	btnBg             ui.Color
-	btnBorder         ui.Color
-	btnText           ui.Color
-	btnSuccessBg      ui.Color
-	btnSuccessBorder  ui.Color
-	btnSuccessText    ui.Color
-	markupBg          ui.Color
-	markupBgPressed   ui.Color
-	markupBorder      ui.Color
-	markupText        ui.Color
-	markupBadgeBg     ui.Color
-	markupBadgeBorder ui.Color
-	markupBadgeFg     ui.Color
-	closeHover        ui.Color
-	closePressed      ui.Color
-	closeIcon         ui.Color
-	closeIconHover    ui.Color
+	cardTop          ui.Color
+	cardBottom       ui.Color
+	cardBorder       ui.Color
+	cardBorderHover  ui.Color
+	cardHighlight    ui.Color
+	shadowContact    ui.Color
+	shadowAmbient    ui.Color
+	shadowHover      ui.Color
+	stageBg          ui.Color
+	toolbarDivider   ui.Color
+	stageInset       ui.Color
+	thumbFrameBg     ui.Color
+	thumbFrameBorder ui.Color
+	thumbFrameShadow ui.Color
+	textMuted        ui.Color
+	overlayBg        ui.Color
+	overlayBorder    ui.Color
+	overlayShadow    ui.Color
+	countdownTrack   ui.Color
+	successFg        ui.Color
+	dangerBg         ui.Color
+	dangerBorder     ui.Color
+	dangerFg         ui.Color
+	btnBg            ui.Color
+	btnBorder        ui.Color
+	btnText          ui.Color
+	btnSuccessBg     ui.Color
+	btnSuccessBorder ui.Color
+	btnSuccessText   ui.Color
+	closeHover       ui.Color
+	closePressed     ui.Color
+	closeIcon        ui.Color
+	closeIconHover   ui.Color
 }
 
 func paletteForPreview(dark bool) previewPalette {
 	if dark {
 		return previewPalette{
-			cardTop:           ui.RGBA(44, 46, 54, 0.97),
-			cardBottom:        ui.RGBA(33, 34, 41, 0.97),
-			cardBorder:        ui.RGBA(255, 255, 255, 0.14),
-			cardBorderHover:   ui.RGBA(255, 255, 255, 0.24),
-			cardHighlight:     ui.RGBA(255, 255, 255, 0.10),
-			shadowContact:     ui.RGBA(0, 0, 0, 0.45),
-			shadowAmbient:     ui.RGBA(0, 0, 0, 0.52),
-			shadowHover:       ui.RGBA(0, 0, 0, 0.64),
-			stageBg:           ui.RGB(21, 23, 28),
-			toolbarDivider:    ui.RGBA(255, 255, 255, 0.08),
-			stageInset:        ui.RGBA(0, 0, 0, 0.40),
-			thumbFrameBg:      ui.RGB(28, 30, 36),
-			thumbFrameBorder:  ui.RGBA(255, 255, 255, 0.12),
-			thumbFrameShadow:  ui.RGBA(0, 0, 0, 0.48),
-			textMuted:         ui.RGB(154, 162, 177),
-			overlayBg:         ui.RGBA(22, 24, 31, 0.86),
-			overlayBorder:     ui.RGBA(255, 255, 255, 0.16),
-			overlayShadow:     ui.RGBA(0, 0, 0, 0.45),
-			countdownTrack:    ui.RGBA(255, 255, 255, 0.20),
-			successFg:         ui.RGB(52, 211, 153),
-			dangerBg:          ui.RGBA(48, 22, 26, 0.92),
-			dangerBorder:      ui.RGBA(248, 113, 113, 0.40),
-			dangerFg:          ui.RGB(252, 165, 165),
-			btnBg:             ui.RGBA(255, 255, 255, 0.09),
-			btnBorder:         ui.RGBA(255, 255, 255, 0.11),
-			btnText:           ui.RGB(241, 245, 249),
-			btnSuccessBg:      ui.RGBA(52, 211, 153, 0.17),
-			btnSuccessBorder:  ui.RGBA(52, 211, 153, 0.34),
-			btnSuccessText:    ui.RGB(110, 231, 183),
-			markupBg:          ui.RGBA(235, 55, 65, 0.20),
-			markupBgPressed:   ui.RGBA(235, 55, 65, 0.30),
-			markupBorder:      ui.RGBA(235, 55, 65, 0.48),
-			markupText:        ui.RGB(255, 148, 154),
-			markupBadgeBg:     ui.RGBA(46, 23, 27, 0.90),
-			markupBadgeBorder: ui.RGBA(235, 55, 65, 0.44),
-			markupBadgeFg:     ui.RGB(255, 168, 173),
-			closeHover:        ui.RGBA(34, 37, 46, 0.94),
-			closePressed:      ui.RGBA(45, 49, 61, 0.98),
-			closeIcon:         ui.RGB(203, 213, 225),
-			closeIconHover:    ui.RGB(255, 255, 255),
+			cardTop:          ui.RGBA(44, 46, 54, 0.97),
+			cardBottom:       ui.RGBA(33, 34, 41, 0.97),
+			cardBorder:       ui.RGBA(255, 255, 255, 0.14),
+			cardBorderHover:  ui.RGBA(255, 255, 255, 0.24),
+			cardHighlight:    ui.RGBA(255, 255, 255, 0.10),
+			shadowContact:    ui.RGBA(0, 0, 0, 0.45),
+			shadowAmbient:    ui.RGBA(0, 0, 0, 0.52),
+			shadowHover:      ui.RGBA(0, 0, 0, 0.64),
+			stageBg:          ui.RGB(21, 23, 28),
+			toolbarDivider:   ui.RGBA(255, 255, 255, 0.08),
+			stageInset:       ui.RGBA(0, 0, 0, 0.40),
+			thumbFrameBg:     ui.RGB(28, 30, 36),
+			thumbFrameBorder: ui.RGBA(255, 255, 255, 0.12),
+			thumbFrameShadow: ui.RGBA(0, 0, 0, 0.48),
+			textMuted:        ui.RGB(154, 162, 177),
+			overlayBg:        ui.RGBA(22, 24, 31, 0.86),
+			overlayBorder:    ui.RGBA(255, 255, 255, 0.16),
+			overlayShadow:    ui.RGBA(0, 0, 0, 0.45),
+			countdownTrack:   ui.RGBA(255, 255, 255, 0.20),
+			successFg:        ui.RGB(52, 211, 153),
+			dangerBg:         ui.RGBA(48, 22, 26, 0.92),
+			dangerBorder:     ui.RGBA(248, 113, 113, 0.40),
+			dangerFg:         ui.RGB(252, 165, 165),
+			btnBg:            ui.RGBA(255, 255, 255, 0.09),
+			btnBorder:        ui.RGBA(255, 255, 255, 0.11),
+			btnText:          ui.RGB(241, 245, 249),
+			btnSuccessBg:     ui.RGBA(52, 211, 153, 0.17),
+			btnSuccessBorder: ui.RGBA(52, 211, 153, 0.34),
+			btnSuccessText:   ui.RGB(110, 231, 183),
+			closeHover:       ui.RGBA(34, 37, 46, 0.94),
+			closePressed:     ui.RGBA(45, 49, 61, 0.98),
+			closeIcon:        ui.RGB(203, 213, 225),
+			closeIconHover:   ui.RGB(255, 255, 255),
 		}
 	}
 	return previewPalette{
-		cardTop:           ui.RGBA(255, 255, 255, 0.98),
-		cardBottom:        ui.RGBA(247, 248, 252, 0.97),
-		cardBorder:        ui.RGBA(15, 23, 42, 0.11),
-		cardBorderHover:   ui.RGBA(15, 23, 42, 0.19),
-		cardHighlight:     ui.RGBA(255, 255, 255, 0.95),
-		shadowContact:     ui.RGBA(15, 23, 42, 0.08),
-		shadowAmbient:     ui.RGBA(15, 23, 42, 0.15),
-		shadowHover:       ui.RGBA(15, 23, 42, 0.21),
-		stageBg:           ui.RGB(230, 234, 240),
-		toolbarDivider:    ui.RGBA(15, 23, 42, 0.07),
-		stageInset:        ui.RGBA(15, 23, 42, 0.07),
-		thumbFrameBg:      ui.RGB(255, 255, 255),
-		thumbFrameBorder:  ui.RGBA(15, 23, 42, 0.10),
-		thumbFrameShadow:  ui.RGBA(15, 23, 42, 0.15),
-		textMuted:         ui.RGB(100, 116, 139),
-		overlayBg:         ui.RGBA(255, 255, 255, 0.90),
-		overlayBorder:     ui.RGBA(15, 23, 42, 0.14),
-		overlayShadow:     ui.RGBA(15, 23, 42, 0.16),
-		countdownTrack:    ui.RGBA(15, 23, 42, 0.14),
-		successFg:         ui.RGB(21, 128, 61),
-		dangerBg:          ui.RGBA(254, 242, 242, 0.95),
-		dangerBorder:      ui.RGBA(220, 38, 38, 0.28),
-		dangerFg:          ui.RGB(185, 28, 28),
-		btnBg:             ui.RGBA(15, 23, 42, 0.055),
-		btnBorder:         ui.RGBA(15, 23, 42, 0.09),
-		btnText:           ui.RGB(30, 41, 59),
-		btnSuccessBg:      ui.RGBA(22, 163, 74, 0.13),
-		btnSuccessBorder:  ui.RGBA(22, 163, 74, 0.28),
-		btnSuccessText:    ui.RGB(21, 128, 61),
-		markupBg:          ui.RGBA(235, 55, 65, 0.12),
-		markupBgPressed:   ui.RGBA(235, 55, 65, 0.20),
-		markupBorder:      ui.RGBA(235, 55, 65, 0.36),
-		markupText:        ui.RGB(190, 32, 42),
-		markupBadgeBg:     ui.RGBA(255, 244, 245, 0.94),
-		markupBadgeBorder: ui.RGBA(235, 55, 65, 0.34),
-		markupBadgeFg:     ui.RGB(190, 32, 42),
-		closeHover:        ui.RGBA(255, 255, 255, 0.98),
-		closePressed:      ui.RGB(241, 245, 249),
-		closeIcon:         ui.RGB(71, 85, 105),
-		closeIconHover:    ui.RGB(15, 23, 42),
+		cardTop:          ui.RGBA(255, 255, 255, 0.98),
+		cardBottom:       ui.RGBA(247, 248, 252, 0.97),
+		cardBorder:       ui.RGBA(15, 23, 42, 0.11),
+		cardBorderHover:  ui.RGBA(15, 23, 42, 0.19),
+		cardHighlight:    ui.RGBA(255, 255, 255, 0.95),
+		shadowContact:    ui.RGBA(15, 23, 42, 0.08),
+		shadowAmbient:    ui.RGBA(15, 23, 42, 0.15),
+		shadowHover:      ui.RGBA(15, 23, 42, 0.21),
+		stageBg:          ui.RGB(230, 234, 240),
+		toolbarDivider:   ui.RGBA(15, 23, 42, 0.07),
+		stageInset:       ui.RGBA(15, 23, 42, 0.07),
+		thumbFrameBg:     ui.RGB(255, 255, 255),
+		thumbFrameBorder: ui.RGBA(15, 23, 42, 0.10),
+		thumbFrameShadow: ui.RGBA(15, 23, 42, 0.15),
+		textMuted:        ui.RGB(100, 116, 139),
+		overlayBg:        ui.RGBA(255, 255, 255, 0.90),
+		overlayBorder:    ui.RGBA(15, 23, 42, 0.14),
+		overlayShadow:    ui.RGBA(15, 23, 42, 0.16),
+		countdownTrack:   ui.RGBA(15, 23, 42, 0.14),
+		successFg:        ui.RGB(21, 128, 61),
+		dangerBg:         ui.RGBA(254, 242, 242, 0.95),
+		dangerBorder:     ui.RGBA(220, 38, 38, 0.28),
+		dangerFg:         ui.RGB(185, 28, 28),
+		btnBg:            ui.RGBA(15, 23, 42, 0.055),
+		btnBorder:        ui.RGBA(15, 23, 42, 0.09),
+		btnText:          ui.RGB(30, 41, 59),
+		btnSuccessBg:     ui.RGBA(22, 163, 74, 0.13),
+		btnSuccessBorder: ui.RGBA(22, 163, 74, 0.28),
+		btnSuccessText:   ui.RGB(21, 128, 61),
+		closeHover:       ui.RGBA(255, 255, 255, 0.98),
+		closePressed:     ui.RGB(241, 245, 249),
+		closeIcon:        ui.RGB(71, 85, 105),
+		closeIconHover:   ui.RGB(15, 23, 42),
 	}
 }
 
@@ -208,13 +187,6 @@ type previewItem struct {
 	dimensions                             string
 	meta                                   string
 	copied                                 bool
-	copying                                bool
-	markup                                 previewRectangle
-	annotating                             bool
-	drawingMarkup                          bool
-	markupAnchor                           ui.Point
-	markupDraft                            previewRectangle
-	hadMarkup                              bool
 	created, leaveAt, reflowAt, recopiedAt time.Time
 	pausedAt                               time.Time
 	pausedDuration                         time.Duration
@@ -226,15 +198,13 @@ type previewItem struct {
 }
 
 type previewStack struct {
-	items         []*previewItem
-	nextID        uint64
-	activeID      uint64
-	copyRequestID uint64
-	display       uint
-	height        int
-	scroll        ui.ScrollState
-	timer         *time.Timer
-	timerID       uint64
+	items   []*previewItem
+	nextID  uint64
+	display uint
+	height  int
+	scroll  ui.ScrollState
+	timer   *time.Timer
+	timerID uint64
 }
 
 func bitmapFromPremultipliedRGBA(pixels []byte, width, height int) *ui.Bitmap {
@@ -268,7 +238,6 @@ func (s *previewStack) add(a *snipTick, png, thumbPixels []byte, thumbW, thumbH,
 		created:    now,
 	}
 	s.display = display
-	s.activeID = item.id
 	next := append(slices.Clone(s.items), item)
 	s.layout(next, s.heightLimit(), true, now)
 	s.syncWindow(a)
@@ -400,7 +369,6 @@ func (s *previewStack) advance(a *snipTick, now time.Time) {
 		}
 		if item.leaveAt.IsZero() && item.pausedAt.IsZero() && !now.Before(item.expiresAt()) {
 			item.leaveAt = now
-			item.endMarkupMode()
 		}
 		next = append(next, item)
 	}
@@ -419,7 +387,6 @@ func (s *previewStack) dismiss(a *snipTick, item *previewItem) {
 	}
 	now := time.Now()
 	item.leaveAt = now
-	item.endMarkupMode()
 	if a.preview != nil {
 		a.preview.Invalidate()
 	}
@@ -433,7 +400,6 @@ func (s *previewStack) dismissBySwipe(a *snipTick, item *previewItem, now time.T
 	item.leaveAt = now
 	item.swipedOut = true
 	item.swipeStartOpacity = max(0.15, startOpacity)
-	item.endMarkupMode()
 	if a.preview != nil {
 		a.preview.Invalidate()
 	}
@@ -445,8 +411,21 @@ func (s *previewStack) dismissAll(a *snipTick) {
 	for _, item := range s.items {
 		if item.leaveAt.IsZero() {
 			item.leaveAt = now
-			item.endMarkupMode()
 		}
+	}
+	if a.preview != nil {
+		a.preview.Invalidate()
+	}
+	s.schedule(a, now)
+}
+
+func (s *previewStack) copy(a *snipTick, item *previewItem) {
+	now := time.Now()
+	item.copied = writeClipboard(item.png)
+	if item.copied {
+		item.recopiedAt = now
+	} else {
+		item.recopiedAt = time.Time{}
 	}
 	if a.preview != nil {
 		a.preview.Invalidate()
@@ -487,7 +466,6 @@ func (p *previewItem) setCountdownPaused(now time.Time, paused bool) bool {
 
 func (s *previewStack) resumeCountdowns(a *snipTick, now time.Time) {
 	for _, item := range s.items {
-		item.endMarkupMode()
 		item.setCountdownPaused(now, false)
 	}
 	s.schedule(a, now)
@@ -590,18 +568,13 @@ func (a *snipTick) previewView(c *ui.Context) {
 	s := &a.previews
 	p := paletteForPreview(applySnipTickTheme(c).Dark)
 	c.Root().Background(ui.Transparent)
-	c.OnShortcut(0, ui.KeyEscape, func() {
-		if s.cancelActiveMarkup() {
-			return
-		}
-		s.dismissAll(a)
-	})
+	c.OnShortcut(0, ui.KeyEscape, func() { s.dismissAll(a) })
 	c.OnShortcut(ui.Cmd, ui.KeyC, func() {
-		if item := s.copyTarget(); item != nil {
-			if !item.drawingMarkup {
-				item.annotating = false
+		for _, item := range slices.Backward(s.items) {
+			if item.leaveAt.IsZero() {
+				s.copy(a, item)
+				return
 			}
-			s.copy(a, item)
 		}
 	})
 
@@ -681,9 +654,6 @@ func (a *snipTick) previewCard(c *ui.Context, item *previewItem, p previewPalett
 				}
 				return ui.Point{}
 			}
-			if item.drawingMarkup {
-				return ui.Point{}
-			}
 			if shouldDismissSwipe(item.dragOffset.X, vx, projected.X) {
 				startOpacity := entryOpacity * dragFadeOpacity(item.dragOffset.X)
 				s.dismissBySwipe(a, item, now, startOpacity)
@@ -723,7 +693,7 @@ func (a *snipTick) previewCard(c *ui.Context, item *previewItem, p previewPalett
 	}
 
 	hovered := card.Hovered()
-	if !a.capturing && !leaving && item.setCountdownPaused(now, hovered || item.dragging || item.drawingMarkup) {
+	if !a.capturing && !leaving && item.setCountdownPaused(now, hovered || item.dragging) {
 		s.schedule(a, now)
 	}
 
@@ -753,18 +723,13 @@ func (a *snipTick) previewCard(c *ui.Context, item *previewItem, p previewPalett
 						if min(w, h) < 32 {
 							radius = 4
 						}
-						thumbBorder := p.thumbFrameBorder
-						if item.annotating && !leaving {
-							thumbBorder = p.markupBorder
-						}
 						ui.Box(c).Size(w, h).Radius(radius).
 							Background(p.thumbFrameBg).
-							Border(1, thumbBorder).
+							Border(1, p.thumbFrameBorder).
 							Shadow(0, 2, 8, 0, p.thumbFrameShadow).
 							Children(func() {
 								ui.Box(c).Fill().Radius(radius).Clip().Children(func() {
 									ui.Image(c, item.bitmap).Fill().Fit(ui.Contain).Label(localized("Screenshot Thumbnail"))
-									a.previewMarkupOverlay(c, item, w-2, h-2, leaving)
 								})
 							})
 					} else {
@@ -783,16 +748,12 @@ func (a *snipTick) previewCard(c *ui.Context, item *previewItem, p previewPalett
 func previewStatus(c *ui.Context, item *previewItem, p previewPalette, reduceMotion bool) {
 	opacity := float32(1)
 	bg, border, fg, icon, label := p.overlayBg, p.overlayBorder, p.successFg, iconCheck, localized("Copied")
-	switch {
-	case !item.copied:
+	if !item.copied {
 		bg, border, fg, icon, label = p.dangerBg, p.dangerBorder, p.dangerFg, iconAlert, localized("Copy Failed")
-	case item.drawingMarkup || item.copying:
-		return
-	case item.hasUncopiedMarkup():
-		bg, border, fg, icon, label = p.markupBadgeBg, p.markupBadgeBorder, p.markupBadgeFg, iconRectangle, localized("Not Copied")
-	case !item.recopiedAt.IsZero() || item.hadMarkup || item.annotating:
-		return
-	default:
+	} else {
+		if !item.recopiedAt.IsZero() {
+			return
+		}
 		fadeAt := item.created.Add(previewInitialCopyFeedback)
 		switch {
 		case c.Now().Before(fadeAt):
@@ -806,7 +767,7 @@ func previewStatus(c *ui.Context, item *previewItem, p previewPalette, reduceMot
 	}
 	ui.Row(c).Absolute().Top(8).Left(8).
 		Height(22).PaddingLeft(7).PaddingRight(8).Gap(4).
-		AlignItems(ui.Center).Radius(11).Opacity(opacity).IgnoreInput(true).
+		AlignItems(ui.Center).Radius(11).Opacity(opacity).
 		Background(bg).Border(1, border).Shadow(0, 2, 8, 0, p.overlayShadow).
 		Children(func() {
 			ui.Icon(c, icon).Size(10, 10).TextColor(fg)
@@ -843,7 +804,7 @@ func (a *snipTick) previewCloseButton(c *ui.Context, item *previewItem, p previe
 
 func (a *snipTick) previewToolbar(c *ui.Context, item *previewItem, p previewPalette, accent ui.Color) {
 	ui.Row(c).FillWidth().Height(previewToolbarHeight).Shrink(0).
-		PaddingLeft(10).PaddingRight(10).Gap(6).
+		PaddingLeft(12).PaddingRight(10).Gap(8).
 		AlignItems(ui.Center).Justify(ui.SpaceBetween).
 		Children(func() {
 			meta := item.meta
@@ -855,53 +816,31 @@ func (a *snipTick) previewToolbar(c *ui.Context, item *previewItem, p previewPal
 				FontSize(11).FontFeatures("tnum").TextColor(p.textMuted).
 				SingleLine().TruncateMiddle()
 
-			ui.Row(c).Gap(5).Shrink(0).AlignItems(ui.Center).Children(func() {
-				a.previewMarkupControls(c, item, p, accent)
+			label := localized("Copy")
+			if !item.copied {
+				label = localized("Retry")
+			}
+			copyBtn := ui.ButtonBase(c).
+				Height(26).MinWidth(74).Shrink(0).
+				PaddingLeft(9).PaddingRight(10).Gap(5).
+				Radius(7).Center().
+				Cursor(ui.CursorPointer).
+				Label(label).
+				OnClick(func() { a.previews.copy(a, item) })
 
-				label := localized("Copy")
-				if item.copying {
-					label = localized("Copying…")
-				} else if !item.copied {
-					label = localized("Retry")
-				}
-				copyBtn := ui.ButtonBase(c).
-					Height(26).MinWidth(66).Shrink(0).
-					PaddingLeft(8).PaddingRight(9).Gap(4).
-					Radius(7).Center().
-					Disabled(item.copying).
-					Busy(item.copying).
-					Label(label).
-					OnClick(func() {
-						item.endMarkupMode()
-						a.previews.activeID = item.id
-						a.previews.copy(a, item)
-					})
-				if item.copying {
-					copyBtn.Cursor(ui.CursorProgress)
-				} else {
-					copyBtn.Cursor(ui.CursorPointer)
-				}
+			bg, border, fg, icon := p.btnBg, p.btnBorder, p.btnText, iconCopy
+			switch {
+			case !item.recopiedAt.IsZero() && c.Now().Before(item.recopiedAt.Add(previewCopyFeedback)):
+				bg, border, fg, icon, label = p.btnSuccessBg, p.btnSuccessBorder, p.btnSuccessText, iconCheck, localized("Copied")
+			case copyBtn.Pressed():
+				bg, border, fg = accent.Alpha(0.19), accent.Alpha(0.45), accent
+			case copyBtn.Hovered() || !item.copied:
+				bg, border, fg = accent.Alpha(0.12), accent.Alpha(0.32), accent
+			}
 
-				bg, border, fg, icon := p.btnBg, p.btnBorder, p.btnText, iconCopy
-				switch {
-				case item.copying:
-					bg, border, fg = accent.Alpha(0.10), accent.Alpha(0.24), accent
-				case !item.recopiedAt.IsZero() && c.Now().Before(item.recopiedAt.Add(previewCopyFeedback)):
-					bg, border, fg, icon, label = p.btnSuccessBg, p.btnSuccessBorder, p.btnSuccessText, iconCheck, localized("Copied")
-				case copyBtn.Pressed():
-					bg, border, fg = accent.Alpha(0.19), accent.Alpha(0.45), accent
-				case copyBtn.Hovered() || !item.copied || item.hasUncopiedMarkup():
-					bg, border, fg = accent.Alpha(0.12), accent.Alpha(0.32), accent
-				}
-
-				copyBtn.Background(bg).Border(1, border).Children(func() {
-					if item.copying {
-						ui.Spinner(c).Size(11, 11).TextColor(fg).Label(localized("Copying…"))
-					} else {
-						ui.Icon(c, icon).Size(12, 12).TextColor(fg)
-					}
-					ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(fg).SingleLine()
-				})
+			copyBtn.Background(bg).Border(1, border).Children(func() {
+				ui.Icon(c, icon).Size(12, 12).TextColor(fg)
+				ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(fg).SingleLine()
 			})
 		})
 }

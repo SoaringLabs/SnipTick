@@ -3,7 +3,7 @@
 "Allowed" = "已授权";
 "Area Screenshot" = "区域截图";
 "Cancel" = "取消";
-"Cancel Rectangle" = "取消绘制矩形";
+"Cancel Screenshot" = "取消截图";
 "Check for Updates" = "检查更新";
 "Checking…" = "正在检查…";
 "Clear" = "清除";
@@ -15,7 +15,7 @@
 "Copied" = "已复制";
 "Copy" = "复制";
 "Copy Failed" = "复制失败";
-"Copying…" = "正在复制…";
+"Copy Screenshot" = "复制截图";
 "Couldn’t change the login item. Try again." = "无法更改登录时启动设置，请重试。";
 "Couldn’t check for updates. Check your connection and try again." = "检查更新失败，请检查网络后重试。";
 "Couldn’t create a PNG screenshot." = "无法生成 PNG 截图。";
@@ -39,9 +39,9 @@
 "Include at least one modifier: ⌘, ⌥, or ⌃." = "请同时按住 ⌘、⌥ 或 ⌃ 中的至少一个键。";
 "Language" = "语言";
 "Launch at Login" = "登录时启动";
+"Markup Toolbar" = "标注工具栏";
 "Move SnipTick to Applications to launch it at login." = "将 SnipTick 移到「应用程序」后可设置登录时启动。";
 "New version available: %s" = "发现新版本 %s";
-"Not Copied" = "未复制";
 "Open Login Items" = "打开登录项";
 "Open System Settings" = "打开系统设置";
 "Play Capture Sound" = "截图成功提示音";
@@ -55,6 +55,7 @@
 "Reset to Default" = "恢复默认";
 "Screen Recording Permission" = "屏幕截图权限";
 "Screenshot" = "截图";
+"Screenshot Markup" = "截图标注";
 "Screenshot Shortcut" = "截图快捷键";
 "Screenshot Thumbnail" = "截图缩略图";
 "Settings took effect but couldn’t be saved." = "设置已生效，但无法保存到下次启动。";
