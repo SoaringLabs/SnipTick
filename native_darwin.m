@@ -2136,8 +2136,56 @@ void SNPPlacePreview(uintptr_t handle, unsigned displayID, int width, int height
     if (!CGRectEqualToRect(window.frame, frame)) [window setFrame:frame display:NO];
 }
 
+static const CGFloat SNPLargePreviewMaxZoom = 8;
+static const CGFloat SNPLargePreviewZoomStep = 1.25;
+static const CGFloat SNPLargePreviewDragThreshold = 4;
+
+@interface SNPPreviewClipView : NSClipView
+- (BOOL)canPan;
+@end
+
+@implementation SNPPreviewClipView
+- (NSRect)constrainBoundsRect:(NSRect)proposedBounds {
+    NSRect constrained = [super constrainBoundsRect:proposedBounds];
+    if (!self.documentView) return constrained;
+    NSRect document = self.documentView.frame;
+    if (constrained.size.width > document.size.width) {
+        constrained.origin.x = NSMidX(document) - constrained.size.width / 2;
+    }
+    if (constrained.size.height > document.size.height) {
+        constrained.origin.y = NSMidY(document) - constrained.size.height / 2;
+    }
+    return constrained;
+}
+
+- (BOOL)canPan {
+    NSSize image = self.documentView.frame.size;
+    NSSize viewport = self.bounds.size;
+    return image.width > viewport.width + 0.01 || image.height > viewport.height + 0.01;
+}
+
+- (void)resetCursorRects {
+    [super resetCursorRects];
+    if ([self canPan]) {
+        NSRect visibleImage = NSIntersectionRect(self.visibleRect, self.documentView.frame);
+        if (!NSIsEmptyRect(visibleImage)) [self addCursorRect:visibleImage cursor:NSCursor.openHandCursor];
+    }
+}
+@end
+
 @interface SNPLargePreviewPanel : NSPanel
-@property (nonatomic, strong) NSImageView *screenshotView;
+@property (nonatomic, strong) NSScrollView *scrollView;
+@property (nonatomic, strong) SNPPreviewClipView *zoomClip;
+@property (nonatomic, strong) NSView *zoomToolbar;
+@property (nonatomic, strong) NSButton *zoomOutButton;
+@property (nonatomic, strong) NSButton *zoomValueButton;
+@property (nonatomic, strong) NSButton *zoomInButton;
+@property (nonatomic) NSPoint pointerOrigin;
+@property (nonatomic) NSPoint lastDragPoint;
+@property (nonatomic) BOOL trackingPointer;
+@property (nonatomic) BOOL pressedImage;
+@property (nonatomic) BOOL pointerMoved;
+- (void)installImage:(NSImage *)image;
 @end
 
 static SNPLargePreviewPanel *largePreviewPanel;
@@ -2146,20 +2194,241 @@ static SNPLargePreviewPanel *largePreviewPanel;
 - (BOOL)canBecomeKeyWindow { return YES; }
 - (BOOL)canBecomeMainWindow { return NO; }
 
-- (void)sendEvent:(NSEvent *)event {
-    if (event.type == NSEventTypeKeyDown &&
-        (event.keyCode == kVK_Escape || event.keyCode == kVK_Space)) {
+- (NSPoint)viewportCenter {
+    NSRect bounds = self.zoomClip.bounds;
+    return [self.zoomClip convertPoint:NSMakePoint(NSMidX(bounds), NSMidY(bounds)) toView:nil];
+}
+
+- (BOOL)isAtFit {
+    return self.scrollView.magnification <= self.scrollView.minMagnification + 0.0001;
+}
+
+- (CGFloat)inspectionZoom {
+    return self.scrollView.minMagnification < 0.9999 ? 1 : 2;
+}
+
+- (void)setZoom:(CGFloat)zoom atWindowPoint:(NSPoint)point {
+    NSScrollView *scroll = self.scrollView;
+    CGFloat target = MIN(scroll.maxMagnification, MAX(scroll.minMagnification, zoom));
+    NSPoint anchor = [self.zoomClip convertPoint:point fromView:nil];
+    [scroll setMagnification:target centeredAtPoint:anchor];
+    [self invalidateCursorRectsForView:self.zoomClip];
+
+    CGFloat current = scroll.magnification;
+    self.zoomOutButton.enabled = ![self isAtFit];
+    self.zoomInButton.enabled = current < scroll.maxMagnification - 0.0001;
+    NSString *percentage = current < 0.1 ? [NSString stringWithFormat:@"%.1f%%", current * 100]
+                                         : [NSString stringWithFormat:@"%.0f%%", current * 100];
+    NSString *action = @"Fit to Window";
+    if ([self isAtFit]) action = [self inspectionZoom] == 1 ? @"Actual Pixels" : @"Zoom to 200%";
+    action = SNPLocalized(action);
+    self.zoomValueButton.title = percentage;
+    self.zoomValueButton.toolTip = action;
+    self.zoomValueButton.accessibilityLabel = [NSString stringWithFormat:@"%@, %@", percentage, action];
+}
+
+- (void)toggleFitAtPoint:(NSPoint)point {
+    CGFloat zoom = [self isAtFit] ? [self inspectionZoom] : self.scrollView.minMagnification;
+    [self setZoom:zoom atWindowPoint:point];
+}
+
+- (void)toggleFit:(id)sender { [self toggleFitAtPoint:[self viewportCenter]]; }
+- (void)zoomIn:(id)sender {
+    [self setZoom:self.scrollView.magnification * SNPLargePreviewZoomStep atWindowPoint:[self viewportCenter]];
+}
+- (void)zoomOut:(id)sender {
+    [self setZoom:self.scrollView.magnification / SNPLargePreviewZoomStep atWindowPoint:[self viewportCenter]];
+}
+
+- (BOOL)point:(NSPoint)point isInsideView:(NSView *)view {
+    return NSPointInRect([view convertPoint:point fromView:nil], view.bounds);
+}
+
+- (BOOL)isOverImage:(NSPoint)point {
+    return [self point:point isInsideView:self.zoomClip] &&
+           [self point:point isInsideView:self.scrollView.documentView];
+}
+
+- (BOOL)handlePreviewKey:(NSEvent *)event {
+    if (event.keyCode == kVK_Escape || event.keyCode == kVK_Space) {
         SNPHideLargePreview();
-        return;
+        return YES;
     }
-    if (event.type == NSEventTypeLeftMouseUp) {
-        NSPoint point = [self.contentView convertPoint:event.locationInWindow fromView:nil];
-        if (!NSPointInRect(point, self.screenshotView.frame)) {
-            SNPHideLargePreview();
-            return;
+    if (event.modifierFlags & (NSEventModifierFlagControl | NSEventModifierFlagOption)) return NO;
+    NSString *key = event.charactersIgnoringModifiers;
+    if ([key isEqualToString:@"+"] || [key isEqualToString:@"="]) {
+        [self zoomIn:nil];
+    } else if ([key isEqualToString:@"-"] || [key isEqualToString:@"−"]) {
+        [self zoomOut:nil];
+    } else if ([key isEqualToString:@"0"]) {
+        [self setZoom:self.scrollView.minMagnification atWindowPoint:[self viewportCenter]];
+    } else if ([key isEqualToString:@"1"]) {
+        [self setZoom:1 atWindowPoint:[self viewportCenter]];
+    } else {
+        return NO;
+    }
+    return YES;
+}
+
+- (BOOL)handlePreviewPointer:(NSEvent *)event {
+    NSPoint point = event.locationInWindow;
+    if (event.type == NSEventTypeLeftMouseDown) {
+        if ([self point:point isInsideView:self.zoomToolbar]) return NO;
+        self.trackingPointer = YES;
+        self.pressedImage = [self isOverImage:point];
+        self.pointerMoved = NO;
+        self.pointerOrigin = self.lastDragPoint = point;
+        return YES;
+    }
+    if (!self.trackingPointer) return NO;
+
+    CGFloat distance = hypot(point.x - self.pointerOrigin.x, point.y - self.pointerOrigin.y);
+    self.pointerMoved |= distance >= SNPLargePreviewDragThreshold;
+    if (event.type == NSEventTypeLeftMouseDragged) {
+        if (self.pointerMoved && self.pressedImage && [self.zoomClip canPan]) {
+            SNPPreviewClipView *clip = self.zoomClip;
+            NSPoint previous = [clip convertPoint:self.lastDragPoint fromView:nil];
+            NSPoint current = [clip convertPoint:point fromView:nil];
+            NSRect bounds = NSOffsetRect(clip.bounds, previous.x - current.x, previous.y - current.y);
+            [clip scrollToPoint:[clip constrainBoundsRect:bounds].origin];
+            [self.scrollView reflectScrolledClipView:clip];
+            self.lastDragPoint = point;
+            [NSCursor.closedHandCursor set];
         }
+        return YES;
+    }
+
+    self.trackingPointer = NO;
+    BOOL overImage = [self isOverImage:point];
+    if (self.pointerMoved) {
+        [(overImage && [self.zoomClip canPan] ? NSCursor.openHandCursor : NSCursor.arrowCursor) set];
+    } else if (self.pressedImage) {
+        if (overImage && event.clickCount == 2) [self toggleFitAtPoint:point];
+    } else if (!overImage && ![self point:point isInsideView:self.zoomToolbar]) {
+        SNPHideLargePreview();
+    }
+    return YES;
+}
+
+- (BOOL)handlePreviewGesture:(NSEvent *)event {
+    NSPoint point = event.locationInWindow;
+    if (![self point:point isInsideView:self.zoomClip]) return NO;
+    CGFloat zoom = self.scrollView.magnification;
+    switch (event.type) {
+        case NSEventTypeMagnify:
+            zoom *= MAX(0.05, 1 + event.magnification);
+            break;
+        case NSEventTypeSmartMagnify:
+            if (self.trackingPointer) self.pointerMoved = YES;
+            [self toggleFitAtPoint:point];
+            return YES;
+        case NSEventTypeScrollWheel: {
+            if (event.hasPreciseScrollingDeltas && !(event.modifierFlags & NSEventModifierFlagCommand)) return NO;
+            if (event.momentumPhase != NSEventPhaseNone || event.scrollingDeltaY == 0) return YES;
+            CGFloat rate = event.hasPreciseScrollingDeltas ? 0.012 : 0.15;
+            zoom *= exp(event.scrollingDeltaY * rate);
+            break;
+        }
+        default:
+            return NO;
+    }
+    if (self.trackingPointer) self.pointerMoved = YES;
+    [self setZoom:zoom atWindowPoint:point];
+    return YES;
+}
+
+- (void)sendEvent:(NSEvent *)event {
+    switch (event.type) {
+        case NSEventTypeKeyDown:
+            if ([self handlePreviewKey:event]) return;
+            break;
+        case NSEventTypeLeftMouseDown:
+        case NSEventTypeLeftMouseDragged:
+        case NSEventTypeLeftMouseUp:
+            if ([self handlePreviewPointer:event]) return;
+            break;
+        case NSEventTypeMagnify:
+        case NSEventTypeSmartMagnify:
+        case NSEventTypeScrollWheel:
+            if ([self handlePreviewGesture:event]) return;
+            break;
+        default:
+            break;
     }
     [super sendEvent:event];
+}
+
+- (NSButton *)toolbarButton:(NSString *)title label:(NSString *)label action:(SEL)action frame:(NSRect)frame {
+    NSButton *button = [NSButton buttonWithTitle:title target:self action:action];
+    button.frame = frame;
+    button.bordered = NO;
+    button.font = [NSFont monospacedDigitSystemFontOfSize:13 weight:NSFontWeightMedium];
+    button.contentTintColor = NSColor.whiteColor;
+    button.accessibilityLabel = label;
+    button.toolTip = label;
+    [self.zoomToolbar addSubview:button];
+    return button;
+}
+
+- (void)installZoomToolbar {
+    const CGFloat width = 144, height = 30, buttonWidth = 36;
+    NSRect content = self.contentView.bounds;
+    NSVisualEffectView *toolbar = [[NSVisualEffectView alloc]
+        initWithFrame:NSMakeRect(NSMidX(content) - width / 2, 14, width, height)];
+    toolbar.material = NSVisualEffectMaterialHUDWindow;
+    toolbar.blendingMode = NSVisualEffectBlendingModeWithinWindow;
+    toolbar.state = NSVisualEffectStateActive;
+    toolbar.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    toolbar.wantsLayer = YES;
+    toolbar.layer.cornerRadius = height / 2;
+    toolbar.layer.masksToBounds = YES;
+    toolbar.layer.borderWidth = 1;
+    toolbar.layer.borderColor = [NSColor colorWithWhite:1 alpha:0.18].CGColor;
+    self.zoomToolbar = toolbar;
+    [self.contentView addSubview:toolbar];
+
+    self.zoomOutButton = [self toolbarButton:@"−" label:SNPLocalized(@"Zoom Out") action:@selector(zoomOut:)
+                                       frame:NSMakeRect(0, 0, buttonWidth, height)];
+    self.zoomValueButton = [self toolbarButton:@"" label:SNPLocalized(@"Actual Pixels") action:@selector(toggleFit:)
+                                         frame:NSMakeRect(buttonWidth, 0, width - 2 * buttonWidth, height)];
+    self.zoomInButton = [self toolbarButton:@"+" label:SNPLocalized(@"Zoom In") action:@selector(zoomIn:)
+                                      frame:NSMakeRect(width - buttonWidth, 0, buttonWidth, height)];
+}
+
+- (void)installImage:(NSImage *)image {
+    NSRect content = self.contentView.bounds;
+    CGFloat inset = MIN(36, MIN(content.size.width, content.size.height) / 8);
+    NSRect viewport = NSInsetRect(content, inset, inset);
+    CGFloat bottomReserve = MIN(MAX(0, 54 - inset), viewport.size.height / 4);
+    viewport.origin.y += bottomReserve;
+    viewport.size.height -= bottomReserve;
+
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:viewport];
+    self.scrollView = scroll;
+    self.zoomClip = [[SNPPreviewClipView alloc] initWithFrame:scroll.contentView.frame];
+    self.zoomClip.drawsBackground = NO;
+    scroll.contentView = self.zoomClip;
+    scroll.drawsBackground = NO;
+    scroll.automaticallyAdjustsContentInsets = NO;
+    scroll.horizontalScrollElasticity = NSScrollElasticityNone;
+    scroll.verticalScrollElasticity = NSScrollElasticityNone;
+    scroll.allowsMagnification = YES;
+    scroll.maxMagnification = SNPLargePreviewMaxZoom;
+
+    NSSize size = image.size;
+    NSImageView *view = [[NSImageView alloc] initWithFrame:NSMakeRect(0, 0, size.width, size.height)];
+    view.image = image;
+    view.imageScaling = NSImageScaleProportionallyUpOrDown;
+    view.accessibilityLabel = SNPLocalized(@"Screenshot");
+    scroll.documentView = view;
+    [self.contentView addSubview:scroll];
+    [scroll tile];
+    [self installZoomToolbar];
+
+    NSSize visible = self.zoomClip.bounds.size;
+    CGFloat fit = MIN(1, MIN(visible.width / size.width, visible.height / size.height));
+    scroll.minMagnification = fit;
+    [self setZoom:fit atWindowPoint:[self viewportCenter]];
 }
 
 - (void)resignKeyWindow {
@@ -2172,18 +2441,13 @@ int SNPShowLargePreview(const void *bytes, size_t size, unsigned displayID) {
     NSScreen *screen = PreviewScreen(displayID);
     if (!screen || !bytes || !size || largePreviewPanel) return 0;
     NSImage *image = [[NSImage alloc] initWithData:[NSData dataWithBytes:bytes length:size]];
-    NSSize imageSize = image.size;
-    if (imageSize.width <= 0 || imageSize.height <= 0) return 0;
+    NSImageRep *representation = image.representations.firstObject;
+    if (representation.pixelsWide <= 0 || representation.pixelsHigh <= 0) return 0;
+    CGFloat displayScale = screen.backingScaleFactor;
+    // At 100%, each source pixel has one backing pixel on the preview display.
+    image.size = NSMakeSize(representation.pixelsWide / displayScale, representation.pixelsHigh / displayScale);
 
     NSRect frame = screen.visibleFrame;
-    CGFloat inset = MIN(36, MIN(frame.size.width, frame.size.height) / 8);
-    CGFloat scale = MIN(1, MIN((frame.size.width - 2 * inset) / imageSize.width,
-                              (frame.size.height - 2 * inset) / imageSize.height));
-    NSSize fitted = NSMakeSize(imageSize.width * scale, imageSize.height * scale);
-    NSRect imageFrame = NSMakeRect((frame.size.width - fitted.width) / 2,
-                                   (frame.size.height - fitted.height) / 2,
-                                   fitted.width, fitted.height);
-
     SNPLargePreviewPanel *panel = [[SNPLargePreviewPanel alloc]
         initWithContentRect:frame
         styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
@@ -2199,12 +2463,7 @@ int SNPShowLargePreview(const void *bytes, size_t size, unsigned displayID) {
                                NSWindowCollectionBehaviorFullScreenAuxiliary |
                                NSWindowCollectionBehaviorIgnoresCycle;
 
-    NSImageView *view = [[NSImageView alloc] initWithFrame:imageFrame];
-    view.image = image;
-    view.imageScaling = NSImageScaleProportionallyUpOrDown;
-    view.accessibilityLabel = SNPLocalized(@"Screenshot");
-    [panel.contentView addSubview:view];
-    panel.screenshotView = view;
+    [panel installImage:image];
 
     largePreviewPanel = panel;
     [panel orderFrontRegardless];

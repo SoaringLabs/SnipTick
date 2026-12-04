@@ -1,3 +1,4 @@
+"Actual Pixels" = "实际像素";
 "Allow SnipTick in System Settings." = "请在系统设置中允许启动。";
 "Allow SnipTick to record your screen in System Settings. Reopen the app if prompted." = "在系统设置中允许 SnipTick 读取屏幕。授权后如有系统提示，请重新打开应用。";
 "Allowed" = "已授权";
@@ -40,6 +41,7 @@
 "Draw Rectangle" = "绘制矩形";
 "Draw Rectangle on Screenshot" = "在截图上绘制矩形";
 "Failed" = "失败";
+"Fit to Window" = "适应窗口";
 "Follow System" = "跟随系统";
 "Green" = "绿色";
 "Drag to select an area · Space to switch modes · Esc to cancel" = "拖动选择区域 · 空格切换模式 · Esc 取消";
@@ -98,3 +100,6 @@
 "White" = "白色";
 "Window Screenshot" = "窗口截图";
 "You’re up to date." = "当前没有可用更新。";
+"Zoom In" = "放大";
+"Zoom Out" = "缩小";
+"Zoom to 200%" = "放大至 200%";
