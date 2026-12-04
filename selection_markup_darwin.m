@@ -7,7 +7,10 @@
 
 static const uint32_t SNPMarkupAccentLightRGB = 0x5145CD;
 static const uint32_t SNPMarkupAccentDarkRGB = 0xA5B4FC;
-static const uint32_t SNPMarkupPrimaryButtonDarkRGB = 0x5B52D6;
+static const uint32_t SNPMarkupAccentPressedLightRGB = 0x4338B8;
+static const uint32_t SNPMarkupAccentPressedDarkRGB = 0xC7D2FE;
+
+static const CGFloat SNPMarkupShadeOpacity = 0.23;
 
 static const CGFloat SNPMarkupRedR = 235.0 / 255.0;
 static const CGFloat SNPMarkupRedG = 55.0 / 255.0;
@@ -15,10 +18,12 @@ static const CGFloat SNPMarkupRedB = 65.0 / 255.0;
 static const CGFloat SNPMarkupStrokeRatio = 0.0125;
 static const CGFloat SNPMarkupMinDragPoints = 2.0;
 
-static const CGFloat SNPMarkupToolbarGap = 10.0;
+static const CGFloat SNPMarkupToolbarGap = 8.0;
 static const CGFloat SNPMarkupScreenMargin = 12.0;
 static const CGFloat SNPMarkupInsideMargin = 16.0;
-static const CGFloat SNPMarkupToolbarCornerRadius = 11.0;
+static const CGFloat SNPMarkupToolbarCornerRadius = 9.0;
+static const CGFloat SNPMarkupButtonSize = 30.0;
+static const CGFloat SNPMarkupButtonCornerRadius = 6.0;
 
 static NSString *SNPMarkupLocalized(NSString *english) {
     return [NSBundle.mainBundle localizedStringForKey:english value:english table:nil];
@@ -37,25 +42,22 @@ static NSColor *SNPMarkupColorFromRGB(uint32_t rgb, CGFloat alpha) {
                                alpha:alpha];
 }
 
-static NSColor *SNPMarkupFrameAccent(NSAppearance *appearance) {
+static NSColor *SNPMarkupAccentColor(NSAppearance *appearance, CGFloat alpha) {
     uint32_t rgb = SNPMarkupIsDarkAppearance(appearance) ? SNPMarkupAccentDarkRGB : SNPMarkupAccentLightRGB;
+    return SNPMarkupColorFromRGB(rgb, alpha);
+}
+
+static NSColor *SNPMarkupAccentPressedInkColor(NSAppearance *appearance) {
+    uint32_t rgb = SNPMarkupIsDarkAppearance(appearance) ? SNPMarkupAccentPressedDarkRGB : SNPMarkupAccentPressedLightRGB;
     return SNPMarkupColorFromRGB(rgb, 1.0);
 }
 
-static NSColor *SNPMarkupPrimaryButtonBezelColor(NSAppearance *appearance) {
-    uint32_t rgb = SNPMarkupIsDarkAppearance(appearance) ? SNPMarkupPrimaryButtonDarkRGB : SNPMarkupAccentLightRGB;
-    return SNPMarkupColorFromRGB(rgb, 1.0);
+static NSColor *SNPMarkupFrameAccent(NSAppearance *appearance) {
+    return SNPMarkupAccentColor(appearance, 1.0);
 }
 
 static NSColor *SNPMarkupOutlineRedColor(void) {
     return [NSColor colorWithSRGBRed:SNPMarkupRedR green:SNPMarkupRedG blue:SNPMarkupRedB alpha:1.0];
-}
-
-static NSColor *SNPMarkupActiveToolBezelColor(NSAppearance *appearance) {
-    if (SNPMarkupIsDarkAppearance(appearance)) {
-        return [NSColor colorWithSRGBRed:224.0 / 255.0 green:52.0 / 255.0 blue:62.0 / 255.0 alpha:1.0];
-    }
-    return [NSColor colorWithSRGBRed:215.0 / 255.0 green:42.0 / 255.0 blue:52.0 / 255.0 alpha:1.0];
 }
 
 static BOOL SNPMarkupRectIsFinite(CGRect rect) {
@@ -82,15 +84,20 @@ static CGRect SNPMarkupFitAspectInRect(CGRect bounds, CGFloat aspect) {
                       w, h);
 }
 
-// Compute the displayed image frame in flipped (top-left origin) target-screen coordinates.
-static CGRect SNPMarkupComputeImageRect(NSScreen *screen, CGRect selectionFrame, CGImageRef image) {
-    CGRect screenFrame = screen.frame;
-    CGFloat sw = CGRectGetWidth(screenFrame);
-    CGFloat sh = CGRectGetHeight(screenFrame);
-    CGFloat pw = (CGFloat)CGImageGetWidth(image);
-    CGFloat ph = (CGFloat)CGImageGetHeight(image);
-    CGFloat imgAspect = pw / ph;
-    CGFloat scale = screen.backingScaleFactor > 0.0 ? screen.backingScaleFactor : 1.0;
+// Compute the displayed image frame in flipped (top-left origin) panel-local coordinates.
+// Works both before capture completes (image == NULL) and after SNPSetMarkupImage arrives.
+// On ordinary on-screen regions, keeps the exact original selection frame so the image arrives
+// without movement or toolbar shift. Offscreen or oversized windows preserve aspect ratio fit.
+static CGRect SNPMarkupComputeImageRect(CGRect panelFrame, CGFloat scale, CGRect selectionFrame, CGImageRef image) {
+    CGFloat sw = CGRectGetWidth(panelFrame);
+    CGFloat sh = CGRectGetHeight(panelFrame);
+    if (!(sw > 0.0) || !(sh > 0.0)) return CGRectZero;
+
+    CGFloat backingScale = (scale > 0.0 && isfinite(scale)) ? scale : 1.0;
+    BOOL hasImage = (image != NULL && CGImageGetWidth(image) > 0 && CGImageGetHeight(image) > 0);
+    CGFloat pw = hasImage ? (CGFloat)CGImageGetWidth(image) : 0.0;
+    CGFloat ph = hasImage ? (CGFloat)CGImageGetHeight(image) : 0.0;
+    CGFloat imgAspect = hasImage ? (pw / ph) : 0.0;
 
     BOOL validSelection = SNPMarkupRectIsFinite(selectionFrame) &&
                           selectionFrame.size.width > 0.5 &&
@@ -98,8 +105,8 @@ static CGRect SNPMarkupComputeImageRect(NSScreen *screen, CGRect selectionFrame,
 
     if (validSelection) {
         CGRect localFlipped = CGRectMake(
-            CGRectGetMinX(selectionFrame) - CGRectGetMinX(screenFrame),
-            CGRectGetMaxY(screenFrame) - CGRectGetMaxY(selectionFrame),
+            CGRectGetMinX(selectionFrame) - CGRectGetMinX(panelFrame),
+            CGRectGetMaxY(panelFrame) - CGRectGetMaxY(selectionFrame),
             CGRectGetWidth(selectionFrame),
             CGRectGetHeight(selectionFrame)
         );
@@ -113,10 +120,12 @@ static CGRect SNPMarkupComputeImageRect(NSScreen *screen, CGRect selectionFrame,
             CGFloat x = MAX(0.0, MIN(sw - w, CGRectGetMinX(localFlipped)));
             CGFloat y = MAX(0.0, MIN(sh - h, CGRectGetMinY(localFlipped)));
             CGRect placed = CGRectMake(x, y, w, h);
-            CGFloat frameAspect = w / h;
-            CGFloat maxAspect = MAX(frameAspect, imgAspect);
-            if (maxAspect > 0.0 && fabs(frameAspect - imgAspect) / maxAspect > 0.05) {
-                placed = SNPMarkupFitAspectInRect(placed, imgAspect);
+            if (hasImage) {
+                CGFloat frameAspect = w / h;
+                CGFloat maxAspect = MAX(frameAspect, imgAspect);
+                if (maxAspect > 0.0 && fabs(frameAspect - imgAspect) / maxAspect > 0.05) {
+                    placed = SNPMarkupFitAspectInRect(placed, imgAspect);
+                }
             }
             return placed;
         }
@@ -124,14 +133,18 @@ static CGRect SNPMarkupComputeImageRect(NSScreen *screen, CGRect selectionFrame,
         // Window is partially offscreen or spans displays: preserve aspect ratio on the target screen.
         CGFloat baseW = CGRectGetWidth(localFlipped);
         CGFloat baseH = CGRectGetHeight(localFlipped);
-        CGFloat frameAspect = baseW / baseH;
-        CGFloat maxAspect = MAX(frameAspect, imgAspect);
-        if (maxAspect > 0.0 && fabs(frameAspect - imgAspect) / maxAspect > 0.05) {
-            baseW = pw / scale;
-            baseH = ph / scale;
-        } else {
-            // Keep natural window width/height while locking aspect to the full image.
-            baseW = baseH * imgAspect;
+        CGFloat targetAspect = baseW / baseH;
+        if (hasImage) {
+            CGFloat frameAspect = baseW / baseH;
+            CGFloat maxAspect = MAX(frameAspect, imgAspect);
+            targetAspect = imgAspect;
+            if (maxAspect > 0.0 && fabs(frameAspect - imgAspect) / maxAspect > 0.05) {
+                baseW = pw / backingScale;
+                baseH = ph / backingScale;
+            } else {
+                // Keep natural window height while locking aspect to the full image.
+                baseW = baseH * imgAspect;
+            }
         }
 
         if (baseW <= sw && baseH <= sh) {
@@ -143,20 +156,24 @@ static CGRect SNPMarkupComputeImageRect(NSScreen *screen, CGRect selectionFrame,
 
         CGFloat margin = MIN(16.0, MIN(sw, sh) * 0.05);
         CGRect safeBounds = CGRectMake(margin, margin, MAX(1.0, sw - margin * 2.0), MAX(1.0, sh - margin * 2.0));
+        CGRect fitted = SNPMarkupFitAspectInRect(safeBounds, targetAspect);
+        return CGRectMake(round(fitted.origin.x), round(fitted.origin.y), fitted.size.width, fitted.size.height);
+    }
+
+    // Fallback when selectionFrame is empty or invalid.
+    if (hasImage) {
+        CGFloat naturalW = pw / backingScale;
+        CGFloat naturalH = ph / backingScale;
+        if (naturalW <= sw && naturalH <= sh) {
+            return CGRectMake(round((sw - naturalW) * 0.5), round((sh - naturalH) * 0.5), naturalW, naturalH);
+        }
+        CGFloat margin = MIN(16.0, MIN(sw, sh) * 0.05);
+        CGRect safeBounds = CGRectMake(margin, margin, MAX(1.0, sw - margin * 2.0), MAX(1.0, sh - margin * 2.0));
         CGRect fitted = SNPMarkupFitAspectInRect(safeBounds, imgAspect);
         return CGRectMake(round(fitted.origin.x), round(fitted.origin.y), fitted.size.width, fitted.size.height);
     }
 
-    // Fallback when selectionFrame is empty or invalid: center at natural scale, fitting into screen.
-    CGFloat naturalW = pw / scale;
-    CGFloat naturalH = ph / scale;
-    if (naturalW <= sw && naturalH <= sh) {
-        return CGRectMake(round((sw - naturalW) * 0.5), round((sh - naturalH) * 0.5), naturalW, naturalH);
-    }
-    CGFloat margin = MIN(16.0, MIN(sw, sh) * 0.05);
-    CGRect safeBounds = CGRectMake(margin, margin, MAX(1.0, sw - margin * 2.0), MAX(1.0, sh - margin * 2.0));
-    CGRect fitted = SNPMarkupFitAspectInRect(safeBounds, imgAspect);
-    return CGRectMake(round(fitted.origin.x), round(fitted.origin.y), fitted.size.width, fitted.size.height);
+    return CGRectMake(0.0, 0.0, sw, sh);
 }
 
 // Compute floating toolbar origin in flipped (top-left origin) target-screen coordinates.
@@ -228,14 +245,125 @@ static BOOL SNPMarkupIsReturnEvent(NSEvent *event) {
     return blocked == 0;
 }
 
-@class SNPMarkupController;
+typedef NS_ENUM(NSInteger, SNPMarkupButtonRole) {
+    SNPMarkupButtonRoleNeutral,
+    SNPMarkupButtonRoleToggleAccent,
+    SNPMarkupButtonRolePrimaryAccent,
+};
 
-@interface SNPMarkupButton : NSButton
-@property (nonatomic, copy) void (^onRightClick)(void);
+@class SNPMarkupController;
+@class SNPMarkupIconButton;
+
+@interface SNPMarkupIconButtonCell : NSButtonCell
 @end
 
-@implementation SNPMarkupButton
+@interface SNPMarkupIconButton : NSButton
+@property (nonatomic) SNPMarkupButtonRole buttonRole;
+@property (nonatomic) BOOL accentSelected;
+@property (nonatomic) BOOL pendingEmphasis;
+@property (nonatomic, copy) void (^onRightClick)(void);
+- (void)refreshAppearance;
+@end
+
+@implementation SNPMarkupIconButtonCell
+- (void)setHighlighted:(BOOL)flag {
+    if (self.highlighted == flag) return;
+    [super setHighlighted:flag];
+    NSView *view = self.controlView;
+    if ([view isKindOfClass:[SNPMarkupIconButton class]]) {
+        [(SNPMarkupIconButton *)view refreshAppearance];
+    } else {
+        view.needsDisplay = YES;
+    }
+}
+@end
+
+@implementation SNPMarkupIconButton {
+    BOOL _hovered;
+    NSColor *_pillFillColor;
+    NSColor *_pillBorderColor;
+    CGFloat _pillBorderWidth;
+}
+
++ (Class)cellClass {
+    return [SNPMarkupIconButtonCell class];
+}
+
+- (instancetype)initWithFrame:(NSRect)frame {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+    self.bordered = NO;
+    self.title = @"";
+    self.imagePosition = NSImageOnly;
+    self.imageScaling = NSImageScaleNone;
+    self.refusesFirstResponder = NO;
+    self.focusRingType = NSFocusRingTypeExterior;
+
+    NSButtonCell *buttonCell = (NSButtonCell *)self.cell;
+    buttonCell.highlightsBy = 0;
+    buttonCell.showsStateBy = 0;
+    buttonCell.imageDimsWhenDisabled = NO;
+
+    [self refreshAppearance];
+    return self;
+}
+
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
+
+- (NSEdgeInsets)alignmentRectInsets {
+    return NSEdgeInsetsZero;
+}
+
+- (NSSize)intrinsicContentSize {
+    return NSMakeSize(SNPMarkupButtonSize, SNPMarkupButtonSize);
+}
+
+- (void)setEnabled:(BOOL)enabled {
+    [super setEnabled:enabled];
+    if (!enabled) _hovered = NO;
+    [self refreshAppearance];
+}
+
+- (void)setButtonRole:(SNPMarkupButtonRole)buttonRole {
+    if (_buttonRole == buttonRole) return;
+    _buttonRole = buttonRole;
+    [self refreshAppearance];
+}
+
+- (void)setAccentSelected:(BOOL)accentSelected {
+    if (_accentSelected == accentSelected) return;
+    _accentSelected = accentSelected;
+    [self refreshAppearance];
+}
+
+- (void)setPendingEmphasis:(BOOL)pendingEmphasis {
+    if (_pendingEmphasis == pendingEmphasis) return;
+    _pendingEmphasis = pendingEmphasis;
+    [self refreshAppearance];
+}
+
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    for (NSTrackingArea *area in self.trackingAreas) {
+        [self removeTrackingArea:area];
+    }
+    NSTrackingAreaOptions options = NSTrackingMouseEnteredAndExited |
+                                    NSTrackingActiveAlways |
+                                    NSTrackingInVisibleRect;
+    [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect options:options owner:self userInfo:nil]];
+}
+
+- (void)mouseEntered:(NSEvent *)event {
+    if (!self.enabled) return;
+    _hovered = YES;
+    [self refreshAppearance];
+}
+
+- (void)mouseExited:(NSEvent *)event {
+    if (!_hovered) return;
+    _hovered = NO;
+    [self refreshAppearance];
+}
 
 - (void)rightMouseDown:(NSEvent *)event {
     if (self.onRightClick) {
@@ -243,6 +371,106 @@ static BOOL SNPMarkupIsReturnEvent(NSEvent *event) {
         return;
     }
     [super rightMouseDown:event];
+}
+
+- (void)drawFocusRingMask {
+    NSRect ringRect = NSInsetRect(self.bounds, 1.0, 1.0);
+    [[NSBezierPath bezierPathWithRoundedRect:ringRect
+                                     xRadius:SNPMarkupButtonCornerRadius
+                                     yRadius:SNPMarkupButtonCornerRadius] fill];
+}
+
+- (NSRect)focusRingMaskBounds {
+    return self.bounds;
+}
+
+- (void)refreshAppearance {
+    NSAppearance *appearance = self.effectiveAppearance;
+    BOOL dark = SNPMarkupIsDarkAppearance(appearance);
+    BOOL highContrast = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast;
+    BOOL enabled = self.enabled;
+    BOOL pressed = enabled && (self.isHighlighted || _pendingEmphasis);
+    BOOL hovered = enabled && _hovered;
+
+    NSColor *fill = nil;
+    NSColor *border = nil;
+    CGFloat borderWidth = highContrast ? 1.25 : 1.0;
+    NSColor *ink = nil;
+
+    if (!enabled) {
+        ink = dark ? [NSColor colorWithWhite:1.0 alpha:0.26] : [NSColor colorWithWhite:0.0 alpha:0.25];
+    } else if (_buttonRole == SNPMarkupButtonRolePrimaryAccent) {
+        if (pressed) {
+            fill = SNPMarkupAccentColor(appearance, dark ? 0.34 : 0.26);
+            border = SNPMarkupAccentColor(appearance, highContrast ? 0.65 : (dark ? 0.42 : 0.36));
+            ink = SNPMarkupAccentPressedInkColor(appearance);
+        } else if (hovered) {
+            fill = SNPMarkupAccentColor(appearance, dark ? 0.25 : 0.19);
+            border = SNPMarkupAccentColor(appearance, highContrast ? 0.58 : (dark ? 0.36 : 0.30));
+            ink = SNPMarkupAccentColor(appearance, 1.0);
+        } else {
+            fill = SNPMarkupAccentColor(appearance, dark ? 0.16 : 0.12);
+            border = SNPMarkupAccentColor(appearance, highContrast ? 0.50 : (dark ? 0.26 : 0.22));
+            ink = SNPMarkupAccentColor(appearance, 1.0);
+        }
+    } else if (_buttonRole == SNPMarkupButtonRoleToggleAccent && _accentSelected) {
+        if (pressed) {
+            fill = SNPMarkupAccentColor(appearance, dark ? 0.34 : 0.26);
+            border = SNPMarkupAccentColor(appearance, highContrast ? 0.65 : (dark ? 0.42 : 0.36));
+            ink = SNPMarkupAccentPressedInkColor(appearance);
+        } else if (hovered) {
+            fill = SNPMarkupAccentColor(appearance, dark ? 0.26 : 0.20);
+            border = SNPMarkupAccentColor(appearance, highContrast ? 0.58 : (dark ? 0.36 : 0.32));
+            ink = SNPMarkupAccentColor(appearance, 1.0);
+        } else {
+            fill = SNPMarkupAccentColor(appearance, dark ? 0.20 : 0.14);
+            border = SNPMarkupAccentColor(appearance, highContrast ? 0.55 : (dark ? 0.32 : 0.26));
+            ink = SNPMarkupAccentColor(appearance, 1.0);
+        }
+    } else {
+        if (pressed) {
+            fill = dark ? [NSColor colorWithWhite:1.0 alpha:0.18] : [NSColor colorWithWhite:0.0 alpha:0.12];
+            ink = dark ? [NSColor colorWithWhite:1.0 alpha:0.98] : [NSColor colorWithWhite:0.0 alpha:0.95];
+        } else if (hovered) {
+            fill = dark ? [NSColor colorWithWhite:1.0 alpha:0.10] : [NSColor colorWithWhite:0.0 alpha:0.06];
+            ink = dark ? [NSColor colorWithWhite:1.0 alpha:0.95] : [NSColor colorWithWhite:0.0 alpha:0.90];
+        } else {
+            ink = dark ? [NSColor colorWithWhite:1.0 alpha:0.84] : [NSColor colorWithWhite:0.0 alpha:0.76];
+        }
+        if (highContrast && (hovered || pressed)) {
+            border = dark ? [NSColor colorWithWhite:1.0 alpha:0.35] : [NSColor colorWithWhite:0.0 alpha:0.30];
+        }
+    }
+
+    _pillFillColor = fill;
+    _pillBorderColor = border;
+    _pillBorderWidth = borderWidth;
+    self.contentTintColor = ink;
+    self.needsDisplay = YES;
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+    if (_pillFillColor || _pillBorderColor) {
+        NSRect pillRect = NSInsetRect(self.bounds, 0.5, 0.5);
+        NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:pillRect
+                                                             xRadius:SNPMarkupButtonCornerRadius
+                                                             yRadius:SNPMarkupButtonCornerRadius];
+        if (_pillFillColor) {
+            [_pillFillColor setFill];
+            [path fill];
+        }
+        if (_pillBorderColor) {
+            [_pillBorderColor setStroke];
+            path.lineWidth = _pillBorderWidth;
+            [path stroke];
+        }
+    }
+    [super drawRect:dirtyRect];
+}
+
+- (void)viewDidChangeEffectiveAppearance {
+    [super viewDidChangeEffectiveAppearance];
+    [self refreshAppearance];
 }
 @end
 
@@ -277,7 +505,7 @@ static BOOL SNPMarkupIsReturnEvent(NSEvent *event) {
     self.layer = root;
     self.wantsLayer = YES;
 
-    CGColorRef shadeColor = [NSColor colorWithWhite:0 alpha:0.28].CGColor;
+    CGColorRef shadeColor = [NSColor colorWithWhite:0 alpha:SNPMarkupShadeOpacity].CGColor;
     for (NSUInteger i = 0; i < 4; i++) {
         _shade[i] = [CALayer layer];
         _shade[i].backgroundColor = shadeColor;
@@ -287,6 +515,7 @@ static BOOL SNPMarkupIsReturnEvent(NSEvent *event) {
     _imageLayer = [CALayer layer];
     _imageLayer.contentsGravity = kCAGravityResize;
     _imageLayer.minificationFilter = kCAFilterTrilinear;
+    _imageLayer.hidden = YES;
     [root addSublayer:_imageLayer];
 
     _shadowOutline = [CALayer layer];
@@ -309,6 +538,14 @@ static BOOL SNPMarkupIsReturnEvent(NSEvent *event) {
 - (BOOL)isOpaque { return NO; }
 - (NSView *)hitTest:(NSPoint)point { return nil; }
 
+- (void)setFrameSize:(NSSize)newSize {
+    [super setFrameSize:newSize];
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    [self layoutLayers];
+    [CATransaction commit];
+}
+
 - (void)configureWithImage:(CGImageRef)image imageRectInParent:(CGRect)imageRect parentView:(NSView *)parentView scale:(CGFloat)scale {
     _imageRect = [self convertRect:imageRect fromView:parentView];
     CGFloat contentsScale = scale > 0.0 ? scale : 1.0;
@@ -317,6 +554,7 @@ static BOOL SNPMarkupIsReturnEvent(NSEvent *event) {
     self.layer.contentsScale = contentsScale;
     _imageLayer.contentsScale = contentsScale;
     _imageLayer.contents = (__bridge id)image;
+    _imageLayer.hidden = (image == NULL);
     [self layoutLayers];
     [CATransaction commit];
 }
@@ -325,6 +563,7 @@ static BOOL SNPMarkupIsReturnEvent(NSEvent *event) {
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     _imageLayer.contents = nil;
+    _imageLayer.hidden = YES;
     [CATransaction commit];
 }
 
@@ -370,20 +609,22 @@ static BOOL SNPMarkupIsReturnEvent(NSEvent *event) {
 @end
 
 @interface SNPMarkupToolbarView : NSView
-@property (nonatomic, readonly) SNPMarkupButton *rectangleButton;
-@property (nonatomic, readonly) SNPMarkupButton *clearButton;
-@property (nonatomic, readonly) SNPMarkupButton *cancelButton;
-@property (nonatomic, readonly) SNPMarkupButton *confirmButton;
+@property (nonatomic, readonly) SNPMarkupIconButton *rectangleButton;
+@property (nonatomic, readonly) SNPMarkupIconButton *clearButton;
+@property (nonatomic, readonly) SNPMarkupIconButton *cancelButton;
+@property (nonatomic, readonly) SNPMarkupIconButton *confirmButton;
 @property (nonatomic, copy) void (^onRightClick)(void);
 - (void)updateForRectangleToolActive:(BOOL)active hasRectangle:(BOOL)hasRect;
+- (void)setConfirmPending:(BOOL)pending;
 - (void)refreshAppearance;
 @end
 
 @implementation SNPMarkupToolbarView {
     NSVisualEffectView *_surfaceView;
     NSView *_opaqueBackdrop;
+    NSView *_surfaceTintView;
     NSStackView *_stack;
-    NSBox *_separator;
+    NSView *_separator;
     BOOL _rectangleActive;
     BOOL _hasRectangle;
 }
@@ -400,10 +641,11 @@ static BOOL SNPMarkupIsReturnEvent(NSEvent *event) {
     _surfaceView = [[NSVisualEffectView alloc] initWithFrame:NSZeroRect];
     _surfaceView.translatesAutoresizingMaskIntoConstraints = NO;
     _surfaceView.material = NSVisualEffectMaterialPopover;
-    _surfaceView.blendingMode = NSVisualEffectBlendingModeWithinWindow;
+    _surfaceView.blendingMode = NSVisualEffectBlendingModeBehindWindow;
     _surfaceView.state = NSVisualEffectStateActive;
     _surfaceView.wantsLayer = YES;
     _surfaceView.layer.cornerRadius = SNPMarkupToolbarCornerRadius;
+    _surfaceView.layer.cornerCurve = kCACornerCurveContinuous;
     _surfaceView.layer.masksToBounds = YES;
     _surfaceView.layer.borderWidth = 1.0;
     [self addSubview:_surfaceView];
@@ -414,41 +656,48 @@ static BOOL SNPMarkupIsReturnEvent(NSEvent *event) {
     _opaqueBackdrop.hidden = YES;
     [_surfaceView addSubview:_opaqueBackdrop];
 
-    NSImageSymbolConfiguration *symbolConfig =
-        [NSImageSymbolConfiguration configurationWithPointSize:12.5 weight:NSFontWeightMedium];
+    _surfaceTintView = [[NSView alloc] initWithFrame:NSZeroRect];
+    _surfaceTintView.translatesAutoresizingMaskIntoConstraints = NO;
+    _surfaceTintView.wantsLayer = YES;
+    [_surfaceView addSubview:_surfaceTintView];
 
-    _rectangleButton = [self makeButtonWithTitle:SNPMarkupLocalized(@"Rectangle")
-                                      symbolName:@"rectangle"
-                                    symbolConfig:symbolConfig
-                                      buttonType:NSButtonTypePushOnPushOff];
+    NSImageSymbolConfiguration *toolConfig =
+        [NSImageSymbolConfiguration configurationWithPointSize:14.0 weight:NSFontWeightMedium];
+    NSImageSymbolConfiguration *actionConfig =
+        [NSImageSymbolConfiguration configurationWithPointSize:13.5 weight:NSFontWeightMedium];
+    NSImageSymbolConfiguration *confirmConfig =
+        [NSImageSymbolConfiguration configurationWithPointSize:13.5 weight:NSFontWeightSemibold];
+
+    _rectangleButton = [self makeIconButtonWithSymbolName:@"rectangle"
+                                             symbolConfig:toolConfig
+                                               buttonType:NSButtonTypePushOnPushOff
+                                                     role:SNPMarkupButtonRoleToggleAccent];
     _rectangleButton.accessibilityLabel = SNPMarkupLocalized(@"Rectangle");
 
-    _clearButton = [self makeButtonWithTitle:SNPMarkupLocalized(@"Clear")
-                                  symbolName:@"xmark.circle"
-                                symbolConfig:symbolConfig
-                                  buttonType:NSButtonTypeMomentaryPushIn];
+    _clearButton = [self makeIconButtonWithSymbolName:@"arrow.uturn.backward"
+                                         symbolConfig:toolConfig
+                                           buttonType:NSButtonTypeMomentaryPushIn
+                                                 role:SNPMarkupButtonRoleNeutral];
     _clearButton.toolTip = SNPMarkupLocalized(@"Clear Rectangle");
     _clearButton.accessibilityLabel = SNPMarkupLocalized(@"Clear Rectangle");
-    _clearButton.hidden = YES;
 
-    _separator = [[NSBox alloc] initWithFrame:NSZeroRect];
-    _separator.boxType = NSBoxSeparator;
+    _separator = [[NSView alloc] initWithFrame:NSZeroRect];
     _separator.translatesAutoresizingMaskIntoConstraints = NO;
+    _separator.wantsLayer = YES;
     [_separator.widthAnchor constraintEqualToConstant:1.0].active = YES;
-    [_separator.heightAnchor constraintEqualToConstant:18.0].active = YES;
+    [_separator.heightAnchor constraintEqualToConstant:16.0].active = YES;
 
-    _cancelButton = [self makeButtonWithTitle:SNPMarkupLocalized(@"Cancel")
-                                   symbolName:nil
-                                 symbolConfig:symbolConfig
-                                   buttonType:NSButtonTypeMomentaryPushIn];
+    _cancelButton = [self makeIconButtonWithSymbolName:@"xmark"
+                                          symbolConfig:actionConfig
+                                            buttonType:NSButtonTypeMomentaryPushIn
+                                                  role:SNPMarkupButtonRoleNeutral];
     _cancelButton.toolTip = SNPMarkupLocalized(@"Cancel Screenshot");
     _cancelButton.accessibilityLabel = SNPMarkupLocalized(@"Cancel");
 
-    _confirmButton = [self makeButtonWithTitle:SNPMarkupLocalized(@"Copy")
-                                    symbolName:@"doc.on.doc"
-                                  symbolConfig:symbolConfig
-                                    buttonType:NSButtonTypeMomentaryPushIn];
-    _confirmButton.keyEquivalent = @"\r";
+    _confirmButton = [self makeIconButtonWithSymbolName:@"checkmark"
+                                           symbolConfig:confirmConfig
+                                             buttonType:NSButtonTypeMomentaryPushIn
+                                                   role:SNPMarkupButtonRolePrimaryAccent];
     _confirmButton.toolTip = SNPMarkupLocalized(@"Copy Screenshot");
     _confirmButton.accessibilityLabel = SNPMarkupLocalized(@"Copy");
 
@@ -456,9 +705,11 @@ static BOOL SNPMarkupIsReturnEvent(NSEvent *event) {
     _stack.translatesAutoresizingMaskIntoConstraints = NO;
     _stack.orientation = NSUserInterfaceLayoutOrientationHorizontal;
     _stack.alignment = NSLayoutAttributeCenterY;
-    _stack.spacing = 6.0;
-    _stack.detachesHiddenViews = YES;
-    _stack.edgeInsets = NSEdgeInsetsMake(6.0, 8.0, 6.0, 8.0);
+    _stack.spacing = 3.0;
+    _stack.detachesHiddenViews = NO;
+    _stack.edgeInsets = NSEdgeInsetsMake(4.0, 5.0, 4.0, 5.0);
+    [_stack setCustomSpacing:5.0 afterView:_clearButton];
+    [_stack setCustomSpacing:5.0 afterView:_separator];
     [_surfaceView addSubview:_stack];
 
     [NSLayoutConstraint activateConstraints:@[
@@ -472,6 +723,11 @@ static BOOL SNPMarkupIsReturnEvent(NSEvent *event) {
         [_opaqueBackdrop.topAnchor constraintEqualToAnchor:_surfaceView.topAnchor],
         [_opaqueBackdrop.bottomAnchor constraintEqualToAnchor:_surfaceView.bottomAnchor],
 
+        [_surfaceTintView.leadingAnchor constraintEqualToAnchor:_surfaceView.leadingAnchor],
+        [_surfaceTintView.trailingAnchor constraintEqualToAnchor:_surfaceView.trailingAnchor],
+        [_surfaceTintView.topAnchor constraintEqualToAnchor:_surfaceView.topAnchor],
+        [_surfaceTintView.bottomAnchor constraintEqualToAnchor:_surfaceView.bottomAnchor],
+
         [_stack.leadingAnchor constraintEqualToAnchor:_surfaceView.leadingAnchor],
         [_stack.trailingAnchor constraintEqualToAnchor:_surfaceView.trailingAnchor],
         [_stack.topAnchor constraintEqualToAnchor:_surfaceView.topAnchor],
@@ -482,25 +738,27 @@ static BOOL SNPMarkupIsReturnEvent(NSEvent *event) {
     return self;
 }
 
-- (SNPMarkupButton *)makeButtonWithTitle:(NSString *)title
-                              symbolName:(NSString *)symbolName
-                            symbolConfig:(NSImageSymbolConfiguration *)symbolConfig
-                              buttonType:(NSButtonType)buttonType {
-    SNPMarkupButton *button = [[SNPMarkupButton alloc] initWithFrame:NSZeroRect];
+- (SNPMarkupIconButton *)makeIconButtonWithSymbolName:(NSString *)symbolName
+                                         symbolConfig:(NSImageSymbolConfiguration *)symbolConfig
+                                           buttonType:(NSButtonType)buttonType
+                                                 role:(SNPMarkupButtonRole)role {
+    SNPMarkupIconButton *button = [[SNPMarkupIconButton alloc] initWithFrame:NSZeroRect];
     button.translatesAutoresizingMaskIntoConstraints = NO;
-    button.bezelStyle = NSBezelStylePush;
-    button.controlSize = NSControlSizeRegular;
     [button setButtonType:buttonType];
-    button.title = title;
-    button.font = [NSFont systemFontOfSize:12.5 weight:NSFontWeightMedium];
-    if (symbolName) {
-        NSImage *symbol = [NSImage imageWithSystemSymbolName:symbolName accessibilityDescription:nil];
-        if (symbol) {
-            button.image = [symbol imageWithSymbolConfiguration:symbolConfig] ?: symbol;
-            button.imagePosition = NSImageLeading;
-            button.imageHugsTitle = YES;
-        }
+    button.buttonRole = role;
+
+    NSImage *symbol = [NSImage imageWithSystemSymbolName:symbolName accessibilityDescription:nil];
+    if (symbol) {
+        NSImage *configured = [symbol imageWithSymbolConfiguration:symbolConfig] ?: symbol;
+        configured.template = YES;
+        button.image = configured;
     }
+
+    [NSLayoutConstraint activateConstraints:@[
+        [button.widthAnchor constraintEqualToConstant:SNPMarkupButtonSize],
+        [button.heightAnchor constraintEqualToConstant:SNPMarkupButtonSize],
+    ]];
+
     __weak typeof(self) weakSelf = self;
     button.onRightClick = ^{
         __strong typeof(weakSelf) strongSelf = weakSelf;
@@ -509,15 +767,16 @@ static BOOL SNPMarkupIsReturnEvent(NSEvent *event) {
     return button;
 }
 
-- (NSAttributedString *)attributedTitle:(NSString *)title color:(NSColor *)color {
-    NSMutableParagraphStyle *paragraph = [[NSMutableParagraphStyle alloc] init];
-    paragraph.alignment = NSTextAlignmentCenter;
-    paragraph.lineBreakMode = NSLineBreakByClipping;
-    return [[NSAttributedString alloc] initWithString:title attributes:@{
-        NSFontAttributeName: [NSFont systemFontOfSize:12.5 weight:NSFontWeightMedium],
-        NSForegroundColorAttributeName: color,
-        NSParagraphStyleAttributeName: paragraph,
-    }];
+- (void)layout {
+    [super layout];
+    if (!CGRectIsEmpty(self.bounds)) {
+        CGPathRef shadowPath = CGPathCreateWithRoundedRect(self.bounds,
+                                                           SNPMarkupToolbarCornerRadius,
+                                                           SNPMarkupToolbarCornerRadius,
+                                                           NULL);
+        self.layer.shadowPath = shadowPath;
+        CGPathRelease(shadowPath);
+    }
 }
 
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
@@ -547,6 +806,7 @@ static BOOL SNPMarkupIsReturnEvent(NSEvent *event) {
     _rectangleActive = active;
     _hasRectangle = hasRect;
     _rectangleButton.state = active ? NSControlStateValueOn : NSControlStateValueOff;
+    _rectangleButton.accentSelected = active;
     if (active) {
         _rectangleButton.toolTip = SNPMarkupLocalized(@"Stop Drawing Rectangle");
     } else if (hasRect) {
@@ -554,8 +814,14 @@ static BOOL SNPMarkupIsReturnEvent(NSEvent *event) {
     } else {
         _rectangleButton.toolTip = SNPMarkupLocalized(@"Draw Rectangle");
     }
-    _clearButton.hidden = !hasRect;
+    // Keep Clear in its fixed slot (disabled when empty) so the toolbar never jumps.
+    _clearButton.hidden = NO;
+    _clearButton.enabled = hasRect;
     [self refreshAppearance];
+}
+
+- (void)setConfirmPending:(BOOL)pending {
+    _confirmButton.pendingEmphasis = pending;
 }
 
 - (void)refreshAppearance {
@@ -565,43 +831,48 @@ static BOOL SNPMarkupIsReturnEvent(NSEvent *event) {
     BOOL highContrast = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast;
 
     _opaqueBackdrop.hidden = !reduceTransparency;
+    _surfaceTintView.hidden = reduceTransparency;
     _surfaceView.state = reduceTransparency ? NSVisualEffectStateInactive : NSVisualEffectStateActive;
 
     [appearance performAsCurrentDrawingAppearance:^{
         if (reduceTransparency) {
-            _opaqueBackdrop.layer.backgroundColor = NSColor.windowBackgroundColor.CGColor;
+            NSColor *opaqueBg = dark ? SNPMarkupColorFromRGB(0x26272B, 1.0) : SNPMarkupColorFromRGB(0xF8F8FA, 1.0);
+            _opaqueBackdrop.layer.backgroundColor = opaqueBg.CGColor;
+        } else {
+            NSColor *veil = dark ? SNPMarkupColorFromRGB(0x1E1F24, 0.56) : [NSColor colorWithWhite:1.0 alpha:0.64];
+            _surfaceTintView.layer.backgroundColor = veil.CGColor;
         }
+
         NSColor *borderColor;
         if (highContrast) {
             borderColor = [NSColor.labelColor colorWithAlphaComponent:0.45];
         } else if (dark) {
-            borderColor = [NSColor colorWithWhite:1.0 alpha:0.18];
+            borderColor = [NSColor colorWithWhite:1.0 alpha:0.15];
         } else {
-            borderColor = [NSColor colorWithWhite:0.0 alpha:0.12];
+            borderColor = [NSColor colorWithWhite:0.0 alpha:0.10];
         }
         _surfaceView.layer.borderColor = borderColor.CGColor;
         _surfaceView.layer.borderWidth = highContrast ? 1.5 : 1.0;
 
-        self.layer.shadowColor = NSColor.blackColor.CGColor;
-        self.layer.shadowOpacity = dark ? 0.45f : 0.22f;
-        self.layer.shadowRadius = 12.0;
-        self.layer.shadowOffset = CGSizeMake(0.0, -4.0);
-
-        NSString *rectTitle = SNPMarkupLocalized(@"Rectangle");
-        if (_rectangleActive) {
-            _rectangleButton.bezelColor = SNPMarkupActiveToolBezelColor(appearance);
-            _rectangleButton.contentTintColor = NSColor.whiteColor;
-            _rectangleButton.attributedTitle = [self attributedTitle:rectTitle color:NSColor.whiteColor];
+        NSColor *sepColor;
+        if (highContrast) {
+            sepColor = [NSColor.labelColor colorWithAlphaComponent:0.35];
+        } else if (dark) {
+            sepColor = [NSColor colorWithWhite:1.0 alpha:0.14];
         } else {
-            _rectangleButton.bezelColor = nil;
-            _rectangleButton.contentTintColor = _hasRectangle ? SNPMarkupOutlineRedColor() : nil;
-            _rectangleButton.attributedTitle = [self attributedTitle:rectTitle color:NSColor.labelColor];
+            sepColor = [NSColor colorWithWhite:0.0 alpha:0.11];
         }
+        _separator.layer.backgroundColor = sepColor.CGColor;
 
-        NSString *copyTitle = SNPMarkupLocalized(@"Copy");
-        _confirmButton.bezelColor = SNPMarkupPrimaryButtonBezelColor(appearance);
-        _confirmButton.contentTintColor = NSColor.whiteColor;
-        _confirmButton.attributedTitle = [self attributedTitle:copyTitle color:NSColor.whiteColor];
+        self.layer.shadowColor = NSColor.blackColor.CGColor;
+        self.layer.shadowOpacity = dark ? 0.42f : 0.16f;
+        self.layer.shadowRadius = dark ? 12.0 : 10.0;
+        self.layer.shadowOffset = CGSizeMake(0.0, dark ? -4.0 : -3.0);
+
+        [_rectangleButton refreshAppearance];
+        [_clearButton refreshAppearance];
+        [_cancelButton refreshAppearance];
+        [_confirmButton refreshAppearance];
     }];
 }
 
@@ -625,16 +896,22 @@ static BOOL SNPMarkupIsReturnEvent(NSEvent *event) {
 @property (nonatomic, weak) SNPMarkupController *controller;
 @end
 
-@interface SNPMarkupPanel : NSPanel
-@property (nonatomic, weak) SNPMarkupController *controller;
+@interface SNPMarkupSavedPanel : NSObject
+@property (nonatomic, strong) NSPanel *panel;
+@property (nonatomic, strong) NSView *previousContentView;
+@property (nonatomic, weak) NSView *previousInitialFirstResponder;
+@end
+
+@implementation SNPMarkupSavedPanel
 @end
 
 @interface SNPMarkupController : NSObject
-- (instancetype)initWithScreen:(NSScreen *)screen
-                selectionFrame:(CGRect)selectionFrame
-                         image:(CGImageRef)image
-                    completion:(SNPMarkupCompletion)completion;
+- (instancetype)initWithSelectionPanel:(NSPanel *)selectionPanel
+                           otherPanels:(NSArray<NSPanel *> *)otherPanels
+                        selectionFrame:(CGRect)selectionFrame
+                            completion:(SNPMarkupCompletion)completion;
 - (void)show;
+- (void)setImage:(CGImageRef)image;
 - (void)confirm;
 - (void)cancel;
 - (void)focusPrimaryPanel;
@@ -666,6 +943,28 @@ static BOOL SNPMarkupIsReturnEvent(NSEvent *event) {
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
 - (BOOL)hasCommittedRectangle { return _hasCommitted; }
 - (CGRect)normalizedRectangle { return _hasCommitted ? _committedNormalized : CGRectZero; }
+
+- (void)setImageRect:(CGRect)imageRect {
+    if (CGRectEqualToRect(_imageRect, imageRect)) return;
+    CGRect oldRect = _imageRect;
+    _imageRect = imageRect;
+    if (_dragging && !CGRectIsEmpty(oldRect) && !CGRectIsEmpty(imageRect)) {
+        CGFloat ow = CGRectGetWidth(oldRect), oh = CGRectGetHeight(oldRect);
+        CGFloat nw = CGRectGetWidth(imageRect), nh = CGRectGetHeight(imageRect);
+        if (ow > 0.0 && oh > 0.0 && nw > 0.0 && nh > 0.0) {
+            _dragAnchor = CGPointMake(
+                CGRectGetMinX(imageRect) + ((_dragAnchor.x - CGRectGetMinX(oldRect)) / ow) * nw,
+                CGRectGetMinY(imageRect) + ((_dragAnchor.y - CGRectGetMinY(oldRect)) / oh) * nh
+            );
+            _dragCurrent = CGPointMake(
+                CGRectGetMinX(imageRect) + ((_dragCurrent.x - CGRectGetMinX(oldRect)) / ow) * nw,
+                CGRectGetMinY(imageRect) + ((_dragCurrent.y - CGRectGetMinY(oldRect)) / oh) * nh
+            );
+        }
+    }
+    self.needsDisplay = YES;
+    [self.window invalidateCursorRectsForView:self];
+}
 
 - (void)setRectangleToolActive:(BOOL)rectangleToolActive {
     if (_rectangleToolActive == rectangleToolActive) return;
@@ -845,7 +1144,7 @@ static BOOL SNPMarkupIsReturnEvent(NSEvent *event) {
     self = [super initWithFrame:frame];
     if (!self) return nil;
     self.wantsLayer = YES;
-    self.layer.backgroundColor = [NSColor colorWithWhite:0 alpha:0.28].CGColor;
+    self.layer.backgroundColor = [NSColor colorWithWhite:0 alpha:SNPMarkupShadeOpacity].CGColor;
     return self;
 }
 
@@ -872,60 +1171,63 @@ static BOOL SNPMarkupIsReturnEvent(NSEvent *event) {
 }
 @end
 
-@implementation SNPMarkupPanel
-- (BOOL)canBecomeKeyWindow { return YES; }
-- (BOOL)canBecomeMainWindow { return NO; }
-
-- (BOOL)performKeyEquivalent:(NSEvent *)event {
-    if (event.type == NSEventTypeKeyDown && [self.controller handleKeyEvent:event]) {
-        return YES;
-    }
-    return [super performKeyEquivalent:event];
-}
-
-- (void)keyDown:(NSEvent *)event {
-    if ([self.controller handleKeyEvent:event]) return;
-    [super keyDown:event];
-}
-
-- (void)cancelOperation:(id)sender {
-    [self.controller cancel];
-}
-@end
-
 static SNPMarkupController *activeMarkupController;
 
+static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
+    if (!panel) return nil;
+    if (panel.screen && !CGRectIsEmpty(panel.screen.frame)) return panel.screen;
+    CGRect panelFrame = panel.frame;
+    if (SNPMarkupRectIsFinite(panelFrame) && !CGRectIsEmpty(panelFrame)) {
+        CGPoint center = CGPointMake(CGRectGetMidX(panelFrame), CGRectGetMidY(panelFrame));
+        for (NSScreen *candidate in NSScreen.screens) {
+            if (CGRectContainsPoint(candidate.frame, center)) return candidate;
+        }
+        for (NSScreen *candidate in NSScreen.screens) {
+            if (CGRectIntersectsRect(candidate.frame, panelFrame)) return candidate;
+        }
+    }
+    return NSScreen.mainScreen ?: NSScreen.screens.firstObject;
+}
+
 @implementation SNPMarkupController {
-    NSScreen *_screen;
+    NSPanel *_selectionPanel;
+    NSArray<NSPanel *> *_otherPanels;
     CGRect _selectionFrame;
     CGImageRef _image;
     SNPMarkupCompletion _completion;
     BOOL _finished;
+    BOOL _pendingConfirm;
+    CGRect _pendingConfirmRect;
 
-    SNPMarkupPanel *_panel;
-    NSMutableArray<SNPMarkupPanel *> *_dimPanels;
+    SNPMarkupSavedPanel *_savedSelectionPanel;
+    NSMutableArray<SNPMarkupSavedPanel *> *_savedOtherPanels;
     SNPMarkupBackdropView *_backdropView;
     SNPMarkupCanvasView *_canvasView;
     SNPMarkupToolbarView *_toolbarView;
     CGRect _imageRect;
+    id _keyMonitor;
     id _accessibilityObserver;
 }
 
-- (instancetype)initWithScreen:(NSScreen *)screen
-                selectionFrame:(CGRect)selectionFrame
-                         image:(CGImageRef)image
-                    completion:(SNPMarkupCompletion)completion {
+- (instancetype)initWithSelectionPanel:(NSPanel *)selectionPanel
+                           otherPanels:(NSArray<NSPanel *> *)otherPanels
+                        selectionFrame:(CGRect)selectionFrame
+                            completion:(SNPMarkupCompletion)completion {
     self = [super init];
     if (!self) return nil;
-    _screen = screen;
+    _selectionPanel = selectionPanel;
+    _otherPanels = [otherPanels copy] ?: @[];
     _selectionFrame = selectionFrame;
-    _image = CGImageRetain(image);
     _completion = [completion copy];
-    _dimPanels = [NSMutableArray array];
+    _savedOtherPanels = [NSMutableArray array];
     return self;
 }
 
 - (void)dealloc {
+    if (_keyMonitor) {
+        [NSEvent removeMonitor:_keyMonitor];
+        _keyMonitor = nil;
+    }
     if (_accessibilityObserver) {
         [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:_accessibilityObserver];
         _accessibilityObserver = nil;
@@ -936,38 +1238,45 @@ static SNPMarkupController *activeMarkupController;
     }
 }
 
-- (SNPMarkupPanel *)createOverlayPanelForScreen:(NSScreen *)screen {
-    SNPMarkupPanel *panel = [[SNPMarkupPanel alloc]
-        initWithContentRect:screen.frame
-                  styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
-                    backing:NSBackingStoreBuffered
-                      defer:NO
-                     screen:screen];
-    panel.controller = self;
-    panel.releasedWhenClosed = NO;
-    panel.opaque = NO;
-    panel.backgroundColor = NSColor.clearColor;
-    panel.hasShadow = NO;
-    panel.animationBehavior = NSWindowAnimationBehaviorNone;
-    panel.hidesOnDeactivate = NO;
-    panel.becomesKeyOnlyIfNeeded = NO;
-    panel.acceptsMouseMovedEvents = YES;
-    panel.level = NSScreenSaverWindowLevel;
-    panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
-                               NSWindowCollectionBehaviorFullScreenAuxiliary |
-                               NSWindowCollectionBehaviorStationary |
-                               NSWindowCollectionBehaviorIgnoresCycle;
-    panel.title = SNPMarkupLocalized(@"Screenshot Markup");
-    [panel setFrame:screen.frame display:NO];
-    return panel;
+- (CGFloat)backingScale {
+    if (_selectionPanel.backingScaleFactor > 0.0) return _selectionPanel.backingScaleFactor;
+    NSScreen *screen = SNPMarkupResolveScreenForPanel(_selectionPanel);
+    if (screen.backingScaleFactor > 0.0) return screen.backingScaleFactor;
+    return 1.0;
+}
+
+- (BOOL)isAttachedPanel:(NSWindow *)window {
+    if (!window || _finished) return NO;
+    if (window == _selectionPanel) return YES;
+    for (SNPMarkupSavedPanel *saved in _savedOtherPanels) {
+        if (window == saved.panel) return YES;
+    }
+    return NO;
+}
+
+- (SNPMarkupSavedPanel *)captureStateForPanel:(NSPanel *)panel {
+    SNPMarkupSavedPanel *saved = [[SNPMarkupSavedPanel alloc] init];
+    saved.panel = panel;
+    saved.previousContentView = panel.contentView;
+    saved.previousInitialFirstResponder = panel.initialFirstResponder;
+    return saved;
 }
 
 - (void)show {
-    CGRect screenFrame = _screen.frame;
-    NSRect localBounds = NSMakeRect(0, 0, CGRectGetWidth(screenFrame), CGRectGetHeight(screenFrame));
-    _imageRect = SNPMarkupComputeImageRect(_screen, _selectionFrame, _image);
+    CGRect panelFrame = _selectionPanel.frame;
+    NSRect localBounds = NSMakeRect(0.0, 0.0, CGRectGetWidth(panelFrame), CGRectGetHeight(panelFrame));
+    CGFloat scale = [self backingScale];
+    _imageRect = SNPMarkupComputeImageRect(panelFrame, scale, _selectionFrame, NULL);
 
-    _panel = [self createOverlayPanelForScreen:_screen];
+    _savedSelectionPanel = [self captureStateForPanel:_selectionPanel];
+
+    NSMutableSet<NSPanel *> *seen = [NSMutableSet setWithObject:_selectionPanel];
+    for (NSPanel *other in _otherPanels) {
+        if (![other isKindOfClass:[NSPanel class]] || [seen containsObject:other]) continue;
+        [seen addObject:other];
+        [_savedOtherPanels addObject:[self captureStateForPanel:other]];
+    }
+
     SNPMarkupRootView *rootView = [[SNPMarkupRootView alloc] initWithFrame:localBounds];
 
     _backdropView = [[SNPMarkupBackdropView alloc] initWithFrame:localBounds];
@@ -997,69 +1306,103 @@ static SNPMarkupController *activeMarkupController;
     // Keep the toolbar as a sibling above the canvas so canvas accessibility never hides toolbar buttons.
     [rootView addSubview:_toolbarView];
 
-    _panel.contentView = rootView;
-    _panel.initialFirstResponder = _canvasView;
-    [_backdropView configureWithImage:_image
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+
+    // Swap content views in-place without ordering out or replacing the shared panels.
+    _selectionPanel.contentView = rootView;
+    _selectionPanel.initialFirstResponder = _canvasView;
+    [_backdropView configureWithImage:NULL
                     imageRectInParent:_imageRect
                            parentView:_canvasView
-                                scale:_screen.backingScaleFactor];
+                                scale:scale];
     [_toolbarView refreshAppearance];
     [self layoutToolbarAndKeyLoop];
 
-    // Dim any secondary screens so the captured image stays the clear focal point.
-    NSNumber *targetDisplay = _screen.deviceDescription[@"NSScreenNumber"];
-    for (NSScreen *other in NSScreen.screens) {
-        NSNumber *otherDisplay = other.deviceDescription[@"NSScreenNumber"];
-        if (other == _screen || (targetDisplay && otherDisplay && [targetDisplay isEqualToNumber:otherDisplay])) {
-            continue;
-        }
-        SNPMarkupPanel *dimPanel = [self createOverlayPanelForScreen:other];
-        SNPMarkupDimView *dimView = [[SNPMarkupDimView alloc] initWithFrame:NSMakeRect(0, 0, NSWidth(other.frame), NSHeight(other.frame))];
+    for (SNPMarkupSavedPanel *saved in _savedOtherPanels) {
+        CGRect otherFrame = saved.panel.frame;
+        SNPMarkupDimView *dimView = [[SNPMarkupDimView alloc]
+            initWithFrame:NSMakeRect(0.0, 0.0, CGRectGetWidth(otherFrame), CGRectGetHeight(otherFrame))];
         dimView.controller = self;
-        dimPanel.contentView = dimView;
-        [_dimPanels addObject:dimPanel];
+        saved.panel.contentView = dimView;
+        saved.panel.initialFirstResponder = dimView;
     }
+
+    [CATransaction commit];
+
+    _keyMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown
+                                                        handler:^NSEvent *(NSEvent *event) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf || strongSelf->_finished) return event;
+        NSWindow *targetWindow = event.window ?: NSApp.keyWindow;
+        if (![strongSelf isAttachedPanel:targetWindow]) return event;
+        if ([strongSelf handleKeyEvent:event]) return nil;
+        return event;
+    }];
 
     _accessibilityObserver = [NSWorkspace.sharedWorkspace.notificationCenter
         addObserverForName:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
                     object:nil
                      queue:NSOperationQueue.mainQueue
                 usingBlock:^(NSNotification *note) {
+        (void)note;
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf || strongSelf->_finished) return;
         [strongSelf->_backdropView refreshAppearance];
         [strongSelf->_toolbarView refreshAppearance];
     }];
 
-    for (SNPMarkupPanel *dimPanel in _dimPanels) {
-        [dimPanel orderFrontRegardless];
+    for (SNPMarkupSavedPanel *saved in _savedOtherPanels) {
+        if (!saved.panel.isVisible) {
+            [saved.panel orderFrontRegardless];
+        }
     }
-    [_panel orderFrontRegardless];
-    [_panel makeKeyWindow];
-    [_panel makeFirstResponder:_canvasView];
-    [_panel invalidateCursorRectsForView:_canvasView];
-    [_panel invalidateCursorRectsForView:_toolbarView];
+    if (!_selectionPanel.isVisible) {
+        [_selectionPanel orderFrontRegardless];
+    }
+    [_selectionPanel makeKeyWindow];
+    [_selectionPanel makeFirstResponder:_canvasView];
+    [_selectionPanel invalidateCursorRectsForView:_canvasView];
+    [_selectionPanel invalidateCursorRectsForView:_toolbarView];
+    [NSCursor.arrowCursor set];
 }
 
-- (void)layoutToolbarAndKeyLoop {
-    [_toolbarView layoutSubtreeIfNeeded];
-    NSSize size = _toolbarView.fittingSize;
-    size.width = ceil(MAX(1.0, size.width));
-    size.height = ceil(MAX(1.0, size.height));
+- (void)setImage:(CGImageRef)image {
+    if (_finished || !image || CGImageGetWidth(image) == 0 || CGImageGetHeight(image) == 0) {
+        return;
+    }
+    CGImageRef retained = CGImageRetain(image);
+    if (_image) CGImageRelease(_image);
+    _image = retained;
 
-    CGRect sf = _screen.frame;
-    CGRect vf = _screen.visibleFrame;
-    CGRect visibleFlipped = CGRectMake(
-        CGRectGetMinX(vf) - CGRectGetMinX(sf),
-        CGRectGetMaxY(sf) - CGRectGetMaxY(vf),
-        CGRectGetWidth(vf),
-        CGRectGetHeight(vf)
-    );
-    CGRect screenBounds = CGRectMake(0, 0, CGRectGetWidth(sf), CGRectGetHeight(sf));
-    CGPoint origin = SNPMarkupComputeToolbarOrigin(screenBounds, visibleFlipped, _imageRect, size);
-    _toolbarView.frame = NSMakeRect(origin.x, origin.y, size.width, size.height);
+    if (_pendingConfirm) {
+        CGRect rect = _pendingConfirmRect;
+        [self finishConfirmed:YES rectangle:rect];
+        return;
+    }
 
-    // Keep native keyboard Tab navigation clean across visible toolbar buttons.
+    CGRect panelFrame = _selectionPanel.frame;
+    CGFloat scale = [self backingScale];
+    CGRect nextImageRect = SNPMarkupComputeImageRect(panelFrame, scale, _selectionFrame, _image);
+    BOOL rectChanged = !CGRectEqualToRect(nextImageRect, _imageRect);
+
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    if (rectChanged) {
+        _imageRect = nextImageRect;
+        _canvasView.imageRect = _imageRect;
+    }
+    [_backdropView configureWithImage:_image
+                    imageRectInParent:_imageRect
+                           parentView:_canvasView
+                                scale:scale];
+    if (rectChanged) {
+        [self layoutToolbarAndKeyLoop];
+    }
+    [CATransaction commit];
+}
+
+- (void)updateKeyLoop {
     if (_canvasView.hasCommittedRectangle) {
         _canvasView.nextKeyView = _toolbarView.rectangleButton;
         _toolbarView.rectangleButton.nextKeyView = _toolbarView.clearButton;
@@ -1069,33 +1412,64 @@ static SNPMarkupController *activeMarkupController;
     } else {
         _canvasView.nextKeyView = _toolbarView.rectangleButton;
         _toolbarView.rectangleButton.nextKeyView = _toolbarView.cancelButton;
+        _toolbarView.clearButton.nextKeyView = _toolbarView.cancelButton;
         _toolbarView.cancelButton.nextKeyView = _toolbarView.confirmButton;
         _toolbarView.confirmButton.nextKeyView = _canvasView;
     }
-    [_panel invalidateCursorRectsForView:_canvasView];
-    [_panel invalidateCursorRectsForView:_toolbarView];
+}
+
+- (void)layoutToolbarAndKeyLoop {
+    [_toolbarView layoutSubtreeIfNeeded];
+    NSSize size = _toolbarView.fittingSize;
+    size.width = ceil(MAX(1.0, size.width));
+    size.height = ceil(MAX(1.0, size.height));
+
+    CGRect pf = _selectionPanel.frame;
+    NSScreen *screen = SNPMarkupResolveScreenForPanel(_selectionPanel);
+    CGRect vf = (screen && CGRectIntersectsRect(screen.frame, pf)) ? CGRectIntersection(screen.visibleFrame, pf) : pf;
+    if (CGRectIsEmpty(vf)) vf = pf;
+
+    CGRect visibleFlipped = CGRectMake(
+        CGRectGetMinX(vf) - CGRectGetMinX(pf),
+        CGRectGetMaxY(pf) - CGRectGetMaxY(vf),
+        CGRectGetWidth(vf),
+        CGRectGetHeight(vf)
+    );
+    CGRect screenBounds = CGRectMake(0.0, 0.0, CGRectGetWidth(pf), CGRectGetHeight(pf));
+    CGPoint origin = SNPMarkupComputeToolbarOrigin(screenBounds, visibleFlipped, _imageRect, size);
+    _toolbarView.frame = NSMakeRect(origin.x, origin.y, size.width, size.height);
+    [_toolbarView layoutSubtreeIfNeeded];
+
+    [self updateKeyLoop];
+    [_selectionPanel invalidateCursorRectsForView:_canvasView];
+    [_selectionPanel invalidateCursorRectsForView:_toolbarView];
 }
 
 - (void)focusPrimaryPanel {
-    if (_finished || !_panel) return;
-    [_panel makeKeyWindow];
+    if (_finished || !_selectionPanel) return;
+    [_selectionPanel makeKeyWindow];
 }
 
 - (void)toggleRectangleTool:(id)sender {
+    if (_finished) return;
     _canvasView.rectangleToolActive = !_canvasView.rectangleToolActive;
     [_toolbarView updateForRectangleToolActive:_canvasView.rectangleToolActive
                                   hasRectangle:_canvasView.hasCommittedRectangle];
-    [self layoutToolbarAndKeyLoop];
+    [_selectionPanel invalidateCursorRectsForView:_canvasView];
 }
 
 - (void)clearRectangleAction:(id)sender {
-    BOOL clearWasFocused = (_panel.firstResponder == _toolbarView.clearButton);
+    if (_finished) return;
+    BOOL clearWasFocused = (_selectionPanel.firstResponder == _toolbarView.clearButton);
     [_canvasView clearRectangle];
+    if (_pendingConfirm) {
+        _pendingConfirmRect = CGRectZero;
+    }
     [_toolbarView updateForRectangleToolActive:_canvasView.rectangleToolActive
                                   hasRectangle:NO];
-    [self layoutToolbarAndKeyLoop];
+    [self updateKeyLoop];
     if (clearWasFocused) {
-        [_panel makeFirstResponder:_toolbarView.rectangleButton];
+        [_selectionPanel makeFirstResponder:_toolbarView.rectangleButton];
     }
 }
 
@@ -1108,9 +1482,13 @@ static SNPMarkupController *activeMarkupController;
 }
 
 - (void)markupStateDidChange {
+    if (_finished) return;
+    if (_pendingConfirm) {
+        _pendingConfirmRect = [_canvasView effectiveNormalizedRectangleForConfirm];
+    }
     [_toolbarView updateForRectangleToolActive:_canvasView.rectangleToolActive
                                   hasRectangle:_canvasView.hasCommittedRectangle];
-    [self layoutToolbarAndKeyLoop];
+    [self updateKeyLoop];
 }
 
 - (BOOL)handleKeyEvent:(NSEvent *)event {
@@ -1127,6 +1505,10 @@ static SNPMarkupController *activeMarkupController;
 }
 
 - (void)disposeOverlay {
+    if (_keyMonitor) {
+        [NSEvent removeMonitor:_keyMonitor];
+        _keyMonitor = nil;
+    }
     if (_accessibilityObserver) {
         [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:_accessibilityObserver];
         _accessibilityObserver = nil;
@@ -1136,18 +1518,31 @@ static SNPMarkupController *activeMarkupController;
         CGImageRelease(_image);
         _image = NULL;
     }
-    for (SNPMarkupPanel *dimPanel in _dimPanels) {
-        dimPanel.controller = nil;
-        [dimPanel orderOut:nil];
-        [dimPanel close];
+
+    // Order out shared panels before restoring their original selection views.
+    for (SNPMarkupSavedPanel *saved in _savedOtherPanels) {
+        [saved.panel orderOut:nil];
     }
-    [_dimPanels removeAllObjects];
-    if (_panel) {
-        _panel.controller = nil;
-        [_panel orderOut:nil];
-        [_panel close];
-        _panel = nil;
+    if (_savedSelectionPanel.panel) {
+        [_savedSelectionPanel.panel orderOut:nil];
     }
+
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    for (SNPMarkupSavedPanel *saved in _savedOtherPanels) {
+        saved.panel.contentView = saved.previousContentView;
+        saved.panel.initialFirstResponder = saved.previousInitialFirstResponder;
+    }
+    if (_savedSelectionPanel.panel) {
+        _savedSelectionPanel.panel.contentView = _savedSelectionPanel.previousContentView;
+        _savedSelectionPanel.panel.initialFirstResponder = _savedSelectionPanel.previousInitialFirstResponder;
+    }
+    [CATransaction commit];
+
+    [_savedOtherPanels removeAllObjects];
+    _savedSelectionPanel = nil;
+    _selectionPanel = nil;
+    _otherPanels = nil;
     _backdropView = nil;
     _canvasView = nil;
     _toolbarView = nil;
@@ -1158,6 +1553,8 @@ static SNPMarkupController *activeMarkupController;
 - (void)finishConfirmed:(BOOL)confirmed rectangle:(CGRect)rect {
     if (_finished) return;
     _finished = YES;
+    _pendingConfirm = NO;
+    _pendingConfirmRect = CGRectZero;
 
     SNPMarkupCompletion completion = _completion;
     _completion = nil;
@@ -1172,7 +1569,14 @@ static SNPMarkupController *activeMarkupController;
 }
 
 - (void)confirm {
+    if (_finished) return;
     CGRect rect = [_canvasView effectiveNormalizedRectangleForConfirm];
+    if (!_image) {
+        _pendingConfirm = YES;
+        _pendingConfirmRect = rect;
+        [_toolbarView setConfirmPending:YES];
+        return;
+    }
     [self finishConfirmed:YES rectangle:rect];
 }
 
@@ -1181,41 +1585,32 @@ static SNPMarkupController *activeMarkupController;
 }
 @end
 
-static NSScreen *SNPMarkupResolveTargetScreen(NSScreen *screen, CGRect selectionFrame) {
-    if (screen && !CGRectIsEmpty(screen.frame)) return screen;
-    if (SNPMarkupRectIsFinite(selectionFrame) && !CGRectIsEmpty(selectionFrame)) {
-        CGPoint center = CGPointMake(CGRectGetMidX(selectionFrame), CGRectGetMidY(selectionFrame));
-        for (NSScreen *candidate in NSScreen.screens) {
-            if (CGRectContainsPoint(candidate.frame, center)) return candidate;
-        }
-        for (NSScreen *candidate in NSScreen.screens) {
-            if (CGRectIntersectsRect(candidate.frame, selectionFrame)) return candidate;
-        }
-    }
-    NSScreen *fallback = NSScreen.mainScreen ?: NSScreen.screens.firstObject;
-    return (fallback && !CGRectIsEmpty(fallback.frame)) ? fallback : nil;
-}
-
-BOOL SNPShowMarkupEditor(NSScreen *screen, CGRect selectionFrame, CGImageRef image, SNPMarkupCompletion completion) {
+BOOL SNPShowMarkupEditor(NSPanel *selectionPanel, NSArray<NSPanel *> *otherPanels, CGRect selectionFrame, SNPMarkupCompletion completion) {
     if (!NSThread.isMainThread) return NO;
-    if (!image || CGImageGetWidth(image) == 0 || CGImageGetHeight(image) == 0 || !completion) {
+    if (!selectionPanel || ![selectionPanel isKindOfClass:[NSPanel class]] || CGRectIsEmpty(selectionPanel.frame) || !completion) {
         return NO;
     }
-    NSScreen *targetScreen = SNPMarkupResolveTargetScreen(screen, selectionFrame);
-    if (!targetScreen) return NO;
 
     if (activeMarkupController) {
         SNPCancelMarkupEditor();
     }
 
-    SNPMarkupController *controller = [[SNPMarkupController alloc] initWithScreen:targetScreen
-                                                                   selectionFrame:selectionFrame
-                                                                            image:image
-                                                                       completion:completion];
+    SNPMarkupController *controller = [[SNPMarkupController alloc] initWithSelectionPanel:selectionPanel
+                                                                              otherPanels:otherPanels
+                                                                           selectionFrame:selectionFrame
+                                                                               completion:completion];
     if (!controller) return NO;
     activeMarkupController = controller;
     [controller show];
     return YES;
+}
+
+void SNPSetMarkupImage(CGImageRef image) {
+    if (!NSThread.isMainThread) return;
+    if (!image || CGImageGetWidth(image) == 0 || CGImageGetHeight(image) == 0) return;
+    SNPMarkupController *controller = activeMarkupController;
+    if (!controller) return;
+    [controller setImage:image];
 }
 
 void SNPCancelMarkupEditor(void) {

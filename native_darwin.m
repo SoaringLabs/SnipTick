@@ -30,11 +30,14 @@ typedef struct {
     BOOL isMenu;
 } SNPWindowEntry;
 
-typedef struct {
-    CGDirectDisplayID displayID;
-    CGRect screenFrame;
-    uint64_t presentationVersion;
-} SNPMarkupDestination;
+@interface SNPMarkupCapture : NSObject
+@property (nonatomic) CGDirectDisplayID displayID;
+@property (nonatomic, strong) id image;
+@property (nonatomic, copy) NSString *error;
+@end
+
+@implementation SNPMarkupCapture
+@end
 
 @interface SNPWindowCatalog : NSObject {
 @public
@@ -80,7 +83,7 @@ static CGPoint windowPressPoint;
 static const CGFloat regionDragThreshold = 3;
 static CGWindowID settingsWindowID;
 static uint64_t windowCatalogVersion;
-static uint64_t markupPresentationVersion;
+static SNPMarkupCapture *activeMarkupCapture;
 static SNPWindowCatalog *windowCatalog;
 static CGFloat cachedDesktopTop;
 static SNPShareablePrefetch *activePrefetch;
@@ -147,7 +150,8 @@ static NSColor *SelectionAccent(NSAppearance *appearance) {
 static NSMutableDictionary<NSNumber *, SNPSelectionPanel *> *panels;
 static void FinishSelection(void);
 static void FinishRegionSelection(NSScreen *screen, CGRect region);
-static void CaptureWindow(CGWindowID windowID, SNPMarkupDestination destination, SNPShareablePrefetch *prefetch);
+static SNPMarkupCapture *BeginMarkupCapture(NSScreen *screen, CGRect selectionFrame);
+static void CaptureWindow(CGWindowID windowID, SNPMarkupCapture *capture, SNPShareablePrefetch *prefetch);
 static void SetSelectionMode(SNPSelectionMode mode);
 static void SetSelectionModeWithCatalog(SNPSelectionMode mode, SNPWindowCatalog *preloadedCatalog);
 static void PrefetchShareableContent(void);
@@ -515,11 +519,9 @@ static NSDictionary *SizeBadgeAttributes(void) {
             FinishRegionSelection(self.window.screen, self.selection);
         } else if (highlightedWindow != kCGNullWindowID) {
             CGWindowID target = highlightedWindow;
-            SNPMarkupDestination destination = {DisplayID(self.window.screen).unsignedIntValue,
-                                                highlightedFrame, markupPresentationVersion};
             SNPShareablePrefetch *prefetch = activePrefetch;
-            FinishSelection();
-            CaptureWindow(target, destination, prefetch);
+            SNPMarkupCapture *capture = BeginMarkupCapture(self.window.screen, highlightedFrame);
+            if (capture) CaptureWindow(target, capture, prefetch);
         } else {
             HighlightWindowAt(releasePoint);
         }
@@ -568,7 +570,6 @@ static void RefreshDesktopTop(void) {
 }
 
 static void RebuildPanels(void) {
-    markupPresentationVersion++;
     SNPCancelMarkupEditor();
     if (selecting) {
         FinishSelection();
@@ -640,7 +641,6 @@ void SNPPrepare(void) {
     [[[NSWorkspace sharedWorkspace] notificationCenter] addObserverForName:NSWorkspaceActiveSpaceDidChangeNotification
                                                                      object:nil queue:NSOperationQueue.mainQueue
                                                                  usingBlock:^(NSNotification *note) {
-        markupPresentationVersion++;
         SNPCancelMarkupEditor();
         if (selecting) {
             FinishSelection();
@@ -826,7 +826,7 @@ void SNPBeginSelection(double eventTime, SNPSelectionMode mode, uintptr_t settin
     ShowSelection(eventTime, mode, settingsHandle, nil);
 }
 
-static void FinishSelection(void) {
+static void ResetSelectionState(void) {
     selecting = NO;
     selectionMode = SNPSelectionModeRegion;
     windowPressed = NO;
@@ -836,6 +836,10 @@ static void FinishSelection(void) {
     frozenMenus = nil;
     frozenDisplays = nil;
     highlightedWindow = kCGNullWindowID;
+}
+
+static void FinishSelection(void) {
+    ResetSelectionState();
     for (NSNumber *display in panels) {
         SNPSelectionPanel *panel = panels[display];
         [panel orderOut:nil];
@@ -1559,41 +1563,64 @@ static void EncodeCapture(CGImageRef image, CGRect markup, CGDirectDisplayID dis
     });
 }
 
-static void PresentCapturedImage(CGImageRef image, NSString *error, SNPMarkupDestination destination) {
-    // Retain the snapshot across the capture callback and the editor's lifetime.
-    id snapshot = (__bridge id)image;
-    dispatch_async(dispatch_get_main_queue(), ^{
-        if (destination.presentationVersion != markupPresentationVersion) {
-            capturing = NO;
-            SNPSelectionCancelled();
-            return;
-        }
-        if (!snapshot || error) {
-            ReturnCapture(nil, nil, 0, 0, 0, 0, destination.displayID, 0,
-                          error ?: SNPLocalized(@"The system didn’t return a screenshot."));
-            return;
-        }
+static SNPMarkupCapture *BeginMarkupCapture(NSScreen *screen, CGRect selectionFrame) {
+    NSNumber *display = screen ? DisplayID(screen) : nil;
+    SNPSelectionPanel *panel = display ? panels[display] : nil;
+    if (!panel) {
+        FinishSelection();
+        SNPSelectionCancelled();
+        return nil;
+    }
 
-        NSScreen *screen = nil;
-        for (NSScreen *candidate in NSScreen.screens) {
-            if (DisplayID(candidate).unsignedIntValue == destination.displayID) {
-                screen = candidate;
-                break;
-            }
-        }
-        if (!screen || !SNPShowMarkupEditor(screen, destination.screenFrame, (__bridge CGImageRef)snapshot,
-            ^(BOOL confirmed, CGRect markup) {
-                if (confirmed) {
-                    EncodeCapture((__bridge CGImageRef)snapshot, markup, destination.displayID);
-                } else {
-                    capturing = NO;
-                    SNPSelectionCancelled();
-                }
-            })) {
+    SNPMarkupCapture *capture = [SNPMarkupCapture new];
+    capture.displayID = display.unsignedIntValue;
+    activeMarkupCapture = capture;
+    capturing = YES;
+    ResetSelectionState();
+
+    NSMutableArray<NSPanel *> *otherPanels = [NSMutableArray array];
+    NSMutableArray<SNPSelectionView *> *selectionViews = [NSMutableArray array];
+    for (SNPSelectionPanel *candidate in panels.allValues) {
+        [selectionViews addObject:(SNPSelectionView *)candidate.contentView];
+        if (candidate != panel) [otherPanels addObject:candidate];
+    }
+    // Swap the contents of the visible panels synchronously. The capture source is supplied separately.
+    if (!SNPShowMarkupEditor(panel, otherPanels, selectionFrame, ^(BOOL confirmed, CGRect markup) {
+        if (activeMarkupCapture != capture) return;
+        activeMarkupCapture = nil;
+        if (confirmed && capture.image) {
+            EncodeCapture((__bridge CGImageRef)capture.image, markup, capture.displayID);
+        } else if (capture.error) {
+            ReturnCapture(nil, nil, 0, 0, 0, 0, capture.displayID, 0, capture.error);
+        } else {
             capturing = NO;
             SNPSelectionCancelled();
         }
-    });
+    })) {
+        activeMarkupCapture = nil;
+        capturing = NO;
+        FinishSelection();
+        SNPSelectionCancelled();
+        return nil;
+    }
+    for (SNPSelectionView *view in selectionViews) [view setFrozenImage:nil];
+    return capture;
+}
+
+static void SupplyMarkupCapture(SNPMarkupCapture *capture, CGImageRef image, NSString *error) {
+    id snapshot = (__bridge id)image;
+    void (^deliver)(void) = ^{
+        if (activeMarkupCapture != capture) return;
+        if (!snapshot || error) {
+            capture.error = error ?: SNPLocalized(@"The system didn’t return a screenshot.");
+            SNPCancelMarkupEditor();
+            return;
+        }
+        capture.image = snapshot;
+        SNPSetMarkupImage((__bridge CGImageRef)snapshot);
+    };
+    if (NSThread.isMainThread) deliver();
+    else dispatch_async(dispatch_get_main_queue(), deliver);
 }
 
 static NSError *DisplayCaptureError(NSString *message) {
@@ -1604,22 +1631,24 @@ static NSError *DisplayCaptureError(NSString *message) {
 static void CaptureDisplayRegion(NSScreen *screen, CGRect region, BOOL preserveMenus,
                                  void (^completion)(CGImageRef, NSError *)) {
     CGDirectDisplayID displayID = DisplayID(screen).unsignedIntValue;
-    if (@available(macOS 15.2, *)) {
-        // Capture the composited desktop so menus, system borders and shadows survive.
-        CGRect display = CGDisplayBounds(displayID);
-        CGFloat scale = screen.backingScaleFactor;
-        CGAffineTransform toPixels = CGAffineTransformMakeScale(scale, scale);
-        CGRect bounds = CGRectMake(0, 0, CGRectGetWidth(display), CGRectGetHeight(display));
-        CGRect pixels = CGRectIntersection(CGRectIntegral(CGRectApplyAffineTransform(region, toPixels)),
-                                           CGRectIntegral(CGRectApplyAffineTransform(bounds, toPixels)));
-        if (CGRectIsEmpty(pixels)) {
-            completion(NULL, DisplayCaptureError(SNPLocalized(@"The selected display disconnected or the selection is empty.")));
+    if (preserveMenus) {
+        if (@available(macOS 15.2, *)) {
+            // Freeze menus before the selection panels are visible, using the composited desktop.
+            CGRect display = CGDisplayBounds(displayID);
+            CGFloat scale = screen.backingScaleFactor;
+            CGAffineTransform toPixels = CGAffineTransformMakeScale(scale, scale);
+            CGRect bounds = CGRectMake(0, 0, CGRectGetWidth(display), CGRectGetHeight(display));
+            CGRect pixels = CGRectIntersection(CGRectIntegral(CGRectApplyAffineTransform(region, toPixels)),
+                                               CGRectIntegral(CGRectApplyAffineTransform(bounds, toPixels)));
+            if (CGRectIsEmpty(pixels)) {
+                completion(NULL, DisplayCaptureError(SNPLocalized(@"The selected display disconnected or the selection is empty.")));
+                return;
+            }
+            CGRect rect = CGRectApplyAffineTransform(pixels, CGAffineTransformMakeScale(1 / scale, 1 / scale));
+            rect = CGRectOffset(rect, CGRectGetMinX(display), CGRectGetMinY(display));
+            [SCScreenshotManager captureImageInRect:rect completionHandler:completion];
             return;
         }
-        CGRect rect = CGRectApplyAffineTransform(pixels, CGAffineTransformMakeScale(1 / scale, 1 / scale));
-        rect = CGRectOffset(rect, CGRectGetMinX(display), CGRectGetMinY(display));
-        [SCScreenshotManager captureImageInRect:rect completionHandler:completion];
-        return;
     }
 
     CGRect displayFrame = screen.frame;
@@ -1741,42 +1770,43 @@ static void FreezeMenuDisplays(double eventTime, SNPSelectionMode mode, uintptr_
 static void FinishRegionSelection(NSScreen *screen, CGRect region) {
     NSNumber *display = screen ? DisplayID(screen) : nil;
     id frozenImage = display ? frozenDisplays[display] : nil;
-    FinishSelection();
     if (!display) {
+        FinishSelection();
         SNPSelectionCancelled();
         return;
     }
     region = CGRectIntersection(region, CGRectMake(0, 0, NSWidth(screen.frame), NSHeight(screen.frame)));
     if (CGRectIsEmpty(region) || region.size.width < 2 || region.size.height < 2) {
+        FinishSelection();
         SNPSelectionCancelled();
         return;
     }
-    capturing = YES;
     CGRect screenFrame = CGRectOffset(region, CGRectGetMinX(screen.frame), 0);
     screenFrame.origin.y = CGRectGetMaxY(screen.frame) - CGRectGetMaxY(region);
-    SNPMarkupDestination destination = {display.unsignedIntValue, screenFrame, markupPresentationVersion};
+    SNPMarkupCapture *capture = BeginMarkupCapture(screen, screenFrame);
+    if (!capture) return;
     if (frozenImage) {
         NSSize screenSize = screen.frame.size;
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
-            CGImageRef original = (__bridge CGImageRef)frozenImage;
-            CGAffineTransform scale = CGAffineTransformMakeScale(CGImageGetWidth(original) / screenSize.width,
-                                                                 CGImageGetHeight(original) / screenSize.height);
-            CGImageRef selection = CGImageCreateWithImageInRect(original, CGRectIntegral(CGRectApplyAffineTransform(region, scale)));
-            PresentCapturedImage(selection, nil, destination);
-            if (selection) CGImageRelease(selection);
-        });
+        CGImageRef original = (__bridge CGImageRef)frozenImage;
+        CGAffineTransform scale = CGAffineTransformMakeScale(CGImageGetWidth(original) / screenSize.width,
+                                                             CGImageGetHeight(original) / screenSize.height);
+        CGImageRef selection = CGImageCreateWithImageInRect(original, CGRectIntegral(CGRectApplyAffineTransform(region, scale)));
+        SupplyMarkupCapture(capture, selection, nil);
+        if (selection) CGImageRelease(selection);
         return;
     }
-    // Let the mouse event finish ordering the selection panels out before reading live pixels.
+    // Give the toolbar a frame to appear. The display filter excludes these visible panels.
     dispatch_async(dispatch_get_main_queue(), ^{
+        if (activeMarkupCapture != capture) return;
         CaptureDisplayRegion(screen, region, NO, ^(CGImageRef image, NSError *error) {
-            PresentCapturedImage(image, error.localizedDescription, destination);
+            SupplyMarkupCapture(capture, image, error.localizedDescription);
         });
     });
 }
 
-static void CaptureWindowFromContent(CGWindowID windowID, SNPMarkupDestination destination,
+static void CaptureWindowFromContent(CGWindowID windowID, SNPMarkupCapture *capture,
                                      SCShareableContent *content, NSError *error, BOOL allowRetry) {
+    if (activeMarkupCapture != capture) return;
     if (!error && content) {
         SCWindow *target = nil;
         for (SCWindow *window in content.windows) {
@@ -1790,7 +1820,7 @@ static void CaptureWindowFromContent(CGWindowID windowID, SNPMarkupDestination d
             CGSize size = filter.contentRect.size;
             CGFloat scale = filter.pointPixelScale;
             if (size.width <= 0 || size.height <= 0 || scale <= 0) {
-                PresentCapturedImage(NULL, SNPLocalized(@"Couldn’t read the selected window’s pixel dimensions."), destination);
+                SupplyMarkupCapture(capture, NULL, SNPLocalized(@"Couldn’t read the selected window’s pixel dimensions."));
                 return;
             }
             SCStreamConfiguration *config = [[SCStreamConfiguration alloc] init];
@@ -1802,7 +1832,7 @@ static void CaptureWindowFromContent(CGWindowID windowID, SNPMarkupDestination d
             config.colorSpaceName = kCGColorSpaceSRGB;
             [SCScreenshotManager captureImageWithFilter:filter configuration:config
                 completionHandler:^(CGImageRef image, NSError *captureError) {
-                PresentCapturedImage(image, captureError.localizedDescription, destination);
+                SupplyMarkupCapture(capture, image, captureError.localizedDescription);
             }];
             return;
         }
@@ -1810,29 +1840,32 @@ static void CaptureWindowFromContent(CGWindowID windowID, SNPMarkupDestination d
     if (allowRetry) {
         [SCShareableContent getShareableContentExcludingDesktopWindows:YES onScreenWindowsOnly:YES
             completionHandler:^(SCShareableContent *fresh, NSError *freshError) {
-            CaptureWindowFromContent(windowID, destination, fresh, freshError, NO);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                CaptureWindowFromContent(windowID, capture, fresh, freshError, NO);
+            });
         }];
         return;
     }
-    PresentCapturedImage(NULL, error.localizedDescription ?: SNPLocalized(@"The selected window closed or couldn’t be captured."),
-                         destination);
+    SupplyMarkupCapture(capture, NULL,
+                        error.localizedDescription ?: SNPLocalized(@"The selected window closed or couldn’t be captured."));
 }
 
-static void CaptureWindow(CGWindowID windowID, SNPMarkupDestination destination, SNPShareablePrefetch *prefetch) {
-    capturing = YES;
+static void CaptureWindow(CGWindowID windowID, SNPMarkupCapture *capture, SNPShareablePrefetch *prefetch) {
     if (prefetch) {
         if (prefetch.done) {
-            CaptureWindowFromContent(windowID, destination, prefetch.content, prefetch.error, YES);
+            CaptureWindowFromContent(windowID, capture, prefetch.content, prefetch.error, YES);
         } else {
             [prefetch.waiters addObject:^(SCShareableContent *content, NSError *error) {
-                CaptureWindowFromContent(windowID, destination, content, error, YES);
+                CaptureWindowFromContent(windowID, capture, content, error, YES);
             }];
         }
         return;
     }
     [SCShareableContent getShareableContentExcludingDesktopWindows:YES onScreenWindowsOnly:YES
         completionHandler:^(SCShareableContent *content, NSError *error) {
-        CaptureWindowFromContent(windowID, destination, content, error, NO);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            CaptureWindowFromContent(windowID, capture, content, error, NO);
+        });
     }];
 }
 

@@ -4,5 +4,6 @@
 
 typedef void (^SNPMarkupCompletion)(BOOL confirmed, CGRect rectangle);
 
-BOOL SNPShowMarkupEditor(NSScreen *screen, CGRect selectionFrame, CGImageRef image, SNPMarkupCompletion completion);
+BOOL SNPShowMarkupEditor(NSPanel *selectionPanel, NSArray<NSPanel *> *otherPanels, CGRect selectionFrame, SNPMarkupCompletion completion);
+void SNPSetMarkupImage(CGImageRef image);
 void SNPCancelMarkupEditor(void);
