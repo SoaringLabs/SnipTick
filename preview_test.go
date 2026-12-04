@@ -115,7 +115,12 @@ func TestPreviewHoverFreezesRingAndOnlyItsOwnDeadline(t *testing.T) {
 	ring := view.Image().Rect
 	ring.Min.X, ring.Min.Y = int(firstClose.X), y
 	ring.Max.X, ring.Max.Y = ring.Min.X+int(firstClose.W), ring.Min.Y+int(firstClose.H)
-	before := view.Image().SubImage(ring).(*image.RGBA)
+	ringTint := func() int {
+		pixel := view.Image().RGBAAt(ring.Min.X+ring.Dx()/2-8, ring.Min.Y+ring.Dy()/2+7)
+		return int(pixel.B) - int(pixel.G)
+	}
+	beforeTint := ringTint()
+
 	// Move over the card, not its close button.
 	secondY := float32(previewPadTop + placeholderCardHeight + previewGap + placeholderCardHeight/2)
 	view.Move(previewPadX+36, secondY)
@@ -126,13 +131,17 @@ func TestPreviewHoverFreezesRingAndOnlyItsOwnDeadline(t *testing.T) {
 	if view.HasText("Paused") || view.HasText("已暂停") {
 		t.Fatal("hovering should not add a pause label")
 	}
+	if pausedTint := ringTint(); pausedTint <= 0 || pausedTint >= beforeTint {
+		t.Fatalf("paused ring tint = %d; want weaker accent than %d", pausedTint, beforeTint)
+	}
+	paused := view.Image().SubImage(ring).(*image.RGBA)
 	view.Advance(17 * time.Second)
 	after := view.Image().SubImage(ring).(*image.RGBA)
 	for row := range ring.Dy() {
-		from := row * before.Stride
+		from := row * paused.Stride
 		width := ring.Dx() * 4
-		if !bytes.Equal(before.Pix[from:from+width], after.Pix[from:from+width]) {
-			t.Fatal("hovering changed the countdown ring pixels")
+		if !bytes.Equal(paused.Pix[from:from+width], after.Pix[from:from+width]) {
+			t.Fatal("the paused countdown ring changed while hovered")
 		}
 	}
 
@@ -143,6 +152,9 @@ func TestPreviewHoverFreezesRingAndOnlyItsOwnDeadline(t *testing.T) {
 	view.Move(1, 1)
 	if !second.pausedAt.IsZero() {
 		t.Fatal("moving outside the card should resume its countdown")
+	}
+	if resumedTint := ringTint(); resumedTint != beforeTint {
+		t.Fatalf("resumed ring tint = %d; want %d", resumedTint, beforeTint)
 	}
 	deadline := view.Now().Add(16 * time.Second)
 	a.capturing = true // Stack updates run without a native preview window in this test.

@@ -481,6 +481,7 @@ func (p *previewItem) drawCountdown(painter *ui.Painter, bounds ui.Rect, track, 
 	now := painter.Now()
 	if !p.pausedAt.IsZero() {
 		now = p.pausedAt
+		accent = accent.Alpha(0.75)
 	} else if !p.leaveAt.IsZero() {
 		now = p.leaveAt
 	}
