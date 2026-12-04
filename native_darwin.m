@@ -1573,11 +1573,13 @@ static void ReturnCapture(NSData *png, NSData *thumbnail, int thumbW, int thumbH
     dispatch_async(dispatch_get_main_queue(), ^{
         capturing = NO;
         // If the user copied something else during encoding, leave that newer content in place.
-        int copied = (!error && png.length > 0 && NSPasteboard.generalPasteboard.changeCount == clipboardChangeCount)
-            ? WritePNGDataToClipboard(png) : 0;
+        SNPClipboardResult clipboardResult = SNPClipboardSkipped;
+        if (!error && png.length > 0 && NSPasteboard.generalPasteboard.changeCount == clipboardChangeCount) {
+            clipboardResult = WritePNGDataToClipboard(png) ? SNPClipboardCopied : SNPClipboardFailed;
+        }
         SNPSelectionFinished((void *)png.bytes, (int)png.length,
                              (void *)thumbnail.bytes, thumbW, thumbH,
-                             (int)width, (int)height, displayID, copied, (char *)error.UTF8String);
+                             (int)width, (int)height, displayID, clipboardResult, (char *)error.UTF8String);
     });
 }
 
@@ -2218,7 +2220,8 @@ void SNPHideLargePreview(void) {
     SNPLargePreviewClosed();
 }
 
-int SNPWriteClipboard(const void *bytes, int size) {
-    if (!bytes || size <= 0) return 0;
-    return WritePNGDataToClipboard([NSData dataWithBytes:bytes length:(NSUInteger)size]);
+SNPClipboardResult SNPWriteClipboard(const void *bytes, int size) {
+    if (!bytes || size <= 0) return SNPClipboardFailed;
+    return WritePNGDataToClipboard([NSData dataWithBytes:bytes length:(NSUInteger)size])
+        ? SNPClipboardCopied : SNPClipboardFailed;
 }
