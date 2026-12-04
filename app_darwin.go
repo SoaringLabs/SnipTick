@@ -157,7 +157,7 @@ func (a *snipTick) hideSettings() {
 }
 
 func (a *snipTick) beginCapture(trigger float64, mode C.SNPSelectionMode) {
-	if a.capturing {
+	if a.capturing || a.previews.saving != nil {
 		return
 	}
 	if !a.permission {
