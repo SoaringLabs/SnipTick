@@ -605,10 +605,10 @@ static void RebuildPanels(void) {
 }
 
 static NSSound *LoadCaptureSound(void) {
-    // CoreAudio's shutter sound is outside the directories searched by soundNamed:.
-    NSString *shutterPath = @"/System/Library/Components/CoreAudio.component/Contents/SharedSupport/SystemSounds/system/Grab.aif";
-    NSSound *shutter = [[NSSound alloc] initWithContentsOfFile:shutterPath byReference:NO];
-    return shutter ?: [NSSound soundNamed:@"Pop"];
+    // CoreAudio's screenshot sound is outside the directories searched by soundNamed:.
+    NSString *soundPath = @"/System/Library/Components/CoreAudio.component/Contents/SharedSupport/SystemSounds/system/Screen Capture.aif";
+    NSSound *sound = [[NSSound alloc] initWithContentsOfFile:soundPath byReference:NO];
+    return sound ?: [NSSound soundNamed:@"Pop"];
 }
 
 void SNPPrepare(void) {
