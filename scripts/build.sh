@@ -23,11 +23,19 @@ cp Info.plist "$app/Contents/Info.plist"
 cp assets/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
 cp assets/Assets.car "$app/Contents/Resources/Assets.car"
 cp -R locales/*.lproj "$app/Contents/Resources/"
+build_commit=$(git rev-parse --short HEAD 2>/dev/null || true)
+if [[ -n "$build_commit" && -n "$(git status --porcelain --untracked-files=no 2>/dev/null || true)" ]]; then
+    build_commit="${build_commit}-dirty"
+fi
+ldflags="-s -w -X github.com/egoist/mygo.production=1"
+if [[ -n "$build_commit" ]]; then
+    ldflags="$ldflags -X main.buildCommit=$build_commit"
+fi
 export MACOSX_DEPLOYMENT_TARGET=14.2
 export CGO_CFLAGS="${CGO_CFLAGS:--O2 -g} -mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET"
 export CGO_LDFLAGS="${CGO_LDFLAGS:--O2 -g} -mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET"
 CGO_ENABLED=1 go build -trimpath \
-    -tags mygo_noinspector -ldflags '-s -w -X github.com/egoist/mygo.production=1' \
+    -tags mygo_noinspector -ldflags "$ldflags" \
     -o "$app/Contents/MacOS/SnipTick" .
 codesign --force --sign "$sign_identity" --timestamp=none --identifier dev.sniptick.mac "$app"
 codesign --verify --strict "$app"
