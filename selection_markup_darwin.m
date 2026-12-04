@@ -394,6 +394,38 @@ typedef NS_ENUM(NSInteger, SNPMarkupTool) {
     SNPMarkupToolCircle,
 };
 
+typedef struct {
+    CGFloat strokeWidth;
+    uint32_t rgb;
+} SNPMarkupStyle;
+
+static NSString *SNPMarkupStyleKey(SNPMarkupTool tool) {
+    switch (tool) {
+        case SNPMarkupToolRectangle: return @"SnipTickRectangleMarkupStyle";
+        case SNPMarkupToolCircle: return @"SnipTickCircleMarkupStyle";
+        case SNPMarkupToolNone: return nil;
+    }
+    return nil;
+}
+
+static SNPMarkupStyle SNPMarkupSavedStyle(SNPMarkupTool tool) {
+    SNPMarkupStyle style = { SNPMarkupDefaultStrokeWidth, SNPMarkupDefaultColorRGB };
+    NSDictionary *saved = [NSUserDefaults.standardUserDefaults dictionaryForKey:SNPMarkupStyleKey(tool)];
+    for (NSUInteger i = 0; i < SNPMarkupWidthPresetCount; i++) {
+        if ([@(SNPMarkupWidthPresets[i]) isEqual:saved[@"strokeWidth"]]) {
+            style.strokeWidth = SNPMarkupWidthPresets[i];
+            break;
+        }
+    }
+    for (NSUInteger i = 0; i < SNPMarkupColorPresetCount; i++) {
+        if ([@(SNPMarkupColorPresets[i].rgb) isEqual:saved[@"rgb"]]) {
+            style.rgb = SNPMarkupColorPresets[i].rgb;
+            break;
+        }
+    }
+    return style;
+}
+
 typedef NS_ENUM(NSInteger, SNPMarkupButtonRole) {
     SNPMarkupButtonRoleNeutral,
     SNPMarkupButtonRoleToggleAccent,
@@ -1960,12 +1992,14 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf || strongSelf->_finished) return;
         strongSelf->_canvasView.strokeWidth = width;
+        [strongSelf saveActiveToolStyle];
         [strongSelf refreshPendingOutlines];
     };
     _styleStripView.onSelectColorRGB = ^(uint32_t rgb) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf || strongSelf->_finished) return;
         strongSelf->_canvasView.strokeColorRGB = rgb;
+        [strongSelf saveActiveToolStyle];
         [strongSelf refreshPendingOutlines];
     };
     [rootView addSubview:_styleStripView];
@@ -2158,6 +2192,15 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     [_selectionPanel makeKeyWindow];
 }
 
+- (void)saveActiveToolStyle {
+    NSString *key = SNPMarkupStyleKey(_canvasView.activeTool);
+    if (!key) return;
+    [NSUserDefaults.standardUserDefaults setObject:@{
+        @"strokeWidth": @(_canvasView.strokeWidth),
+        @"rgb": @(_canvasView.strokeColorRGB),
+    } forKey:key];
+}
+
 - (void)setActiveTool:(SNPMarkupTool)nextTool {
     if (_finished) return;
     SNPMarkupTool previousTool = _canvasView.activeTool;
@@ -2177,6 +2220,12 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
 
     _styleStripView.hidden = !nextActive;
     if (nextActive) {
+        // Changing tools clears the canvas's restyle target before we load the saved style.
+        SNPMarkupStyle style = SNPMarkupSavedStyle(nextTool);
+        _canvasView.strokeWidth = style.strokeWidth;
+        _canvasView.strokeColorRGB = style.rgb;
+        _styleStripView.selectedStrokeWidth = style.strokeWidth;
+        _styleStripView.selectedColorRGB = style.rgb;
         CGRect screenBounds = CGRectZero;
         CGRect visibleFlipped = CGRectZero;
         [self computeScreenBounds:&screenBounds visibleFlipped:&visibleFlipped];
