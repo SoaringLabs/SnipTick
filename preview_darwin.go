@@ -9,6 +9,7 @@ import "C"
 
 import (
 	"fmt"
+	"image"
 	"slices"
 	"time"
 
@@ -175,6 +176,7 @@ type previewItem struct {
 	bitmap                                 *ui.Bitmap
 	width, height                          int
 	dimensions                             string
+	meta                                   string
 	copied                                 bool
 	created, leaveAt, reflowAt, recopiedAt time.Time
 	reflowFrom                             float32
@@ -194,16 +196,35 @@ type previewStack struct {
 	timerID uint64
 }
 
-func (s *previewStack) add(a *snipTick, png, thumbnail []byte, width, height int, display uint, copied bool) {
+func bitmapFromPremultipliedRGBA(pixels []byte, width, height int) *ui.Bitmap {
+	if width <= 0 || height <= 0 || len(pixels) != width*height*4 {
+		return nil
+	}
+	return ui.NewBitmap(&image.RGBA{
+		Pix:    pixels,
+		Stride: width * 4,
+		Rect:   image.Rect(0, 0, width, height),
+	})
+}
+
+func (s *previewStack) add(a *snipTick, png, thumbPixels []byte, thumbW, thumbH, width, height int, display uint, copied bool) {
 	now := time.Now()
 	s.nextID++
-	item := &previewItem{
-		id: s.nextID, png: png, width: width, height: height,
-		dimensions: fmt.Sprintf("%d × %d", width, height),
-		copied:     copied, created: now,
+	dimensions := fmt.Sprintf("%d × %d", width, height)
+	meta := dimensions + " px"
+	if len(png) > 0 {
+		meta = fmt.Sprintf("%s · %s", dimensions, formatByteSize(len(png)))
 	}
-	if len(thumbnail) > 0 {
-		item.bitmap, _ = ui.DecodeBitmap(thumbnail)
+	item := &previewItem{
+		id:         s.nextID,
+		png:        png,
+		bitmap:     bitmapFromPremultipliedRGBA(thumbPixels, thumbW, thumbH),
+		width:      width,
+		height:     height,
+		dimensions: dimensions,
+		meta:       meta,
+		copied:     copied,
+		created:    now,
 	}
 	s.display = display
 	next := append(slices.Clone(s.items), item)
@@ -725,9 +746,12 @@ func (a *snipTick) previewCard(c *ui.Context, item *previewItem, p previewPalett
 						})
 				})
 
-				meta := item.dimensions + " px"
-				if len(item.png) > 0 {
-					meta = fmt.Sprintf("%s · %s", item.dimensions, formatByteSize(len(item.png)))
+				meta := item.meta
+				if meta == "" {
+					meta = item.dimensions + " px"
+					if len(item.png) > 0 {
+						meta = fmt.Sprintf("%s · %s", item.dimensions, formatByteSize(len(item.png)))
+					}
 				}
 				ui.Text(c, meta).
 					FontSize(11).

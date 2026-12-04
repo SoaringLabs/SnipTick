@@ -4,7 +4,8 @@ package main
 
 /*
 #cgo CFLAGS: -fobjc-arc
-#cgo LDFLAGS: -framework AppKit -framework Carbon -framework CoreGraphics -framework ImageIO -framework QuartzCore -framework ScreenCaptureKit
+#cgo LDFLAGS: -framework AppKit -framework Carbon -framework CoreGraphics -framework ImageIO -framework QuartzCore -framework ScreenCaptureKit -lz
+#include <stdlib.h>
 #include "native.h"
 */
 import "C"
@@ -222,7 +223,7 @@ func (a *snipTick) stopRecording() {
 	}
 }
 
-func (a *snipTick) result(png, thumbnail []byte, width, height int, display uint, message string) {
+func (a *snipTick) result(png, thumbPixels []byte, thumbW, thumbH, width, height int, display uint, copied bool, message string) {
 	a.capturing = false
 	if message != "" {
 		log.Print("capture: ", message)
@@ -232,15 +233,42 @@ func (a *snipTick) result(png, thumbnail []byte, width, height int, display uint
 		return
 	}
 
-	copied := writeClipboard(png)
 	if a.prefs.CaptureSound {
 		C.SNPPlayCaptureSound()
 	}
-	a.previews.add(a, png, thumbnail, width, height, display, copied)
+	a.previews.add(a, png, thumbPixels, thumbW, thumbH, width, height, display, copied)
 }
 
 func writeClipboard(png []byte) bool {
 	return len(png) > 0 && C.SNPWriteClipboard(unsafe.Pointer(unsafe.SliceData(png)), C.int(len(png))) != 0
+}
+
+func testCopyPNG(kind, width, height int) []byte {
+	var n C.size_t
+	ptr := C.SNPCopyTestPNG(C.int(kind), C.int(width), C.int(height), &n)
+	if ptr == nil || n == 0 {
+		return nil
+	}
+	defer C.free(ptr)
+	return C.GoBytes(ptr, C.int(n))
+}
+
+func testCopyThumbnailRGBA(width, height int) ([]byte, int, int) {
+	var tw, th C.int
+	var n C.size_t
+	ptr := C.SNPCopyTestThumbnailRGBA(C.int(width), C.int(height), &tw, &th, &n)
+	if ptr == nil || n == 0 {
+		return nil, 0, 0
+	}
+	defer C.free(ptr)
+	return C.GoBytes(ptr, C.int(n)), int(tw), int(th)
+}
+
+func testVerifyImageIODecodesPNG(data []byte, wantWidth, wantHeight int) bool {
+	if len(data) == 0 {
+		return false
+	}
+	return C.SNPVerifyImageIODecodesPNG(unsafe.Pointer(unsafe.SliceData(data)), C.size_t(len(data)), C.int(wantWidth), C.int(wantHeight)) != 0
 }
 
 //export SNPShortcutPressed
@@ -287,6 +315,14 @@ func SNPSelectionCancelled() {
 }
 
 //export SNPSelectionFinished
-func SNPSelectionFinished(png unsafe.Pointer, pngSize C.int, thumb unsafe.Pointer, thumbSize, width, height C.int, display C.uint, message *C.char) {
-	app.result(C.GoBytes(png, pngSize), C.GoBytes(thumb, thumbSize), int(width), int(height), uint(display), C.GoString(message))
+func SNPSelectionFinished(png unsafe.Pointer, pngSize C.int, thumb unsafe.Pointer, thumbW, thumbH, width, height C.int, display C.uint, copied C.int, message *C.char) {
+	var pngBytes []byte
+	if png != nil && pngSize > 0 {
+		pngBytes = C.GoBytes(png, pngSize)
+	}
+	var thumbPixels []byte
+	if thumb != nil && thumbW > 0 && thumbH > 0 {
+		thumbPixels = C.GoBytes(thumb, thumbW*thumbH*4)
+	}
+	app.result(pngBytes, thumbPixels, int(thumbW), int(thumbH), int(width), int(height), uint(display), copied != 0, C.GoString(message))
 }

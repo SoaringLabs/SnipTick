@@ -80,3 +80,18 @@ func TestFindUpdateServerFailure(t *testing.T) {
 		t.Fatalf("got tag %q and error %v, want server error", tag, err)
 	}
 }
+
+func TestFormatDisplayVersion(t *testing.T) {
+	cases := []struct {
+		version, commit, want string
+	}{
+		{"0.2.1", "d8695dd", "0.2.1 (d8695dd)"},
+		{"0.2.1", "", "0.2.1"},
+		{"", "d8695dd", ""},
+	}
+	for _, tc := range cases {
+		if got := formatDisplayVersion(tc.version, tc.commit); got != tc.want {
+			t.Errorf("formatDisplayVersion(%q, %q) = %q; want %q", tc.version, tc.commit, got, tc.want)
+		}
+	}
+}

@@ -21,9 +21,22 @@ const (
 )
 
 var (
+	buildCommit       string
 	errReleaseAccess  = errors.New("release unavailable")
 	errReleaseVersion = errors.New("invalid release version")
 )
+
+func formatDisplayVersion(version, commit string) string {
+	version = strings.TrimSpace(version)
+	commit = strings.TrimSpace(commit)
+	if version == "" {
+		return ""
+	}
+	if commit == "" {
+		return version
+	}
+	return fmt.Sprintf("%s (%s)", version, commit)
+}
 
 type githubRelease struct {
 	Tag        string `json:"tag_name"`

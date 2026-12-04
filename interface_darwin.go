@@ -120,8 +120,8 @@ func (a *snipTick) settingsView(c *ui.Context) {
 		ui.Column(c).Gap(7).Children(func() {
 			ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
 				version := localized("Unknown Version")
-				if a.version != "" {
-					version = fmt.Sprintf(localized("Version %s"), a.version)
+				if display := formatDisplayVersion(a.version, buildCommit); display != "" {
+					version = fmt.Sprintf(localized("Version %s"), display)
 				}
 				ui.Text(c, version).FontSize(13).Bold().Grow(1)
 				checkLabel := localized("Check for Updates")

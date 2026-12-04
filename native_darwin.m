@@ -4,6 +4,8 @@
 #import <QuartzCore/QuartzCore.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <os/log.h>
+#import <zlib.h>
+#include <stdlib.h>
 #include <string.h>
 #include "native.h"
 #include "_cgo_export.h"
@@ -19,6 +21,48 @@ char *SNPCopyLocalizedString(const char *english) {
     }
 }
 
+typedef struct {
+    CGWindowID windowID;
+    CGRect quartzBounds;
+    CGRect appKitFrame;
+    BOOL isMenu;
+} SNPWindowEntry;
+
+@interface SNPWindowCatalog : NSObject {
+@public
+    SNPWindowEntry *entries;
+    size_t count;
+}
+- (instancetype)initWithEntries:(SNPWindowEntry *)items count:(size_t)itemCount;
+@end
+
+@implementation SNPWindowCatalog
+- (instancetype)initWithEntries:(SNPWindowEntry *)items count:(size_t)itemCount {
+    self = [super init];
+    if (!self) {
+        free(items);
+        return nil;
+    }
+    self->entries = items;
+    self->count = itemCount;
+    return self;
+}
+
+- (void)dealloc {
+    free(entries);
+}
+@end
+
+@interface SNPShareablePrefetch : NSObject
+@property (nonatomic, strong) SCShareableContent *content;
+@property (nonatomic, strong) NSError *error;
+@property (nonatomic) BOOL done;
+@property (nonatomic, strong) NSMutableArray<void (^)(SCShareableContent *, NSError *)> *waiters;
+@end
+
+@implementation SNPShareablePrefetch
+@end
+
 static BOOL selecting;
 static BOOL capturing;
 static SNPSelectionMode selectionMode;
@@ -28,7 +72,9 @@ static CGPoint windowPressPoint;
 static const CGFloat regionDragThreshold = 3;
 static CGWindowID settingsWindowID;
 static uint64_t windowCatalogVersion;
-static NSArray<NSDictionary *> *windowCatalog;
+static SNPWindowCatalog *windowCatalog;
+static CGFloat cachedDesktopTop;
+static SNPShareablePrefetch *activePrefetch;
 static NSArray<NSDictionary *> *frozenMenus;
 static NSDictionary<NSNumber *, id> *frozenDisplays;
 static NSMenu *trackingMenu;
@@ -36,6 +82,7 @@ static CGWindowID highlightedWindow;
 static CGRect highlightedFrame;
 static BOOL highlightedMenu;
 static NSCursor *windowCursor;
+static NSSound *captureSound;
 static double selectionStarted;
 static BOOL loggedFirstPaint;
 static os_log_t timingLog;
@@ -91,24 +138,83 @@ static NSColor *SelectionAccent(NSAppearance *appearance) {
 static NSMutableDictionary<NSNumber *, SNPSelectionPanel *> *panels;
 static void FinishSelection(void);
 static void FinishRegionSelection(NSScreen *screen, CGRect region);
-static void CaptureWindow(CGWindowID windowID, CGDirectDisplayID displayID);
+static void CaptureWindow(CGWindowID windowID, CGDirectDisplayID displayID, SNPShareablePrefetch *prefetch);
 static void SetSelectionMode(SNPSelectionMode mode);
-static NSArray<NSDictionary *> *ReadWindowCatalog(NSArray<NSDictionary *> *menus);
+static void SetSelectionModeWithCatalog(SNPSelectionMode mode, SNPWindowCatalog *preloadedCatalog);
+static void PrefetchShareableContent(void);
+static SNPWindowCatalog *ReadWindowCatalog(NSArray<NSDictionary *> *menus, CGFloat desktopTop);
 static void HighlightWindowAt(CGPoint mouse);
 static void ObserveMenuShortcuts(void);
 static void FreezeMenuDisplays(double eventTime, SNPSelectionMode mode, uintptr_t settingsHandle,
-                               NSArray<NSDictionary *> *menus, NSArray<NSScreen *> *screens);
+                               NSArray<NSDictionary *> *menus, NSArray<NSScreen *> *screens,
+                               SNPWindowCatalog *initialCatalog);
 
-@implementation SNPSelectionBadgeView
+static NSDictionary *GuideTitleAttributes(void) {
+    static NSDictionary *attrs;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        attrs = @{
+            NSFontAttributeName: [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold],
+            NSForegroundColorAttributeName: NSColor.whiteColor
+        };
+    });
+    return attrs;
+}
+
+static NSDictionary *GuideDetailAttributes(void) {
+    static NSDictionary *attrs;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        attrs = @{
+            NSFontAttributeName: [NSFont systemFontOfSize:11],
+            NSForegroundColorAttributeName: [NSColor colorWithWhite:0.88 alpha:1]
+        };
+    });
+    return attrs;
+}
+
+static NSDictionary *SizeBadgeAttributes(void) {
+    static NSDictionary *attrs;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        attrs = @{
+            NSFontAttributeName: [NSFont monospacedDigitSystemFontOfSize:11 weight:NSFontWeightMedium],
+            NSForegroundColorAttributeName: NSColor.whiteColor
+        };
+    });
+    return attrs;
+}
+
+@implementation SNPSelectionBadgeView {
+    NSSize _titleSize;
+    NSSize _detailSize;
+    CGFloat _preferredWidth;
+}
+
 - (BOOL)isFlipped { return YES; }
 
+- (void)recomputeMetrics {
+    _preferredWidth = _detail ? MAX(234, ceil(_detailSize.width) + 24) : ceil(_titleSize.width) + 16;
+}
+
+- (void)setTitle:(NSAttributedString *)title {
+    _title = title;
+    _titleSize = title ? title.size : NSZeroSize;
+    [self recomputeMetrics];
+}
+
+- (void)setDetail:(NSAttributedString *)detail {
+    _detail = detail;
+    _detailSize = detail ? detail.size : NSZeroSize;
+    [self recomputeMetrics];
+}
+
 - (CGFloat)preferredWidth {
-    if (self.detail) return MAX(234, ceil(self.detail.size.width) + 24);
-    return ceil(self.title.size.width) + 16;
+    return _preferredWidth;
 }
 
 - (void)drawRect:(NSRect)dirtyRect {
-    BOOL guide = self.detail != nil;
+    BOOL guide = _detail != nil;
     if (guide && selecting && !loggedFirstPaint) {
         loggedFirstPaint = YES;
         os_log(timingLog, "selection draw started %{public}.2f ms after trigger",
@@ -117,12 +223,11 @@ static void FreezeMenuDisplays(double eventTime, SNPSelectionMode mode, uintptr_
     CGFloat radius = guide ? 9 : 6;
     [[NSColor colorWithWhite:0.09 alpha:(guide ? 0.94 : 0.92)] setFill];
     [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:radius yRadius:radius] fill];
-    NSSize titleSize = self.title.size;
     if (guide) {
-        [self.title drawAtPoint:NSMakePoint(round(NSMidX(self.bounds) - titleSize.width / 2), 7)];
-        [self.detail drawAtPoint:NSMakePoint(round(NSMidX(self.bounds) - self.detail.size.width / 2), 27)];
+        [_title drawAtPoint:NSMakePoint(round(NSMidX(self.bounds) - _titleSize.width / 2), 7)];
+        [_detail drawAtPoint:NSMakePoint(round(NSMidX(self.bounds) - _detailSize.width / 2), 27)];
     } else {
-        [self.title drawAtPoint:NSMakePoint(8, (NSHeight(self.bounds) - titleSize.height) / 2)];
+        [_title drawAtPoint:NSMakePoint(8, (NSHeight(self.bounds) - _titleSize.height) / 2)];
     }
 }
 @end
@@ -137,12 +242,18 @@ static void FreezeMenuDisplays(double eventTime, SNPSelectionMode mode, uintptr_
     SNPSelectionBadgeView *_guideBadge;
     SNPSelectionBadgeView *_sizeBadge;
     SNPSelectionMode _guideMode;
+    CGColorRef _accentColor;
+    CGColorRef _tintColor;
+    long _lastPixelWidth;
+    long _lastPixelHeight;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
     self = [super initWithFrame:frame];
     if (!self) return nil;
     self.wantsLayer = YES;
+    _lastPixelWidth = -1;
+    _lastPixelHeight = -1;
     _frozenBackground = [CALayer layer];
     _frozenBackground.contentsGravity = kCAGravityResize;
     [self.layer addSublayer:_frozenBackground];
@@ -174,8 +285,29 @@ static void FreezeMenuDisplays(double eventTime, SNPSelectionMode mode, uintptr_
     [self addSubview:_guideBadge];
     _sizeBadge = [[SNPSelectionBadgeView alloc] initWithFrame:NSZeroRect];
     [self addSubview:_sizeBadge];
+    [self refreshAccentColors];
     [self updateOverlay];
     return self;
+}
+
+- (void)dealloc {
+    if (_accentColor) CGColorRelease(_accentColor);
+    if (_tintColor) CGColorRelease(_tintColor);
+}
+
+- (void)refreshAccentColors {
+    NSColor *accent = SelectionAccent(self.effectiveAppearance);
+    CGColorRef nextAccent = CGColorRetain(accent.CGColor);
+    CGColorRef nextTint = CGColorRetain([accent colorWithAlphaComponent:0.20].CGColor);
+    if (_accentColor) CGColorRelease(_accentColor);
+    if (_tintColor) CGColorRelease(_tintColor);
+    _accentColor = nextAccent;
+    _tintColor = nextTint;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _windowTint.backgroundColor = _tintColor;
+    _accentOutline.borderColor = _accentColor;
+    [CATransaction commit];
 }
 
 - (BOOL)isFlipped { return YES; }
@@ -199,7 +331,10 @@ static void FreezeMenuDisplays(double eventTime, SNPSelectionMode mode, uintptr_
 
 - (void)viewDidChangeEffectiveAppearance {
     [super viewDidChangeEffectiveAppearance];
-    if (_guideBadge) [self updateOverlay];
+    if (_guideBadge) {
+        [self refreshAccentColors];
+        [self updateOverlay];
+    }
 }
 
 - (void)resetCursorRects {
@@ -245,12 +380,9 @@ static void FreezeMenuDisplays(double eventTime, SNPSelectionMode mode, uintptr_
     _accentOutline.hidden = !hasSelection;
     _windowTint.hidden = !hasSelection || !windowMode;
     if (hasSelection) {
-        NSColor *accent = SelectionAccent(self.effectiveAppearance);
-        _windowTint.backgroundColor = [accent colorWithAlphaComponent:0.20].CGColor;
-        _windowTint.frame = selection;
+        if (windowMode) _windowTint.frame = selection;
         _shadowOutline.frame = CGRectInset(selection, -1.5, -1.5);
         _accentOutline.borderWidth = windowMode ? 2 : 1;
-        _accentOutline.borderColor = accent.CGColor;
         _accentOutline.frame = windowMode ? selection : CGRectInset(selection, -0.5, -0.5);
     }
 
@@ -276,20 +408,13 @@ static void FreezeMenuDisplays(double eventTime, SNPSelectionMode mode, uintptr_
                     detail = SNPLocalized(@"Drag to select an area · Space to switch modes · Esc to cancel");
                     break;
             }
-            _guideBadge.title = [[NSAttributedString alloc] initWithString:title
-                attributes:@{
-                    NSFontAttributeName: [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold],
-                    NSForegroundColorAttributeName: NSColor.whiteColor
-                }];
-            _guideBadge.detail = [[NSAttributedString alloc] initWithString:detail
-                attributes:@{
-                    NSFontAttributeName: [NSFont systemFontOfSize:11],
-                    NSForegroundColorAttributeName: [NSColor colorWithWhite:0.88 alpha:1]
-                }];
+            _guideBadge.title = [[NSAttributedString alloc] initWithString:title attributes:GuideTitleAttributes()];
+            _guideBadge.detail = [[NSAttributedString alloc] initWithString:detail attributes:GuideDetailAttributes()];
             _guideBadge.needsDisplay = YES;
         }
         CGFloat width = _guideBadge.preferredWidth;
-        _guideBadge.frame = NSMakeRect(round(NSMidX(bounds) - width / 2), NSMinY(bounds) + 56, width, 48);
+        NSRect guideFrame = NSMakeRect(round(NSMidX(bounds) - width / 2), NSMinY(bounds) + 56, width, 48);
+        if (!NSEqualRects(_guideBadge.frame, guideFrame)) _guideBadge.frame = guideFrame;
         if (!loggedFirstPaint) _guideBadge.needsDisplay = YES;
     }
 
@@ -297,20 +422,21 @@ static void FreezeMenuDisplays(double eventTime, SNPSelectionMode mode, uintptr_
     _sizeBadge.hidden = !showSize;
     if (showSize) {
         CGRect pixels = [self convertRectToBacking:self.selection];
-        NSString *label = [NSString stringWithFormat:@"%ld × %ld",
-                           lround(pixels.size.width), lround(pixels.size.height)];
-        if (![_sizeBadge.title.string isEqualToString:label]) {
-            _sizeBadge.title = [[NSAttributedString alloc] initWithString:label attributes:@{
-                NSFontAttributeName: [NSFont monospacedDigitSystemFontOfSize:11 weight:NSFontWeightMedium],
-                NSForegroundColorAttributeName: NSColor.whiteColor
-            }];
+        long pixelWidth = lround(pixels.size.width);
+        long pixelHeight = lround(pixels.size.height);
+        if (!_sizeBadge.title || pixelWidth != _lastPixelWidth || pixelHeight != _lastPixelHeight) {
+            _lastPixelWidth = pixelWidth;
+            _lastPixelHeight = pixelHeight;
+            NSString *label = [NSString stringWithFormat:@"%ld × %ld", pixelWidth, pixelHeight];
+            _sizeBadge.title = [[NSAttributedString alloc] initWithString:label attributes:SizeBadgeAttributes()];
             _sizeBadge.needsDisplay = YES;
         }
         CGFloat width = _sizeBadge.preferredWidth;
         CGFloat x = MIN(MAX(6, CGRectGetMinX(self.selection)), NSMaxX(bounds) - width - 6);
         CGFloat y = CGRectGetMinY(self.selection) - 28;
         if (y < 6) y = MIN(NSMaxY(bounds) - 26, CGRectGetMaxY(self.selection) + 6);
-        _sizeBadge.frame = CGRectMake(x, y, width, 20);
+        NSRect sizeFrame = NSMakeRect(x, y, width, 20);
+        if (!NSEqualRects(_sizeBadge.frame, sizeFrame)) _sizeBadge.frame = sizeFrame;
     }
     [CATransaction commit];
 }
@@ -374,15 +500,16 @@ static void FreezeMenuDisplays(double eventTime, SNPSelectionMode mode, uintptr_
         CGPoint targetPoint = windowPressed ? windowPressPoint : releasePoint;
         windowPressed = NO;
         // An immediate click can beat the background catalog. Dragging never waits for it.
-        if (!windowCatalog) windowCatalog = ReadWindowCatalog(frozenMenus);
+        if (!windowCatalog) windowCatalog = ReadWindowCatalog(frozenMenus, cachedDesktopTop);
         HighlightWindowAt(targetPoint);
         if (highlightedMenu) {
             FinishRegionSelection(self.window.screen, self.selection);
         } else if (highlightedWindow != kCGNullWindowID) {
             CGWindowID target = highlightedWindow;
             CGDirectDisplayID displayID = DisplayID(self.window.screen).unsignedIntValue;
+            SNPShareablePrefetch *prefetch = activePrefetch;
             FinishSelection();
-            CaptureWindow(target, displayID);
+            CaptureWindow(target, displayID, prefetch);
         } else {
             HighlightWindowAt(releasePoint);
         }
@@ -425,11 +552,17 @@ static void FreezeMenuDisplays(double eventTime, SNPSelectionMode mode, uintptr_
 }
 @end
 
+static void RefreshDesktopTop(void) {
+    NSScreen *primary = NSScreen.screens.firstObject;
+    if (primary) cachedDesktopTop = CGRectGetMaxY(primary.frame);
+}
+
 static void RebuildPanels(void) {
     if (selecting) {
         FinishSelection();
         SNPSelectionCancelled();
     }
+    RefreshDesktopTop();
     NSMutableDictionary *updated = [NSMutableDictionary dictionary];
     for (NSScreen *screen in NSScreen.screens) {
         NSNumber *display = DisplayID(screen);
@@ -478,6 +611,16 @@ void SNPPrepare(void) {
     }
     if (!windowCursor) windowCursor = NSCursor.crosshairCursor;
     RebuildPanels();
+    // Warm up the WindowServer window-list connection off the main thread so the
+    // first screenshot shortcut avoids a ~70 ms cold IPC stall.
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        CFArrayRef warm = CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly |
+                                                     kCGWindowListExcludeDesktopElements, kCGNullWindowID);
+        if (warm) CFRelease(warm);
+    });
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!captureSound) captureSound = [NSSound soundNamed:@"Pop"];
+    });
     [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification
                                                      object:NSApp queue:nil usingBlock:^(NSNotification *note) {
         RebuildPanels();
@@ -493,10 +636,9 @@ void SNPPrepare(void) {
 }
 
 void SNPPlayCaptureSound(void) {
-    static NSSound *sound;
-    if (!sound) sound = [NSSound soundNamed:@"Pop"];
-    if (sound.isPlaying) [sound stop];
-    [sound play];
+    if (!captureSound) captureSound = [NSSound soundNamed:@"Pop"];
+    if (captureSound.isPlaying) [captureSound stop];
+    [captureSound play];
 }
 
 int SNPHasCaptureAccess(void) { return CGPreflightScreenCaptureAccess(); }
@@ -511,9 +653,78 @@ void SNPOpenCaptureSettings(void) {
     [NSWorkspace.sharedWorkspace openURL:url];
 }
 
-static void ShowSelection(double eventTime, SNPSelectionMode mode, uintptr_t settingsHandle) {
+static CGRect WindowBounds(NSDictionary *window) {
+    CGRect bounds;
+    return CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)window[(id)kCGWindowBounds], &bounds)
+        ? bounds : CGRectZero;
+}
+
+static SNPWindowCatalog *BuildWindowCatalog(NSArray<NSDictionary *> *windows, NSArray<NSDictionary *> *menus, CGFloat desktopTop) {
+    size_t capacity = menus.count + windows.count;
+    SNPWindowEntry *entries = capacity ? malloc(sizeof(SNPWindowEntry) * capacity) : NULL;
+    size_t count = 0;
+    if (entries) {
+        for (NSDictionary *menu in menus) {
+            CGRect bounds = WindowBounds(menu);
+            if (CGRectIsEmpty(bounds)) continue;
+            entries[count++] = (SNPWindowEntry){
+                .windowID = [menu[(id)kCGWindowNumber] unsignedIntValue],
+                .quartzBounds = bounds,
+                .appKitFrame = CGRectMake(bounds.origin.x, desktopTop - CGRectGetMaxY(bounds),
+                                          bounds.size.width, bounds.size.height),
+                .isMenu = YES,
+            };
+        }
+        pid_t myPID = getpid();
+        for (NSDictionary *window in windows) {
+            if ([window[(id)kCGWindowOwnerPID] intValue] == myPID ||
+                [window[(id)kCGWindowLayer] intValue] != 0 ||
+                [window[(id)kCGWindowAlpha] doubleValue] <= 0) continue;
+            CGRect bounds = WindowBounds(window);
+            if (bounds.size.width < 24 || bounds.size.height < 24) continue;
+            entries[count++] = (SNPWindowEntry){
+                .windowID = [window[(id)kCGWindowNumber] unsignedIntValue],
+                .quartzBounds = bounds,
+                .appKitFrame = CGRectMake(bounds.origin.x, desktopTop - CGRectGetMaxY(bounds),
+                                          bounds.size.width, bounds.size.height),
+                .isMenu = NO,
+            };
+        }
+    }
+    return [[SNPWindowCatalog alloc] initWithEntries:entries count:count];
+}
+
+static SNPWindowCatalog *ReadWindowCatalog(NSArray<NSDictionary *> *menus, CGFloat desktopTop) {
+    NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly |
+                                      kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+    return BuildWindowCatalog(windows, menus, desktopTop);
+}
+
+static void PrefetchShareableContent(void) {
+    if (!selecting || activePrefetch || !CGPreflightScreenCaptureAccess()) return;
+    SNPShareablePrefetch *prefetch = [[SNPShareablePrefetch alloc] init];
+    prefetch.waiters = [NSMutableArray array];
+    activePrefetch = prefetch;
+    [SCShareableContent getShareableContentExcludingDesktopWindows:YES onScreenWindowsOnly:YES
+        completionHandler:^(SCShareableContent *content, NSError *error) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            prefetch.content = content;
+            prefetch.error = error;
+            prefetch.done = YES;
+            NSArray<void (^)(SCShareableContent *, NSError *)> *waiters = [prefetch.waiters copy];
+            [prefetch.waiters removeAllObjects];
+            for (void (^waiter)(SCShareableContent *, NSError *) in waiters) {
+                waiter(content, error);
+            }
+        });
+    }];
+}
+
+static void ShowSelection(double eventTime, SNPSelectionMode mode, uintptr_t settingsHandle,
+                          SNPWindowCatalog *initialCatalog) {
     selectionStarted = eventTime > 0 ? eventTime : CACurrentMediaTime();
     loggedFirstPaint = NO;
+    RefreshDesktopTop();
     hoverMode = mode == SNPSelectionModeAutomatic ? SNPSelectionModeAutomatic : SNPSelectionModeWindow;
     selecting = YES;
     NSWindow *settingsWindow = (__bridge NSWindow *)(void *)settingsHandle;
@@ -535,18 +746,13 @@ static void ShowSelection(double eventTime, SNPSelectionMode mode, uintptr_t set
         view.moving = NO;
         view.showsModeGuide = panel == active;
     }
-    SetSelectionMode(mode);
+    SetSelectionModeWithCatalog(mode, initialCatalog);
     for (SNPSelectionPanel *panel in visiblePanels) [panel orderFrontRegardless];
     [active makeKeyWindow];
     [active makeFirstResponder:active.contentView];
+    if (SelectsWindows()) PrefetchShareableContent();
     os_log(timingLog, "selection windows ordered %{public}.2f ms after trigger",
            (CACurrentMediaTime() - selectionStarted) * 1000);
-}
-
-static CGRect WindowBounds(NSDictionary *window) {
-    CGRect bounds;
-    return CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)window[(id)kCGWindowBounds], &bounds)
-        ? bounds : CGRectZero;
 }
 
 void SNPBeginSelection(double eventTime, SNPSelectionMode mode, uintptr_t settingsHandle) {
@@ -556,25 +762,36 @@ void SNPBeginSelection(double eventTime, SNPSelectionMode mode, uintptr_t settin
     }
 
     if (eventTime > 0) {
+        RefreshDesktopTop();
         NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly |
                                             kCGWindowListExcludeDesktopElements, kCGNullWindowID));
         NSMutableArray<NSDictionary *> *menus = [NSMutableArray array];
         NSMutableOrderedSet<NSScreen *> *screens = [NSMutableOrderedSet orderedSet];
-        NSArray<NSScreen *> *activeScreens = NSScreen.screens;
+        NSArray<NSScreen *> *activeScreens = nil;
+        CGRect *displayBounds = NULL;
         for (NSDictionary *window in windows) {
             if ([window[(id)kCGWindowLayer] intValue] != NSPopUpMenuWindowLevel ||
                 [window[(id)kCGWindowAlpha] doubleValue] <= 0) continue;
             CGRect bounds = WindowBounds(window);
             if (CGRectIsEmpty(bounds)) continue;
             [menus addObject:window];
-            for (NSScreen *screen in activeScreens) {
-                if (CGRectIntersectsRect(bounds, CGDisplayBounds(DisplayID(screen).unsignedIntValue))) {
-                    [screens addObject:screen];
+            if (!activeScreens) {
+                activeScreens = NSScreen.screens;
+                displayBounds = activeScreens.count ? malloc(sizeof(CGRect) * activeScreens.count) : NULL;
+                for (NSUInteger i = 0; i < activeScreens.count && displayBounds; i++) {
+                    displayBounds[i] = CGDisplayBounds(DisplayID(activeScreens[i]).unsignedIntValue);
+                }
+            }
+            for (NSUInteger i = 0; i < activeScreens.count && displayBounds; i++) {
+                if (CGRectIntersectsRect(bounds, displayBounds[i])) {
+                    [screens addObject:activeScreens[i]];
                 }
             }
         }
+        free(displayBounds);
         if (trackingMenu && !screens.count) {
             // AppKit can begin tracking before the menu window appears in the window list.
+            if (!activeScreens) activeScreens = NSScreen.screens;
             CGPoint pointer = NSEvent.mouseLocation;
             for (NSScreen *screen in activeScreens) {
                 if (CGRectContainsPoint(screen.frame, pointer)) {
@@ -584,12 +801,15 @@ void SNPBeginSelection(double eventTime, SNPSelectionMode mode, uintptr_t settin
             }
             if (!screens.count && NSScreen.mainScreen) [screens addObject:NSScreen.mainScreen];
         }
+        SNPWindowCatalog *initialCatalog = BuildWindowCatalog(windows, menus, cachedDesktopTop);
         if (screens.count) {
-            FreezeMenuDisplays(eventTime, mode, settingsHandle, menus, screens.array);
+            FreezeMenuDisplays(eventTime, mode, settingsHandle, menus, screens.array, initialCatalog);
             return;
         }
+        ShowSelection(eventTime, mode, settingsHandle, initialCatalog);
+        return;
     }
-    ShowSelection(eventTime, mode, settingsHandle);
+    ShowSelection(eventTime, mode, settingsHandle, nil);
 }
 
 static void FinishSelection(void) {
@@ -598,83 +818,94 @@ static void FinishSelection(void) {
     windowPressed = NO;
     windowCatalogVersion++;
     windowCatalog = nil;
+    activePrefetch = nil;
     frozenMenus = nil;
     frozenDisplays = nil;
     highlightedWindow = kCGNullWindowID;
-    for (SNPSelectionPanel *panel in panels.allValues) {
+    for (NSNumber *display in panels) {
+        SNPSelectionPanel *panel = panels[display];
         [panel orderOut:nil];
         [(SNPSelectionView *)panel.contentView setFrozenImage:nil];
     }
+    [CATransaction flush];
     [NSCursor.arrowCursor set];
 }
 
+static BOOL LookupWindowAt(CGPoint mouse, CGWindowID *outWindow, CGRect *outFrame, BOOL *outIsMenu) {
+    *outWindow = kCGNullWindowID;
+    *outFrame = CGRectZero;
+    *outIsMenu = NO;
+    if (!windowCatalog || windowCatalog->count == 0) return NO;
+    CGPoint quartzPoint = CGPointMake(mouse.x, cachedDesktopTop - mouse.y);
+    const SNPWindowEntry *entries = windowCatalog->entries;
+    size_t count = windowCatalog->count;
+    for (size_t i = 0; i < count; i++) {
+        if (!CGRectContainsPoint(entries[i].quartzBounds, quartzPoint)) continue;
+        *outWindow = entries[i].windowID;
+        *outFrame = entries[i].appKitFrame;
+        *outIsMenu = entries[i].isMenu;
+        return YES;
+    }
+    return NO;
+}
+
+static CGRect PanelSelectionForFrame(CGRect frame, CGRect panelFrame) {
+    if (CGRectIsEmpty(frame) || !CGRectIntersectsRect(frame, panelFrame)) return CGRectZero;
+    return CGRectMake(CGRectGetMinX(frame) - CGRectGetMinX(panelFrame),
+                      CGRectGetMaxY(panelFrame) - CGRectGetMaxY(frame),
+                      frame.size.width, frame.size.height);
+}
+
 static void HighlightWindowAt(CGPoint mouse) {
-    NSScreen *primary = NSScreen.screens.firstObject;
-    if (!primary) return;
-    CGFloat desktopTop = CGRectGetMaxY(primary.frame);
-    CGPoint quartzPoint = CGPointMake(mouse.x, desktopTop - mouse.y);
+    if (!windowCatalog) return;
     CGWindowID candidate = kCGNullWindowID;
     CGRect frame = CGRectZero;
     BOOL isMenu = NO;
-    for (NSDictionary *window in windowCatalog) {
-        CGRect bounds = WindowBounds(window);
-        if (!CGRectContainsPoint(bounds, quartzPoint)) continue;
-        candidate = [window[(id)kCGWindowNumber] unsignedIntValue];
-        frame = CGRectMake(bounds.origin.x, desktopTop - CGRectGetMaxY(bounds), bounds.size.width, bounds.size.height);
-        isMenu = [window[(id)kCGWindowLayer] intValue] == NSPopUpMenuWindowLevel;
-        break;
-    }
+    LookupWindowAt(mouse, &candidate, &frame, &isMenu);
     if (highlightedWindow == candidate && CGRectEqualToRect(highlightedFrame, frame)) return;
     highlightedWindow = candidate;
     highlightedFrame = frame;
     highlightedMenu = isMenu;
 
-    for (SNPSelectionPanel *panel in panels.allValues) {
+    for (NSNumber *display in panels) {
+        SNPSelectionPanel *panel = panels[display];
         SNPSelectionView *view = (SNPSelectionView *)panel.contentView;
-        view.selection = CGRectIntersectsRect(frame, panel.frame)
-            ? CGRectMake(CGRectGetMinX(frame) - CGRectGetMinX(panel.frame),
-                         CGRectGetMaxY(panel.frame) - CGRectGetMaxY(frame), frame.size.width, frame.size.height)
-            : CGRectZero;
-        [view updateOverlay];
+        CGRect nextSelection = PanelSelectionForFrame(frame, panel.frame);
+        if (!CGRectEqualToRect(view.selection, nextSelection)) {
+            view.selection = nextSelection;
+            [view updateOverlay];
+        }
     }
 }
 
-static NSArray<NSDictionary *> *ReadWindowCatalog(NSArray<NSDictionary *> *menus) {
-    NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly |
-                                      kCGWindowListExcludeDesktopElements, kCGNullWindowID));
-    NSMutableArray<NSDictionary *> *eligible = menus ? [menus mutableCopy] : [NSMutableArray array];
-    for (NSDictionary *window in windows) {
-        if ([window[(id)kCGWindowOwnerPID] intValue] == getpid() ||
-            [window[(id)kCGWindowLayer] intValue] != 0 ||
-            [window[(id)kCGWindowAlpha] doubleValue] <= 0) continue;
-        CGRect bounds = WindowBounds(window);
-        if (bounds.size.width >= 24 && bounds.size.height >= 24) [eligible addObject:window];
-    }
-    return eligible;
-}
-
-static void SetSelectionMode(SNPSelectionMode mode) {
+static void SetSelectionModeWithCatalog(SNPSelectionMode mode, SNPWindowCatalog *preloadedCatalog) {
     selectionMode = mode;
     windowPressed = NO;
     uint64_t version = ++windowCatalogVersion;
-    windowCatalog = nil;
+    windowCatalog = SelectsWindows() ? preloadedCatalog : nil;
     highlightedWindow = kCGNullWindowID;
     highlightedFrame = CGRectZero;
     highlightedMenu = NO;
-    for (SNPSelectionPanel *panel in panels.allValues) {
+    if (SelectsWindows() && windowCatalog) {
+        LookupWindowAt(NSEvent.mouseLocation, &highlightedWindow, &highlightedFrame, &highlightedMenu);
+    }
+    for (NSNumber *display in panels) {
+        SNPSelectionPanel *panel = panels[display];
         SNPSelectionView *view = (SNPSelectionView *)panel.contentView;
-        view.selection = CGRectZero;
+        view.selection = PanelSelectionForFrame(highlightedFrame, panel.frame);
         [view updateOverlay];
         [panel invalidateCursorRectsForView:view];
     }
     [SelectionCursor() set];
     if (!SelectsWindows()) return;
+    if (windowCatalog) return;
 
     // CGWindowList is in front-to-back order. Read it only in window mode
     // and off the main queue so the first selection frame stays fast.
     NSArray<NSDictionary *> *menus = frozenMenus;
+    CGFloat desktopTop = cachedDesktopTop;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
-        NSArray<NSDictionary *> *eligible = ReadWindowCatalog(menus);
+        SNPWindowCatalog *eligible = ReadWindowCatalog(menus, desktopTop);
         dispatch_async(dispatch_get_main_queue(), ^{
             if (!selecting || version != windowCatalogVersion || windowCatalog) return;
             windowCatalog = eligible;
@@ -683,7 +914,41 @@ static void SetSelectionMode(SNPSelectionMode mode) {
     });
 }
 
-static NSData *PNGData(CGImageRef image) {
+static void SetSelectionMode(SNPSelectionMode mode) {
+    SetSelectionModeWithCatalog(mode, nil);
+    if (SelectsWindows()) PrefetchShareableContent();
+}
+
+static int WritePNGDataToClipboard(NSData *png) {
+    if (png.length == 0) return 0;
+    NSPasteboardItem *item = [[NSPasteboardItem alloc] init];
+    if (![item setData:png forType:NSPasteboardTypePNG]) return 0;
+    NSPasteboard *board = NSPasteboard.generalPasteboard;
+    [board clearContents];
+    return [board writeObjects:@[item]] ? 1 : 0;
+}
+
+static void AppendBE32(NSMutableData *data, uint32_t value) {
+    uint8_t bytes[4] = {
+        (uint8_t)((value >> 24) & 0xFF),
+        (uint8_t)((value >> 16) & 0xFF),
+        (uint8_t)((value >> 8) & 0xFF),
+        (uint8_t)(value & 0xFF),
+    };
+    [data appendBytes:bytes length:4];
+}
+
+static void AppendPNGChunk(NSMutableData *data, const char type[4], const void *payload, uint32_t length) {
+    AppendBE32(data, length);
+    [data appendBytes:type length:4];
+    if (length > 0) [data appendBytes:payload length:length];
+    uLong crc = crc32(0L, Z_NULL, 0);
+    crc = crc32(crc, (const Bytef *)type, 4);
+    if (length > 0) crc = crc32(crc, (const Bytef *)payload, length);
+    AppendBE32(data, (uint32_t)crc);
+}
+
+static NSData *ImageIOPNGData(CGImageRef image) {
     NSMutableData *data = [NSMutableData data];
     CGImageDestinationRef writer = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)data,
                                                                      CFSTR("public.png"), 1, NULL);
@@ -694,46 +959,517 @@ static NSData *PNGData(CGImageRef image) {
     return ok ? data : nil;
 }
 
-static NSData *ThumbnailData(CGImageRef image) {
-    size_t width = CGImageGetWidth(image);
-    size_t height = CGImageGetHeight(image);
-    double scale = MIN(1.0, MIN(560.0 / width, 300.0 / height));
-    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    CGContextRef ctx = CGBitmapContextCreate(NULL, MAX(1, lround(width * scale)),
-                                             MAX(1, lround(height * scale)), 8, 0, space,
-                                             (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
-    CGColorSpaceRelease(space);
-    if (!ctx) return nil;
-    CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
-    CGContextDrawImage(ctx, CGRectMake(0, 0, CGBitmapContextGetWidth(ctx), CGBitmapContextGetHeight(ctx)), image);
-    CGImageRef thumbnail = CGBitmapContextCreateImage(ctx);
-    CGContextRelease(ctx);
-    if (!thumbnail) return nil;
-    NSData *data = PNGData(thumbnail);
-    CGImageRelease(thumbnail);
-    return data;
+typedef struct {
+    int rOff, gOff, bOff, aOff;
+    BOOL isOpaque;
+    BOOL isPremultiplied;
+} SNPPixelLayout;
+
+static BOOL Resolve32BitPixelLayout(CGBitmapInfo bitmapInfo, SNPPixelLayout *out) {
+    if (bitmapInfo & kCGBitmapFloatComponents) return NO;
+    CGBitmapInfo order = bitmapInfo & kCGBitmapByteOrderMask;
+    CGImageAlphaInfo alpha = bitmapInfo & kCGBitmapAlphaInfoMask;
+    if (order == kCGBitmapByteOrder32Little) {
+        switch (alpha) {
+            case kCGImageAlphaNoneSkipFirst:
+                *out = (SNPPixelLayout){2, 1, 0, -1, YES, NO}; return YES;
+            case kCGImageAlphaPremultipliedFirst:
+                *out = (SNPPixelLayout){2, 1, 0, 3, NO, YES}; return YES;
+            case kCGImageAlphaFirst:
+                *out = (SNPPixelLayout){2, 1, 0, 3, NO, NO}; return YES;
+            case kCGImageAlphaNoneSkipLast:
+                *out = (SNPPixelLayout){3, 2, 1, -1, YES, NO}; return YES;
+            case kCGImageAlphaPremultipliedLast:
+                *out = (SNPPixelLayout){3, 2, 1, 0, NO, YES}; return YES;
+            case kCGImageAlphaLast:
+                *out = (SNPPixelLayout){3, 2, 1, 0, NO, NO}; return YES;
+            default:
+                return NO;
+        }
+    }
+    if (order == kCGBitmapByteOrder32Big || order == kCGBitmapByteOrderDefault) {
+        switch (alpha) {
+            case kCGImageAlphaNoneSkipLast:
+                *out = (SNPPixelLayout){0, 1, 2, -1, YES, NO}; return YES;
+            case kCGImageAlphaPremultipliedLast:
+                *out = (SNPPixelLayout){0, 1, 2, 3, NO, YES}; return YES;
+            case kCGImageAlphaLast:
+                *out = (SNPPixelLayout){0, 1, 2, 3, NO, NO}; return YES;
+            case kCGImageAlphaNoneSkipFirst:
+                *out = (SNPPixelLayout){1, 2, 3, -1, YES, NO}; return YES;
+            case kCGImageAlphaPremultipliedFirst:
+                *out = (SNPPixelLayout){1, 2, 3, 0, NO, YES}; return YES;
+            case kCGImageAlphaFirst:
+                *out = (SNPPixelLayout){1, 2, 3, 0, NO, NO}; return YES;
+            default:
+                return NO;
+        }
+    }
+    return NO;
 }
 
-static void ReturnCapture(NSData *png, NSData *thumbnail, size_t width, size_t height,
-                          CGDirectDisplayID displayID, NSString *error) {
+typedef struct {
+    uint8_t *buf;
+    size_t len;
+    uLong adler;
+    size_t rawLen;
+    BOOL ok;
+} SNPPNGStripe;
+
+static NSData *FastPNGData(CGImageRef image) {
+    size_t width = CGImageGetWidth(image);
+    size_t height = CGImageGetHeight(image);
+    if (width == 0 || height == 0 || width > 32768 || height > 32768) return nil;
+    if (CGImageGetBitsPerComponent(image) != 8 || CGImageGetBitsPerPixel(image) != 32 ||
+        CGImageGetDecode(image) != NULL) return nil;
+
+    CGColorSpaceRef colorSpace = CGImageGetColorSpace(image);
+    if (colorSpace && CGColorSpaceGetModel(colorSpace) != kCGColorSpaceModelRGB) return nil;
+
+    SNPPixelLayout layout;
+    if (!Resolve32BitPixelLayout(CGImageGetBitmapInfo(image), &layout)) return nil;
+
+    size_t srcBpr = CGImageGetBytesPerRow(image);
+    if (srcBpr < width * 4) return nil;
+    CGDataProviderRef provider = CGImageGetDataProvider(image);
+    if (!provider) return nil;
+    CFDataRef rawData = CGDataProviderCopyData(provider);
+    if (!rawData) return nil;
+    size_t requiredBytes = (height - 1) * srcBpr + width * 4;
+    if ((size_t)CFDataGetLength(rawData) < requiredBytes) {
+        CFRelease(rawData);
+        return nil;
+    }
+
+    const uint8_t *base = CFDataGetBytePtr(rawData);
+    size_t bpp = layout.isOpaque ? 3 : 4;
+    size_t rowBytes = 1 + width * bpp;
+    size_t stripes = 1;
+    if (width * height >= 128 * 1024 && height >= 64) {
+        NSUInteger cores = NSProcessInfo.processInfo.activeProcessorCount;
+        size_t maxStripes = MIN((size_t)8, MAX((size_t)1, (size_t)cores));
+        stripes = MIN(maxStripes, MAX((size_t)1, height / 64));
+    }
+
+    SNPPNGStripe *outs = calloc(stripes, sizeof(SNPPNGStripe));
+    if (!outs) {
+        CFRelease(rawData);
+        return nil;
+    }
+
+    BOOL fastBGRAOpaque = layout.isOpaque && layout.rOff == 2 && layout.gOff == 1 && layout.bOff == 0;
+    BOOL fastBGRAPremul = !layout.isOpaque && layout.isPremultiplied &&
+                          layout.rOff == 2 && layout.gOff == 1 && layout.bOff == 0 && layout.aOff == 3;
+
+    void (^encodeStripe)(size_t) = ^(size_t s) {
+        size_t y0 = (height * s) / stripes;
+        size_t y1 = (height * (s + 1)) / stripes;
+        size_t rows = y1 - y0;
+        size_t rawLen = rowBytes * rows;
+        if (rawLen > (size_t)UINT32_MAX) return;
+        uint8_t *filtered = malloc(rawLen);
+        if (!filtered) return;
+
+        if (fastBGRAOpaque) {
+            for (size_t i = 0; i < rows; i++) {
+                const uint8_t *src = base + (y0 + i) * srcBpr;
+                uint8_t *f = filtered + i * rowBytes;
+                f[0] = 1; // Sub filter
+                uint8_t *dst = f + 1;
+                uint8_t pr = 0, pg = 0, pb = 0;
+                for (size_t x = 0; x < width; x++) {
+                    uint8_t b = src[0], g = src[1], r = src[2];
+                    dst[0] = (uint8_t)(r - pr);
+                    dst[1] = (uint8_t)(g - pg);
+                    dst[2] = (uint8_t)(b - pb);
+                    pr = r; pg = g; pb = b;
+                    src += 4;
+                    dst += 3;
+                }
+            }
+        } else if (fastBGRAPremul) {
+            for (size_t i = 0; i < rows; i++) {
+                const uint8_t *src = base + (y0 + i) * srcBpr;
+                uint8_t *f = filtered + i * rowBytes;
+                f[0] = 1; // Sub filter
+                uint8_t *dst = f + 1;
+                uint8_t pr = 0, pg = 0, pb = 0, pa = 0;
+                for (size_t x = 0; x < width; x++) {
+                    uint8_t b = src[0], g = src[1], r = src[2], a = src[3];
+                    if (a == 0) {
+                        r = 0; g = 0; b = 0;
+                    } else if (a < 255) {
+                        uint32_t half = a >> 1;
+                        r = (uint8_t)MIN(255u, ((uint32_t)r * 255u + half) / a);
+                        g = (uint8_t)MIN(255u, ((uint32_t)g * 255u + half) / a);
+                        b = (uint8_t)MIN(255u, ((uint32_t)b * 255u + half) / a);
+                    }
+                    dst[0] = (uint8_t)(r - pr);
+                    dst[1] = (uint8_t)(g - pg);
+                    dst[2] = (uint8_t)(b - pb);
+                    dst[3] = (uint8_t)(a - pa);
+                    pr = r; pg = g; pb = b; pa = a;
+                    src += 4;
+                    dst += 4;
+                }
+            }
+        } else if (layout.isOpaque) {
+            for (size_t i = 0; i < rows; i++) {
+                const uint8_t *src = base + (y0 + i) * srcBpr;
+                uint8_t *f = filtered + i * rowBytes;
+                f[0] = 1;
+                uint8_t *dst = f + 1;
+                uint8_t pr = 0, pg = 0, pb = 0;
+                for (size_t x = 0; x < width; x++) {
+                    uint8_t r = src[layout.rOff], g = src[layout.gOff], b = src[layout.bOff];
+                    dst[0] = (uint8_t)(r - pr);
+                    dst[1] = (uint8_t)(g - pg);
+                    dst[2] = (uint8_t)(b - pb);
+                    pr = r; pg = g; pb = b;
+                    src += 4;
+                    dst += 3;
+                }
+            }
+        } else {
+            for (size_t i = 0; i < rows; i++) {
+                const uint8_t *src = base + (y0 + i) * srcBpr;
+                uint8_t *f = filtered + i * rowBytes;
+                f[0] = 1;
+                uint8_t *dst = f + 1;
+                uint8_t pr = 0, pg = 0, pb = 0, pa = 0;
+                for (size_t x = 0; x < width; x++) {
+                    uint8_t r = src[layout.rOff], g = src[layout.gOff], b = src[layout.bOff], a = src[layout.aOff];
+                    if (layout.isPremultiplied) {
+                        if (a == 0) {
+                            r = 0; g = 0; b = 0;
+                        } else if (a < 255) {
+                            uint32_t half = a >> 1;
+                            r = (uint8_t)MIN(255u, ((uint32_t)r * 255u + half) / a);
+                            g = (uint8_t)MIN(255u, ((uint32_t)g * 255u + half) / a);
+                            b = (uint8_t)MIN(255u, ((uint32_t)b * 255u + half) / a);
+                        }
+                    }
+                    dst[0] = (uint8_t)(r - pr);
+                    dst[1] = (uint8_t)(g - pg);
+                    dst[2] = (uint8_t)(b - pb);
+                    dst[3] = (uint8_t)(a - pa);
+                    pr = r; pg = g; pb = b; pa = a;
+                    src += 4;
+                    dst += 4;
+                }
+            }
+        }
+
+        uLong adler = adler32(1L, filtered, (uInt)rawLen);
+        z_stream zs;
+        memset(&zs, 0, sizeof(zs));
+        if (deflateInit2(&zs, 2, Z_DEFLATED, -15, 8, Z_DEFAULT_STRATEGY) != Z_OK) {
+            free(filtered);
+            return;
+        }
+        uLong bound = deflateBound(&zs, (uLong)rawLen) + 16;
+        uint8_t *comp = malloc(bound);
+        if (!comp) {
+            deflateEnd(&zs);
+            free(filtered);
+            return;
+        }
+        zs.next_in = filtered;
+        zs.avail_in = (uInt)rawLen;
+        zs.next_out = comp;
+        zs.avail_out = (uInt)bound;
+        BOOL isLast = (s == stripes - 1);
+        int zret = deflate(&zs, isLast ? Z_FINISH : Z_SYNC_FLUSH);
+        BOOL ok = (isLast ? (zret == Z_STREAM_END) : (zret == Z_OK)) && zs.avail_in == 0;
+        size_t compLen = zs.total_out;
+        deflateEnd(&zs);
+        free(filtered);
+        if (!ok) {
+            free(comp);
+            return;
+        }
+        outs[s] = (SNPPNGStripe){comp, compLen, adler, rawLen, YES};
+    };
+
+    if (stripes == 1) {
+        encodeStripe(0);
+    } else {
+        dispatch_apply(stripes, dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), encodeStripe);
+    }
+    CFRelease(rawData);
+
+    BOOL allOK = YES;
+    size_t idatLen = 2 + 4; // zlib header + Adler-32 trailer
+    uLong totalAdler = 1L;
+    for (size_t s = 0; s < stripes; s++) {
+        if (!outs[s].ok) {
+            allOK = NO;
+            break;
+        }
+        idatLen += outs[s].len;
+        totalAdler = adler32_combine(totalAdler, outs[s].adler, (z_off_t)outs[s].rawLen);
+    }
+    if (!allOK || idatLen > (size_t)UINT32_MAX) {
+        for (size_t s = 0; s < stripes; s++) free(outs[s].buf);
+        free(outs);
+        return nil;
+    }
+
+    NSMutableData *png = [NSMutableData dataWithCapacity:idatLen + 256];
+    static const uint8_t signature[8] = {137, 80, 78, 71, 13, 10, 26, 10};
+    [png appendBytes:signature length:8];
+    uint8_t ihdr[13] = {
+        (uint8_t)((width >> 24) & 0xFF), (uint8_t)((width >> 16) & 0xFF),
+        (uint8_t)((width >> 8) & 0xFF), (uint8_t)(width & 0xFF),
+        (uint8_t)((height >> 24) & 0xFF), (uint8_t)((height >> 16) & 0xFF),
+        (uint8_t)((height >> 8) & 0xFF), (uint8_t)(height & 0xFF),
+        8, (uint8_t)(layout.isOpaque ? 2 : 6), 0, 0, 0
+    };
+    AppendPNGChunk(png, "IHDR", ihdr, 13);
+
+    if (colorSpace) {
+        CFStringRef csName = CGColorSpaceGetName(colorSpace);
+        if (csName && CFEqual(csName, kCGColorSpaceSRGB)) {
+            uint8_t intent = 0;
+            AppendPNGChunk(png, "sRGB", &intent, 1);
+        } else {
+            CFDataRef icc = CGColorSpaceCopyICCData(colorSpace);
+            if (icc) {
+                CFIndex iccLen = CFDataGetLength(icc);
+                if (iccLen > 0 && iccLen < 4 * 1024 * 1024) {
+                    uLongf zLen = compressBound((uLong)iccLen);
+                    static const char profileName[] = "ICC Profile";
+                    size_t headerLen = sizeof(profileName) + 1; // name + NUL + compression method 0
+                    uint8_t *iccp = malloc(headerLen + zLen);
+                    if (iccp) {
+                        memcpy(iccp, profileName, sizeof(profileName));
+                        iccp[sizeof(profileName)] = 0;
+                        if (compress2(iccp + headerLen, &zLen, CFDataGetBytePtr(icc), (uLong)iccLen, 6) == Z_OK) {
+                            AppendPNGChunk(png, "iCCP", iccp, (uint32_t)(headerLen + zLen));
+                        }
+                        free(iccp);
+                    }
+                }
+                CFRelease(icc);
+            }
+        }
+    }
+
+    AppendBE32(png, (uint32_t)idatLen);
+    [png appendBytes:"IDAT" length:4];
+    uLong idatCRC = crc32(0L, Z_NULL, 0);
+    idatCRC = crc32(idatCRC, (const Bytef *)"IDAT", 4);
+    // Standard zlib header for deflate, 32K window, fast compression (0x785E % 31 == 0).
+    static const uint8_t zlibHeader[2] = {0x78, 0x5E};
+    [png appendBytes:zlibHeader length:2];
+    idatCRC = crc32(idatCRC, zlibHeader, 2);
+    for (size_t s = 0; s < stripes; s++) {
+        [png appendBytes:outs[s].buf length:outs[s].len];
+        idatCRC = crc32(idatCRC, outs[s].buf, (uInt)outs[s].len);
+        free(outs[s].buf);
+    }
+    free(outs);
+    uint8_t adlerBytes[4] = {
+        (uint8_t)((totalAdler >> 24) & 0xFF),
+        (uint8_t)((totalAdler >> 16) & 0xFF),
+        (uint8_t)((totalAdler >> 8) & 0xFF),
+        (uint8_t)(totalAdler & 0xFF),
+    };
+    [png appendBytes:adlerBytes length:4];
+    idatCRC = crc32(idatCRC, adlerBytes, 4);
+    AppendBE32(png, (uint32_t)idatCRC);
+    AppendPNGChunk(png, "IEND", NULL, 0);
+    return png;
+}
+
+static NSData *PNGData(CGImageRef image) {
+    NSData *fast = FastPNGData(image);
+    return fast ?: ImageIOPNGData(image);
+}
+
+static NSData *ThumbnailRGBA(CGImageRef image, int *outWidth, int *outHeight) {
+    size_t width = CGImageGetWidth(image);
+    size_t height = CGImageGetHeight(image);
+    if (width == 0 || height == 0) return nil;
+    // Match the 100x64 pt preview frame at up to 3x Retina scale without PNG round-tripping.
+    double scale = MIN(1.0, MIN(300.0 / width, 192.0 / height));
+    size_t thumbW = MAX((size_t)1, (size_t)lround(width * scale));
+    size_t thumbH = MAX((size_t)1, (size_t)lround(height * scale));
+    size_t stride = thumbW * 4;
+    NSMutableData *pixels = [NSMutableData dataWithLength:stride * thumbH];
+    if (!pixels) return nil;
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef ctx = CGBitmapContextCreate(pixels.mutableBytes, thumbW, thumbH, 8, stride, space,
+                                             (CGBitmapInfo)(kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big));
+    CGColorSpaceRelease(space);
+    if (!ctx) return nil;
+    CGContextSetInterpolationQuality(ctx, kCGInterpolationMedium);
+    CGContextDrawImage(ctx, CGRectMake(0, 0, thumbW, thumbH), image);
+    CGContextRelease(ctx);
+    *outWidth = (int)thumbW;
+    *outHeight = (int)thumbH;
+    return pixels;
+}
+
+static CGImageRef CreateTestCGImage(int kind, size_t w, size_t h) {
+    if (kind == 2) {
+        // Cropped sub-image sharing parent's CGDataProvider with non-zero offset and row padding.
+        CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        CGContextRef ctx = CGBitmapContextCreate(NULL, 200, 200, 8, 200 * 4, cs,
+                                                 kCGImageAlphaNoneSkipFirst | kCGBitmapByteOrder32Little);
+        CGColorSpaceRelease(cs);
+        if (!ctx) return NULL;
+        CGContextSetRGBFillColor(ctx, 1, 0, 0, 1);
+        CGContextFillRect(ctx, CGRectMake(0, 0, 200, 200));
+        // Top-left (50, 60, 40, 30) maps to bottom-left y = 200 - 60 - 30 = 110.
+        CGContextSetRGBFillColor(ctx, 0, 0.5, 1, 1);
+        CGContextFillRect(ctx, CGRectMake(50, 110, 40, 30));
+        CGImageRef full = CGBitmapContextCreateImage(ctx);
+        CGContextRelease(ctx);
+        if (!full) return NULL;
+        CGImageRef cropped = CGImageCreateWithImageInRect(full, CGRectMake(50, 60, 40, 30));
+        CGImageRelease(full);
+        return cropped;
+    }
+    if (kind == 3) {
+        // Grayscale image to verify ImageIO fallback.
+        CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceGenericGrayGamma2_2);
+        CGContextRef ctx = CGBitmapContextCreate(NULL, w, h, 8, w, cs, (CGBitmapInfo)kCGImageAlphaNone);
+        CGColorSpaceRelease(cs);
+        if (!ctx) return NULL;
+        uint8_t *buf = (uint8_t *)CGBitmapContextGetData(ctx);
+        for (size_t i = 0; i < w * h; i++) buf[i] = (uint8_t)(i & 0xFF);
+        CGImageRef img = CGBitmapContextCreateImage(ctx);
+        CGContextRelease(ctx);
+        return img;
+    }
+    BOOL premul = (kind == 1);
+    CGColorSpaceRef cs = CGColorSpaceCreateWithName(premul ? kCGColorSpaceDisplayP3 : kCGColorSpaceSRGB);
+    CGBitmapInfo info = (premul ? kCGImageAlphaPremultipliedFirst : kCGImageAlphaNoneSkipFirst) | kCGBitmapByteOrder32Little;
+    CGContextRef ctx = CGBitmapContextCreate(NULL, w, h, 8, w * 4, cs, info);
+    CGColorSpaceRelease(cs);
+    if (!ctx) return NULL;
+    uint8_t *buf = (uint8_t *)CGBitmapContextGetData(ctx);
+    for (size_t y = 0; y < h; y++) {
+        uint8_t *row = buf + y * w * 4;
+        for (size_t x = 0; x < w; x++) {
+            uint8_t r = (uint8_t)((x * 3 + y * 5) & 0xFF);
+            uint8_t g = (uint8_t)((x * 7 + y * 2) & 0xFF);
+            uint8_t b = (uint8_t)((x * 11 + y * 13) & 0xFF);
+            uint8_t a = 255;
+            if (premul) {
+                if (x < 4 && y < 4) {
+                    a = 0; r = g = b = 0;
+                } else if (x < 8 && y < 8) {
+                    a = 128; r = 200; g = 100; b = 50;
+                }
+                row[x * 4 + 0] = (uint8_t)((b * a + 127) / 255);
+                row[x * 4 + 1] = (uint8_t)((g * a + 127) / 255);
+                row[x * 4 + 2] = (uint8_t)((r * a + 127) / 255);
+                row[x * 4 + 3] = a;
+            } else {
+                row[x * 4 + 0] = b;
+                row[x * 4 + 1] = g;
+                row[x * 4 + 2] = r;
+                row[x * 4 + 3] = 255;
+            }
+        }
+    }
+    CGImageRef img = CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    return img;
+}
+
+void *SNPCopyTestPNG(int kind, int width, int height, size_t *outLen) {
+    if (outLen) *outLen = 0;
+    @autoreleasepool {
+        CGImageRef img = CreateTestCGImage(kind, (size_t)MAX(0, width), (size_t)MAX(0, height));
+        if (!img) return NULL;
+        NSData *png = PNGData(img);
+        CGImageRelease(img);
+        if (png.length == 0) return NULL;
+        void *copy = malloc(png.length);
+        if (!copy) return NULL;
+        memcpy(copy, png.bytes, png.length);
+        if (outLen) *outLen = png.length;
+        return copy;
+    }
+}
+
+void *SNPCopyTestThumbnailRGBA(int width, int height, int *outWidth, int *outHeight, size_t *outLen) {
+    if (outWidth) *outWidth = 0;
+    if (outHeight) *outHeight = 0;
+    if (outLen) *outLen = 0;
+    @autoreleasepool {
+        CGImageRef img = CreateTestCGImage(0, (size_t)MAX(0, width), (size_t)MAX(0, height));
+        if (!img) return NULL;
+        int w = 0, h = 0;
+        NSData *pixels = ThumbnailRGBA(img, &w, &h);
+        CGImageRelease(img);
+        if (pixels.length == 0) return NULL;
+        void *copy = malloc(pixels.length);
+        if (!copy) return NULL;
+        memcpy(copy, pixels.bytes, pixels.length);
+        if (outWidth) *outWidth = w;
+        if (outHeight) *outHeight = h;
+        if (outLen) *outLen = pixels.length;
+        return copy;
+    }
+}
+
+int SNPVerifyImageIODecodesPNG(const void *bytes, size_t len, int wantWidth, int wantHeight) {
+    if (!bytes || len == 0) return 0;
+    CFDataRef data = CFDataCreate(NULL, (const UInt8 *)bytes, (CFIndex)len);
+    if (!data) return 0;
+    CGImageSourceRef src = CGImageSourceCreateWithData(data, NULL);
+    CFRelease(data);
+    if (!src) return 0;
+    CGImageRef img = CGImageSourceCreateImageAtIndex(src, 0, NULL);
+    CFRelease(src);
+    if (!img) return 0;
+    int ok = (int)CGImageGetWidth(img) == wantWidth && (int)CGImageGetHeight(img) == wantHeight;
+    CGImageRelease(img);
+    return ok;
+}
+
+static void ReturnCapture(NSData *png, NSData *thumbnail, int thumbW, int thumbH,
+                          size_t width, size_t height, CGDirectDisplayID displayID, NSString *error) {
     dispatch_async(dispatch_get_main_queue(), ^{
         capturing = NO;
+        // Write directly from NSData on the main thread to avoid copying PNG bytes through Go and back.
+        int copied = (!error && png.length > 0) ? WritePNGDataToClipboard(png) : 0;
         SNPSelectionFinished((void *)png.bytes, (int)png.length,
-                             (void *)thumbnail.bytes, (int)thumbnail.length,
-                             (int)width, (int)height, displayID, (char *)error.UTF8String);
+                             (void *)thumbnail.bytes, thumbW, thumbH,
+                             (int)width, (int)height, displayID, copied, (char *)error.UTF8String);
     });
 }
 
 static void EncodeCapture(CGImageRef image, NSError *error, CGDirectDisplayID displayID) {
     if (!image || error) {
-        ReturnCapture(nil, nil, 0, 0, displayID, error.localizedDescription ?: SNPLocalized(@"The system didn’t return a screenshot."));
+        ReturnCapture(nil, nil, 0, 0, 0, 0, displayID,
+                      error.localizedDescription ?: SNPLocalized(@"The system didn’t return a screenshot."));
         return;
     }
-    // Also keep fully transparent pixels intact in whole-window PNGs.
-    NSData *png = PNGData(image);
-    NSData *thumbnail = png ? ThumbnailData(image) : nil;
-    ReturnCapture(png, thumbnail, CGImageGetWidth(image), CGImageGetHeight(image), displayID,
-                  png ? nil : SNPLocalized(@"Couldn’t create a PNG screenshot."));
+    // Retain image and encode PNG + raw RGBA thumbnail concurrently at User-Interactive QoS.
+    CGImageRetain(image);
+    dispatch_queue_t queue = dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0);
+    dispatch_async(queue, ^{
+        __block NSData *thumbnail = nil;
+        __block int thumbW = 0, thumbH = 0;
+        dispatch_group_t group = dispatch_group_create();
+        dispatch_group_async(group, queue, ^{
+            thumbnail = ThumbnailRGBA(image, &thumbW, &thumbH);
+        });
+        // Also keep fully transparent pixels intact in whole-window PNGs.
+        NSData *png = PNGData(image);
+        dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
+        size_t width = CGImageGetWidth(image);
+        size_t height = CGImageGetHeight(image);
+        CGImageRelease(image);
+        ReturnCapture(png, png ? thumbnail : nil, png ? thumbW : 0, png ? thumbH : 0,
+                      width, height, displayID,
+                      png ? nil : SNPLocalized(@"Couldn’t create a PNG screenshot."));
+    });
 }
 
 static void TakeScreenshot(SCContentFilter *filter, SCStreamConfiguration *config, CGDirectDisplayID displayID) {
@@ -771,7 +1507,7 @@ static void CaptureDisplayRegion(NSScreen *screen, CGRect region, BOOL preserveM
 
     CGRect displayFrame = screen.frame;
     CGWindowID visibleSettingsCandidate = settingsWindowID;
-    [SCShareableContent getShareableContentExcludingDesktopWindows:NO onScreenWindowsOnly:NO
+    [SCShareableContent getShareableContentExcludingDesktopWindows:NO onScreenWindowsOnly:YES
         completionHandler:^(SCShareableContent *content, NSError *error) {
         if (error) {
             completion(NULL, error);
@@ -834,7 +1570,8 @@ static void CaptureDisplayRegion(NSScreen *screen, CGRect region, BOOL preserveM
 }
 
 static void FreezeMenuDisplays(double eventTime, SNPSelectionMode mode, uintptr_t settingsHandle,
-                               NSArray<NSDictionary *> *menus, NSArray<NSScreen *> *screens) {
+                               NSArray<NSDictionary *> *menus, NSArray<NSScreen *> *screens,
+                               SNPWindowCatalog *initialCatalog) {
     capturing = YES;
     NSMenu *menu = trackingMenu;
     NSDictionary *initialPanels = panels;
@@ -867,7 +1604,7 @@ static void FreezeMenuDisplays(double eventTime, SNPSelectionMode mode, uintptr_
                 return;
             }
             if (firstError) {
-                ReturnCapture(nil, nil, 0, 0, DisplayID(screens.firstObject).unsignedIntValue, firstError.localizedDescription);
+                ReturnCapture(nil, nil, 0, 0, 0, 0, DisplayID(screens.firstObject).unsignedIntValue, firstError.localizedDescription);
                 return;
             }
 
@@ -877,7 +1614,7 @@ static void FreezeMenuDisplays(double eventTime, SNPSelectionMode mode, uintptr_
                 capturing = NO;
                 frozenMenus = [menus copy];
                 frozenDisplays = [images copy];
-                ShowSelection(eventTime, mode, settingsHandle);
+                ShowSelection(eventTime, mode, settingsHandle, initialCatalog);
             });
         });
         CFRunLoopWakeUp(loop);
@@ -914,14 +1651,9 @@ static void FinishRegionSelection(NSScreen *screen, CGRect region) {
     });
 }
 
-static void CaptureWindow(CGWindowID windowID, CGDirectDisplayID displayID) {
-    capturing = YES;
-    [SCShareableContent getShareableContentExcludingDesktopWindows:YES onScreenWindowsOnly:NO
-        completionHandler:^(SCShareableContent *content, NSError *error) {
-        if (error) {
-            ReturnCapture(nil, nil, 0, 0, displayID, error.localizedDescription);
-            return;
-        }
+static void CaptureWindowFromContent(CGWindowID windowID, CGDirectDisplayID displayID,
+                                     SCShareableContent *content, NSError *error, BOOL allowRetry) {
+    if (!error && content) {
         SCWindow *target = nil;
         for (SCWindow *window in content.windows) {
             if (window.windowID == windowID) {
@@ -929,25 +1661,51 @@ static void CaptureWindow(CGWindowID windowID, CGDirectDisplayID displayID) {
                 break;
             }
         }
-        if (!target) {
-            ReturnCapture(nil, nil, 0, 0, displayID, SNPLocalized(@"The selected window closed or couldn’t be captured."));
+        if (target) {
+            SCContentFilter *filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:target];
+            CGSize size = filter.contentRect.size;
+            CGFloat scale = filter.pointPixelScale;
+            if (size.width <= 0 || size.height <= 0 || scale <= 0) {
+                ReturnCapture(nil, nil, 0, 0, 0, 0, displayID, SNPLocalized(@"Couldn’t read the selected window’s pixel dimensions."));
+                return;
+            }
+            SCStreamConfiguration *config = [[SCStreamConfiguration alloc] init];
+            config.width = (size_t)ceil(size.width * scale);
+            config.height = (size_t)ceil(size.height * scale);
+            config.showsCursor = NO;
+            config.ignoreShadowsSingleWindow = YES;
+            config.ignoreGlobalClipSingleWindow = YES;
+            config.colorSpaceName = kCGColorSpaceSRGB;
+            TakeScreenshot(filter, config, displayID);
             return;
         }
-        SCContentFilter *filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:target];
-        CGSize size = filter.contentRect.size;
-        CGFloat scale = filter.pointPixelScale;
-        if (size.width <= 0 || size.height <= 0 || scale <= 0) {
-            ReturnCapture(nil, nil, 0, 0, displayID, SNPLocalized(@"Couldn’t read the selected window’s pixel dimensions."));
-            return;
+    }
+    if (allowRetry) {
+        [SCShareableContent getShareableContentExcludingDesktopWindows:YES onScreenWindowsOnly:YES
+            completionHandler:^(SCShareableContent *fresh, NSError *freshError) {
+            CaptureWindowFromContent(windowID, displayID, fresh, freshError, NO);
+        }];
+        return;
+    }
+    ReturnCapture(nil, nil, 0, 0, 0, 0, displayID,
+                  error ? error.localizedDescription : SNPLocalized(@"The selected window closed or couldn’t be captured."));
+}
+
+static void CaptureWindow(CGWindowID windowID, CGDirectDisplayID displayID, SNPShareablePrefetch *prefetch) {
+    capturing = YES;
+    if (prefetch) {
+        if (prefetch.done) {
+            CaptureWindowFromContent(windowID, displayID, prefetch.content, prefetch.error, YES);
+        } else {
+            [prefetch.waiters addObject:^(SCShareableContent *content, NSError *error) {
+                CaptureWindowFromContent(windowID, displayID, content, error, YES);
+            }];
         }
-        SCStreamConfiguration *config = [[SCStreamConfiguration alloc] init];
-        config.width = (size_t)ceil(size.width * scale);
-        config.height = (size_t)ceil(size.height * scale);
-        config.showsCursor = NO;
-        config.ignoreShadowsSingleWindow = YES;
-        config.ignoreGlobalClipSingleWindow = YES;
-        config.colorSpaceName = kCGColorSpaceSRGB;
-        TakeScreenshot(filter, config, displayID);
+        return;
+    }
+    [SCShareableContent getShareableContentExcludingDesktopWindows:YES onScreenWindowsOnly:YES
+        completionHandler:^(SCShareableContent *content, NSError *error) {
+        CaptureWindowFromContent(windowID, displayID, content, error, NO);
     }];
 }
 
@@ -1146,9 +1904,5 @@ void SNPPlacePreview(uintptr_t handle, unsigned displayID, int width, int height
 
 int SNPWriteClipboard(const void *bytes, int size) {
     if (!bytes || size <= 0) return 0;
-    NSPasteboardItem *item = [[NSPasteboardItem alloc] init];
-    if (![item setData:[NSData dataWithBytes:bytes length:(NSUInteger)size] forType:NSPasteboardTypePNG]) return 0;
-    NSPasteboard *board = NSPasteboard.generalPasteboard;
-    [board clearContents];
-    return [board writeObjects:@[item]];
+    return WritePNGDataToClipboard([NSData dataWithBytes:bytes length:(NSUInteger)size]);
 }
