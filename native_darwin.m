@@ -1291,8 +1291,8 @@ static NSData *ThumbnailRGBA(CGImageRef image, int *outWidth, int *outHeight) {
     size_t width = CGImageGetWidth(image);
     size_t height = CGImageGetHeight(image);
     if (width == 0 || height == 0) return nil;
-    // Match the 100x64 pt preview frame at up to 3x Retina scale without PNG round-tripping.
-    double scale = MIN(1.0, MIN(300.0 / width, 192.0 / height));
+    // Match the 312 × 164 pt preview stage at 2× without PNG round-tripping.
+    double scale = MIN(1.0, MIN(624.0 / width, 328.0 / height));
     size_t thumbW = MAX((size_t)1, (size_t)lround(width * scale));
     size_t thumbH = MAX((size_t)1, (size_t)lround(height * scale));
     size_t stride = thumbW * 4;
@@ -1888,7 +1888,10 @@ static NSScreen *PreviewScreen(CGDirectDisplayID displayID) {
 int SNPPreviewHeightLimit(unsigned displayID, int maximum) {
     NSScreen *screen = PreviewScreen(displayID);
     if (!screen) return maximum;
-    return MAX(1, MIN(maximum, (int)floor(screen.visibleFrame.size.height) - 32));
+    CGFloat height = screen.visibleFrame.size.height;
+    int available = (int)floor(height) - 32;
+    int proportional = MAX(256, (int)floor(height * 0.68));
+    return MAX(1, MIN(maximum, MIN(available, proportional)));
 }
 
 void SNPPlacePreview(uintptr_t handle, unsigned displayID, int width, int height) {

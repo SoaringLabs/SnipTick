@@ -136,8 +136,8 @@ func TestThumbnailRGBABypassesPNGAndPreservesAspectRatio(t *testing.T) {
 	if len(pixels) == 0 {
 		t.Fatal("testCopyThumbnailRGBA returned empty data")
 	}
-	if tw > 300 || th > 192 || tw <= 0 || th <= 0 {
-		t.Fatalf("thumbnail dimensions = %dx%d; want within 300x192", tw, th)
+	if tw != 583 || th != 328 {
+		t.Fatalf("thumbnail dimensions = %dx%d; want 583x328 for a Retina 16:9 preview", tw, th)
 	}
 	if len(pixels) != tw*th*4 {
 		t.Fatalf("thumbnail byte length = %d; want %d", len(pixels), tw*th*4)
