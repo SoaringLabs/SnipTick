@@ -1327,10 +1327,6 @@ static CGImageRef CopyImageWithMarkup(CGImageRef original, CGRect rectangle, SNP
     CGFloat w = ceil(CGRectGetMaxX(rectangle) * width) - x;
     CGFloat h = height - floor(CGRectGetMinY(rectangle) * height) - y;
     CGFloat stroke = MIN(ceil(MIN(w, h) / 2), MAX(1, round(MIN(width, height) * style.strokeFraction)));
-    CGRect border[] = {
-        CGRectMake(x, y, w, stroke), CGRectMake(x, y+h-stroke, w, stroke),
-        CGRectMake(x, y, stroke, h), CGRectMake(x+w-stroke, y, stroke, h),
-    };
     CGFloat components[] = {
         ((style.rgb >> 16) & 255) / 255.0,
         ((style.rgb >> 8) & 255) / 255.0,
@@ -1346,8 +1342,21 @@ static CGImageRef CopyImageWithMarkup(CGImageRef original, CGRect rectangle, SNP
 
     CGContextSetBlendMode(context, kCGBlendModeCopy);
     CGContextDrawImage(context, CGRectMake(0, 0, width, height), original);
+    CGContextSetBlendMode(context, kCGBlendModeNormal);
     CGContextSetFillColorWithColor(context, ink);
-    CGContextFillRects(context, border, sizeof(border) / sizeof(border[0]));
+    if (style.shape == SNPMarkupShapeEllipse) {
+        CGRect outer = CGRectMake(x, y, w, h);
+        CGContextAddEllipseInRect(context, outer);
+        CGRect inner = CGRectInset(outer, stroke, stroke);
+        if (!CGRectIsEmpty(inner)) CGContextAddEllipseInRect(context, inner);
+        CGContextEOFillPath(context);
+    } else {
+        CGRect border[] = {
+            CGRectMake(x, y, w, stroke), CGRectMake(x, y+h-stroke, w, stroke),
+            CGRectMake(x, y, stroke, h), CGRectMake(x+w-stroke, y, stroke, h),
+        };
+        CGContextFillRects(context, border, sizeof(border) / sizeof(border[0]));
+    }
     CGColorRelease(ink);
     CGImageRef marked = CGBitmapContextCreateImage(context);
     CGContextRelease(context);
@@ -1355,7 +1364,7 @@ static CGImageRef CopyImageWithMarkup(CGImageRef original, CGRect rectangle, SNP
 }
 
 void *SNPCopyMarkedPNG(const void *bytes, size_t len, double left, double top, double right, double bottom,
-                       double strokeFraction, uint32_t rgb, int *outLen) {
+                       double strokeFraction, uint32_t rgb, int shape, int *outLen) {
     *outLen = 0;
     @autoreleasepool {
         NSData *sourceData = [NSData dataWithBytesNoCopy:(void *)bytes length:len freeWhenDone:NO];
@@ -1365,7 +1374,7 @@ void *SNPCopyMarkedPNG(const void *bytes, size_t len, double left, double top, d
         CFRelease(source);
         if (!original) return NULL;
 
-        SNPMarkupStyle style = {strokeFraction, rgb};
+        SNPMarkupStyle style = {.strokeFraction = strokeFraction, .rgb = rgb, .shape = shape};
         CGImageRef marked = CopyImageWithMarkup(original, CGRectMake(left, top, right-left, bottom-top), style);
         CGImageRelease(original);
         if (!marked) return NULL;

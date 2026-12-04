@@ -9,7 +9,11 @@
 "Cancel Screenshot" = "取消截图";
 "Check for Updates" = "检查更新";
 "Checking…" = "正在检查…";
+"Circle" = "圆形";
+"Circle Style" = "圆形样式";
 "Clear" = "清除";
+"Clear Circle" = "清除圆形标注";
+"Clear Markup" = "清除标注";
 "Clear Rectangle" = "清除矩形标注";
 "Click a window · Drag to select an area · Esc to cancel" = "点击截取窗口 · 拖动截取区域 · Esc 取消";
 "Click a window · Space to switch modes · Esc to cancel" = "点击窗口 · 空格切换模式 · Esc 取消";
@@ -35,6 +39,8 @@
 "Couldn’t restore %s. Choose a different shortcut." = "无法重新注册 %s，请设置其他快捷键。";
 "Couldn’t take a screenshot. Try again." = "截图失败，请重试。";
 "Dismiss Screenshot Preview" = "移除这张截图预览";
+"Draw Circle" = "绘制圆形";
+"Draw Circle on Screenshot" = "在截图上绘制圆形";
 "Draw Rectangle" = "绘制矩形";
 "Draw Rectangle on Screenshot" = "在截图上绘制矩形";
 "Follow System" = "跟随系统";
@@ -43,6 +49,7 @@
 "Include at least one modifier: ⌘, ⌥, or ⌃." = "请同时按住 ⌘、⌥ 或 ⌃ 中的至少一个键。";
 "Language" = "语言";
 "Launch at Login" = "登录时启动";
+"Markup Style" = "标注样式";
 "Markup Toolbar" = "标注工具栏";
 "Medium Stroke" = "中等线条";
 "Move SnipTick to Applications to launch it at login." = "将 SnipTick 移到「应用程序」后可设置登录时启动。";
@@ -56,6 +63,7 @@
 "Rectangle" = "矩形";
 "Rectangle Style" = "矩形样式";
 "Red" = "红色";
+"Redraw Circle" = "重新绘制圆形";
 "Redraw Rectangle" = "重新绘制矩形";
 "Request Permission" = "请求授权";
 "Retry" = "重试";
@@ -71,6 +79,7 @@
 "SnipTick Screenshot Preview" = "SnipTick 截图预览";
 "SnipTick Settings" = "SnipTick 设置";
 "Space" = "空格";
+"Stop Drawing Circle" = "退出圆形绘制";
 "Stop Drawing Rectangle" = "退出矩形绘制";
 "The selected display disconnected or the selection is empty." = "选区所在的显示器已断开或选区为空。";
 "The selected display disconnected." = "选区所在的显示器已断开。";

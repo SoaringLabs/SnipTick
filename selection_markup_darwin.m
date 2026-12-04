@@ -45,6 +45,7 @@ static const CGFloat SNPMarkupStyleStripGap = 6.0;
 static const CGFloat SNPMarkupScreenMargin = 12.0;
 static const CGFloat SNPMarkupInsideMargin = 16.0;
 static const CGFloat SNPMarkupToolbarCornerRadius = 9.0;
+static const CGFloat SNPMarkupToolbarEdgeInsetX = 5.0;
 static const CGFloat SNPMarkupButtonSize = 30.0;
 static const CGFloat SNPMarkupSwatchSize = 24.0;
 static const CGFloat SNPMarkupButtonCornerRadius = 6.0;
@@ -250,11 +251,11 @@ static CGPoint SNPMarkupComputeToolbarOrigin(CGRect screenBounds, CGRect visible
 }
 
 // Compute secondary style strip origin in flipped (top-left origin) target-screen coordinates.
-// Keeps the primary toolbar fixed; prefers just below and leading-aligned to the Rectangle/primary rail,
+// Keeps the primary toolbar fixed; prefers just below and leading-aligned to the active tool control,
 // falling back to adjacent above or beside positions when near screen edges.
 static CGPoint SNPMarkupComputeStyleStripOrigin(CGRect screenBounds, CGRect visibleFlipped,
                                                 CGRect imageRect, CGRect primaryFrame,
-                                                CGSize stripSize) {
+                                                CGRect anchorFrame, CGSize stripSize) {
     CGFloat sw = CGRectGetWidth(screenBounds);
     CGFloat sh = CGRectGetHeight(screenBounds);
     CGFloat w = stripSize.width;
@@ -263,7 +264,9 @@ static CGPoint SNPMarkupComputeStyleStripOrigin(CGRect screenBounds, CGRect visi
     CGFloat marginX = MIN(SNPMarkupScreenMargin, MAX(0.0, (sw - w) * 0.5));
     CGFloat minX = marginX;
     CGFloat maxX = MAX(minX, sw - marginX - w);
-    CGFloat preferredX = round(CGRectGetMinX(primaryFrame));
+    CGFloat preferredX = (!CGRectIsEmpty(anchorFrame) && SNPMarkupRectIsFinite(anchorFrame))
+        ? round(CGRectGetMinX(anchorFrame) - SNPMarkupToolbarEdgeInsetX)
+        : round(CGRectGetMinX(primaryFrame));
     CGFloat x = MAX(minX, MIN(maxX, preferredX));
 
     CGFloat topInset = MAX(SNPMarkupScreenMargin, CGRectGetMinY(visibleFlipped));
@@ -302,6 +305,49 @@ static CGPoint SNPMarkupComputeStyleStripOrigin(CGRect screenBounds, CGRect visi
     return CGPointMake(x, MAX(safeTop, MIN(maxY, belowY)));
 }
 
+static CGRect SNPMarkupComputeDraftViewRect(CGPoint anchor,
+                                            CGPoint current,
+                                            CGRect imageRect,
+                                            SNPMarkupShape shape,
+                                            BOOL constrainCircle) {
+    if (CGRectIsEmpty(imageRect)) return CGRectZero;
+
+    CGFloat minX = CGRectGetMinX(imageRect);
+    CGFloat maxX = CGRectGetMaxX(imageRect);
+    CGFloat minY = CGRectGetMinY(imageRect);
+    CGFloat maxY = CGRectGetMaxY(imageRect);
+
+    CGFloat ax = MAX(minX, MIN(maxX, anchor.x));
+    CGFloat ay = MAX(minY, MIN(maxY, anchor.y));
+    CGFloat cx = MAX(minX, MIN(maxX, current.x));
+    CGFloat cy = MAX(minY, MIN(maxY, current.y));
+
+    if (shape != SNPMarkupShapeEllipse || !constrainCircle) {
+        return CGRectMake(MIN(ax, cx), MIN(ay, cy), fabs(cx - ax), fabs(cy - ay));
+    }
+
+    CGFloat dx = cx - ax;
+    CGFloat dy = cy - ay;
+    CGFloat desiredSide = MAX(fabs(dx), fabs(dy));
+    if (!(desiredSide > 0.0)) {
+        return CGRectMake(ax, ay, 0.0, 0.0);
+    }
+
+    CGFloat signX = (dx < 0.0) ? -1.0 : ((dx > 0.0) ? 1.0 : ((maxX - ax > 0.0) ? 1.0 : -1.0));
+    CGFloat signY = (dy < 0.0) ? -1.0 : ((dy > 0.0) ? 1.0 : ((maxY - ay > 0.0) ? 1.0 : -1.0));
+
+    CGFloat availX = MAX(0.0, (signX > 0.0) ? (maxX - ax) : (ax - minX));
+    CGFloat availY = MAX(0.0, (signY > 0.0) ? (maxY - ay) : (ay - minY));
+    CGFloat side = MIN(desiredSide, MIN(availX, availY));
+    if (!(side > 0.0)) {
+        return CGRectMake(ax, ay, 0.0, 0.0);
+    }
+
+    CGFloat x = (signX > 0.0) ? ax : MAX(minX, ax - side);
+    CGFloat y = (signY > 0.0) ? ay : MAX(minY, ay - side);
+    return CGRectMake(x, y, side, side);
+}
+
 static CGFloat SNPMarkupStrokeWidthForRect(CGFloat strokeWidthPoints, CGRect markupRect) {
     if (!(strokeWidthPoints > 0.0) || !isfinite(strokeWidthPoints)) return 0.0;
     CGFloat maxStroke = MIN(CGRectGetWidth(markupRect), CGRectGetHeight(markupRect)) * 0.5;
@@ -309,12 +355,19 @@ static CGFloat SNPMarkupStrokeWidthForRect(CGFloat strokeWidthPoints, CGRect mar
     return MIN(strokeWidthPoints, maxStroke);
 }
 
-static SNPMarkupStyle SNPMarkupStyleForDisplayedRect(CGFloat strokeWidthPoints, uint32_t rgb, CGRect imageRect) {
+static SNPMarkupStyle SNPMarkupStyleForDisplayedRect(CGFloat strokeWidthPoints,
+                                                     uint32_t rgb,
+                                                     SNPMarkupShape shape,
+                                                     CGRect imageRect) {
     CGFloat shorterSide = MIN(CGRectGetWidth(imageRect), CGRectGetHeight(imageRect));
     CGFloat fraction = (shorterSide > 0.0 && isfinite(shorterSide) && strokeWidthPoints > 0.0 && isfinite(strokeWidthPoints))
         ? (strokeWidthPoints / shorterSide)
         : 0.0;
-    SNPMarkupStyle style = { fraction, rgb & 0xFFFFFFu };
+    SNPMarkupStyle style = {
+        .strokeFraction = fraction,
+        .rgb = rgb & 0xFFFFFFu,
+        .shape = (shape == SNPMarkupShapeEllipse) ? SNPMarkupShapeEllipse : SNPMarkupShapeRectangle,
+    };
     return style;
 }
 
@@ -333,6 +386,12 @@ static BOOL SNPMarkupIsReturnEvent(NSEvent *event) {
         (NSEventModifierFlagCommand | NSEventModifierFlagOption | NSEventModifierFlagControl);
     return blocked == 0;
 }
+
+typedef NS_ENUM(NSInteger, SNPMarkupTool) {
+    SNPMarkupToolNone = 0,
+    SNPMarkupToolRectangle,
+    SNPMarkupToolCircle,
+};
 
 typedef NS_ENUM(NSInteger, SNPMarkupButtonRole) {
     SNPMarkupButtonRoleNeutral,
@@ -1067,18 +1126,20 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
 
 @interface SNPMarkupToolbarView : SNPMarkupFloatingSurfaceView
 @property (nonatomic, readonly) SNPMarkupIconButton *rectangleButton;
+@property (nonatomic, readonly) SNPMarkupIconButton *circleButton;
 @property (nonatomic, readonly) SNPMarkupIconButton *clearButton;
 @property (nonatomic, readonly) SNPMarkupIconButton *cancelButton;
 @property (nonatomic, readonly) SNPMarkupIconButton *confirmButton;
-- (void)updateForRectangleToolActive:(BOOL)active hasRectangle:(BOOL)hasRect;
+- (void)updateForActiveTool:(SNPMarkupTool)activeTool hasMarkup:(BOOL)hasMarkup committedShape:(SNPMarkupShape)committedShape;
 - (void)setConfirmPending:(BOOL)pending;
 @end
 
 @implementation SNPMarkupToolbarView {
     NSStackView *_stack;
     NSView *_separator;
-    BOOL _rectangleActive;
-    BOOL _hasRectangle;
+    SNPMarkupTool _activeTool;
+    BOOL _hasMarkup;
+    SNPMarkupShape _committedShape;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -1101,12 +1162,18 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
                                                      role:SNPMarkupButtonRoleToggleAccent];
     _rectangleButton.accessibilityLabel = SNPMarkupLocalized(@"Rectangle");
 
+    _circleButton = [self makeIconButtonWithSymbolName:@"circle"
+                                          symbolConfig:toolConfig
+                                            buttonType:NSButtonTypePushOnPushOff
+                                                  role:SNPMarkupButtonRoleToggleAccent];
+    _circleButton.accessibilityLabel = SNPMarkupLocalized(@"Circle");
+
     _clearButton = [self makeIconButtonWithSymbolName:@"arrow.uturn.backward"
                                          symbolConfig:toolConfig
                                            buttonType:NSButtonTypeMomentaryPushIn
                                                  role:SNPMarkupButtonRoleNeutral];
-    _clearButton.toolTip = SNPMarkupLocalized(@"Clear Rectangle");
-    _clearButton.accessibilityLabel = SNPMarkupLocalized(@"Clear Rectangle");
+    _clearButton.toolTip = SNPMarkupLocalized(@"Clear Markup");
+    _clearButton.accessibilityLabel = SNPMarkupLocalized(@"Clear Markup");
 
     _separator = [self makeSeparatorViewWithHeight:16.0];
 
@@ -1124,13 +1191,13 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
     _confirmButton.toolTip = SNPMarkupLocalized(@"Copy Screenshot");
     _confirmButton.accessibilityLabel = SNPMarkupLocalized(@"Copy");
 
-    _stack = [NSStackView stackViewWithViews:@[_rectangleButton, _clearButton, _separator, _cancelButton, _confirmButton]];
+    _stack = [NSStackView stackViewWithViews:@[_rectangleButton, _circleButton, _clearButton, _separator, _cancelButton, _confirmButton]];
     _stack.translatesAutoresizingMaskIntoConstraints = NO;
     _stack.orientation = NSUserInterfaceLayoutOrientationHorizontal;
     _stack.alignment = NSLayoutAttributeCenterY;
     _stack.spacing = 3.0;
     _stack.detachesHiddenViews = NO;
-    _stack.edgeInsets = NSEdgeInsetsMake(4.0, 5.0, 4.0, 5.0);
+    _stack.edgeInsets = NSEdgeInsetsMake(4.0, SNPMarkupToolbarEdgeInsetX, 4.0, SNPMarkupToolbarEdgeInsetX);
     [_stack setCustomSpacing:5.0 afterView:_clearButton];
     [_stack setCustomSpacing:5.0 afterView:_separator];
     [self.surfaceView addSubview:_stack];
@@ -1142,7 +1209,7 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
         [_stack.bottomAnchor constraintEqualToAnchor:self.surfaceView.bottomAnchor],
     ]];
 
-    [self updateForRectangleToolActive:NO hasRectangle:NO];
+    [self updateForActiveTool:SNPMarkupToolNone hasMarkup:NO committedShape:SNPMarkupShapeRectangle];
     return self;
 }
 
@@ -1175,21 +1242,47 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
     return button;
 }
 
-- (void)updateForRectangleToolActive:(BOOL)active hasRectangle:(BOOL)hasRect {
-    _rectangleActive = active;
-    _hasRectangle = hasRect;
-    _rectangleButton.state = active ? NSControlStateValueOn : NSControlStateValueOff;
-    _rectangleButton.accentSelected = active;
-    if (active) {
+- (void)updateForActiveTool:(SNPMarkupTool)activeTool hasMarkup:(BOOL)hasMarkup committedShape:(SNPMarkupShape)committedShape {
+    _activeTool = activeTool;
+    _hasMarkup = hasMarkup;
+    _committedShape = committedShape;
+
+    BOOL rectangleActive = (activeTool == SNPMarkupToolRectangle);
+    _rectangleButton.state = rectangleActive ? NSControlStateValueOn : NSControlStateValueOff;
+    _rectangleButton.accentSelected = rectangleActive;
+    if (rectangleActive) {
         _rectangleButton.toolTip = SNPMarkupLocalized(@"Stop Drawing Rectangle");
-    } else if (hasRect) {
+    } else if (hasMarkup && committedShape == SNPMarkupShapeRectangle) {
         _rectangleButton.toolTip = SNPMarkupLocalized(@"Redraw Rectangle");
     } else {
         _rectangleButton.toolTip = SNPMarkupLocalized(@"Draw Rectangle");
     }
+
+    BOOL circleActive = (activeTool == SNPMarkupToolCircle);
+    _circleButton.state = circleActive ? NSControlStateValueOn : NSControlStateValueOff;
+    _circleButton.accentSelected = circleActive;
+    if (circleActive) {
+        _circleButton.toolTip = SNPMarkupLocalized(@"Stop Drawing Circle");
+    } else if (hasMarkup && committedShape == SNPMarkupShapeEllipse) {
+        _circleButton.toolTip = SNPMarkupLocalized(@"Redraw Circle");
+    } else {
+        _circleButton.toolTip = SNPMarkupLocalized(@"Draw Circle");
+    }
+
+    NSString *clearLabel;
+    if (hasMarkup) {
+        clearLabel = (committedShape == SNPMarkupShapeEllipse)
+            ? SNPMarkupLocalized(@"Clear Circle")
+            : SNPMarkupLocalized(@"Clear Rectangle");
+    } else {
+        clearLabel = SNPMarkupLocalized(@"Clear Markup");
+    }
+    _clearButton.toolTip = clearLabel;
+    _clearButton.accessibilityLabel = clearLabel;
+
     // Keep Clear in its fixed slot (disabled when empty) so the toolbar never jumps.
     _clearButton.hidden = NO;
-    _clearButton.enabled = hasRect;
+    _clearButton.enabled = hasMarkup;
     [self refreshAppearance];
 }
 
@@ -1203,6 +1296,7 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
         [self refreshSurfaceAppearance];
         _separator.layer.backgroundColor = [self separatorColorForAppearance:appearance].CGColor;
         [_rectangleButton refreshAppearance];
+        [_circleButton refreshAppearance];
         [_clearButton refreshAppearance];
         [_cancelButton refreshAppearance];
         [_confirmButton refreshAppearance];
@@ -1218,6 +1312,7 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
 @property (nonatomic, copy) void (^onSelectStrokeWidth)(CGFloat width);
 @property (nonatomic, copy) void (^onSelectColorRGB)(uint32_t rgb);
 - (NSArray<NSView *> *)focusableControls;
+- (void)updateForActiveTool:(SNPMarkupTool)activeTool;
 @end
 
 @implementation SNPMarkupStyleStripView {
@@ -1232,7 +1327,7 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
     if (!self) return nil;
     [self setAccessibilityElement:NO];
     [self setAccessibilityRole:NSAccessibilityGroupRole];
-    [self setAccessibilityLabel:SNPMarkupLocalized(@"Rectangle Style")];
+    [self setAccessibilityLabel:SNPMarkupLocalized(@"Markup Style")];
 
     _selectedStrokeWidth = SNPMarkupDefaultStrokeWidth;
     _selectedColorRGB = SNPMarkupDefaultColorRGB;
@@ -1289,7 +1384,7 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
     _stack.alignment = NSLayoutAttributeCenterY;
     _stack.spacing = 2.0;
     _stack.detachesHiddenViews = NO;
-    _stack.edgeInsets = NSEdgeInsetsMake(4.0, 5.0, 4.0, 5.0);
+    _stack.edgeInsets = NSEdgeInsetsMake(4.0, SNPMarkupToolbarEdgeInsetX, 4.0, SNPMarkupToolbarEdgeInsetX);
     if (_widthButtons.lastObject) {
         [_stack setCustomSpacing:5.0 afterView:_widthButtons.lastObject];
     }
@@ -1320,6 +1415,16 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
 
 - (NSArray<NSView *> *)focusableControls {
     return [_widthButtons arrayByAddingObjectsFromArray:_colorButtons];
+}
+
+- (void)updateForActiveTool:(SNPMarkupTool)activeTool {
+    if (activeTool == SNPMarkupToolCircle) {
+        [self setAccessibilityLabel:SNPMarkupLocalized(@"Circle Style")];
+    } else if (activeTool == SNPMarkupToolRectangle) {
+        [self setAccessibilityLabel:SNPMarkupLocalized(@"Rectangle Style")];
+    } else {
+        [self setAccessibilityLabel:SNPMarkupLocalized(@"Markup Style")];
+    }
 }
 
 - (void)syncSelectionStates {
@@ -1376,14 +1481,15 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
 
 @interface SNPMarkupCanvasView : NSView
 @property (nonatomic) CGRect imageRect;
-@property (nonatomic) BOOL rectangleToolActive;
+@property (nonatomic) SNPMarkupTool activeTool;
 @property (nonatomic) CGFloat strokeWidth;
 @property (nonatomic) uint32_t strokeColorRGB;
-@property (nonatomic, readonly) BOOL hasCommittedRectangle;
-@property (nonatomic, readonly) CGRect normalizedRectangle;
+@property (nonatomic, readonly) BOOL hasCommittedMarkup;
+@property (nonatomic, readonly) CGRect normalizedMarkupRect;
+@property (nonatomic, readonly) SNPMarkupShape committedShape;
 @property (nonatomic, weak) SNPMarkupController *controller;
-- (void)clearRectangle;
-- (CGRect)effectiveNormalizedRectangleForConfirm;
+- (void)clearMarkup;
+- (CGRect)effectiveNormalizedMarkupForConfirmWithShape:(SNPMarkupShape *)outShape;
 @end
 
 @interface SNPMarkupDimView : NSView
@@ -1416,10 +1522,13 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
 @implementation SNPMarkupCanvasView {
     BOOL _dragging;
     BOOL _hasDraft;
+    BOOL _draftConstrained;
+    SNPMarkupShape _draftShape;
     CGPoint _dragAnchor;
     CGPoint _dragCurrent;
     BOOL _hasCommitted;
     CGRect _committedNormalized;
+    SNPMarkupShape _committedShape;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -1427,10 +1536,22 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
     if (!self) return nil;
     _strokeWidth = SNPMarkupDefaultStrokeWidth;
     _strokeColorRGB = SNPMarkupDefaultColorRGB;
+    _committedShape = SNPMarkupShapeRectangle;
+    _draftShape = SNPMarkupShapeRectangle;
     [self setAccessibilityElement:YES];
     [self setAccessibilityRole:NSAccessibilityGroupRole];
-    [self setAccessibilityLabel:SNPMarkupLocalized(@"Draw Rectangle on Screenshot")];
+    [self updateAccessibilityLabel];
     return self;
+}
+
+- (void)updateAccessibilityLabel {
+    if (_activeTool == SNPMarkupToolCircle) {
+        [self setAccessibilityLabel:SNPMarkupLocalized(@"Draw Circle on Screenshot")];
+    } else if (_activeTool == SNPMarkupToolRectangle) {
+        [self setAccessibilityLabel:SNPMarkupLocalized(@"Draw Rectangle on Screenshot")];
+    } else {
+        [self setAccessibilityLabel:SNPMarkupLocalized(@"Screenshot Markup")];
+    }
 }
 
 - (void)setStrokeWidth:(CGFloat)strokeWidth {
@@ -1451,8 +1572,9 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
 - (BOOL)isOpaque { return NO; }
 - (BOOL)acceptsFirstResponder { return YES; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
-- (BOOL)hasCommittedRectangle { return _hasCommitted; }
-- (CGRect)normalizedRectangle { return _hasCommitted ? _committedNormalized : CGRectZero; }
+- (BOOL)hasCommittedMarkup { return _hasCommitted; }
+- (CGRect)normalizedMarkupRect { return _hasCommitted ? _committedNormalized : CGRectZero; }
+- (SNPMarkupShape)committedShape { return _hasCommitted ? _committedShape : SNPMarkupShapeRectangle; }
 
 - (void)setImageRect:(CGRect)imageRect {
     if (CGRectEqualToRect(_imageRect, imageRect)) return;
@@ -1476,29 +1598,33 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
     [self.window invalidateCursorRectsForView:self];
 }
 
-- (void)setRectangleToolActive:(BOOL)rectangleToolActive {
-    if (_rectangleToolActive == rectangleToolActive) return;
-    _rectangleToolActive = rectangleToolActive;
-    if (!rectangleToolActive && _dragging) {
+- (void)setActiveTool:(SNPMarkupTool)activeTool {
+    if (_activeTool == activeTool) return;
+    _activeTool = activeTool;
+    if (_dragging) {
         _dragging = NO;
         _hasDraft = NO;
+        _draftConstrained = NO;
         self.needsDisplay = YES;
     }
+    [self updateAccessibilityLabel];
     [self.window invalidateCursorRectsForView:self];
 }
 
-- (void)clearRectangle {
+- (void)clearMarkup {
     _dragging = NO;
     _hasDraft = NO;
+    _draftConstrained = NO;
     _hasCommitted = NO;
     _committedNormalized = CGRectZero;
+    _committedShape = SNPMarkupShapeRectangle;
     self.needsDisplay = YES;
 }
 
 - (void)resetCursorRects {
     [super resetCursorRects];
     [self addCursorRect:self.bounds cursor:NSCursor.arrowCursor];
-    if (_rectangleToolActive && !CGRectIsEmpty(_imageRect)) {
+    if (_activeTool != SNPMarkupToolNone && !CGRectIsEmpty(_imageRect)) {
         [self addCursorRect:_imageRect cursor:NSCursor.crosshairCursor];
     }
 }
@@ -1511,12 +1637,7 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
 }
 
 - (CGRect)currentDraftViewRect {
-    return CGRectMake(
-        MIN(_dragAnchor.x, _dragCurrent.x),
-        MIN(_dragAnchor.y, _dragCurrent.y),
-        fabs(_dragCurrent.x - _dragAnchor.x),
-        fabs(_dragCurrent.y - _dragAnchor.y)
-    );
+    return SNPMarkupComputeDraftViewRect(_dragAnchor, _dragCurrent, _imageRect, _draftShape, _draftConstrained);
 }
 
 - (BOOL)viewRectMeetsMinSize:(CGRect)rect {
@@ -1550,22 +1671,35 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
     );
 }
 
-- (CGRect)effectiveNormalizedRectangleForConfirm {
+- (CGRect)effectiveNormalizedMarkupForConfirmWithShape:(SNPMarkupShape *)outShape {
     if (_dragging && _hasDraft) {
         CGRect draft = [self currentDraftViewRect];
         if ([self viewRectMeetsMinSize:draft]) {
-            return [self normalizeViewRect:draft];
+            CGRect normalized = [self normalizeViewRect:draft];
+            if (!CGRectIsEmpty(normalized)) {
+                if (outShape) *outShape = _draftShape;
+                return normalized;
+            }
         }
     }
-    return _hasCommitted ? _committedNormalized : CGRectZero;
+    if (_hasCommitted) {
+        if (outShape) *outShape = _committedShape;
+        return _committedNormalized;
+    }
+    if (outShape) *outShape = SNPMarkupShapeRectangle;
+    return CGRectZero;
 }
 
 - (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
     CGRect activeViewRect = CGRectZero;
+    SNPMarkupShape activeShape = SNPMarkupShapeRectangle;
     if (_dragging && _hasDraft) {
         activeViewRect = [self currentDraftViewRect];
+        activeShape = _draftShape;
     } else if (_hasCommitted) {
         activeViewRect = [self viewRectFromNormalized:_committedNormalized];
+        activeShape = _committedShape;
     }
     if (CGRectIsEmpty(activeViewRect) || CGRectIsEmpty(_imageRect)) return;
 
@@ -1576,18 +1710,31 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
 
     CGFloat stroke = SNPMarkupStrokeWidthForRect(_strokeWidth, activeViewRect);
     if (stroke > 0.0) {
-        CGFloat x = CGRectGetMinX(activeViewRect);
-        CGFloat y = CGRectGetMinY(activeViewRect);
-        CGFloat w = CGRectGetWidth(activeViewRect);
-        CGFloat h = CGRectGetHeight(activeViewRect);
-        CGRect border[4] = {
-            CGRectMake(x, y, w, stroke),
-            CGRectMake(x, y + h - stroke, w, stroke),
-            CGRectMake(x, y, stroke, h),
-            CGRectMake(x + w - stroke, y, stroke, h),
-        };
         CGContextSetFillColorWithColor(ctx, SNPMarkupColorFromRGB(_strokeColorRGB, 1.0).CGColor);
-        CGContextFillRects(ctx, border, 4);
+        if (activeShape == SNPMarkupShapeEllipse) {
+            CGContextSetAllowsAntialiasing(ctx, true);
+            CGContextSetShouldAntialias(ctx, true);
+            CGContextBeginPath(ctx);
+            CGContextAddEllipseInRect(ctx, activeViewRect);
+            CGRect innerRect = CGRectInset(activeViewRect, stroke, stroke);
+            if (!CGRectIsNull(innerRect) && !CGRectIsEmpty(innerRect) &&
+                CGRectGetWidth(innerRect) > 0.0 && CGRectGetHeight(innerRect) > 0.0) {
+                CGContextAddEllipseInRect(ctx, innerRect);
+            }
+            CGContextEOFillPath(ctx);
+        } else {
+            CGFloat x = CGRectGetMinX(activeViewRect);
+            CGFloat y = CGRectGetMinY(activeViewRect);
+            CGFloat w = CGRectGetWidth(activeViewRect);
+            CGFloat h = CGRectGetHeight(activeViewRect);
+            CGRect border[4] = {
+                CGRectMake(x, y, w, stroke),
+                CGRectMake(x, y + h - stroke, w, stroke),
+                CGRectMake(x, y, stroke, h),
+                CGRectMake(x + w - stroke, y, stroke, h),
+            };
+            CGContextFillRects(ctx, border, 4);
+        }
     }
     CGContextRestoreGState(ctx);
 }
@@ -1595,11 +1742,13 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
 - (void)mouseDown:(NSEvent *)event {
     [self.window makeKeyWindow];
     [self.window makeFirstResponder:self];
-    if (!_rectangleToolActive) return;
+    if (_activeTool == SNPMarkupToolNone) return;
     CGPoint point = [self convertPoint:event.locationInWindow fromView:nil];
     if (!CGRectContainsPoint(_imageRect, point)) return;
     _dragging = YES;
     _hasDraft = NO;
+    _draftShape = (_activeTool == SNPMarkupToolCircle) ? SNPMarkupShapeEllipse : SNPMarkupShapeRectangle;
+    _draftConstrained = (event.modifierFlags & NSEventModifierFlagShift) != 0;
     _dragAnchor = [self clampPointToImage:point];
     _dragCurrent = _dragAnchor;
 }
@@ -1608,27 +1757,44 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
     if (!_dragging) return;
     CGPoint point = [self convertPoint:event.locationInWindow fromView:nil];
     _dragCurrent = [self clampPointToImage:point];
+    _draftConstrained = (event.modifierFlags & NSEventModifierFlagShift) != 0;
     CGRect draft = [self currentDraftViewRect];
     _hasDraft = CGRectGetWidth(draft) > 0.0 || CGRectGetHeight(draft) > 0.0;
     self.needsDisplay = YES;
+}
+
+- (void)flagsChanged:(NSEvent *)event {
+    if (_dragging && _draftShape == SNPMarkupShapeEllipse) {
+        BOOL constrained = (event.modifierFlags & NSEventModifierFlagShift) != 0;
+        if (_draftConstrained != constrained) {
+            _draftConstrained = constrained;
+            CGRect draft = [self currentDraftViewRect];
+            _hasDraft = CGRectGetWidth(draft) > 0.0 || CGRectGetHeight(draft) > 0.0;
+            self.needsDisplay = YES;
+        }
+    }
+    [super flagsChanged:event];
 }
 
 - (void)mouseUp:(NSEvent *)event {
     if (!_dragging) return;
     CGPoint point = [self convertPoint:event.locationInWindow fromView:nil];
     _dragCurrent = [self clampPointToImage:point];
+    _draftConstrained = (event.modifierFlags & NSEventModifierFlagShift) != 0;
     CGRect draft = [self currentDraftViewRect];
     BOOL changed = NO;
     if ([self viewRectMeetsMinSize:draft]) {
         CGRect normalized = [self normalizeViewRect:draft];
         if (!CGRectIsEmpty(normalized)) {
             _committedNormalized = normalized;
+            _committedShape = _draftShape;
             _hasCommitted = YES;
             changed = YES;
         }
     }
     _dragging = NO;
     _hasDraft = NO;
+    _draftConstrained = NO;
     self.needsDisplay = YES;
     if (changed) {
         [self.controller markupStateDidChange];
@@ -1708,6 +1874,7 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     BOOL _finished;
     BOOL _pendingConfirm;
     CGRect _pendingConfirmRect;
+    SNPMarkupShape _pendingConfirmShape;
 
     SNPMarkupSavedPanel *_savedSelectionPanel;
     NSMutableArray<SNPMarkupSavedPanel *> *_savedOtherPanels;
@@ -1814,8 +1981,10 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     };
     _toolbarView.rectangleButton.target = self;
     _toolbarView.rectangleButton.action = @selector(toggleRectangleTool:);
+    _toolbarView.circleButton.target = self;
+    _toolbarView.circleButton.action = @selector(toggleCircleTool:);
     _toolbarView.clearButton.target = self;
-    _toolbarView.clearButton.action = @selector(clearRectangleAction:);
+    _toolbarView.clearButton.action = @selector(clearMarkupAction:);
     _toolbarView.cancelButton.target = self;
     _toolbarView.cancelButton.action = @selector(cancelAction:);
     _toolbarView.confirmButton.target = self;
@@ -1918,7 +2087,8 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
 
     if (_pendingConfirm) {
         CGRect rect = _pendingConfirmRect;
-        [self finishConfirmed:YES rectangle:rect];
+        SNPMarkupShape shape = _pendingConfirmShape;
+        [self finishConfirmed:YES rectangle:rect shape:shape];
         return;
     }
 
@@ -1943,14 +2113,25 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     [CATransaction commit];
 }
 
+- (SNPMarkupIconButton *)activeToolButton {
+    if (_canvasView.activeTool == SNPMarkupToolCircle) return _toolbarView.circleButton;
+    if (_canvasView.activeTool == SNPMarkupToolRectangle) return _toolbarView.rectangleButton;
+    return nil;
+}
+
 - (void)updateKeyLoop {
     NSMutableArray<NSView *> *loop = [NSMutableArray array];
+    BOOL styleVisible = (_styleStripView && !_styleStripView.hidden);
     [loop addObject:_canvasView];
     [loop addObject:_toolbarView.rectangleButton];
-    if (_styleStripView && !_styleStripView.hidden) {
+    if (styleVisible && _canvasView.activeTool == SNPMarkupToolRectangle) {
         [loop addObjectsFromArray:[_styleStripView focusableControls]];
     }
-    if (_canvasView.hasCommittedRectangle) {
+    [loop addObject:_toolbarView.circleButton];
+    if (styleVisible && _canvasView.activeTool == SNPMarkupToolCircle) {
+        [loop addObjectsFromArray:[_styleStripView focusableControls]];
+    }
+    if (_canvasView.hasCommittedMarkup) {
         [loop addObject:_toolbarView.clearButton];
     } else {
         _toolbarView.clearButton.nextKeyView = _toolbarView.cancelButton;
@@ -1985,7 +2166,15 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     size.width = ceil(MAX(1.0, size.width));
     size.height = ceil(MAX(1.0, size.height));
 
-    CGPoint origin = SNPMarkupComputeStyleStripOrigin(screenBounds, visibleFlipped, _imageRect, _toolbarView.frame, size);
+    CGRect anchorFrame = CGRectZero;
+    SNPMarkupIconButton *anchorButton = [self activeToolButton];
+    if (anchorButton && _toolbarView.superview) {
+        [_toolbarView layoutSubtreeIfNeeded];
+        anchorFrame = [_toolbarView.superview convertRect:anchorButton.bounds fromView:anchorButton];
+    }
+
+    CGPoint origin = SNPMarkupComputeStyleStripOrigin(screenBounds, visibleFlipped, _imageRect,
+                                                      _toolbarView.frame, anchorFrame, size);
     _styleStripView.frame = NSMakeRect(origin.x, origin.y, size.width, size.height);
     [_styleStripView layoutSubtreeIfNeeded];
     [_selectionPanel invalidateCursorRectsForView:_styleStripView];
@@ -2015,12 +2204,17 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     [_selectionPanel makeKeyWindow];
 }
 
-- (void)toggleRectangleTool:(id)sender {
+- (void)setActiveTool:(SNPMarkupTool)nextTool {
     if (_finished) return;
-    BOOL nextActive = !_canvasView.rectangleToolActive;
-    _canvasView.rectangleToolActive = nextActive;
-    [_toolbarView updateForRectangleToolActive:nextActive
-                                  hasRectangle:_canvasView.hasCommittedRectangle];
+    SNPMarkupTool previousTool = _canvasView.activeTool;
+    if (previousTool == nextTool) return;
+
+    BOOL nextActive = (nextTool != SNPMarkupToolNone);
+    _canvasView.activeTool = nextTool;
+    [_toolbarView updateForActiveTool:nextTool
+                            hasMarkup:_canvasView.hasCommittedMarkup
+                       committedShape:_canvasView.committedShape];
+    [_styleStripView updateForActiveTool:nextTool];
 
     BOOL focusInStyleStrip = NO;
     if (!nextActive && _styleStripView && [_selectionPanel.firstResponder isKindOfClass:[NSView class]]) {
@@ -2035,7 +2229,10 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
         [self layoutStyleStripWithScreenBounds:screenBounds visibleFlipped:visibleFlipped];
         [_styleStripView refreshAppearance];
     } else if (focusInStyleStrip) {
-        [_selectionPanel makeFirstResponder:_toolbarView.rectangleButton];
+        NSView *fallbackButton = (previousTool == SNPMarkupToolCircle)
+            ? _toolbarView.circleButton
+            : _toolbarView.rectangleButton;
+        [_selectionPanel makeFirstResponder:fallbackButton];
     }
 
     [self updateKeyLoop];
@@ -2043,36 +2240,62 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     [_selectionPanel invalidateCursorRectsForView:_styleStripView];
 }
 
-- (void)clearRectangleAction:(id)sender {
+- (void)toggleRectangleTool:(id)sender {
+    (void)sender;
+    if (_finished) return;
+    SNPMarkupTool nextTool = (_canvasView.activeTool == SNPMarkupToolRectangle)
+        ? SNPMarkupToolNone
+        : SNPMarkupToolRectangle;
+    [self setActiveTool:nextTool];
+}
+
+- (void)toggleCircleTool:(id)sender {
+    (void)sender;
+    if (_finished) return;
+    SNPMarkupTool nextTool = (_canvasView.activeTool == SNPMarkupToolCircle)
+        ? SNPMarkupToolNone
+        : SNPMarkupToolCircle;
+    [self setActiveTool:nextTool];
+}
+
+- (void)clearMarkupAction:(id)sender {
+    (void)sender;
     if (_finished) return;
     BOOL clearWasFocused = (_selectionPanel.firstResponder == _toolbarView.clearButton);
-    [_canvasView clearRectangle];
+    [_canvasView clearMarkup];
     if (_pendingConfirm) {
         _pendingConfirmRect = CGRectZero;
+        _pendingConfirmShape = SNPMarkupShapeRectangle;
     }
-    [_toolbarView updateForRectangleToolActive:_canvasView.rectangleToolActive
-                                  hasRectangle:NO];
+    [_toolbarView updateForActiveTool:_canvasView.activeTool
+                            hasMarkup:NO
+                       committedShape:SNPMarkupShapeRectangle];
     [self updateKeyLoop];
     if (clearWasFocused) {
-        [_selectionPanel makeFirstResponder:_toolbarView.rectangleButton];
+        [_selectionPanel makeFirstResponder:([self activeToolButton] ?: _toolbarView.rectangleButton)];
     }
 }
 
 - (void)cancelAction:(id)sender {
+    (void)sender;
     [self cancel];
 }
 
 - (void)confirmAction:(id)sender {
+    (void)sender;
     [self confirm];
 }
 
 - (void)markupStateDidChange {
     if (_finished) return;
     if (_pendingConfirm) {
-        _pendingConfirmRect = [_canvasView effectiveNormalizedRectangleForConfirm];
+        SNPMarkupShape shape = SNPMarkupShapeRectangle;
+        _pendingConfirmRect = [_canvasView effectiveNormalizedMarkupForConfirmWithShape:&shape];
+        _pendingConfirmShape = shape;
     }
-    [_toolbarView updateForRectangleToolActive:_canvasView.rectangleToolActive
-                                  hasRectangle:_canvasView.hasCommittedRectangle];
+    [_toolbarView updateForActiveTool:_canvasView.activeTool
+                            hasMarkup:_canvasView.hasCommittedMarkup
+                       committedShape:_canvasView.committedShape];
     [self updateKeyLoop];
 }
 
@@ -2136,16 +2359,21 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     [NSCursor.arrowCursor set];
 }
 
-- (void)finishConfirmed:(BOOL)confirmed rectangle:(CGRect)rect {
+- (void)finishConfirmed:(BOOL)confirmed rectangle:(CGRect)rect shape:(SNPMarkupShape)shape {
     if (_finished) return;
     _finished = YES;
     _pendingConfirm = NO;
     _pendingConfirmRect = CGRectZero;
+    _pendingConfirmShape = SNPMarkupShapeRectangle;
 
     CGRect finalRect = confirmed ? rect : CGRectZero;
     SNPMarkupStyle style = (confirmed && !CGRectIsEmpty(finalRect))
-        ? SNPMarkupStyleForDisplayedRect(_selectedStrokeWidth, _selectedColorRGB, _imageRect)
-        : (SNPMarkupStyle){ 0.0, SNPMarkupDefaultColorRGB };
+        ? SNPMarkupStyleForDisplayedRect(_selectedStrokeWidth, _selectedColorRGB, shape, _imageRect)
+        : (SNPMarkupStyle){
+            .strokeFraction = 0.0,
+            .rgb = SNPMarkupDefaultColorRGB,
+            .shape = SNPMarkupShapeRectangle,
+        };
 
     SNPMarkupCompletion completion = _completion;
     _completion = nil;
@@ -2161,18 +2389,20 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
 
 - (void)confirm {
     if (_finished) return;
-    CGRect rect = [_canvasView effectiveNormalizedRectangleForConfirm];
+    SNPMarkupShape shape = SNPMarkupShapeRectangle;
+    CGRect rect = [_canvasView effectiveNormalizedMarkupForConfirmWithShape:&shape];
     if (!_image) {
         _pendingConfirm = YES;
         _pendingConfirmRect = rect;
+        _pendingConfirmShape = shape;
         [_toolbarView setConfirmPending:YES];
         return;
     }
-    [self finishConfirmed:YES rectangle:rect];
+    [self finishConfirmed:YES rectangle:rect shape:shape];
 }
 
 - (void)cancel {
-    [self finishConfirmed:NO rectangle:CGRectZero];
+    [self finishConfirmed:NO rectangle:CGRectZero shape:SNPMarkupShapeRectangle];
 }
 @end
 

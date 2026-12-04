@@ -16,7 +16,7 @@ const testMarkupRed = 0xeb3741
 func TestMarkedPNGDrawsAnUnfilledRectangleAtFullResolution(t *testing.T) {
 	const width, height = 200, 160
 	source := testCopyPNG(0, width, height)
-	marked := testMarkedPNG(source, markupRectangle{left: 0.2, top: 0.125, right: 0.6, bottom: 0.375}, 2.0/height, testMarkupRed)
+	marked := testMarkedPNG(source, markupRectangle{left: 0.2, top: 0.125, right: 0.6, bottom: 0.375}, 2.0/height, testMarkupRed, markupShapeRectangle)
 	original, err := png.Decode(bytes.NewReader(source))
 	if err != nil {
 		t.Fatal(err)
@@ -46,7 +46,7 @@ func TestMarkedPNGDrawsAnUnfilledRectangleAtFullResolution(t *testing.T) {
 func TestMarkedPNGPreservesWideGamutAndTransparency(t *testing.T) {
 	const width, height = 160, 120
 	source := testCopyPNG(1, width, height)
-	marked := testMarkedPNG(source, markupRectangle{left: 0.25, top: 0.25, right: 1, bottom: 1}, 2.0/height, testMarkupRed)
+	marked := testMarkedPNG(source, markupRectangle{left: 0.25, top: 0.25, right: 1, bottom: 1}, 2.0/height, testMarkupRed, markupShapeRectangle)
 	if !hasPNGChunk(marked, "iCCP") || !testVerifyImageIODecodesPNG(marked, width, height) {
 		t.Fatal("marked screenshot lost its Display P3 profile or could not be decoded by ImageIO")
 	}
@@ -70,7 +70,7 @@ func TestMarkedPNGPreservesWideGamutAndTransparency(t *testing.T) {
 
 func TestMarkedPNGRejectsMissingImageOrInvalidRectangle(t *testing.T) {
 	valid := markupRectangle{left: 0.1, top: 0.2, right: 0.7, bottom: 0.9}
-	if testMarkedPNG([]byte("invalid PNG"), valid, 0.02, testMarkupRed) != nil {
+	if testMarkedPNG([]byte("invalid PNG"), valid, 0.02, testMarkupRed, markupShapeRectangle) != nil {
 		t.Fatal("accepted an invalid source PNG")
 	}
 	source := testCopyPNG(0, 40, 30)
@@ -80,12 +80,12 @@ func TestMarkedPNGRejectsMissingImageOrInvalidRectangle(t *testing.T) {
 		{left: -0.2, top: 0.3, right: 0.4, bottom: 0.5},
 		{left: 0.2, top: 0.3, right: 0.4, bottom: 1.1},
 	} {
-		if testMarkedPNG(source, rect, 0.02, testMarkupRed) != nil {
+		if testMarkedPNG(source, rect, 0.02, testMarkupRed, markupShapeRectangle) != nil {
 			t.Errorf("accepted invalid rectangle %+v", rect)
 		}
 	}
 	for _, strokeFraction := range []float64{0, -0.02, math.NaN(), math.Inf(1)} {
-		if testMarkedPNG(source, valid, strokeFraction, testMarkupRed) != nil {
+		if testMarkedPNG(source, valid, strokeFraction, testMarkupRed, markupShapeRectangle) != nil {
 			t.Errorf("accepted invalid stroke fraction %v", strokeFraction)
 		}
 	}
@@ -99,7 +99,7 @@ func TestMarkedPNGPreservesSixteenBitChannels(t *testing.T) {
 	if err := png.Encode(&data, source); err != nil {
 		t.Fatal(err)
 	}
-	marked := testMarkedPNG(data.Bytes(), markupRectangle{left: 0.25, top: 0.25, right: 0.75, bottom: 0.75}, 2.0/28, testMarkupRed)
+	marked := testMarkedPNG(data.Bytes(), markupRectangle{left: 0.25, top: 0.25, right: 0.75, bottom: 0.75}, 2.0/28, testMarkupRed, markupShapeRectangle)
 	result, err := png.Decode(bytes.NewReader(marked))
 	if err != nil {
 		t.Fatal(err)
@@ -133,7 +133,7 @@ func TestMarkedPNGUsesChosenColorAndScaledStroke(t *testing.T) {
 		{"thick black", 4, 0x20232a, 8, color.NRGBA{R: 32, G: 35, B: 42, A: 255}},
 	} {
 		t.Run(preset.name, func(t *testing.T) {
-			data := testMarkedPNG(source, rect, preset.points/displayedShortSide, preset.rgb)
+			data := testMarkedPNG(source, rect, preset.points/displayedShortSide, preset.rgb, markupShapeRectangle)
 			marked, err := png.Decode(bytes.NewReader(data))
 			if err != nil {
 				t.Fatal(err)
@@ -149,6 +149,62 @@ func TestMarkedPNGUsesChosenColorAndScaledStroke(t *testing.T) {
 				want := color.NRGBAModel.Convert(original.At(x, y))
 				if got != want {
 					t.Errorf("unmarked pixel at (%d, %d) = %v; want %v", x, y, got, want)
+				}
+			}
+		})
+	}
+}
+
+func TestMarkedPNGDrawsCircleAndEllipseOutlines(t *testing.T) {
+	const width, height = 200, 160
+	source := testCopyPNG(0, width, height)
+	original, err := png.Decode(bytes.NewReader(source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fixture := range []struct {
+		name   string
+		bounds image.Rectangle
+	}{
+		{"circle", image.Rect(40, 40, 120, 120)},
+		{"ellipse", image.Rect(40, 40, 160, 100)},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			const strokePixels = 4
+			const greenRGB = 0x28a662
+			green := color.NRGBA{R: 40, G: 166, B: 98, A: 255}
+			bounds := fixture.bounds
+			rect := markupRectangle{
+				left:   float64(bounds.Min.X) / width,
+				top:    float64(bounds.Min.Y) / height,
+				right:  float64(bounds.Max.X) / width,
+				bottom: float64(bounds.Max.Y) / height,
+			}
+			data := testMarkedPNG(source, rect, float64(strokePixels)/height, greenRGB, markupShapeEllipse)
+			marked, err := png.Decode(bytes.NewReader(data))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if marked.Bounds() != original.Bounds() {
+				t.Fatalf("bounds = %v; want %v", marked.Bounds(), original.Bounds())
+			}
+			center := bounds.Min.Add(image.Pt(bounds.Dx()/2, bounds.Dy()/2))
+			for _, point := range []image.Point{
+				image.Pt(center.X, bounds.Min.Y+1), image.Pt(center.X, bounds.Max.Y-2),
+				image.Pt(bounds.Min.X+1, center.Y), image.Pt(bounds.Max.X-2, center.Y),
+			} {
+				if got := color.NRGBAModel.Convert(marked.At(point.X, point.Y)); got != green {
+					t.Errorf("outline pixel at %v = %v; want %v", point, got, green)
+				}
+			}
+			for _, point := range []image.Point{
+				center, bounds.Min, bounds.Max.Sub(image.Pt(1, 1)),
+				image.Pt(center.X, bounds.Min.Y-1), image.Pt(center.X, bounds.Min.Y+strokePixels+1),
+			} {
+				got := color.NRGBAModel.Convert(marked.At(point.X, point.Y))
+				want := color.NRGBAModel.Convert(original.At(point.X, point.Y))
+				if got != want {
+					t.Errorf("untouched pixel at %v = %v; want %v", point, got, want)
 				}
 			}
 		})
