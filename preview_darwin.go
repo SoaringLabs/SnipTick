@@ -10,6 +10,7 @@ import "C"
 import (
 	"fmt"
 	"image"
+	"math"
 	"slices"
 	"time"
 
@@ -18,18 +19,26 @@ import (
 )
 
 const (
-	previewCardWidth = 328
-	previewPadX      = 16
-	previewPadTop    = 10
-	previewPadBottom = 18
-	previewWidth     = previewCardWidth + previewPadX*2
-	previewRowHeight = 94
-	previewGap       = 10
-	previewMaxHeight = 384
-	previewFadeSize  = 52
+	previewCardWidth        = 328
+	previewPadX             = 16
+	previewPadTop           = 10
+	previewPadBottom        = 18
+	previewWidth            = previewCardWidth + previewPadX*2
+	previewGap              = 10
+	previewMaxHeight        = 488
+	previewFadeSize         = 52
+	previewStagePadding     = 8
+	previewStageMinHeight   = 112
+	previewStageMaxHeight   = 180
+	previewPlaceholderStage = 148
+	previewToolbarHeight    = 40
+	previewThumbWidth       = previewCardWidth - 2*previewStagePadding
+	previewThumbHeight      = previewStageMaxHeight - 2*previewStagePadding
 
 	previewLifetime            = 20 * time.Second
 	previewCopyFeedback        = 1400 * time.Millisecond
+	previewInitialCopyFeedback = 2400 * time.Millisecond
+	previewStatusFade          = 300 * time.Millisecond
 	previewSlide               = 28
 	previewEnter               = 230 * time.Millisecond
 	previewExit                = 180 * time.Millisecond
@@ -69,16 +78,19 @@ type previewPalette struct {
 	shadowAmbient    ui.Color
 	shadowHover      ui.Color
 	stageBg          ui.Color
-	stageBorder      ui.Color
+	toolbarDivider   ui.Color
 	stageInset       ui.Color
 	thumbFrameBg     ui.Color
 	thumbFrameBorder ui.Color
 	thumbFrameShadow ui.Color
-	textPrimary      ui.Color
 	textMuted        ui.Color
-	successBg        ui.Color
+	overlayBg        ui.Color
+	overlayBorder    ui.Color
+	overlayShadow    ui.Color
+	countdownTrack   ui.Color
 	successFg        ui.Color
 	dangerBg         ui.Color
+	dangerBorder     ui.Color
 	dangerFg         ui.Color
 	btnBg            ui.Color
 	btnBorder        ui.Color
@@ -90,69 +102,69 @@ type previewPalette struct {
 	closePressed     ui.Color
 	closeIcon        ui.Color
 	closeIconHover   ui.Color
-	keycapBg         ui.Color
-	keycapBorder     ui.Color
-	keycapText       ui.Color
 }
 
 func paletteForPreview(dark bool) previewPalette {
 	if dark {
 		return previewPalette{
-			cardTop:          ui.RGBA(46, 47, 54, 0.96),
-			cardBottom:       ui.RGBA(34, 35, 41, 0.96),
+			cardTop:          ui.RGBA(44, 46, 54, 0.97),
+			cardBottom:       ui.RGBA(33, 34, 41, 0.97),
 			cardBorder:       ui.RGBA(255, 255, 255, 0.14),
-			cardBorderHover:  ui.RGBA(255, 255, 255, 0.22),
+			cardBorderHover:  ui.RGBA(255, 255, 255, 0.24),
 			cardHighlight:    ui.RGBA(255, 255, 255, 0.10),
 			shadowContact:    ui.RGBA(0, 0, 0, 0.45),
 			shadowAmbient:    ui.RGBA(0, 0, 0, 0.52),
 			shadowHover:      ui.RGBA(0, 0, 0, 0.64),
-			stageBg:          ui.RGB(21, 22, 27),
-			stageBorder:      ui.RGBA(255, 255, 255, 0.08),
+			stageBg:          ui.RGB(21, 23, 28),
+			toolbarDivider:   ui.RGBA(255, 255, 255, 0.08),
 			stageInset:       ui.RGBA(0, 0, 0, 0.40),
 			thumbFrameBg:     ui.RGB(28, 30, 36),
 			thumbFrameBorder: ui.RGBA(255, 255, 255, 0.12),
 			thumbFrameShadow: ui.RGBA(0, 0, 0, 0.48),
-			textPrimary:      ui.RGB(244, 245, 248),
 			textMuted:        ui.RGB(154, 162, 177),
-			successBg:        ui.RGBA(52, 211, 153, 0.16),
+			overlayBg:        ui.RGBA(22, 24, 31, 0.86),
+			overlayBorder:    ui.RGBA(255, 255, 255, 0.16),
+			overlayShadow:    ui.RGBA(0, 0, 0, 0.45),
+			countdownTrack:   ui.RGBA(255, 255, 255, 0.20),
 			successFg:        ui.RGB(52, 211, 153),
-			dangerBg:         ui.RGBA(248, 113, 113, 0.16),
-			dangerFg:         ui.RGB(248, 113, 113),
+			dangerBg:         ui.RGBA(48, 22, 26, 0.92),
+			dangerBorder:     ui.RGBA(248, 113, 113, 0.40),
+			dangerFg:         ui.RGB(252, 165, 165),
 			btnBg:            ui.RGBA(255, 255, 255, 0.09),
 			btnBorder:        ui.RGBA(255, 255, 255, 0.11),
 			btnText:          ui.RGB(241, 245, 249),
 			btnSuccessBg:     ui.RGBA(52, 211, 153, 0.17),
 			btnSuccessBorder: ui.RGBA(52, 211, 153, 0.34),
 			btnSuccessText:   ui.RGB(110, 231, 183),
-			closeHover:       ui.RGBA(255, 255, 255, 0.12),
-			closePressed:     ui.RGBA(255, 255, 255, 0.18),
-			closeIcon:        ui.RGB(142, 149, 164),
-			closeIconHover:   ui.RGB(241, 245, 249),
-			keycapBg:         ui.RGBA(255, 255, 255, 0.06),
-			keycapBorder:     ui.RGBA(255, 255, 255, 0.10),
-			keycapText:       ui.RGB(154, 162, 177),
+			closeHover:       ui.RGBA(34, 37, 46, 0.94),
+			closePressed:     ui.RGBA(45, 49, 61, 0.98),
+			closeIcon:        ui.RGB(203, 213, 225),
+			closeIconHover:   ui.RGB(255, 255, 255),
 		}
 	}
 	return previewPalette{
-		cardTop:          ui.RGBA(255, 255, 255, 0.97),
-		cardBottom:       ui.RGBA(247, 248, 252, 0.96),
+		cardTop:          ui.RGBA(255, 255, 255, 0.98),
+		cardBottom:       ui.RGBA(247, 248, 252, 0.97),
 		cardBorder:       ui.RGBA(15, 23, 42, 0.11),
-		cardBorderHover:  ui.RGBA(15, 23, 42, 0.18),
+		cardBorderHover:  ui.RGBA(15, 23, 42, 0.19),
 		cardHighlight:    ui.RGBA(255, 255, 255, 0.95),
 		shadowContact:    ui.RGBA(15, 23, 42, 0.08),
 		shadowAmbient:    ui.RGBA(15, 23, 42, 0.15),
 		shadowHover:      ui.RGBA(15, 23, 42, 0.21),
-		stageBg:          ui.RGB(232, 236, 242),
-		stageBorder:      ui.RGBA(15, 23, 42, 0.07),
+		stageBg:          ui.RGB(230, 234, 240),
+		toolbarDivider:   ui.RGBA(15, 23, 42, 0.07),
 		stageInset:       ui.RGBA(15, 23, 42, 0.07),
 		thumbFrameBg:     ui.RGB(255, 255, 255),
 		thumbFrameBorder: ui.RGBA(15, 23, 42, 0.10),
 		thumbFrameShadow: ui.RGBA(15, 23, 42, 0.15),
-		textPrimary:      ui.RGB(17, 24, 39),
 		textMuted:        ui.RGB(100, 116, 139),
-		successBg:        ui.RGBA(22, 163, 74, 0.13),
+		overlayBg:        ui.RGBA(255, 255, 255, 0.90),
+		overlayBorder:    ui.RGBA(15, 23, 42, 0.14),
+		overlayShadow:    ui.RGBA(15, 23, 42, 0.16),
+		countdownTrack:   ui.RGBA(15, 23, 42, 0.14),
 		successFg:        ui.RGB(21, 128, 61),
-		dangerBg:         ui.RGBA(220, 38, 38, 0.12),
+		dangerBg:         ui.RGBA(254, 242, 242, 0.95),
+		dangerBorder:     ui.RGBA(220, 38, 38, 0.28),
 		dangerFg:         ui.RGB(185, 28, 28),
 		btnBg:            ui.RGBA(15, 23, 42, 0.055),
 		btnBorder:        ui.RGBA(15, 23, 42, 0.09),
@@ -160,13 +172,10 @@ func paletteForPreview(dark bool) previewPalette {
 		btnSuccessBg:     ui.RGBA(22, 163, 74, 0.13),
 		btnSuccessBorder: ui.RGBA(22, 163, 74, 0.28),
 		btnSuccessText:   ui.RGB(21, 128, 61),
-		closeHover:       ui.RGBA(15, 23, 42, 0.08),
-		closePressed:     ui.RGBA(15, 23, 42, 0.14),
-		closeIcon:        ui.RGB(148, 163, 184),
-		closeIconHover:   ui.RGB(51, 65, 85),
-		keycapBg:         ui.RGBA(15, 23, 42, 0.045),
-		keycapBorder:     ui.RGBA(15, 23, 42, 0.085),
-		keycapText:       ui.RGB(100, 116, 139),
+		closeHover:       ui.RGBA(255, 255, 255, 0.98),
+		closePressed:     ui.RGB(241, 245, 249),
+		closeIcon:        ui.RGB(71, 85, 105),
+		closeIconHover:   ui.RGB(15, 23, 42),
 	}
 }
 
@@ -179,6 +188,8 @@ type previewItem struct {
 	meta                                   string
 	copied                                 bool
 	created, leaveAt, reflowAt, recopiedAt time.Time
+	pausedAt                               time.Time
+	pausedDuration                         time.Duration
 	reflowFrom                             float32
 	dragOffset                             ui.Point
 	dragging                               bool
@@ -233,11 +244,17 @@ func (s *previewStack) add(a *snipTick, png, thumbPixels []byte, thumbW, thumbH,
 	s.schedule(a, now)
 }
 
-func previewContentHeight(count int) int {
-	if count == 0 {
-		return 0
+func previewCardPositions(items []*previewItem) ([]int, int) {
+	if len(items) == 0 {
+		return nil, 0
 	}
-	return previewPadTop + count*previewRowHeight + (count-1)*previewGap + previewPadBottom
+	tops := make([]int, len(items))
+	y := previewPadTop
+	for i, item := range items {
+		tops[i] = y
+		y += item.stageHeight() + 1 + previewToolbarHeight + previewGap
+	}
+	return tops, y - previewGap + previewPadBottom
 }
 
 func (s *previewStack) heightLimit() int {
@@ -245,36 +262,39 @@ func (s *previewStack) heightLimit() int {
 }
 
 func (s *previewStack) layout(next []*previewItem, limit int, followBottom bool, now time.Time) {
-	const stride = previewRowHeight + previewGap
+	oldTops, oldContentHeight := previewCardPositions(s.items)
+	newTops, newContentHeight := previewCardPositions(next)
 	oldHeight, oldScroll := s.height, s.scroll.Y
-	oldMax := float32(previewContentHeight(len(s.items)) - oldHeight)
-	newHeight := min(previewContentHeight(len(next)), limit)
-	newMax := float32(previewContentHeight(len(next)) - newHeight)
+	oldMax := float32(oldContentHeight - oldHeight)
+	newHeight := min(newContentHeight, limit)
+	newMax := float32(newContentHeight - newHeight)
 	newScroll := min(oldScroll, newMax)
+
 	if followBottom || oldScroll >= oldMax-1 {
 		newScroll = newMax
 	} else {
-		startIndex := max(0, int(oldScroll-previewPadTop)/stride)
-		for oldIndex := startIndex; oldIndex < len(s.items); oldIndex++ {
-			newIndex := slices.Index(next, s.items[oldIndex])
-			if newIndex >= 0 {
-				newScroll = min(newMax, max(0, oldScroll+float32((newIndex-oldIndex)*stride)))
+		for i, item := range s.items {
+			if i+1 < len(oldTops) && float32(oldTops[i+1]) <= oldScroll {
+				continue
+			}
+			if j := slices.Index(next, item); j >= 0 {
+				newScroll = min(newMax, max(0, oldScroll+float32(newTops[j]-oldTops[i])))
 				break
 			}
 		}
 	}
-	// The panel is anchored to the bottom of the display. Compute each
-	// card's old position relative to that edge before the viewport resizes.
-	for newIndex, item := range next {
-		oldIndex := slices.Index(s.items, item)
-		if oldIndex < 0 {
-			continue
+
+	// Preserve each card's position relative to the display's bottom edge
+	// as the viewport resizes, then animate to its new position.
+	for i, item := range next {
+		if j := slices.Index(s.items, item); j >= 0 {
+			oldY := float32(oldTops[j]-oldHeight) - oldScroll + item.verticalOffset(now)
+			newY := float32(newTops[i]-newHeight) - newScroll
+			item.reflowAt, item.reflowFrom = now, oldY-newY
 		}
-		oldY := float32(previewPadTop+oldIndex*stride-oldHeight) - oldScroll + item.verticalOffset(now)
-		newY := float32(previewPadTop+newIndex*stride-newHeight) - newScroll
-		item.reflowAt, item.reflowFrom = now, oldY-newY
 	}
-	s.items, s.height, s.scroll.Y = next, newHeight, newScroll
+	s.items, s.height = next, newHeight
+	s.scroll.Y, s.scroll.MaxY = newScroll, newMax
 }
 
 func (s *previewStack) syncWindow(a *snipTick) {
@@ -317,12 +337,8 @@ func (s *previewStack) schedule(a *snipTick, now time.Time) {
 	for _, item := range s.items {
 		if !item.leaveAt.IsZero() {
 			pick(item.leaveAt.Add(item.exitDuration()))
-		} else {
-			expireAt := item.expiresAt()
-			if item.dragging && !expireAt.After(now) {
-				expireAt = now.Add(250 * time.Millisecond)
-			}
-			pick(expireAt)
+		} else if item.pausedAt.IsZero() {
+			pick(item.expiresAt())
 		}
 		if !item.recopiedAt.IsZero() {
 			resetAt := item.recopiedAt.Add(previewCopyFeedback)
@@ -351,11 +367,8 @@ func (s *previewStack) advance(a *snipTick, now time.Time) {
 		if !item.leaveAt.IsZero() && !now.Before(item.leaveAt.Add(item.exitDuration())) {
 			continue
 		}
-		if item.leaveAt.IsZero() && !item.dragging && !now.Before(item.expiresAt()) {
+		if item.leaveAt.IsZero() && item.pausedAt.IsZero() && !now.Before(item.expiresAt()) {
 			item.leaveAt = now
-		}
-		if !item.recopiedAt.IsZero() && !now.Before(item.recopiedAt.Add(previewCopyFeedback)) {
-			item.recopiedAt = time.Time{}
 		}
 		next = append(next, item)
 	}
@@ -431,18 +444,45 @@ func (p *previewItem) verticalOffset(now time.Time) float32 {
 }
 
 func (p *previewItem) expiresAt() time.Time {
-	return p.created.Add(previewLifetime)
+	return p.created.Add(previewLifetime + p.pausedDuration)
+}
+
+func (p *previewItem) setCountdownPaused(now time.Time, paused bool) bool {
+	wasPaused := !p.pausedAt.IsZero()
+	if paused == wasPaused {
+		return false
+	}
+	if paused {
+		if !p.leaveAt.IsZero() || !now.Before(p.expiresAt()) {
+			return false
+		}
+		p.pausedAt = now
+	} else {
+		p.pausedDuration += now.Sub(p.pausedAt)
+		p.pausedAt = time.Time{}
+	}
+	return true
+}
+
+func (s *previewStack) resumeCountdowns(a *snipTick, now time.Time) {
+	for _, item := range s.items {
+		item.setCountdownPaused(now, false)
+	}
+	s.schedule(a, now)
 }
 
 func (p *previewItem) drawCountdown(painter *ui.Painter, bounds ui.Rect, track, accent ui.Color, reduceMotion bool) {
-	const stroke = 1.5
+	const stroke = 1.75
 	cx, cy := bounds.X+bounds.W/2, bounds.Y+bounds.H/2
 	var ring ui.Path
-	ring.Circle(cx, cy, bounds.W/2-2)
+	ring.Circle(cx, cy, bounds.W/2-2.25)
 	painter.StrokePath(&ring, stroke, track)
 
 	now := painter.Now()
-	if !p.leaveAt.IsZero() {
+	if !p.pausedAt.IsZero() {
+		now = p.pausedAt
+		accent = accent.Alpha(0.75)
+	} else if !p.leaveAt.IsZero() {
 		now = p.leaveAt
 	}
 	remaining := min(previewLifetime, p.expiresAt().Sub(now))
@@ -455,7 +495,7 @@ func (p *previewItem) drawCountdown(painter *ui.Painter, bounds ui.Rect, track, 
 	painter.Transform(ui.Rotation(-90), cx, cy, func() {
 		painter.StrokePath(ring.Trim(elapsed, 1), stroke, accent)
 	})
-	if p.leaveAt.IsZero() {
+	if p.leaveAt.IsZero() && p.pausedAt.IsZero() {
 		if reduceMotion {
 			painter.After(min(remaining, time.Second))
 		} else {
@@ -501,19 +541,27 @@ func formatByteSize(n int) string {
 	}
 }
 
-func fittedThumbnailSize(item *previewItem, maxW, maxH float32) (float32, float32) {
-	var w, h float32
-	if item.bitmap != nil {
-		w, h = ui.ImageSize(item.bitmap)
+func (p *previewItem) thumbnailSize() (width, height float32) {
+	if p.bitmap == nil {
+		return 0, 0
+	}
+	w, h := ui.ImageSize(p.bitmap)
+	if w <= 0 || h <= 0 {
+		w, h = float32(p.width), float32(p.height)
 	}
 	if w <= 0 || h <= 0 {
-		w, h = float32(item.width), float32(item.height)
+		return 0, 0
 	}
-	if w <= 0 || h <= 0 {
-		return maxW, maxH
+	scale := min(1, previewThumbWidth/w, previewThumbHeight/h)
+	return max(6, float32(math.Round(float64(w*scale)))), max(6, float32(math.Round(float64(h*scale))))
+}
+
+func (p *previewItem) stageHeight() int {
+	_, h := p.thumbnailSize()
+	if h == 0 {
+		return previewPlaceholderStage
 	}
-	scale := min(maxW/w, maxH/h)
-	return max(8, w*scale), max(8, h*scale)
+	return max(previewStageMinHeight, int(h)+2*previewStagePadding)
 }
 
 func (a *snipTick) previewView(c *ui.Context) {
@@ -530,15 +578,7 @@ func (a *snipTick) previewView(c *ui.Context) {
 		}
 	})
 
-	var newestActiveID uint64
-	for _, item := range slices.Backward(s.items) {
-		if item.leaveAt.IsZero() {
-			newestActiveID = item.id
-			break
-		}
-	}
-
-	viewportH := float32(max(s.height, previewRowHeight+previewPadTop+previewPadBottom))
+	viewportH := float32(max(s.height, 1))
 	fadeTop := s.scroll.Y > 1
 	fadeBottom := s.scroll.MaxY > 1 && s.scroll.Y < s.scroll.MaxY-1
 
@@ -579,14 +619,14 @@ func (a *snipTick) previewView(c *ui.Context) {
 				Gap(previewGap).
 				Children(func() {
 					for _, item := range s.items {
-						a.previewCard(c.Key(item.id), item, p, item.id == newestActiveID)
+						a.previewCard(c.Key(item.id), item, p)
 					}
 				})
 		})
 	})
 }
 
-func (a *snipTick) previewCard(c *ui.Context, item *previewItem, p previewPalette, isNewest bool) {
+func (a *snipTick) previewCard(c *ui.Context, item *previewItem, p previewPalette) {
 	s, now := &a.previews, c.Now()
 	accent := c.Theme().Accent
 	reduceMotion := c.Preferences().ReduceMotion
@@ -594,17 +634,12 @@ func (a *snipTick) previewCard(c *ui.Context, item *previewItem, p previewPalett
 	x := previewSlide * (1 - entryOpacity)
 	y := item.verticalOffset(now)
 
-	card := ui.Row(c).
+	stageHeight := float32(item.stageHeight())
+	card := ui.Box(c).
 		Width(previewCardWidth).
-		Height(previewRowHeight).
+		Height(stageHeight+1+previewToolbarHeight).
 		Shrink(0).
-		PaddingTop(8).
-		PaddingBottom(8).
-		PaddingLeft(8).
-		PaddingRight(11).
-		Gap(12).
-		AlignItems(ui.Center).
-		Radius(16).
+		Radius(14).
 		LinearGradient(ui.LinearGradient{Angle: 180, From: p.cardTop, To: p.cardBottom}).
 		InsetShadow(0, 1, 0, 0, p.cardHighlight)
 
@@ -657,7 +692,12 @@ func (a *snipTick) previewCard(c *ui.Context, item *previewItem, p previewPalett
 		card.Cursor(ui.CursorGrabbing)
 	}
 
-	if (card.Hovered() || item.dragging) && !leaving {
+	hovered := card.Hovered()
+	if !a.capturing && !leaving && item.setCountdownPaused(now, hovered || item.dragging) {
+		s.schedule(a, now)
+	}
+
+	if (hovered || item.dragging) && !leaving {
 		card.Border(1, p.cardBorderHover).
 			Shadow(0, 1, 2, 0, p.shadowContact).
 			Shadow(0, 8, 22, -2, p.shadowHover)
@@ -667,142 +707,140 @@ func (a *snipTick) previewCard(c *ui.Context, item *previewItem, p previewPalett
 			Shadow(0, 6, 18, -3, p.shadowAmbient)
 	}
 
-	justRecopied := !item.recopiedAt.IsZero() && now.Before(item.recopiedAt.Add(previewCopyFeedback))
-
 	card.Children(func() {
-		// Left: Recessed preview stage with aspect-fitted miniature frame.
-		// Kept non-interactive so dragging right from the thumbnail smoothly swipes the card.
-		stage := ui.Box(c).
-			Size(112, 76).
-			Shrink(0).
-			Radius(10).
-			Center().
-			Padding(5).
-			Background(p.stageBg).
-			Border(1, p.stageBorder).
-			InsetShadow(0, 1, 3, 0, p.stageInset)
-
-		stage.Children(func() {
-			if item.bitmap != nil {
-				fw, fh := fittedThumbnailSize(item, 100, 64)
-				ui.Box(c).
-					Size(fw, fh).
-					Radius(5).
-					Background(p.thumbFrameBg).
-					Border(1, p.thumbFrameBorder).
-					Shadow(0, 1, 4, 0, p.thumbFrameShadow).
-					Children(func() {
-						ui.Box(c).Fill().Radius(4).Clip().Children(func() {
-							ui.Image(c, item.bitmap).Fill().Fit(ui.Cover).Label(localized("Screenshot Thumbnail"))
-						})
-					})
-			} else {
-				ui.Icon(c, iconImagePlaceholder).Size(22, 22).TextColor(p.textMuted.Alpha(0.55))
-			}
-		})
-
-		// Right: Status header, metadata, and compact action bar.
-		ui.Column(c).Grow(1).FillHeight().Justify(ui.SpaceBetween).PaddingTop(1).PaddingBottom(1).Children(func() {
-			// Top block: status + dismiss button, followed by dimensions/size.
-			ui.Column(c).Gap(3).Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(6).Children(func() {
-					ui.Row(c).AlignItems(ui.Center).Gap(6).Grow(1).Children(func() {
-						badgeBg, badgeFg, statusIcon, statusText := p.successBg, p.successFg, iconCheck, localized("Copied to Clipboard")
-						if !item.copied {
-							badgeBg, badgeFg, statusIcon, statusText = p.dangerBg, p.dangerFg, iconAlert, localized("Copy Failed")
+		ui.Column(c).Fill().Radius(14).Clip().Children(func() {
+			ui.Box(c).
+				FillWidth().
+				Height(stageHeight).
+				Shrink(0).
+				Center().
+				Padding(previewStagePadding).
+				Background(p.stageBg).
+				InsetShadow(0, 1, 3, 0, p.stageInset).
+				Children(func() {
+					if w, h := item.thumbnailSize(); w > 0 && h > 0 {
+						radius := float32(6)
+						if min(w, h) < 32 {
+							radius = 4
 						}
-						ui.Box(c).Size(16, 16).Radius(8).Center().Background(badgeBg).Shrink(0).Children(func() {
-							ui.Icon(c, statusIcon).Size(10, 10).TextColor(badgeFg)
-						})
-						ui.Text(c, statusText).FontSize(12.5).FontWeight(600).TextColor(p.textPrimary).SingleLine()
-					})
-
-					closeBtn := ui.ButtonBase(c).
-						Size(22, 22).
-						Radius(11).
-						Center().
-						Shrink(0).
-						MarginRight(-4).
-						Cursor(ui.CursorPointer).
-						Label(localized("Dismiss Screenshot Preview")).
-						Tooltip(localized("Close")).
-						OnClick(func() { s.dismiss(a, item) })
-
-					closeBg := ui.Transparent
-					closeFg := p.closeIcon
-					if closeBtn.Pressed() {
-						closeBg = p.closePressed
-						closeFg = p.closeIconHover
-					} else if closeBtn.Hovered() {
-						closeBg = p.closeHover
-						closeFg = p.closeIconHover
+						ui.Box(c).Size(w, h).Radius(radius).
+							Background(p.thumbFrameBg).
+							Border(1, p.thumbFrameBorder).
+							Shadow(0, 2, 8, 0, p.thumbFrameShadow).
+							Children(func() {
+								ui.Box(c).Fill().Radius(radius).Clip().Children(func() {
+									ui.Image(c, item.bitmap).Fill().Fit(ui.Contain).Label(localized("Screenshot Thumbnail"))
+								})
+							})
+					} else {
+						ui.Icon(c, iconImagePlaceholder).Size(28, 28).TextColor(p.textMuted.Alpha(0.45))
 					}
-					closeBtn.Background(closeBg).
-						Draw(func(painter *ui.Painter, bounds ui.Rect) {
-							item.drawCountdown(painter, bounds, p.closeIcon.Alpha(0.28), accent, reduceMotion)
-						}).
-						Children(func() {
-							ui.Icon(c, iconClose).Size(11, 11).TextColor(closeFg)
-						})
+					previewStatus(c, item, p, reduceMotion)
+					a.previewCloseButton(c, item, p, accent, reduceMotion)
 				})
 
-				meta := item.meta
-				if meta == "" {
-					meta = item.dimensions + " px"
-					if len(item.png) > 0 {
-						meta = fmt.Sprintf("%s · %s", item.dimensions, formatByteSize(len(item.png)))
-					}
-				}
-				ui.Text(c, meta).
-					FontSize(11).
-					FontFeatures("tnum").
-					TextColor(p.textMuted).
-					SingleLine()
-			})
-
-			// Bottom action row: tactile Copy pill + subtle ⌘C hint on newest card.
-			ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
-				copyBtn := ui.ButtonBase(c).
-					Height(25).
-					PaddingLeft(9).
-					PaddingRight(10).
-					Gap(5).
-					Radius(8).
-					AlignItems(ui.Center).
-					Cursor(ui.CursorPointer).
-					Label(localized("Copy")).
-					OnClick(func() { s.copy(a, item) })
-
-				btnBg, btnBorder, btnFg := p.btnBg, p.btnBorder, p.btnText
-				btnIcon, btnLabel := iconCopy, localized("Copy")
-				if justRecopied {
-					btnBg, btnBorder, btnFg = p.btnSuccessBg, p.btnSuccessBorder, p.btnSuccessText
-					btnIcon, btnLabel = iconCheck, localized("Copied")
-				} else if copyBtn.Pressed() {
-					btnBg, btnBorder, btnFg = accent.Alpha(0.19), accent.Alpha(0.45), accent
-				} else if copyBtn.Hovered() {
-					btnBg, btnBorder, btnFg = accent.Alpha(0.10), accent.Alpha(0.30), accent
-				}
-
-				copyBtn.Background(btnBg).Border(1, btnBorder).Children(func() {
-					ui.Icon(c, btnIcon).Size(11.5, 11.5).TextColor(btnFg)
-					ui.Text(c, btnLabel).FontSize(11.5).FontWeight(500).TextColor(btnFg).SingleLine()
-				})
-
-				if isNewest {
-					ui.Box(c).
-						Height(20).
-						PaddingLeft(6).
-						PaddingRight(6).
-						Radius(6).
-						Center().
-						Background(p.keycapBg).
-						Border(1, p.keycapBorder).
-						Children(func() {
-							ui.Text(c, "⌘C").FontSize(10).FontWeight(500).TextColor(p.keycapText).SingleLine()
-						})
-				}
-			})
+			ui.Box(c).FillWidth().Height(1).Shrink(0).Background(p.toolbarDivider)
+			a.previewToolbar(c, item, p, accent)
 		})
 	})
+}
+
+func previewStatus(c *ui.Context, item *previewItem, p previewPalette, reduceMotion bool) {
+	opacity := float32(1)
+	bg, border, fg, icon, label := p.overlayBg, p.overlayBorder, p.successFg, iconCheck, localized("Copied")
+	if !item.copied {
+		bg, border, fg, icon, label = p.dangerBg, p.dangerBorder, p.dangerFg, iconAlert, localized("Copy Failed")
+	} else {
+		if !item.recopiedAt.IsZero() {
+			return
+		}
+		fadeAt := item.created.Add(previewInitialCopyFeedback)
+		switch {
+		case c.Now().Before(fadeAt):
+			c.After(fadeAt.Sub(c.Now()))
+		case reduceMotion || !c.Now().Before(fadeAt.Add(previewStatusFade)):
+			return
+		default:
+			opacity = 1 - easeOut(c.Now(), fadeAt, previewStatusFade)
+			c.AnimationFrame()
+		}
+	}
+	ui.Row(c).Absolute().Top(8).Left(8).
+		Height(22).PaddingLeft(7).PaddingRight(8).Gap(4).
+		AlignItems(ui.Center).Radius(11).Opacity(opacity).
+		Background(bg).Border(1, border).Shadow(0, 2, 8, 0, p.overlayShadow).
+		Children(func() {
+			ui.Icon(c, icon).Size(10, 10).TextColor(fg)
+			ui.Text(c, label).FontSize(10.5).FontWeight(600).TextColor(fg).SingleLine()
+		})
+}
+
+func (a *snipTick) previewCloseButton(c *ui.Context, item *previewItem, p previewPalette, accent ui.Color, reduceMotion bool) {
+	closeBtn := ui.ButtonBase(c).
+		Absolute().Top(8).Right(8).
+		Size(26, 26).
+		Radius(13).
+		Center().
+		Shrink(0).
+		Cursor(ui.CursorPointer).
+		Label(localized("Dismiss Screenshot Preview")).
+		Tooltip(localized("Close")).
+		OnClick(func() { a.previews.dismiss(a, item) })
+
+	bg, fg := p.overlayBg, p.closeIcon
+	if closeBtn.Pressed() {
+		bg, fg = p.closePressed, p.closeIconHover
+	} else if closeBtn.Hovered() {
+		bg, fg = p.closeHover, p.closeIconHover
+	}
+	closeBtn.Background(bg).Border(1, p.overlayBorder).Shadow(0, 2, 8, 0, p.overlayShadow).
+		Draw(func(painter *ui.Painter, bounds ui.Rect) {
+			item.drawCountdown(painter, bounds, p.countdownTrack, accent, reduceMotion)
+		}).
+		Children(func() {
+			ui.Icon(c, iconClose).Size(10, 10).TextColor(fg)
+		})
+}
+
+func (a *snipTick) previewToolbar(c *ui.Context, item *previewItem, p previewPalette, accent ui.Color) {
+	ui.Row(c).FillWidth().Height(previewToolbarHeight).Shrink(0).
+		PaddingLeft(12).PaddingRight(10).Gap(8).
+		AlignItems(ui.Center).Justify(ui.SpaceBetween).
+		Children(func() {
+			meta := item.meta
+			if meta == "" && item.dimensions != "" {
+				meta = item.dimensions + " px"
+			}
+			ui.Text(c, meta).
+				Grow(1).Shrink(1).MinWidth(0).
+				FontSize(11).FontFeatures("tnum").TextColor(p.textMuted).
+				SingleLine().TruncateMiddle()
+
+			label := localized("Copy")
+			if !item.copied {
+				label = localized("Retry")
+			}
+			copyBtn := ui.ButtonBase(c).
+				Height(26).MinWidth(74).Shrink(0).
+				PaddingLeft(9).PaddingRight(10).Gap(5).
+				Radius(7).Center().
+				Cursor(ui.CursorPointer).
+				Label(label).
+				OnClick(func() { a.previews.copy(a, item) })
+
+			bg, border, fg, icon := p.btnBg, p.btnBorder, p.btnText, iconCopy
+			switch {
+			case !item.recopiedAt.IsZero() && c.Now().Before(item.recopiedAt.Add(previewCopyFeedback)):
+				bg, border, fg, icon, label = p.btnSuccessBg, p.btnSuccessBorder, p.btnSuccessText, iconCheck, localized("Copied")
+			case copyBtn.Pressed():
+				bg, border, fg = accent.Alpha(0.19), accent.Alpha(0.45), accent
+			case copyBtn.Hovered() || !item.copied:
+				bg, border, fg = accent.Alpha(0.12), accent.Alpha(0.32), accent
+			}
+
+			copyBtn.Background(bg).Border(1, border).Children(func() {
+				ui.Icon(c, icon).Size(12, 12).TextColor(fg)
+				ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(fg).SingleLine()
+			})
+		})
 }

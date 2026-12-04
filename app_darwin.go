@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"time"
 	"unsafe"
 
 	"github.com/egoist/mygo"
@@ -85,7 +86,7 @@ func (a *snipTick) ready() {
 	})
 	a.preview = mygo.NewWindow(mygo.WindowOptions{
 		Title: localized("SnipTick Screenshot Preview"), Panel: true, Hidden: true, Frameless: true,
-		Width: previewWidth, Height: previewRowHeight, DisableResize: true, DisableMove: true,
+		Width: previewWidth, Height: previewPlaceholderStage + 1 + previewToolbarHeight, DisableResize: true, DisableMove: true,
 		Transparent: true, DisableShadow: true,
 		Content: ui.View(a.previewView),
 	})
@@ -169,6 +170,7 @@ func (a *snipTick) beginCapture(trigger float64, mode C.SNPSelectionMode) {
 	a.stopRecording()
 	a.capturing = true
 	if len(a.previews.items) > 0 {
+		a.previews.resumeCountdowns(a, time.Now())
 		a.preview.Hide()
 	}
 	C.SNPBeginSelection(C.double(trigger), mode, C.uintptr_t(a.settings.NativeHandle()))

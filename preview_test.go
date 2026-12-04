@@ -1,12 +1,67 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
+	"image"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 )
+
+const placeholderCardHeight = previewPlaceholderStage + 1 + previewToolbarHeight
+
+func testPreviewHeight(items ...*previewItem) int {
+	_, height := previewCardPositions(items)
+	return height
+}
+
+func TestPreviewImageFitsWideAndTallCards(t *testing.T) {
+	for _, tc := range []struct {
+		name                   string
+		sourceW, sourceH       int
+		imageW, imageH, stageH int
+	}{
+		{"landscape", 583, 328, 292, 164, 180},
+		{"banner", 624, 78, 312, 39, 112},
+		{"portrait", 152, 328, 76, 164, 180},
+		{"small", 16, 22, 16, 22, 112},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			item := &previewItem{
+				id: 1, copied: true, created: time.Now().Add(-time.Second),
+				bitmap: ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, tc.sourceW, tc.sourceH))),
+			}
+			h := testPreviewHeight(item)
+			a := snipTick{previews: previewStack{items: []*previewItem{item}, height: h}}
+			view := ui.NewTester(a.previewView, previewWidth, h)
+			thumb, ok := view.Find(localized("Screenshot Thumbnail"))
+			if !ok || int(thumb.W) != tc.imageW-2 || int(thumb.H) != tc.imageH-2 {
+				t.Fatalf("framed image bounds = %v; want %dx%d", thumb, tc.imageW-2, tc.imageH-2)
+			}
+			copyButton, ok := view.Find(localized("Copy"))
+			if !ok || int(copyButton.Y) < previewPadTop+tc.stageH || int(copyButton.Y+copyButton.H) > h-previewPadBottom {
+				t.Fatalf("Copy control is outside the toolbar: %v", copyButton)
+			}
+		})
+	}
+}
+
+func TestPreviewStackKeepsScrollAnchorWhenDifferentHeightCardLeaves(t *testing.T) {
+	start := time.Now()
+	banner := &previewItem{bitmap: ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 624, 78)))}
+	tall := &previewItem{bitmap: ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 152, 328)))}
+	third, fourth := &previewItem{}, &previewItem{}
+	var s previewStack
+	s.layout([]*previewItem{banner, tall, third, fourth}, 300, false, start)
+	tops, _ := previewCardPositions(s.items)
+	s.scroll.Y = float32(tops[1] + 20)
+	s.layout([]*previewItem{tall, third, fourth}, 300, false, start.Add(time.Second))
+	if want := float32(previewPadTop + 20); s.scroll.Y != want {
+		t.Fatalf("scroll offset = %v; want %v to keep the tall card anchored", s.scroll.Y, want)
+	}
+}
 
 func TestPreviewStackExpiresEachCardAfterTwentySeconds(t *testing.T) {
 	const lifetime = 20 * time.Second
@@ -41,10 +96,110 @@ func TestPreviewStackExpiresEachCardAfterTwentySeconds(t *testing.T) {
 	}
 }
 
+func TestPreviewHoverFreezesRingAndOnlyItsOwnDeadline(t *testing.T) {
+	start := time.Now()
+	first := &previewItem{id: 1, created: start, copied: true}
+	second := &previewItem{id: 2, created: start, copied: true}
+	h := testPreviewHeight(first, second)
+	a := snipTick{previews: previewStack{items: []*previewItem{first, second}, height: h}}
+	s := &a.previews
+	view := ui.NewTesterWith(a.previewView, previewWidth, h, ui.TesterOptions{Now: start.Add(4 * time.Second)})
+
+	// Read the lower card's ring pixels without requiring an exact color.
+	closeLabel := localized("Dismiss Screenshot Preview")
+	firstClose, ok := view.Find(closeLabel)
+	if !ok {
+		t.Fatal("missing close button")
+	}
+	y := int(firstClose.Y) + placeholderCardHeight + previewGap
+	ring := view.Image().Rect
+	ring.Min.X, ring.Min.Y = int(firstClose.X), y
+	ring.Max.X, ring.Max.Y = ring.Min.X+int(firstClose.W), ring.Min.Y+int(firstClose.H)
+	ringTint := func() int {
+		pixel := view.Image().RGBAAt(ring.Min.X+ring.Dx()/2-8, ring.Min.Y+ring.Dy()/2+7)
+		return int(pixel.B) - int(pixel.G)
+	}
+	beforeTint := ringTint()
+
+	// Move over the card, not its close button.
+	secondY := float32(previewPadTop + placeholderCardHeight + previewGap + placeholderCardHeight/2)
+	view.Move(previewPadX+36, secondY)
+	if !first.pausedAt.IsZero() || !second.pausedAt.Equal(view.Now()) {
+		t.Fatalf("expected only the hovered second card to pause")
+	}
+
+	if view.HasText("Paused") || view.HasText("已暂停") {
+		t.Fatal("hovering should not add a pause label")
+	}
+	if pausedTint := ringTint(); pausedTint <= 0 || pausedTint >= beforeTint {
+		t.Fatalf("paused ring tint = %d; want weaker accent than %d", pausedTint, beforeTint)
+	}
+	paused := view.Image().SubImage(ring).(*image.RGBA)
+	view.Advance(17 * time.Second)
+	after := view.Image().SubImage(ring).(*image.RGBA)
+	for row := range ring.Dy() {
+		from := row * paused.Stride
+		width := ring.Dx() * 4
+		if !bytes.Equal(paused.Pix[from:from+width], after.Pix[from:from+width]) {
+			t.Fatal("the paused countdown ring changed while hovered")
+		}
+	}
+
+	s.advance(&a, view.Now())
+	if first.leaveAt.IsZero() || !second.leaveAt.IsZero() {
+		t.Fatal("only the unhovered card should expire")
+	}
+	view.Move(1, 1)
+	if !second.pausedAt.IsZero() {
+		t.Fatal("moving outside the card should resume its countdown")
+	}
+	if resumedTint := ringTint(); resumedTint != beforeTint {
+		t.Fatalf("resumed ring tint = %d; want %d", resumedTint, beforeTint)
+	}
+	deadline := view.Now().Add(16 * time.Second)
+	a.capturing = true // Stack updates run without a native preview window in this test.
+	s.advance(&a, deadline.Add(-time.Millisecond))
+	if !second.leaveAt.IsZero() {
+		t.Fatal("hovered card expired before its remaining time elapsed")
+	}
+	s.advance(&a, deadline)
+	if !second.leaveAt.Equal(deadline) {
+		t.Fatal("hovered card did not expire after its remaining time elapsed")
+	}
+}
+
+func TestPreviewEscapeDismissesTheStackWhileHovered(t *testing.T) {
+	start := time.Now()
+	first := &previewItem{id: 1, created: start, copied: true}
+	second := &previewItem{id: 2, created: start, copied: true}
+	h := testPreviewHeight(first, second)
+	a := snipTick{previews: previewStack{items: []*previewItem{first, second}, height: h}}
+	view := ui.NewTesterWith(a.previewView, previewWidth, h, ui.TesterOptions{Now: start.Add(time.Second)})
+	view.Move(previewPadX+36, previewPadTop+placeholderCardHeight/2)
+	if first.pausedAt.IsZero() {
+		t.Fatal("the first card should be paused before Escape")
+	}
+	view.Key(0, ui.KeyEscape)
+	if first.leaveAt.IsZero() || second.leaveAt.IsZero() {
+		t.Fatal("Escape should dismiss both cards, including the hovered one")
+	}
+}
+
+func TestPreviewCountdownResumesWhenCaptureHidesPanel(t *testing.T) {
+	start := time.Now()
+	item := &previewItem{created: start}
+	a := snipTick{previews: previewStack{items: []*previewItem{item}}}
+	item.setCountdownPaused(start.Add(3*time.Second), true)
+	a.previews.resumeCountdowns(&a, start.Add(8*time.Second))
+	if !item.pausedAt.IsZero() || !item.expiresAt().Equal(start.Add(25*time.Second)) {
+		t.Fatalf("hidden card did not resume with its remaining time")
+	}
+}
+
 func TestPreviewCountdownRingDrainsAroundClickableCloseButton(t *testing.T) {
 	start := time.Now()
 	item := &previewItem{id: 1, created: start, copied: true}
-	h := previewContentHeight(1)
+	h := testPreviewHeight(item)
 	a := snipTick{previews: previewStack{items: []*previewItem{item}, height: h}}
 	view := ui.NewTesterWith(a.previewView, previewWidth, h, ui.TesterOptions{Now: start.Add(time.Second)})
 	closeLabel := localized("Dismiss Screenshot Preview")
@@ -57,13 +212,13 @@ func TestPreviewCountdownRingDrainsAroundClickableCloseButton(t *testing.T) {
 		pixel := view.Image().RGBAAt(x+dx, y+dy)
 		return int(pixel.B) - int(pixel.G)
 	}
-	rightBefore, leftBefore := ringTint(6, -7), ringTint(-7, 6)
+	rightBefore, leftBefore := ringTint(7, -8), ringTint(-8, 7)
 	if rightBefore < 25 || leftBefore < 25 {
 		t.Fatalf("the ring should start near full: right tint=%d, left tint=%d", rightBefore, leftBefore)
 	}
 
 	view.Advance(9 * time.Second)
-	rightAfter, leftAfter := ringTint(6, -7), ringTint(-7, 6)
+	rightAfter, leftAfter := ringTint(7, -8), ringTint(-8, 7)
 	if rightAfter >= rightBefore-20 || leftAfter != leftBefore {
 		t.Fatalf("halfway through, the ring should have drained on the right: right %d -> %d, left %d -> %d",
 			rightBefore, rightAfter, leftBefore, leftAfter)
@@ -87,17 +242,17 @@ func TestPreviewStackFollowsNewestAndScrolls(t *testing.T) {
 		}
 		s.layout(append(s.items, item), previewMaxHeight, true, now)
 	}
-	wantBottom := float32(previewContentHeight(5) - previewMaxHeight)
+	wantBottom := float32(testPreviewHeight(s.items...) - previewMaxHeight)
 	if s.height != previewMaxHeight || s.scroll.Y != wantBottom {
 		t.Fatalf("viewport height and scroll = %d, %v; want %d, %v", s.height, s.scroll.Y, previewMaxHeight, wantBottom)
 	}
 	view := ui.NewTesterWith(a.previewView, previewWidth, s.height, ui.TesterOptions{Now: now.Add(time.Second)})
 	view.Move(150, 100)
-	view.Scroll(150, 100, 0, -500)
+	view.Scroll(150, 100, 0, -1000)
 	if s.scroll.Y != 0 {
 		t.Fatalf("scroll to oldest = %v, want 0", s.scroll.Y)
 	}
-	view.Scroll(150, 100, 0, 500)
+	view.Scroll(150, 100, 0, 1000)
 	if s.scroll.Y != wantBottom || s.scroll.MaxY != wantBottom {
 		t.Fatalf("scroll to newest = %v/%v; want %v", s.scroll.Y, s.scroll.MaxY, wantBottom)
 	}
@@ -109,7 +264,7 @@ func TestPreviewStackInsertionStartsExistingCardInPlace(t *testing.T) {
 	var s previewStack
 	s.layout([]*previewItem{first}, previewMaxHeight, true, now)
 	s.layout([]*previewItem{first, second}, previewMaxHeight, true, now)
-	if got := first.verticalOffset(now); got != previewRowHeight+previewGap {
+	if got := first.verticalOffset(now); got != placeholderCardHeight+previewGap {
 		t.Errorf("starting offset = %v; want one row", got)
 	}
 	if got := first.verticalOffset(now.Add(previewEnter)); got != 0 {
@@ -120,10 +275,10 @@ func TestPreviewStackInsertionStartsExistingCardInPlace(t *testing.T) {
 func TestPreviewFadesInFromRightAndBackOut(t *testing.T) {
 	now := time.Now()
 	item := &previewItem{id: 1, created: now, copied: true}
-	h := previewContentHeight(1)
+	h := testPreviewHeight(item)
 	a := snipTick{previews: previewStack{items: []*previewItem{item}, height: h}}
 	view := ui.NewTesterWith(a.previewView, previewWidth, h, ui.TesterOptions{Now: now})
-	midY := previewPadTop + previewRowHeight/2
+	midY := previewPadTop + placeholderCardHeight/2
 	leftEdge := func() int {
 		img := view.Image()
 		for x := range previewWidth {
@@ -189,13 +344,13 @@ func TestPreviewSwipeRightDismissAndSnapBack(t *testing.T) {
 	newCardView := func() (*previewItem, *ui.Tester) {
 		now := time.Now()
 		item := &previewItem{id: 1, created: now.Add(-time.Second), copied: true, dimensions: "800 × 600"}
-		h := previewContentHeight(1)
+		h := testPreviewHeight(item)
 		a := snipTick{previews: previewStack{items: []*previewItem{item}, height: h}}
 		view := ui.NewTesterWith(a.previewView, previewWidth, h, ui.TesterOptions{Now: now})
 		return item, view
 	}
 
-	midY := float32(previewPadTop + previewRowHeight/2)
+	midY := float32(previewPadTop + placeholderCardHeight/2)
 
 	// 1. Small slow drag right should snap back and stay open.
 	item, view := newCardView()
