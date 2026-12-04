@@ -25,13 +25,14 @@ func (r markupRectangle) empty() bool {
 		0 <= r.top && r.top < r.bottom && r.bottom <= 1)
 }
 
-func testMarkedPNG(source []byte, rect markupRectangle) []byte {
+func testMarkedPNG(source []byte, rect markupRectangle, strokeFraction float64, rgb uint32) []byte {
 	if len(source) == 0 || rect.empty() {
 		return nil
 	}
 	var size C.int
 	data := C.SNPCopyMarkedPNG(unsafe.Pointer(unsafe.SliceData(source)), C.size_t(len(source)),
-		C.double(rect.left), C.double(rect.top), C.double(rect.right), C.double(rect.bottom), &size)
+		C.double(rect.left), C.double(rect.top), C.double(rect.right), C.double(rect.bottom),
+		C.double(strokeFraction), C.uint32_t(rgb), &size)
 	if data == nil {
 		return nil
 	}

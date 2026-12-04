@@ -7,13 +7,16 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"math"
 	"testing"
 )
+
+const testMarkupRed = 0xeb3741
 
 func TestMarkedPNGDrawsAnUnfilledRectangleAtFullResolution(t *testing.T) {
 	const width, height = 200, 160
 	source := testCopyPNG(0, width, height)
-	marked := testMarkedPNG(source, markupRectangle{left: 0.2, top: 0.125, right: 0.6, bottom: 0.375})
+	marked := testMarkedPNG(source, markupRectangle{left: 0.2, top: 0.125, right: 0.6, bottom: 0.375}, 2.0/height, testMarkupRed)
 	original, err := png.Decode(bytes.NewReader(source))
 	if err != nil {
 		t.Fatal(err)
@@ -43,7 +46,7 @@ func TestMarkedPNGDrawsAnUnfilledRectangleAtFullResolution(t *testing.T) {
 func TestMarkedPNGPreservesWideGamutAndTransparency(t *testing.T) {
 	const width, height = 160, 120
 	source := testCopyPNG(1, width, height)
-	marked := testMarkedPNG(source, markupRectangle{left: 0.25, top: 0.25, right: 1, bottom: 1})
+	marked := testMarkedPNG(source, markupRectangle{left: 0.25, top: 0.25, right: 1, bottom: 1}, 2.0/height, testMarkupRed)
 	if !hasPNGChunk(marked, "iCCP") || !testVerifyImageIODecodesPNG(marked, width, height) {
 		t.Fatal("marked screenshot lost its Display P3 profile or could not be decoded by ImageIO")
 	}
@@ -67,7 +70,7 @@ func TestMarkedPNGPreservesWideGamutAndTransparency(t *testing.T) {
 
 func TestMarkedPNGRejectsMissingImageOrInvalidRectangle(t *testing.T) {
 	valid := markupRectangle{left: 0.1, top: 0.2, right: 0.7, bottom: 0.9}
-	if testMarkedPNG([]byte("invalid PNG"), valid) != nil {
+	if testMarkedPNG([]byte("invalid PNG"), valid, 0.02, testMarkupRed) != nil {
 		t.Fatal("accepted an invalid source PNG")
 	}
 	source := testCopyPNG(0, 40, 30)
@@ -77,8 +80,13 @@ func TestMarkedPNGRejectsMissingImageOrInvalidRectangle(t *testing.T) {
 		{left: -0.2, top: 0.3, right: 0.4, bottom: 0.5},
 		{left: 0.2, top: 0.3, right: 0.4, bottom: 1.1},
 	} {
-		if testMarkedPNG(source, rect) != nil {
+		if testMarkedPNG(source, rect, 0.02, testMarkupRed) != nil {
 			t.Errorf("accepted invalid rectangle %+v", rect)
+		}
+	}
+	for _, strokeFraction := range []float64{0, -0.02, math.NaN(), math.Inf(1)} {
+		if testMarkedPNG(source, valid, strokeFraction, testMarkupRed) != nil {
+			t.Errorf("accepted invalid stroke fraction %v", strokeFraction)
 		}
 	}
 }
@@ -91,12 +99,58 @@ func TestMarkedPNGPreservesSixteenBitChannels(t *testing.T) {
 	if err := png.Encode(&data, source); err != nil {
 		t.Fatal(err)
 	}
-	marked := testMarkedPNG(data.Bytes(), markupRectangle{left: 0.25, top: 0.25, right: 0.75, bottom: 0.75})
+	marked := testMarkedPNG(data.Bytes(), markupRectangle{left: 0.25, top: 0.25, right: 0.75, bottom: 0.75}, 2.0/28, testMarkupRed)
 	result, err := png.Decode(bytes.NewReader(marked))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := color.NRGBA64Model.Convert(result.At(1, 1)); got != pixel {
 		t.Errorf("unmarked sixteen-bit pixel = %v; want %v", got, pixel)
+	}
+}
+
+func TestMarkedPNGUsesChosenColorAndScaledStroke(t *testing.T) {
+	const width, height = 200, 160
+	const displayedShortSide = 80.0
+	source := testCopyPNG(0, width, height)
+	original, err := png.Decode(bytes.NewReader(source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rect := markupRectangle{left: 0.2, top: 0.125, right: 0.6, bottom: 0.375}
+	for _, preset := range []struct {
+		name       string
+		points     float64
+		rgb        uint32
+		wantPixels int
+		wantColor  color.NRGBA
+	}{
+		{"thin blue", 1, 0x2488e8, 2, color.NRGBA{R: 36, G: 136, B: 232, A: 255}},
+		{"medium green", 2, 0x28a662, 4, color.NRGBA{R: 40, G: 166, B: 98, A: 255}},
+		{"thick white", 4, 0xffffff, 8, color.NRGBA{R: 255, G: 255, B: 255, A: 255}},
+		{"thin red", 1, testMarkupRed, 2, color.NRGBA{R: 235, G: 55, B: 65, A: 255}},
+		{"medium amber", 2, 0xf4b52c, 4, color.NRGBA{R: 244, G: 181, B: 44, A: 255}},
+		{"thick black", 4, 0x20232a, 8, color.NRGBA{R: 32, G: 35, B: 42, A: 255}},
+	} {
+		t.Run(preset.name, func(t *testing.T) {
+			data := testMarkedPNG(source, rect, preset.points/displayedShortSide, preset.rgb)
+			marked, err := png.Decode(bytes.NewReader(data))
+			if err != nil {
+				t.Fatal(err)
+			}
+			const x, top = 75, 20
+			for y := top; y < top+preset.wantPixels; y++ {
+				if got := color.NRGBAModel.Convert(marked.At(x, y)); got != preset.wantColor {
+					t.Errorf("stroke pixel at (%d, %d) = %v; want %v", x, y, got, preset.wantColor)
+				}
+			}
+			for _, y := range []int{top - 1, top + preset.wantPixels} {
+				got := color.NRGBAModel.Convert(marked.At(x, y))
+				want := color.NRGBAModel.Convert(original.At(x, y))
+				if got != want {
+					t.Errorf("unmarked pixel at (%d, %d) = %v; want %v", x, y, got, want)
+				}
+			}
+		})
 	}
 }

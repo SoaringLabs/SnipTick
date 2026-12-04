@@ -1305,7 +1305,8 @@ static NSData *PNGData(CGImageRef image) {
     return fast ?: ImageIOPNGData(image);
 }
 
-static CGImageRef CopyImageWithMarkup(CGImageRef original, CGRect rectangle) {
+static CGImageRef CopyImageWithMarkup(CGImageRef original, CGRect rectangle, SNPMarkupStyle style) {
+    if (!isfinite(style.strokeFraction) || style.strokeFraction <= 0) return NULL;
     size_t width = CGImageGetWidth(original);
     size_t height = CGImageGetHeight(original);
     CGColorSpaceRef sRGB = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
@@ -1325,12 +1326,17 @@ static CGImageRef CopyImageWithMarkup(CGImageRef original, CGRect rectangle) {
     CGFloat y = height - ceil(CGRectGetMaxY(rectangle) * height);
     CGFloat w = ceil(CGRectGetMaxX(rectangle) * width) - x;
     CGFloat h = height - floor(CGRectGetMinY(rectangle) * height) - y;
-    CGFloat stroke = MIN(ceil(MIN(w, h) / 2), MAX(1, round(MIN(width, height) * 0.0125)));
+    CGFloat stroke = MIN(ceil(MIN(w, h) / 2), MAX(1, round(MIN(width, height) * style.strokeFraction)));
     CGRect border[] = {
         CGRectMake(x, y, w, stroke), CGRectMake(x, y+h-stroke, w, stroke),
         CGRectMake(x, y, stroke, h), CGRectMake(x+w-stroke, y, stroke, h),
     };
-    CGFloat components[] = {235 / 255.0, 55 / 255.0, 65 / 255.0, 1};
+    CGFloat components[] = {
+        ((style.rgb >> 16) & 255) / 255.0,
+        ((style.rgb >> 8) & 255) / 255.0,
+        (style.rgb & 255) / 255.0,
+        1,
+    };
     CGColorRef ink = CGColorCreate(sRGB, components);
     CGColorSpaceRelease(sRGB);
     if (!ink) {
@@ -1349,7 +1355,7 @@ static CGImageRef CopyImageWithMarkup(CGImageRef original, CGRect rectangle) {
 }
 
 void *SNPCopyMarkedPNG(const void *bytes, size_t len, double left, double top, double right, double bottom,
-                       int *outLen) {
+                       double strokeFraction, uint32_t rgb, int *outLen) {
     *outLen = 0;
     @autoreleasepool {
         NSData *sourceData = [NSData dataWithBytesNoCopy:(void *)bytes length:len freeWhenDone:NO];
@@ -1359,7 +1365,8 @@ void *SNPCopyMarkedPNG(const void *bytes, size_t len, double left, double top, d
         CFRelease(source);
         if (!original) return NULL;
 
-        CGImageRef marked = CopyImageWithMarkup(original, CGRectMake(left, top, right-left, bottom-top));
+        SNPMarkupStyle style = {strokeFraction, rgb};
+        CGImageRef marked = CopyImageWithMarkup(original, CGRectMake(left, top, right-left, bottom-top), style);
         CGImageRelease(original);
         if (!marked) return NULL;
         NSData *png = PNGData(marked);
@@ -1532,14 +1539,14 @@ static void ReturnCapture(NSData *png, NSData *thumbnail, int thumbW, int thumbH
     });
 }
 
-static void EncodeCapture(CGImageRef image, CGRect markup, CGDirectDisplayID displayID) {
+static void EncodeCapture(CGImageRef image, CGRect markup, SNPMarkupStyle style, CGDirectDisplayID displayID) {
     NSInteger clipboardChangeCount = NSPasteboard.generalPasteboard.changeCount;
     CGImageRetain(image);
     dispatch_queue_t queue = dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0);
     dispatch_async(queue, ^{
         CGImageRef output = image;
         if (!CGRectIsEmpty(markup)) {
-            output = CopyImageWithMarkup(image, markup);
+            output = CopyImageWithMarkup(image, markup, style);
             CGImageRelease(image);
             if (!output) {
                 ReturnCapture(nil, nil, 0, 0, 0, 0, displayID, 0, SNPLocalized(@"Couldn’t create a PNG screenshot."));
@@ -1585,11 +1592,11 @@ static SNPMarkupCapture *BeginMarkupCapture(NSScreen *screen, CGRect selectionFr
         if (candidate != panel) [otherPanels addObject:candidate];
     }
     // Swap the contents of the visible panels synchronously. The capture source is supplied separately.
-    if (!SNPShowMarkupEditor(panel, otherPanels, selectionFrame, ^(BOOL confirmed, CGRect markup) {
+    if (!SNPShowMarkupEditor(panel, otherPanels, selectionFrame, ^(BOOL confirmed, CGRect markup, SNPMarkupStyle style) {
         if (activeMarkupCapture != capture) return;
         activeMarkupCapture = nil;
         if (confirmed && capture.image) {
-            EncodeCapture((__bridge CGImageRef)capture.image, markup, capture.displayID);
+            EncodeCapture((__bridge CGImageRef)capture.image, markup, style, capture.displayID);
         } else if (capture.error) {
             ReturnCapture(nil, nil, 0, 0, 0, 0, capture.displayID, 0, capture.error);
         } else {

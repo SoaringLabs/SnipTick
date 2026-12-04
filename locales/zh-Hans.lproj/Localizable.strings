@@ -1,7 +1,10 @@
 "Allow SnipTick in System Settings." = "请在系统设置中允许启动。";
 "Allow SnipTick to record your screen in System Settings. Reopen the app if prompted." = "在系统设置中允许 SnipTick 读取屏幕。授权后如有系统提示，请重新打开应用。";
 "Allowed" = "已授权";
+"Amber" = "琥珀色";
 "Area Screenshot" = "区域截图";
+"Black" = "黑色";
+"Blue" = "蓝色";
 "Cancel" = "取消";
 "Cancel Screenshot" = "取消截图";
 "Check for Updates" = "检查更新";
@@ -35,11 +38,13 @@
 "Draw Rectangle" = "绘制矩形";
 "Draw Rectangle on Screenshot" = "在截图上绘制矩形";
 "Follow System" = "跟随系统";
+"Green" = "绿色";
 "Drag to select an area · Space to switch modes · Esc to cancel" = "拖动选择区域 · 空格切换模式 · Esc 取消";
 "Include at least one modifier: ⌘, ⌥, or ⌃." = "请同时按住 ⌘、⌥ 或 ⌃ 中的至少一个键。";
 "Language" = "语言";
 "Launch at Login" = "登录时启动";
 "Markup Toolbar" = "标注工具栏";
+"Medium Stroke" = "中等线条";
 "Move SnipTick to Applications to launch it at login." = "将 SnipTick 移到「应用程序」后可设置登录时启动。";
 "New version available: %s" = "发现新版本 %s";
 "Open Login Items" = "打开登录项";
@@ -49,6 +54,8 @@
 "Quit SnipTick" = "退出 SnipTick";
 "Record Screenshot Shortcut" = "录制截图快捷键";
 "Rectangle" = "矩形";
+"Rectangle Style" = "矩形样式";
+"Red" = "红色";
 "Redraw Rectangle" = "重新绘制矩形";
 "Request Permission" = "请求授权";
 "Retry" = "重试";
@@ -69,8 +76,11 @@
 "The selected display disconnected." = "选区所在的显示器已断开。";
 "The selected window closed or couldn’t be captured." = "选中的窗口已关闭或无法截图。";
 "The system didn’t return a screenshot." = "系统未返回截图。";
+"Thick Stroke" = "粗线条";
+"Thin Stroke" = "细线条";
 "Unknown Version" = "版本未知";
 "Version %s" = "当前版本 %s";
 "View GitHub Release" = "查看 GitHub 发布页";
+"White" = "白色";
 "Window Screenshot" = "窗口截图";
 "You’re up to date." = "当前没有可用更新。";
