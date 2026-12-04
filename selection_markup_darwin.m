@@ -42,6 +42,7 @@ static const CGFloat SNPMarkupMinDragPoints = 2.0;
 
 static const CGFloat SNPMarkupToolbarGap = 8.0;
 static const CGFloat SNPMarkupStyleStripGap = 6.0;
+static NSString *const SNPMarkupStyleStripOpeningKey = @"styleStripOpening";
 static const CGFloat SNPMarkupScreenMargin = 12.0;
 static const CGFloat SNPMarkupInsideMargin = 16.0;
 static const CGFloat SNPMarkupToolbarCornerRadius = 9.0;
@@ -2201,6 +2202,45 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     } forKey:key];
 }
 
+- (void)animateStyleStripOpening {
+    if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) return;
+
+    CGRect toolbar = _toolbarView.frame;
+    CGRect strip = _styleStripView.frame;
+    CALayer *layer = _styleStripView.layer;
+    const CGFloat travel = 4.0;
+    const CFTimeInterval duration = 0.15;
+    CGPoint offset = CGPointZero;
+    if (CGRectGetMinY(strip) >= CGRectGetMaxY(toolbar)) {
+        offset.y = -travel;
+    } else if (CGRectGetMaxY(strip) <= CGRectGetMinY(toolbar)) {
+        offset.y = travel;
+    } else if (CGRectGetMinX(strip) >= CGRectGetMaxX(toolbar)) {
+        offset.x = -travel;
+    } else if (CGRectGetMaxX(strip) <= CGRectGetMinX(toolbar)) {
+        offset.x = travel;
+    }
+    // The layout uses flipped view coordinates, while position uses the parent layer.
+    if (!layer.superlayer.geometryFlipped) offset.y = -offset.y;
+
+    CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
+    fade.fromValue = @0.0;
+    fade.toValue = @1.0;
+    fade.duration = duration;
+
+    CABasicAnimation *move = [CABasicAnimation animationWithKeyPath:@"position"];
+    move.additive = YES;
+    move.fromValue = [NSValue valueWithPoint:offset];
+    move.toValue = [NSValue valueWithPoint:NSZeroPoint];
+    move.duration = duration;
+
+    CAAnimationGroup *opening = [CAAnimationGroup animation];
+    opening.animations = @[fade, move];
+    opening.duration = duration;
+    opening.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+    [layer addAnimation:opening forKey:SNPMarkupStyleStripOpeningKey];
+}
+
 - (void)setActiveTool:(SNPMarkupTool)nextTool {
     if (_finished) return;
     SNPMarkupTool previousTool = _canvasView.activeTool;
@@ -2218,6 +2258,7 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
         focusInStyleStrip = [(NSView *)_selectionPanel.firstResponder isDescendantOf:_styleStripView];
     }
 
+    [_styleStripView.layer removeAnimationForKey:SNPMarkupStyleStripOpeningKey];
     _styleStripView.hidden = !nextActive;
     if (nextActive) {
         // Changing tools clears the canvas's restyle target before we load the saved style.
@@ -2231,6 +2272,7 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
         [self computeScreenBounds:&screenBounds visibleFlipped:&visibleFlipped];
         [self layoutStyleStripWithScreenBounds:screenBounds visibleFlipped:visibleFlipped];
         [_styleStripView refreshAppearance];
+        if (previousTool == SNPMarkupToolNone) [self animateStyleStripOpening];
     } else if (focusInStyleStrip) {
         NSView *fallbackButton = (previousTool == SNPMarkupToolCircle)
             ? _toolbarView.circleButton
