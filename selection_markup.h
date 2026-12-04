@@ -8,13 +8,18 @@ typedef NS_ENUM(NSInteger, SNPMarkupShape) {
     SNPMarkupShapeEllipse = 1,
 };
 
-typedef struct {
-    CGFloat strokeFraction;
-    uint32_t rgb;
-    SNPMarkupShape shape;
-} SNPMarkupStyle;
+@interface SNPMarkupOutline : NSObject
+@property (nonatomic, readonly) CGRect bounds;       // Unit coordinates with a top-left origin.
+@property (nonatomic, readonly) CGFloat strokeWidth; // Points in the displayed image.
+@property (nonatomic, readonly) uint32_t rgb;
+@property (nonatomic, readonly) SNPMarkupShape shape;
+- (instancetype)initWithBounds:(CGRect)bounds
+                    strokeWidth:(CGFloat)strokeWidth
+                            rgb:(uint32_t)rgb
+                          shape:(SNPMarkupShape)shape;
+@end
 
-typedef void (^SNPMarkupCompletion)(BOOL confirmed, CGRect rectangle, SNPMarkupStyle style);
+typedef void (^SNPMarkupCompletion)(BOOL confirmed, NSArray<SNPMarkupOutline *> *outlines, CGFloat imageShortSide);
 
 BOOL SNPShowMarkupEditor(NSPanel *selectionPanel, NSArray<NSPanel *> *otherPanels, CGRect selectionFrame, SNPMarkupCompletion completion);
 void SNPSetMarkupImage(CGImageRef image);

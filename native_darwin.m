@@ -1305,8 +1305,47 @@ static NSData *PNGData(CGImageRef image) {
     return fast ?: ImageIOPNGData(image);
 }
 
-static CGImageRef CopyImageWithMarkup(CGImageRef original, CGRect rectangle, SNPMarkupStyle style) {
-    if (!isfinite(style.strokeFraction) || style.strokeFraction <= 0) return NULL;
+static BOOL DrawMarkupOutline(CGContextRef context, CGColorSpaceRef sRGB, CGSize imageSize,
+                              CGFloat pixelsPerPoint, SNPMarkupOutline *outline) {
+    if (!isfinite(outline.strokeWidth) || outline.strokeWidth <= 0) return NO;
+
+    // The editor uses top-left coordinates; Quartz draws from the lower-left.
+    CGRect bounds = outline.bounds;
+    CGFloat x = floor(CGRectGetMinX(bounds) * imageSize.width);
+    CGFloat y = imageSize.height - ceil(CGRectGetMaxY(bounds) * imageSize.height);
+    CGFloat w = ceil(CGRectGetMaxX(bounds) * imageSize.width) - x;
+    CGFloat h = imageSize.height - floor(CGRectGetMinY(bounds) * imageSize.height) - y;
+    CGFloat stroke = MIN(ceil(MIN(w, h) / 2), MAX(1, round(pixelsPerPoint * outline.strokeWidth)));
+    uint32_t rgb = outline.rgb;
+    CGFloat components[] = {
+        ((rgb >> 16) & 255) / 255.0,
+        ((rgb >> 8) & 255) / 255.0,
+        (rgb & 255) / 255.0,
+        1,
+    };
+    CGColorRef ink = CGColorCreate(sRGB, components);
+    if (!ink) return NO;
+    CGContextSetFillColorWithColor(context, ink);
+    CGColorRelease(ink);
+
+    if (outline.shape == SNPMarkupShapeEllipse) {
+        CGRect outer = CGRectMake(x, y, w, h);
+        CGContextAddEllipseInRect(context, outer);
+        CGRect inner = CGRectInset(outer, stroke, stroke);
+        if (!CGRectIsEmpty(inner)) CGContextAddEllipseInRect(context, inner);
+        CGContextEOFillPath(context);
+    } else {
+        CGRect border[] = {
+            CGRectMake(x, y, w, stroke), CGRectMake(x, y+h-stroke, w, stroke),
+            CGRectMake(x, y, stroke, h), CGRectMake(x+w-stroke, y, stroke, h),
+        };
+        CGContextFillRects(context, border, sizeof(border) / sizeof(border[0]));
+    }
+    return YES;
+}
+
+static CGImageRef CopyImageWithMarkup(CGImageRef original, NSArray<SNPMarkupOutline *> *outlines, CGFloat imageShortSide) {
+    if (!isfinite(imageShortSide) || imageShortSide <= 0) return NULL;
     size_t width = CGImageGetWidth(original);
     size_t height = CGImageGetHeight(original);
     CGColorSpaceRef sRGB = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
@@ -1321,50 +1360,27 @@ static CGImageRef CopyImageWithMarkup(CGImageRef original, CGRect rectangle, SNP
         return NULL;
     }
 
-    // The editor uses top-left coordinates; Quartz draws from the lower-left.
-    CGFloat x = floor(CGRectGetMinX(rectangle) * width);
-    CGFloat y = height - ceil(CGRectGetMaxY(rectangle) * height);
-    CGFloat w = ceil(CGRectGetMaxX(rectangle) * width) - x;
-    CGFloat h = height - floor(CGRectGetMinY(rectangle) * height) - y;
-    CGFloat stroke = MIN(ceil(MIN(w, h) / 2), MAX(1, round(MIN(width, height) * style.strokeFraction)));
-    CGFloat components[] = {
-        ((style.rgb >> 16) & 255) / 255.0,
-        ((style.rgb >> 8) & 255) / 255.0,
-        (style.rgb & 255) / 255.0,
-        1,
-    };
-    CGColorRef ink = CGColorCreate(sRGB, components);
-    CGColorSpaceRelease(sRGB);
-    if (!ink) {
-        CGContextRelease(context);
-        return NULL;
-    }
-
     CGContextSetBlendMode(context, kCGBlendModeCopy);
     CGContextDrawImage(context, CGRectMake(0, 0, width, height), original);
     CGContextSetBlendMode(context, kCGBlendModeNormal);
-    CGContextSetFillColorWithColor(context, ink);
-    if (style.shape == SNPMarkupShapeEllipse) {
-        CGRect outer = CGRectMake(x, y, w, h);
-        CGContextAddEllipseInRect(context, outer);
-        CGRect inner = CGRectInset(outer, stroke, stroke);
-        if (!CGRectIsEmpty(inner)) CGContextAddEllipseInRect(context, inner);
-        CGContextEOFillPath(context);
-    } else {
-        CGRect border[] = {
-            CGRectMake(x, y, w, stroke), CGRectMake(x, y+h-stroke, w, stroke),
-            CGRectMake(x, y, stroke, h), CGRectMake(x+w-stroke, y, stroke, h),
-        };
-        CGContextFillRects(context, border, sizeof(border) / sizeof(border[0]));
+
+    CGSize imageSize = CGSizeMake(width, height);
+    CGFloat pixelsPerPoint = MIN(width, height) / imageShortSide;
+    for (SNPMarkupOutline *outline in outlines) {
+        if (!DrawMarkupOutline(context, sRGB, imageSize, pixelsPerPoint, outline)) {
+            CGContextRelease(context);
+            CGColorSpaceRelease(sRGB);
+            return NULL;
+        }
     }
-    CGColorRelease(ink);
+
     CGImageRef marked = CGBitmapContextCreateImage(context);
     CGContextRelease(context);
+    CGColorSpaceRelease(sRGB);
     return marked;
 }
 
-void *SNPCopyMarkedPNG(const void *bytes, size_t len, double left, double top, double right, double bottom,
-                       double strokeFraction, uint32_t rgb, int shape, int *outLen) {
+void *SNPCopyMarkedPNG(const void *bytes, size_t len, const SNPMarkupTestOutline *outlines, size_t count, int *outLen) {
     *outLen = 0;
     @autoreleasepool {
         NSData *sourceData = [NSData dataWithBytesNoCopy:(void *)bytes length:len freeWhenDone:NO];
@@ -1374,8 +1390,16 @@ void *SNPCopyMarkedPNG(const void *bytes, size_t len, double left, double top, d
         CFRelease(source);
         if (!original) return NULL;
 
-        SNPMarkupStyle style = {.strokeFraction = strokeFraction, .rgb = rgb, .shape = shape};
-        CGImageRef marked = CopyImageWithMarkup(original, CGRectMake(left, top, right-left, bottom-top), style);
+        NSMutableArray<SNPMarkupOutline *> *marks = [NSMutableArray arrayWithCapacity:count];
+        for (size_t i = 0; i < count; i++) {
+            SNPMarkupTestOutline mark = outlines[i];
+            [marks addObject:[[SNPMarkupOutline alloc]
+                initWithBounds:CGRectMake(mark.left, mark.top, mark.right-mark.left, mark.bottom-mark.top)
+                   strokeWidth:mark.strokeFraction
+                           rgb:mark.rgb
+                         shape:mark.shape]];
+        }
+        CGImageRef marked = CopyImageWithMarkup(original, marks, 1);
         CGImageRelease(original);
         if (!marked) return NULL;
         NSData *png = PNGData(marked);
@@ -1548,14 +1572,15 @@ static void ReturnCapture(NSData *png, NSData *thumbnail, int thumbW, int thumbH
     });
 }
 
-static void EncodeCapture(CGImageRef image, CGRect markup, SNPMarkupStyle style, CGDirectDisplayID displayID) {
+static void EncodeCapture(CGImageRef image, NSArray<SNPMarkupOutline *> *outlines,
+                          CGFloat imageShortSide, CGDirectDisplayID displayID) {
     NSInteger clipboardChangeCount = NSPasteboard.generalPasteboard.changeCount;
     CGImageRetain(image);
     dispatch_queue_t queue = dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0);
     dispatch_async(queue, ^{
         CGImageRef output = image;
-        if (!CGRectIsEmpty(markup)) {
-            output = CopyImageWithMarkup(image, markup, style);
+        if (outlines.count) {
+            output = CopyImageWithMarkup(image, outlines, imageShortSide);
             CGImageRelease(image);
             if (!output) {
                 ReturnCapture(nil, nil, 0, 0, 0, 0, displayID, 0, SNPLocalized(@"Couldn’t create a PNG screenshot."));
@@ -1601,11 +1626,11 @@ static SNPMarkupCapture *BeginMarkupCapture(NSScreen *screen, CGRect selectionFr
         if (candidate != panel) [otherPanels addObject:candidate];
     }
     // Swap the contents of the visible panels synchronously. The capture source is supplied separately.
-    if (!SNPShowMarkupEditor(panel, otherPanels, selectionFrame, ^(BOOL confirmed, CGRect markup, SNPMarkupStyle style) {
+    if (!SNPShowMarkupEditor(panel, otherPanels, selectionFrame, ^(BOOL confirmed, NSArray<SNPMarkupOutline *> *outlines, CGFloat imageShortSide) {
         if (activeMarkupCapture != capture) return;
         activeMarkupCapture = nil;
         if (confirmed && capture.image) {
-            EncodeCapture((__bridge CGImageRef)capture.image, markup, style, capture.displayID);
+            EncodeCapture((__bridge CGImageRef)capture.image, outlines, imageShortSide, capture.displayID);
         } else if (capture.error) {
             ReturnCapture(nil, nil, 0, 0, 0, 0, capture.displayID, 0, capture.error);
         } else {

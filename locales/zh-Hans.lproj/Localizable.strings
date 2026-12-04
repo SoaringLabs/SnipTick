@@ -11,10 +11,6 @@
 "Checking…" = "正在检查…";
 "Circle" = "圆形";
 "Circle Style" = "圆形样式";
-"Clear" = "清除";
-"Clear Circle" = "清除圆形标注";
-"Clear Markup" = "清除标注";
-"Clear Rectangle" = "清除矩形标注";
 "Click a window · Drag to select an area · Esc to cancel" = "点击截取窗口 · 拖动截取区域 · Esc 取消";
 "Click a window · Space to switch modes · Esc to cancel" = "点击窗口 · 空格切换模式 · Esc 取消";
 "Click to capture a window, drag to select an area, or press Esc to cancel." = "点击截取窗口，拖动截取区域，按 Esc 取消。";
@@ -63,8 +59,6 @@
 "Rectangle" = "矩形";
 "Rectangle Style" = "矩形样式";
 "Red" = "红色";
-"Redraw Circle" = "重新绘制圆形";
-"Redraw Rectangle" = "重新绘制矩形";
 "Request Permission" = "请求授权";
 "Retry" = "重试";
 "Reset to Default" = "恢复默认";
@@ -87,6 +81,7 @@
 "The system didn’t return a screenshot." = "系统未返回截图。";
 "Thick Stroke" = "粗线条";
 "Thin Stroke" = "细线条";
+"Undo Last Markup" = "撤销上一笔标注";
 "Unknown Version" = "版本未知";
 "Version %s" = "当前版本 %s";
 "View GitHub Release" = "查看 GitHub 发布页";

@@ -210,3 +210,48 @@ func TestMarkedPNGDrawsCircleAndEllipseOutlines(t *testing.T) {
 		})
 	}
 }
+
+func TestMarkedPNGCompositesMixedOutlinesInDrawingOrder(t *testing.T) {
+	const width, height = 200, 160
+	source := testCopyPNG(0, width, height)
+	original, err := png.Decode(bytes.NewReader(source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	red := color.NRGBA{R: 235, G: 55, B: 65, A: 255}
+	green := color.NRGBA{R: 40, G: 166, B: 98, A: 255}
+	blue := color.NRGBA{R: 36, G: 136, B: 232, A: 255}
+	first := markupTestOutline{markupRectangle{0.1, 0.125, 0.6, 0.625}, 4.0 / height, testMarkupRed, markupShapeRectangle}
+	second := markupTestOutline{markupRectangle{0.3, 0.375, 0.7, 0.875}, 8.0 / height, 0x28a662, markupShapeEllipse}
+	third := markupTestOutline{markupRectangle{0.75, 0.1, 0.9, 0.375}, 2.0 / height, 0x2488e8, markupShapeRectangle}
+	for _, test := range []struct {
+		name     string
+		outlines []markupTestOutline
+		overlap  color.NRGBA
+	}{
+		{"ellipse over rectangle", []markupTestOutline{first, second, third}, green},
+		{"rectangle over ellipse", []markupTestOutline{second, first, third}, red},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			result, err := png.Decode(bytes.NewReader(testMarkedPNGWithOutlines(source, test.outlines...)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, sample := range []struct {
+				x, y int
+				want color.Color
+			}{
+				{30, 23, red}, {30, 24, original.At(30, 24)},
+				{100, 134, green}, {100, 129, original.At(100, 129)},
+				{160, 17, blue}, {160, 18, original.At(160, 18)},
+				{62, 98, test.overlap}, {100, 100, original.At(100, 100)},
+			} {
+				got := color.NRGBAModel.Convert(result.At(sample.x, sample.y))
+				want := color.NRGBAModel.Convert(sample.want)
+				if got != want {
+					t.Errorf("pixel (%d, %d) = %v; want %v", sample.x, sample.y, got, want)
+				}
+			}
+		})
+	}
+}
