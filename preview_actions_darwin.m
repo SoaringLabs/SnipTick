@@ -1,0 +1,117 @@
+#import <AppKit/AppKit.h>
+#import <CoreML/MLCPUComputeDevice.h>
+#import <Vision/Vision.h>
+#include <string.h>
+#include "native.h"
+#include "_cgo_export.h"
+
+char *SNPCopyRecognizedScreenshotText(const void *bytes, size_t size) {
+    if (!bytes || size == 0) return NULL;
+    @autoreleasepool {
+        NSData *png = [NSData dataWithBytesNoCopy:(void *)bytes length:size freeWhenDone:NO];
+        VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithData:png options:@{}];
+        VNRecognizeTextRequest *request = [[VNRecognizeTextRequest alloc] init];
+        request.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
+        request.recognitionLanguages = @[@"zh-Hans", @"en-US"];
+        request.automaticallyDetectsLanguage = YES;
+
+        // Avoid the Neural Engine model compilation on the first copy request.
+        NSDictionary<VNComputeStage, NSArray<id<MLComputeDeviceProtocol>> *> *devices =
+            [request supportedComputeStageDevicesAndReturnError:nil];
+        for (VNComputeStage stage in devices) {
+            for (id<MLComputeDeviceProtocol> device in devices[stage]) {
+                if ([device isKindOfClass:MLCPUComputeDevice.class]) {
+                    [request setComputeDevice:device forComputeStage:stage];
+                    break;
+                }
+            }
+        }
+
+        NSError *error = nil;
+        if (![handler performRequests:@[request] error:&error]) {
+            NSLog(@"Recognize screenshot text: %@", error.localizedDescription);
+            return NULL;
+        }
+
+        NSMutableArray<NSString *> *lines = [NSMutableArray array];
+        for (VNRecognizedTextObservation *observation in request.results) {
+            NSString *line = [[observation topCandidates:1].firstObject.string
+                stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+            if (line.length > 0) [lines addObject:line];
+        }
+        return strdup([lines componentsJoinedByString:@"\n"].UTF8String);
+    }
+}
+
+long SNPScreenshotClipboardChangeCount(void) {
+    return NSPasteboard.generalPasteboard.changeCount;
+}
+
+SNPClipboardResult SNPWriteRecognizedScreenshotText(const char *text, long expectedChangeCount) {
+    NSPasteboard *board = NSPasteboard.generalPasteboard;
+    if (board.changeCount != expectedChangeCount) return SNPClipboardSkipped;
+    NSPasteboardItem *item = [[NSPasteboardItem alloc] init];
+    if (![item setString:@(text) forType:NSPasteboardTypeString]) return SNPClipboardFailed;
+    [board clearContents];
+    return [board writeObjects:@[item]] ? SNPClipboardCopied : SNPClipboardFailed;
+}
+
+void SNPOpenScreenshotInPreview(const char *path) {
+    NSWorkspace *workspace = NSWorkspace.sharedWorkspace;
+    NSURL *preview = [workspace URLForApplicationWithBundleIdentifier:@"com.apple.Preview"];
+    if (!preview) {
+        SNPScreenshotSystemActionFinished(0, 1);
+        return;
+    }
+
+    NSURL *file = [NSURL fileURLWithFileSystemRepresentation:path isDirectory:NO relativeToURL:nil];
+    NSWorkspaceOpenConfiguration *options = [NSWorkspaceOpenConfiguration configuration];
+    options.addsToRecentItems = NO;
+    [workspace openURLs:@[file] withApplicationAtURL:preview configuration:options
+        completionHandler:^(NSRunningApplication *application, NSError *error) {
+        if (error) NSLog(@"Open screenshot in Preview: %@", error.localizedDescription);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            SNPScreenshotSystemActionFinished(application != nil && error == nil, application == nil || error != nil);
+        });
+    }];
+}
+
+@interface SNPScreenshotShareDelegate : NSObject <NSSharingServicePickerDelegate>
+@property (nonatomic, strong) NSSharingServicePicker *picker;
+@end
+
+static SNPScreenshotShareDelegate *activeShare;
+
+@implementation SNPScreenshotShareDelegate
+- (void)sharingServicePicker:(NSSharingServicePicker *)picker didChooseSharingService:(NSSharingService *)service {
+    BOOL selected = service != nil;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (activeShare.picker != picker) return;
+        activeShare = nil;
+        SNPScreenshotSystemActionFinished(selected, 0);
+    });
+}
+@end
+
+void SNPShareScreenshot(const char *path, uintptr_t handle, double x, double y, double width, double height) {
+    NSWindow *window = (__bridge NSWindow *)(void *)handle;
+    NSView *view = window.contentView;
+    if (!window.visible || !view || activeShare) {
+        SNPScreenshotSystemActionFinished(0, 1);
+        return;
+    }
+
+    NSRect bounds = view.bounds;
+    CGFloat originY = view.isFlipped ? y : NSHeight(bounds) - y - height;
+    NSRect anchor = NSIntersectionRect(NSMakeRect(NSMinX(bounds) + x, NSMinY(bounds) + originY, width, height), bounds);
+    if (NSIsEmptyRect(anchor)) {
+        SNPScreenshotSystemActionFinished(0, 1);
+        return;
+    }
+
+    NSURL *file = [NSURL fileURLWithFileSystemRepresentation:path isDirectory:NO relativeToURL:nil];
+    activeShare = [[SNPScreenshotShareDelegate alloc] init];
+    activeShare.picker = [[NSSharingServicePicker alloc] initWithItems:@[file]];
+    activeShare.picker.delegate = activeShare;
+    [activeShare.picker showRelativeToRect:anchor ofView:view preferredEdge:NSMaxYEdge];
+}

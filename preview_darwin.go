@@ -203,6 +203,9 @@ type previewItem struct {
 	created, leaveAt, reflowAt time.Time
 	saveFeedbackAt             time.Time
 	saveFailed                 bool
+	actionFeedback             string
+	actionFeedbackUntil        time.Time
+	actionFailed               bool
 	pausedAt                   time.Time
 	pausedDuration             time.Duration
 	reflowFrom                 float32
@@ -213,16 +216,18 @@ type previewItem struct {
 }
 
 type previewStack struct {
-	items     []*previewItem
-	saving    *previewItem
-	viewing   *previewItem
-	exporting *previewItem
-	nextID    uint64
-	display   uint
-	height    int
-	scroll    ui.ScrollState
-	timer     *time.Timer
-	timerID   uint64
+	items        []*previewItem
+	saving       *previewItem
+	viewing      *previewItem
+	exporting    *previewItem
+	reading      *previewItem
+	systemAction *screenshotSystemAction
+	nextID       uint64
+	display      uint
+	height       int
+	scroll       ui.ScrollState
+	timer        *time.Timer
+	timerID      uint64
 }
 
 func bitmapFromPremultipliedRGBA(pixels []byte, width, height int) *ui.Bitmap {
@@ -445,7 +450,7 @@ func (s *previewStack) copy(a *snipTick, item *previewItem, now time.Time) {
 }
 
 func (s *previewStack) openLargePreview(a *snipTick, item *previewItem, now time.Time) {
-	if a.preview == nil || a.capturing || s.viewing != nil || s.saving != nil || s.exporting != nil || !item.leaveAt.IsZero() || len(item.png) == 0 {
+	if a.preview == nil || !s.canUseScreenshot(a, item) {
 		return
 	}
 	s.viewing = item
@@ -509,7 +514,8 @@ func (s *previewStack) resumeCountdowns(a *snipTick, now time.Time) {
 }
 
 func (s *previewStack) updateCountdown(item *previewItem, now time.Time, interacting bool) bool {
-	return item.setCountdownPaused(now, interacting || item.pinned || s.saving == item || s.viewing == item || s.exporting == item)
+	return item.setCountdownPaused(now, interacting || item.pinned || s.saving == item || s.viewing == item || s.exporting == item ||
+		s.reading == item || (s.systemAction != nil && s.systemAction.item == item))
 }
 
 func (s *previewStack) togglePin(a *snipTick, item *previewItem, now time.Time, interacting bool) {
@@ -790,7 +796,7 @@ func (a *snipTick) previewCard(c *ui.Context, item *previewItem, p previewPalett
 			}
 			stage.Children(func() {
 				a.previewThumbnail(c, item, p)
-				previewClipboardError(c, item, p)
+				previewStatus(c, item, p)
 				a.previewPinButton(c, item, p, hovered)
 				a.previewCloseButton(c, item, p, accent, reduceMotion)
 			})
@@ -844,19 +850,35 @@ func (a *snipTick) previewThumbnail(c *ui.Context, item *previewItem, p previewP
 		})
 }
 
-func previewClipboardError(c *ui.Context, item *previewItem, p previewPalette) {
-	if item.clipboard != clipboardFailed {
+func previewStatus(c *ui.Context, item *previewItem, p previewPalette) {
+	label, failed := item.actionFeedback, item.actionFailed
+	if !item.actionFeedbackUntil.IsZero() {
+		if remaining := item.actionFeedbackUntil.Sub(c.Now()); remaining > 0 {
+			c.After(remaining)
+		} else {
+			label = ""
+		}
+	}
+	if label == "" && item.clipboard == clipboardFailed {
+		label, failed = localized("Clipboard Write Failed"), true
+	}
+	if label == "" {
 		return
+	}
+	background, border, foreground := p.overlayBg, p.overlayBorder, p.btnText
+	if failed {
+		background, border, foreground = p.dangerBg, p.dangerBorder, p.dangerFg
 	}
 	ui.Box(c).Absolute().Bottom(8).Left(0).Right(0).Center().IgnoreInput(true).
 		Children(func() {
 			ui.Row(c).Height(22).PaddingLeft(7).PaddingRight(8).Gap(4).
 				AlignItems(ui.Center).Radius(11).
-				Background(p.dangerBg).Border(1, p.dangerBorder).Shadow(0, 2, 8, 0, p.overlayShadow).
+				Background(background).Border(1, border).Shadow(0, 2, 8, 0, p.overlayShadow).
 				Children(func() {
-					ui.Icon(c, iconAlert).Size(10, 10).TextColor(p.dangerFg)
-					ui.Text(c, localized("Clipboard Write Failed")).
-						FontSize(10.5).FontWeight(600).TextColor(p.dangerFg).SingleLine()
+					if failed {
+						ui.Icon(c, iconAlert).Size(10, 10).TextColor(foreground)
+					}
+					ui.Text(c, label).FontSize(10.5).FontWeight(600).TextColor(foreground).SingleLine()
 				})
 		})
 }
@@ -913,6 +935,10 @@ func (a *snipTick) previewToolbar(c *ui.Context, item *previewItem, p previewPal
 					a.previewCopyButton(c, item, p, accent)
 					ui.Box(c).Width(1).FillHeight().Shrink(0).Background(p.btnBorder)
 					a.previewSaveButton(c, item, p, accent)
+					if len(item.png) > 0 {
+						ui.Box(c).Width(1).FillHeight().Shrink(0).Background(p.btnBorder)
+						a.previewMoreButton(c, item, p)
+					}
 				})
 		})
 }
@@ -1019,7 +1045,7 @@ func (a *snipTick) previewSaveButton(c *ui.Context, item *previewItem, p preview
 	saveLabel := localized("Save Screenshot as PNG")
 	button := previewActionButton(c, previewSaveWidth).
 		Tooltip(saveLabel).
-		Disabled(a.previews.saving != nil || len(item.png) == 0).
+		Disabled(a.previews.saving != nil || a.previews.systemAction != nil || len(item.png) == 0).
 		OnClick(func() { a.previews.save(a, item) })
 
 	bg, fg := previewActionColors(button, p, accent)
