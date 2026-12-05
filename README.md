@@ -1,57 +1,55 @@
-<p align="center">
-  <img src="assets/logo.png" width="128" height="128" alt="SnipTick Logo">
-</p>
+<div align="center">
+  <img src="assets/logo.png" width="112" height="112" alt="SnipTick 图标">
+  <h1>SnipTick</h1>
+  <p>Mac 菜单栏截图工具。截取区域或窗口，随手标注，直接粘贴。</p>
+  <p><a href="https://github.com/SoaringLabs/SnipTick/releases/latest">下载 SnipTick</a> · <a href="README.en.md">English</a> · <a href="CHANGELOG.md">更新记录</a></p>
+</div>
 
-# SnipTick
+## 核心功能
 
-SnipTick 是一个常驻菜单栏的 macOS 截图工具。截取区域或窗口后，即可将 PNG 粘贴到其他应用。
+### 区域与窗口截图
 
-首个 GitHub Release 为 **v0.2.0（构建 2）**。历次变更见 [更新记录](CHANGELOG.md)。
+按 `⌥⇧4` 或点击菜单栏的「截图」。拖动鼠标框选区域，点击高亮的窗口则截取整个窗口。拖动时按住空格可移动选区，按 Esc 或右键取消。截图会复制为 PNG，并在截图所在屏幕显示预览。
 
-## 使用
+### 截图时直接标注
 
-默认全局快捷键是 `⌥⇧4`，可从菜单栏打开设置修改。
+框选后可以用矩形和椭圆标记重点，自选描边颜色、粗细和填充，也可以用 `⌘Z` 逐步撤销。确认后，标注会随原尺寸图片一起复制和保存。
 
-SnipTick 支持简体中文和英文。打开 SnipTick 的「设置 → 语言」，可以选择跟随系统、简体中文或 English。选择后 SnipTick 会自动重新打开设置页。也可在 macOS 的「系统设置 → 通用 → 语言与地区 → 应用程序」中指定 SnipTick 的语言。
+![SnipTick 在示例区域内用矩形标注内容，底部显示标注工具栏](docs/images/capture-markup.png)
 
-设置底部显示当前版本，可点击「检查更新」查询 GitHub 最新正式版。如果发现新版，可以打开发布页下载安装。私有仓库的内部测试版需要本机安装 GitHub CLI，并通过 `gh auth login` 登录有仓库访问权限的账号。
+### 从预览复制、保存或拖出
 
-- 按截图快捷键或选择菜单栏的「截图」。点击高亮的窗口可截取整个窗口，保留内容和标题栏，去掉系统外阴影。按住左键拖动可框选任意区域，松开时截图。
-- 开始拖动前可按空格切换选区类型。拖动时按住空格可移动选区。按 Esc 或右键取消。
+从预览卡片重新复制图片、另存为原尺寸 PNG，或直接拖入其他应用。点击图片可放大查看，固定卡片可以让它留在屏幕上。
 
-每次截图都会把 PNG 复制到系统剪贴板，并在截图所在屏幕的右下角显示预览。多张预览会堆叠并自动消失，可以用触控板或滚轮查看。每张卡片都可以单独重新复制、保存为原尺寸 PNG 或移除。
+### 在 Mac 上识别文字
 
-点击卡片上的图片可以查看大图，按 Esc、空格或点图片外侧关闭。点击「固定」可让这张卡片一直保留，取消固定后会继续走完剩余倒计时。
+从截图工具栏识别文字，在独立窗口里对照原图查看、编辑和复制文字。支持中文和英文，识别由 macOS 在本机完成。
 
-大图打开时会适应窗口。捏合触控板、滚动鼠标滚轮，或使用底部的 − / + 可以缩放。放大后拖动图片或双指滑动可查看其他区域。双击图片或点击底部比例可切换查看尺寸，按 0 回到适应窗口，按 1 查看实际像素。
+![SnipTick 的文字识别窗口并排显示原图和可编辑的识别结果](docs/images/screenshot-text.png)
+
+配图使用 SnipTick 的原生界面和演示内容。
 
 ## 安装
 
-需要 macOS 14.2 或更新版本。首版提供 Apple 芯片版（arm64）。从 [v0.2.0 Release](https://github.com/SoaringLabs/SnipTick/releases/tag/v0.2.0) 下载 ZIP，解压后将 `SnipTick.app` 移到「应用程序」。该构建用于内部测试，采用临时签名，未经 Apple 公证。若 macOS 阻止打开，可以按下文在本机从源码构建。
+需要 **macOS 14.2 或更新版本**，当前安装包支持 **Apple 芯片（arm64）**。
 
-首次截图时，SnipTick 会引导你授予屏幕截图权限。点击「请求授权」，按照系统提示操作。授权后如果 macOS 提示重新打开应用，从菜单栏退出 SnipTick 再重新启动。
+1. 从 [GitHub Releases](https://github.com/SoaringLabs/SnipTick/releases/latest) 下载 macOS ZIP。
+2. 解压，将 `SnipTick.app` 移到「应用程序」并打开。
+3. 第一次截图时，根据提示授予屏幕录制权限。如果系统要求重新打开应用，从菜单栏退出 SnipTick 后再启动。
 
-将 SnipTick 移到「应用程序」并首次打开后，默认在你登录 macOS 时启动。在 SnipTick 设置中可以关闭「登录时启动」。如果系统要求批准，可从该设置打开 macOS 的登录项页面。
+可在设置里修改快捷键、截图提示音、登录时启动和界面语言。支持简体中文和英文。
 
 ## 从源码构建
 
-编译需要 Go 1.27.3 或更新版本和 Xcode 命令行工具。
+需要 Go 1.27.3 或更新版本，以及 Xcode 命令行工具。
 
 ```sh
 go test ./...
 app_bundle=$(./scripts/build.sh) && open "$app_bundle"
 ```
 
-构建版存放在 `dist/Builds.noindex`，避免它和「应用程序」里的安装版同时出现在 Spotlight 搜索结果中。
+开发构建位于 `dist/Builds.noindex`。重新构建后，使用临时签名的应用可能需要重新授权屏幕录制。可以用 `SNIPTICK_SIGN_IDENTITY` 指定本机签名身份，或把身份名称写入本地的 `.sniptick-signing-identity`。
 
-屏幕截图授权与应用签名关联。使用临时签名重新构建后，可能需要重新授权。本机开发可把已有的 Apple Development 签名身份（名称或指纹）写入项目根目录的 `.sniptick-signing-identity`，也可以用 `SNIPTICK_SIGN_IDENTITY` 为一次构建指定身份。
+## 许可证
 
-## 选区延迟
-
-设置和预览使用 MyGo。AppKit 预建每块显示器的选区窗口。快捷键先显示覆盖层和光标，确认选区后再通过 ScreenCaptureKit 抓图。窗口列表只在进入整窗模式后读取。
-
-以下日志记录系统快捷键事件到窗口排序及绘制开始的时间。
-
-```sh
-/usr/bin/log show --last 5m --style compact --predicate 'subsystem == "dev.sniptick.mac"'
-```
+采用 [MIT 许可证](LICENSE)。第三方依赖的许可声明见 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)。
