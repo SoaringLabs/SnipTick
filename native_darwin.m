@@ -1642,9 +1642,13 @@ static SNPMarkupCapture *BeginMarkupCapture(NSScreen *screen, CGRect selectionFr
         if (activeMarkupCapture != capture) return;
         activeMarkupCapture = nil;
         if (action == SNPMarkupActionRecognizeText && capture.image) {
-            capturing = NO;
-            SNPSelectionCompletedForText();
-            SNPShowScreenshotTextWindow((__bridge CGImageRef)capture.image, screen);
+            // AppKit is still handling the mouse event on the selection panel.
+            // Let it finish moving focus before presenting the text window.
+            dispatch_async(dispatch_get_main_queue(), ^{
+                capturing = NO;
+                SNPSelectionCompletedForText();
+                SNPShowScreenshotTextWindow((__bridge CGImageRef)capture.image, screen);
+            });
         } else if (action == SNPMarkupActionCopyImage && capture.image) {
             EncodeCapture((__bridge CGImageRef)capture.image, outlines, imageShortSide, capture.displayID);
         } else if (capture.error) {
