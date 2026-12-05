@@ -7,23 +7,20 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
-	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
 )
 
 const (
-	githubReleaseEndpoint = "repos/SoaringLabs/SnipTick/releases/latest"
-	githubReleaseAPI      = "https://api.github.com/" + githubReleaseEndpoint
-	githubReleasePage     = "https://github.com/SoaringLabs/SnipTick/releases/tag/"
+	githubReleaseAPI  = "https://api.github.com/repos/SoaringLabs/SnipTick/releases/latest"
+	githubReleasePage = "https://github.com/SoaringLabs/SnipTick/releases/tag/"
 )
 
 var (
-	buildCommit       string
-	errReleaseAccess  = errors.New("release unavailable")
-	errReleaseVersion = errors.New("invalid release version")
+	buildCommit           string
+	errReleaseUnavailable = errors.New("release unavailable")
+	errReleaseVersion     = errors.New("invalid release version")
 )
 
 func formatDisplayVersion(version, commit string) string {
@@ -45,15 +42,12 @@ type githubRelease struct {
 }
 
 // findUpdate returns an empty tag when the installed version is up to date.
-func findUpdate(ctx context.Context, current, endpoint string, authenticated func(context.Context) (githubRelease, error)) (string, error) {
+func findUpdate(ctx context.Context, current, endpoint string) (string, error) {
 	installed, err := releaseVersion(current)
 	if err != nil {
 		return "", err
 	}
 	release, err := latestRelease(ctx, endpoint)
-	if errors.Is(err, errReleaseAccess) {
-		release, err = authenticated(ctx)
-	}
 	if err != nil {
 		return "", err
 	}
@@ -103,39 +97,8 @@ func latestRelease(ctx context.Context, endpoint string) (githubRelease, error) 
 		err = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&release)
 		return release, err
 	case http.StatusNotFound:
-		// GitHub also returns 404 for private repositories without authentication.
-		return release, errReleaseAccess
+		return release, errReleaseUnavailable
 	default:
 		return release, fmt.Errorf("GitHub release check returned HTTP %d", resp.StatusCode)
 	}
-}
-
-func authenticatedLatestRelease(ctx context.Context) (githubRelease, error) {
-	var release githubRelease
-	gh, err := exec.LookPath("gh")
-	if err != nil {
-		gh = ""
-		// Finder-launched apps often do not inherit the user's shell PATH.
-		for _, path := range []string{"/opt/homebrew/bin/gh", "/usr/local/bin/gh"} {
-			if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0111 != 0 {
-				gh = path
-				break
-			}
-		}
-	}
-	if gh == "" {
-		return release, errReleaseAccess
-	}
-	cmd := exec.CommandContext(ctx, gh, "api", "--hostname", "github.com", githubReleaseEndpoint,
-		"--jq", "{tag_name, draft, prerelease}")
-	cmd.Env = append(os.Environ(), "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1")
-	out, err := cmd.Output()
-	if err != nil {
-		if ctx.Err() != nil {
-			return release, ctx.Err()
-		}
-		return release, errReleaseAccess
-	}
-	err = json.Unmarshal(out, &release)
-	return release, err
 }

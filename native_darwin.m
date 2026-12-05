@@ -3,7 +3,6 @@
 #import <ImageIO/ImageIO.h>
 #import <QuartzCore/QuartzCore.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
-#import <os/log.h>
 #import <zlib.h>
 #include <limits.h>
 #include <stdlib.h>
@@ -96,9 +95,6 @@ static CGRect highlightedFrame;
 static BOOL highlightedMenu;
 static NSCursor *windowCursor;
 static NSSound *captureSound;
-static double selectionStarted;
-static BOOL loggedFirstPaint;
-static os_log_t timingLog;
 
 static BOOL SelectsWindows(void) {
     return selectionMode != SNPSelectionModeRegion;
@@ -124,7 +120,7 @@ static NSColor *SelectionAccent(NSAppearance *appearance) {
 @interface SNPSelectionView : NSView
 @property BOOL dragging;
 @property BOOL moving;
-@property BOOL showsModeGuide;
+@property(nonatomic) BOOL showsModeGuide;
 @property CGPoint anchor;
 @property CGPoint pointer;
 @property CGPoint moveStart;
@@ -159,7 +155,7 @@ static void PrefetchShareableContent(void);
 static SNPWindowCatalog *ReadWindowCatalog(NSArray<NSDictionary *> *menus, CGFloat desktopTop);
 static void HighlightWindowAt(CGPoint mouse);
 static void ObserveMenuShortcuts(void);
-static void FreezeMenuDisplays(double eventTime, SNPSelectionMode mode, uintptr_t settingsHandle,
+static void FreezeMenuDisplays(SNPSelectionMode mode, uintptr_t settingsHandle,
                                NSArray<NSDictionary *> *menus, NSArray<NSScreen *> *screens,
                                SNPWindowCatalog *initialCatalog);
 
@@ -229,11 +225,6 @@ static NSDictionary *SizeBadgeAttributes(void) {
 
 - (void)drawRect:(NSRect)dirtyRect {
     BOOL guide = _detail != nil;
-    if (guide && selecting && !loggedFirstPaint) {
-        loggedFirstPaint = YES;
-        os_log(timingLog, "selection draw started %{public}.2f ms after trigger",
-               (CACurrentMediaTime() - selectionStarted) * 1000);
-    }
     CGFloat radius = guide ? 9 : 6;
     [[NSColor colorWithWhite:0.09 alpha:(guide ? 0.94 : 0.92)] setFill];
     [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:radius yRadius:radius] fill];
@@ -329,6 +320,11 @@ static NSDictionary *SizeBadgeAttributes(void) {
 - (BOOL)acceptsFirstResponder { return YES; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
 - (NSView *)hitTest:(NSPoint)point { return [super hitTest:point] ? self : nil; }
+
+- (void)setShowsModeGuide:(BOOL)showsModeGuide {
+    _showsModeGuide = showsModeGuide;
+    if (showsModeGuide) _guideBadge.needsDisplay = YES;
+}
 
 - (void)setFrozenImage:(id)image {
     [CATransaction begin];
@@ -429,7 +425,6 @@ static NSDictionary *SizeBadgeAttributes(void) {
         CGFloat width = _guideBadge.preferredWidth;
         NSRect guideFrame = NSMakeRect(round(NSMidX(bounds) - width / 2), NSMinY(bounds) + 56, width, 48);
         if (!NSEqualRects(_guideBadge.frame, guideFrame)) _guideBadge.frame = guideFrame;
-        if (!loggedFirstPaint) _guideBadge.needsDisplay = YES;
     }
 
     BOOL showSize = hasSelection && !windowMode;
@@ -622,7 +617,6 @@ void SNPPrepare(void) {
         break;
     }
 
-    timingLog = os_log_create("dev.sniptick.mac", "capture");
     ObserveMenuShortcuts();
     (void)NSCursor.crosshairCursor;
     NSImage *camera = [NSImage imageWithSystemSymbolName:@"camera.fill" accessibilityDescription:nil];
@@ -744,10 +738,8 @@ static void PrefetchShareableContent(void) {
     }];
 }
 
-static void ShowSelection(double eventTime, SNPSelectionMode mode, uintptr_t settingsHandle,
+static void ShowSelection(SNPSelectionMode mode, uintptr_t settingsHandle,
                           SNPWindowCatalog *initialCatalog) {
-    selectionStarted = eventTime > 0 ? eventTime : CACurrentMediaTime();
-    loggedFirstPaint = NO;
     RefreshDesktopTop();
     hoverMode = mode == SNPSelectionModeAutomatic ? SNPSelectionModeAutomatic : SNPSelectionModeWindow;
     selecting = YES;
@@ -775,17 +767,15 @@ static void ShowSelection(double eventTime, SNPSelectionMode mode, uintptr_t set
     [active makeKeyWindow];
     [active makeFirstResponder:active.contentView];
     if (SelectsWindows()) PrefetchShareableContent();
-    os_log(timingLog, "selection windows ordered %{public}.2f ms after trigger",
-           (CACurrentMediaTime() - selectionStarted) * 1000);
 }
 
-void SNPBeginSelection(double eventTime, SNPSelectionMode mode, uintptr_t settingsHandle) {
+void SNPBeginSelection(bool fromShortcut, SNPSelectionMode mode, uintptr_t settingsHandle) {
     if (selecting || capturing || panels.count == 0) {
         SNPSelectionCancelled();
         return;
     }
 
-    if (eventTime > 0) {
+    if (fromShortcut) {
         RefreshDesktopTop();
         NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly |
                                             kCGWindowListExcludeDesktopElements, kCGNullWindowID));
@@ -827,13 +817,13 @@ void SNPBeginSelection(double eventTime, SNPSelectionMode mode, uintptr_t settin
         }
         SNPWindowCatalog *initialCatalog = BuildWindowCatalog(windows, menus, cachedDesktopTop);
         if (screens.count) {
-            FreezeMenuDisplays(eventTime, mode, settingsHandle, menus, screens.array, initialCatalog);
+            FreezeMenuDisplays(mode, settingsHandle, menus, screens.array, initialCatalog);
             return;
         }
-        ShowSelection(eventTime, mode, settingsHandle, initialCatalog);
+        ShowSelection(mode, settingsHandle, initialCatalog);
         return;
     }
-    ShowSelection(eventTime, mode, settingsHandle, nil);
+    ShowSelection(mode, settingsHandle, nil);
 }
 
 static void ResetSelectionState(void) {
@@ -1390,6 +1380,7 @@ static CGImageRef CopyImageWithMarkup(CGImageRef original, NSArray<SNPMarkupOutl
     return marked;
 }
 
+#ifdef SNP_ENABLE_TEST_SUPPORT
 void *SNPCopyMarkedPNG(const void *bytes, size_t len, const SNPMarkupTestOutline *outlines, size_t count, int *outLen) {
     *outLen = 0;
     @autoreleasepool {
@@ -1422,6 +1413,7 @@ void *SNPCopyMarkedPNG(const void *bytes, size_t len, const SNPMarkupTestOutline
         return result;
     }
 }
+#endif
 
 static NSData *ThumbnailRGBA(CGImageRef image, int *outWidth, int *outHeight) {
     size_t width = CGImageGetWidth(image);
@@ -1447,6 +1439,7 @@ static NSData *ThumbnailRGBA(CGImageRef image, int *outWidth, int *outHeight) {
     return pixels;
 }
 
+#ifdef SNP_ENABLE_TEST_SUPPORT
 static CGImageRef CreateTestCGImage(int kind, size_t w, size_t h) {
     if (kind == 2) {
         // Cropped sub-image sharing parent's CGDataProvider with non-zero offset and row padding.
@@ -1567,6 +1560,7 @@ int SNPVerifyImageIODecodesPNG(const void *bytes, size_t len, int wantWidth, int
     CGImageRelease(img);
     return ok;
 }
+#endif
 
 static void ReturnCapture(NSData *png, NSData *thumbnail, int thumbW, int thumbH,
                           size_t width, size_t height, CGDirectDisplayID displayID,
@@ -1788,7 +1782,7 @@ static void CaptureDisplayRegion(NSScreen *screen, CGRect region, BOOL preserveM
     }];
 }
 
-static void FreezeMenuDisplays(double eventTime, SNPSelectionMode mode, uintptr_t settingsHandle,
+static void FreezeMenuDisplays(SNPSelectionMode mode, uintptr_t settingsHandle,
                                NSArray<NSDictionary *> *menus, NSArray<NSScreen *> *screens,
                                SNPWindowCatalog *initialCatalog) {
     capturing = YES;
@@ -1833,7 +1827,7 @@ static void FreezeMenuDisplays(double eventTime, SNPSelectionMode mode, uintptr_
                 capturing = NO;
                 frozenMenus = [menus copy];
                 frozenDisplays = [images copy];
-                ShowSelection(eventTime, mode, settingsHandle, initialCatalog);
+                ShowSelection(mode, settingsHandle, initialCatalog);
             });
         });
         CFRunLoopWakeUp(loop);
@@ -1978,8 +1972,7 @@ static OSStatus HandleShortcut(EventHandlerCallRef next, EventRef event, void *c
         SNPStopRecording();
         SNPShortcutRecorded(currentKey, currentModifiers, NULL);
     } else {
-        double trigger = CACurrentMediaTime() - MAX(0, GetCurrentEventTime() - GetEventTime(event));
-        SNPShortcutPressed(trigger);
+        SNPShortcutPressed();
     }
     return noErr;
 }
@@ -2011,8 +2004,7 @@ static BOOL MatchesMenuShortcut(NSEvent *event) {
 static void CaptureFromMenuShortcut(NSEvent *event) {
     if (event.isARepeat || selecting || capturing) return;
 
-    double trigger = CACurrentMediaTime() - MAX(0, NSProcessInfo.processInfo.systemUptime - event.timestamp);
-    SNPShortcutPressed(trigger);
+    SNPShortcutPressed();
 }
 
 static void ObserveMenuShortcuts(void) {

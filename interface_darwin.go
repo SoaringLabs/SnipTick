@@ -156,15 +156,15 @@ func (a *snipTick) checkForUpdate() {
 	go func(version string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		tag, err := findUpdate(ctx, version, githubReleaseAPI, authenticatedLatestRelease)
+		tag, err := findUpdate(ctx, version, githubReleaseAPI)
 		a.settings.Update(func() {
 			if a.quitting {
 				return
 			}
 			a.checking = false
 			switch {
-			case errors.Is(err, errReleaseAccess):
-				a.updateText = localized("Couldn’t read releases. For a private repository, sign in to GitHub CLI with an account that has access.")
+			case errors.Is(err, errReleaseUnavailable):
+				a.updateText = localized("No release is available right now. Try again later.")
 			case errors.Is(err, errReleaseVersion):
 				a.updateText = localized("Couldn’t read the version number. Try again later.")
 			case err != nil:

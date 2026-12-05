@@ -112,7 +112,7 @@ func (a *snipTick) ready() {
 	})
 
 	a.captureItem = &mygo.MenuItem{Label: localized("Screenshot"), Click: func(*mygo.MenuItem, *mygo.Window) {
-		a.settings.Update(func() { a.beginCapture(0, C.SNPSelectionModeAutomatic) })
+		a.settings.Update(func() { a.beginCapture(false, C.SNPSelectionModeAutomatic) })
 	}}
 	menu := mygo.NewMenu([]*mygo.MenuItem{
 		a.captureItem,
@@ -158,7 +158,7 @@ func (a *snipTick) hideSettings() {
 	a.settings.Hide()
 }
 
-func (a *snipTick) beginCapture(trigger float64, mode C.SNPSelectionMode) {
+func (a *snipTick) beginCapture(fromShortcut bool, mode C.SNPSelectionMode) {
 	if a.capturing || a.previews.saving != nil || a.previews.exporting != nil || a.previews.systemAction != nil {
 		return
 	}
@@ -176,7 +176,7 @@ func (a *snipTick) beginCapture(trigger float64, mode C.SNPSelectionMode) {
 		a.previews.resumeCountdowns(a, time.Now())
 		a.preview.Hide()
 	}
-	C.SNPBeginSelection(C.double(trigger), mode, C.uintptr_t(a.settings.NativeHandle()))
+	C.SNPBeginSelection(C.bool(fromShortcut), mode, C.uintptr_t(a.settings.NativeHandle()))
 }
 
 func (a *snipTick) installShortcut(next shortcut) bool {
@@ -256,37 +256,9 @@ func writeClipboard(png []byte) clipboardResult {
 	return C.SNPWriteClipboard(unsafe.Pointer(unsafe.SliceData(png)), C.int(len(png)))
 }
 
-func testCopyPNG(kind, width, height int) []byte {
-	var n C.size_t
-	ptr := C.SNPCopyTestPNG(C.int(kind), C.int(width), C.int(height), &n)
-	if ptr == nil || n == 0 {
-		return nil
-	}
-	defer C.free(ptr)
-	return C.GoBytes(ptr, C.int(n))
-}
-
-func testCopyThumbnailRGBA(width, height int) ([]byte, int, int) {
-	var tw, th C.int
-	var n C.size_t
-	ptr := C.SNPCopyTestThumbnailRGBA(C.int(width), C.int(height), &tw, &th, &n)
-	if ptr == nil || n == 0 {
-		return nil, 0, 0
-	}
-	defer C.free(ptr)
-	return C.GoBytes(ptr, C.int(n)), int(tw), int(th)
-}
-
-func testVerifyImageIODecodesPNG(data []byte, wantWidth, wantHeight int) bool {
-	if len(data) == 0 {
-		return false
-	}
-	return C.SNPVerifyImageIODecodesPNG(unsafe.Pointer(unsafe.SliceData(data)), C.size_t(len(data)), C.int(wantWidth), C.int(wantHeight)) != 0
-}
-
 //export SNPShortcutPressed
-func SNPShortcutPressed(trigger C.double) {
-	app.beginCapture(float64(trigger), C.SNPSelectionModeAutomatic)
+func SNPShortcutPressed() {
+	app.beginCapture(true, C.SNPSelectionModeAutomatic)
 }
 
 //export SNPShortcutRestoreFailed

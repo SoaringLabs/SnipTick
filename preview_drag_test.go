@@ -1,3 +1,5 @@
+//go:build darwin && !ios && !sniptick_release
+
 package main
 
 import (
