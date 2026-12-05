@@ -48,6 +48,7 @@ type snipTick struct {
 	registered         bool
 	quitting           bool
 	status             string
+	shortcutError      string
 	previews           previewStack
 	language           string
 
@@ -101,8 +102,12 @@ func (a *snipTick) ready() {
 	}
 	a.language = settingsLanguageLabel(mygo.App.ChosenLocale())
 
+	settingsHeight := 350
+	if isDevelopmentBuild() {
+		settingsHeight = 308
+	}
 	a.settings = mygo.NewWindow(mygo.WindowOptions{
-		Title: localized(appDisplayName() + " Settings"), Width: 470, Height: 550, UseContentSize: true,
+		Title: localized(appDisplayName() + " Settings"), Width: 442, Height: settingsHeight, UseContentSize: true,
 		Hidden: true, DisableResize: true, DisableMinimize: true, DisableMaximize: true,
 		DisableFullScreen: true, Content: ui.View(a.settingsView),
 	})
@@ -212,14 +217,15 @@ func (a *snipTick) installShortcut(next shortcut) bool {
 	if status != 0 {
 		log.Printf("register shortcut %s: OSStatus %d", next, int(status))
 		if a.registered {
-			a.status = fmt.Sprintf(localized("Couldn’t register %s. Your previous shortcut still works."), next.displayLabel())
+			a.shortcutError = fmt.Sprintf(localized("Couldn’t register %s. Your previous shortcut still works."), next.displayLabel())
 		} else {
-			a.status = fmt.Sprintf(localized("Couldn’t register %s. Choose a different shortcut."), next.displayLabel())
+			a.shortcutError = fmt.Sprintf(localized("Couldn’t register %s. Choose a different shortcut."), next.displayLabel())
 		}
 		a.settings.Invalidate()
 		return false
 	}
 	a.registered = true
+	a.shortcutError = ""
 	a.captureItem.SetLabel(localized("Screenshot") + "    " + next.displayLabel())
 	return true
 }
@@ -243,6 +249,7 @@ func (a *snipTick) setShortcut(next shortcut) {
 
 func (a *snipTick) beginRecording() {
 	a.recording = true
+	a.shortcutError = ""
 	a.status = ""
 	C.SNPRecordShortcut(C.uintptr_t(a.settings.NativeHandle()))
 	a.settings.Invalidate()

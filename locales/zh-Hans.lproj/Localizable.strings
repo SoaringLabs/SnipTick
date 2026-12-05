@@ -14,7 +14,6 @@
 "Circle Style" = "圆形样式";
 "Click a window · Drag to select an area · Esc to cancel" = "点击截取窗口 · 拖动截取区域 · Esc 取消";
 "Click a window · Space to switch modes · Esc to cancel" = "点击窗口 · 空格切换模式 · Esc 取消";
-"Click to capture a window, drag to select an area, or press Esc to cancel." = "点击截取窗口，拖动截取区域，按 Esc 取消。";
 "Clipboard Write Failed" = "剪贴板写入失败";
 "Close" = "关闭";
 "Copied" = "已复制";
@@ -64,6 +63,7 @@
 "New version available: %s" = "发现新版本 %s";
 "No release is available right now. Try again later." = "暂时没有可用的发布版本，请稍后再试。";
 "No Text Found" = "未识别到文字";
+"Not Authorized" = "未授权";
 "Open in Preview" = "用「预览」打开";
 "Open Login Items" = "打开登录项";
 "Open Large Screenshot Preview" = "查看截图大图";
@@ -110,6 +110,7 @@
 "Space" = "空格";
 "Stop Drawing Circle" = "退出圆形绘制";
 "Stop Drawing Rectangle" = "退出矩形绘制";
+"System" = "系统";
 "Text Copied" = "已复制文字";
 "Text Not Copied" = "未复制文字";
 "The selected display disconnected or the selection is empty." = "选区所在的显示器已断开或选区为空。";
