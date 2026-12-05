@@ -91,7 +91,7 @@ func TestBrandAssetsValid(t *testing.T) {
 	}
 }
 
-func TestSettingsHeaderRendersLogo(t *testing.T) {
+func TestSettingsFooterRendersLogo(t *testing.T) {
 	if bmp := appLogoBitmap(); bmp == nil {
 		t.Fatalf("appLogoBitmap() returned nil")
 	}
@@ -109,19 +109,79 @@ func TestSettingsHeaderRendersLogo(t *testing.T) {
 		{name: "dark", dark: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			view := ui.NewTesterWith(a.settingsView, 470, 497, ui.TesterOptions{Dark: tc.dark})
+			view := ui.NewTesterWith(a.settingsView, 442, 350, ui.TesterOptions{Dark: tc.dark})
+			logo, found := view.Find(localized("SnipTick Logo"))
+			permission, _ := view.Find(localized("Screen Recording Permission"))
+			if !found || logo.Y <= permission.Y || logo.Y+logo.H > 350 {
+				t.Fatalf("expected the logo in the visible settings footer, got %+v", logo)
+			}
 			img := view.Image()
 			indigoPixels := 0
-			for y := 20; y < 90; y++ {
-				for x := 20; x < 90; x++ {
+			for y := int(logo.Y); y < int(logo.Y+logo.H); y++ {
+				for x := int(logo.X); x < int(logo.X+logo.W); x++ {
 					c := img.RGBAAt(x, y)
 					if c.B > 140 && c.B > c.G+40 {
 						indigoPixels++
 					}
 				}
 			}
-			if indigoPixels < 100 {
-				t.Fatalf("expected rendered SnipTick indigo logo in %s settings header, found %d indigo pixels", tc.name, indigoPixels)
+			if indigoPixels < 10 {
+				t.Fatalf("expected rendered SnipTick indigo logo in %s settings footer, found %d indigo pixels", tc.name, indigoPixels)
+			}
+		})
+	}
+}
+
+func TestSettingsPermissionAndShortcutFeedback(t *testing.T) {
+	originalBundleID := appBundleID
+	t.Cleanup(func() { appBundleID = originalBundleID })
+
+	for _, tc := range []struct {
+		name     string
+		bundleID string
+		height   int
+	}{
+		{name: "release", bundleID: productionBundleID, height: 350},
+		{name: "development", bundleID: productionBundleID + ".dev", height: 308},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			appBundleID = tc.bundleID
+			a := snipTick{
+				prefs: defaultPreferences(), language: settingsLanguageLabel(""),
+				version: "0.3.1", permission: true, registered: true,
+			}
+			view := ui.NewTester(a.settingsView, 442, tc.height)
+			visible := func(label string) bool {
+				bounds, found := view.Find(localized(label))
+				return found && bounds.Y >= 0 && bounds.Y+bounds.H <= float32(tc.height)
+			}
+			for _, label := range []string{"Screenshot Shortcut", "Play Capture Sound", "Language", "Allowed"} {
+				if !visible(label) {
+					t.Errorf("expected %q in the visible settings", label)
+				}
+			}
+			for _, label := range []string{"Launch at Login", "Check for Updates"} {
+				if visible(label) == isDevelopmentBuild() {
+					t.Errorf("unexpected visibility for %q", label)
+				}
+			}
+			if visible("Request Permission") || visible("Open System Settings") {
+				t.Error("authorized settings should not show permission actions")
+			}
+
+			a.permission = false
+			a.shortcutError = "The previous shortcut still works."
+			view.Frame()
+			for _, label := range []string{"Request Permission", "Open System Settings"} {
+				if !visible(label) {
+					t.Errorf("expected %q in the visible permission notice", label)
+				}
+			}
+			shortcut, _ := view.Find(localized("Record Screenshot Shortcut"))
+			sound, _ := view.Find(localized("Play Capture Sound"))
+			feedback, found := view.Find(a.shortcutError)
+			if !found || feedback.Y <= shortcut.Y || feedback.Y >= sound.Y {
+				t.Error("shortcut error should appear between the shortcut and sound rows")
 			}
 		})
 	}

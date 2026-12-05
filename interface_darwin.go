@@ -19,6 +19,10 @@ import (
 
 var settingsLanguageTags = [...]string{"", "zh-Hans", "en"}
 
+var iconResetShortcut = ui.MustParseSVG([]byte(
+	`<svg viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg"><path d="M3.2 6.2A5.2 5.2 0 1 1 4.1 11.4M3.2 2.8v3.4h3.4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+))
+
 func settingsLanguageLabels() [3]string {
 	return [3]string{localized("Follow System"), "简体中文", "English"}
 }
@@ -45,37 +49,72 @@ func (a *snipTick) settingsView(c *ui.Context) {
 	t := applySnipTickTheme(c)
 	c.OnShortcut(ui.Cmd, ui.KeyW, a.hideSettings)
 
-	ui.Column(c).Fill().Padding(24, 26).Gap(17).Children(func() {
-		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-			if logo := appLogoBitmap(); logo != nil {
-				ui.Image(c, logo).Size(56, 56).Fit(ui.Contain).Label(localized("SnipTick Logo"))
+	ui.Scroll(c).Fill().Children(func() {
+		ui.Column(c).AlignSelf(ui.Stretch).Shrink(0).Padding(16, 18).Gap(13).Children(func() {
+			if !a.permission {
+				a.capturePermissionNotice(c)
 			}
-			ui.Column(c).Gap(3).Grow(1).Children(func() {
-				ui.Text(c, appDisplayName()).FontSize(29).Bold()
-				ui.Text(c, localized("Click to capture a window, drag to select an area, or press Esc to cancel.")).
-					FontSize(12).TextColor(t.TextMuted).Wrap()
-			})
-		})
-		ui.Divider(c)
-		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-			label := localized("Language")
-			ui.Text(c, label).FontSize(13).Bold().Grow(1)
-			choices := settingsLanguageLabels()
-			if ui.Select(c, &a.language, choices[:]).Label(label).Width(148).Changed() {
-				tag := settingsLanguageTags[slices.Index(choices[:], a.language)]
-				a.settings.Update(func() {
-					mygo.App.SetLocale(tag)
-					mygo.App.Relaunch("--settings")
+			settingsGroup(c, localized("Screenshot"), func() {
+				a.shortcutSettingsRow(c)
+				ui.Divider(c)
+				settingsRow(c, localized("Play Capture Sound"), func(label string) {
+					if ui.Switch(c, &a.prefs.CaptureSound).Label(label).Changed() {
+						a.status = ""
+						a.savePreferences()
+					}
 				})
+			})
+			settingsGroup(c, localized("System"), func() {
+				a.languageSettingsRow(c)
+				ui.Divider(c)
+				if !isDevelopmentBuild() {
+					ui.Column(c).Children(func() { a.loginItemView(c) })
+					ui.Divider(c)
+				}
+				settingsRow(c, localized("Screen Recording Permission"), func(string) {
+					label, color := localized("Not Authorized"), t.Warning
+					if a.permission {
+						label, color = localized("Allowed"), t.Success
+					}
+					ui.Row(c).Gap(5).AlignItems(ui.Center).Padding(3, 8).Radius(10).
+						Background(t.Surface.Mix(color, 0.12)).Children(func() {
+						ui.Box(c).Size(5, 5).Radius(3).Background(color)
+						ui.Text(c, label).FontSize(11).TextColor(color.Mix(t.Text, 0.52))
+					})
+				})
+			})
+			if a.status != "" {
+				ui.Text(c, a.status).FontSize(12).TextColor(t.Danger).Wrap()
 			}
+			a.settingsFooter(c)
 		})
-		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, localized("Screenshot Shortcut")).FontSize(13).Bold().Grow(1)
+	})
+}
+
+func settingsGroup(c *ui.Context, label string, content func()) {
+	t := c.Theme()
+	ui.Column(c).Gap(5).Children(func() {
+		ui.Text(c, label).Padding(0, 2).FontSize(11).Bold().TextColor(t.TextMuted)
+		ui.Column(c).Padding(2, 12).Radius(10).Background(t.Surface).Border(1, t.Border).Children(content)
+	})
+}
+
+func settingsRow(c *ui.Context, label string, controls func(string)) {
+	ui.Row(c).MinHeight(37).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, label).Grow(1).FontSize(13).Wrap()
+		controls(label)
+	})
+}
+
+func (a *snipTick) shortcutSettingsRow(c *ui.Context) {
+	t := c.Theme()
+	ui.Column(c).Children(func() {
+		settingsRow(c, localized("Screenshot Shortcut"), func(string) {
 			label := a.prefs.Shortcut.displayLabel()
 			if a.recording {
 				label = localized("Press a shortcut…")
 			}
-			ui.Button(c, label).Width(138).Label(localized("Record Screenshot Shortcut")).OnClick(func() {
+			ui.Button(c, label).Size(118, 26).Label(localized("Record Screenshot Shortcut")).OnClick(func() {
 				if a.recording {
 					a.stopRecording()
 				} else {
@@ -83,63 +122,78 @@ func (a *snipTick) settingsView(c *ui.Context) {
 				}
 			})
 			defaultKey := defaultScreenshotShortcut()
-			ui.Button(c, localized("Reset to Default")).Disabled(!a.recording && a.registered && a.prefs.Shortcut == defaultKey).
-				OnClick(func() {
-					a.stopRecording()
-					a.setShortcut(defaultKey)
-				})
-		})
-		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, localized("Play Capture Sound")).FontSize(13).Bold().Grow(1)
-			if ui.Switch(c, &a.prefs.CaptureSound).Label(localized("Play Capture Sound")).Changed() {
-				a.status = ""
-				a.savePreferences()
-			}
-		})
-		ui.Divider(c)
-		ui.Column(c).Gap(7).Children(func() {
-			ui.Text(c, localized("Screen Recording Permission")).FontSize(13).Bold()
-			if a.permission {
-				ui.Text(c, localized("Allowed")).FontSize(12).TextColor(t.Success)
-			} else {
-				ui.Text(c, fmt.Sprintf(localized("Allow %s to record your screen in System Settings. Reopen the app if prompted."), appDisplayName())).
-					FontSize(12).TextColor(t.TextMuted).Wrap()
-				ui.Row(c).Gap(8).Children(func() {
-					ui.PrimaryButton(c, localized("Request Permission")).OnClick(func() { C.SNPRequestCaptureAccess() })
-					ui.Button(c, localized("Open System Settings")).OnClick(func() { C.SNPOpenCaptureSettings() })
-				})
-			}
-		})
-		if !isDevelopmentBuild() {
-			ui.Divider(c)
-			ui.Column(c).Gap(7).Children(func() { a.loginItemView(c) })
-		}
-		if a.status != "" {
-			ui.Text(c, a.status).FontSize(12).TextColor(t.Danger).Wrap()
-		}
-		ui.Divider(c)
-		ui.Column(c).Gap(7).Children(func() {
-			ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-				version := localized("Unknown Version")
-				if display := formatDisplayVersion(a.version, buildCommit); display != "" {
-					version = fmt.Sprintf(localized("Version %s"), display)
-				}
-				ui.Text(c, version).FontSize(13).Bold().Grow(1)
-				if isDevelopmentBuild() {
-					return
-				}
-				checkLabel := localized("Check for Updates")
-				if a.checking {
-					checkLabel = localized("Checking…")
-					// Give the pending state a follow-up frame when a fast reply
-					// coalesces with the frame requested by the button click.
-					c.After(100 * time.Millisecond)
-				}
-				ui.PrimaryButton(c, checkLabel).Disabled(a.checking || a.installingUpdate || a.version == "").OnClick(func() { a.checkForUpdate(true) })
+			resetLabel := localized("Reset to Default")
+			ui.Button(c, "").Size(28, 26).Padding(0).Label(resetLabel).Tooltip(resetLabel).
+				Disabled(!a.recording && a.registered && a.prefs.Shortcut == defaultKey).OnClick(func() {
+				a.stopRecording()
+				a.setShortcut(defaultKey)
+			}).Children(func() {
+				ui.Icon(c, iconResetShortcut).Size(13, 13).TextColor(t.Text)
 			})
-			if a.updateText != "" {
-				ui.Text(c, a.updateText).FontSize(12).TextColor(t.TextMuted).Wrap()
-			}
 		})
+		if a.shortcutError != "" {
+			ui.Text(c, a.shortcutError).Padding(0, 0, 7).FontSize(12).TextColor(t.Danger).Wrap()
+		}
+	})
+}
+
+func (a *snipTick) languageSettingsRow(c *ui.Context) {
+	settingsRow(c, localized("Language"), func(label string) {
+		choices := settingsLanguageLabels()
+		if ui.Select(c, &a.language, choices[:]).Label(label).Width(154).Changed() {
+			tag := settingsLanguageTags[slices.Index(choices[:], a.language)]
+			a.settings.Update(func() {
+				mygo.App.SetLocale(tag)
+				mygo.App.Relaunch("--settings")
+			})
+		}
+	})
+}
+
+func (a *snipTick) capturePermissionNotice(c *ui.Context) {
+	t := c.Theme()
+	ui.Column(c).Gap(7).Padding(11, 12).Radius(10).
+		Background(t.Background.Mix(t.Warning, 0.12)).Border(1, t.Background.Mix(t.Warning, 0.35)).
+		Children(func() {
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Icon(c, iconAlert).Size(13, 13).TextColor(t.Warning.Mix(t.Text, 0.40))
+				ui.Text(c, localized("Screen Recording Permission")).FontSize(13).Bold()
+			})
+			ui.Text(c, fmt.Sprintf(localized("Allow %s to record your screen in System Settings. Reopen the app if prompted."), appDisplayName())).
+				FontSize(12).TextColor(t.TextMuted).Wrap()
+			ui.Row(c).Gap(8).Children(func() {
+				ui.PrimaryButton(c, localized("Request Permission")).OnClick(func() { C.SNPRequestCaptureAccess() })
+				ui.Button(c, localized("Open System Settings")).OnClick(func() { C.SNPOpenCaptureSettings() })
+			})
+		})
+}
+
+func (a *snipTick) settingsFooter(c *ui.Context) {
+	t := c.Theme()
+	ui.Column(c).Gap(5).Padding(0, 3).Children(func() {
+		ui.Row(c).Gap(8).MinHeight(27).AlignItems(ui.Center).Children(func() {
+			if logo := appLogoBitmap(); logo != nil {
+				ui.Image(c, logo).Size(18, 18).Fit(ui.Contain).Label(localized("SnipTick Logo"))
+			}
+			version := localized("Unknown Version")
+			if display := formatDisplayVersion(a.version, buildCommit); display != "" {
+				version = fmt.Sprintf("%s %s", appDisplayName(), display)
+			}
+			ui.Text(c, version).Grow(1).FontSize(12).TextColor(t.TextMuted).Wrap()
+			if isDevelopmentBuild() {
+				return
+			}
+			checkLabel := localized("Check for Updates")
+			if a.checking {
+				checkLabel = localized("Checking…")
+				// Show the pending state even when a fast reply coalesces with the click frame.
+				c.After(100 * time.Millisecond)
+			}
+			ui.Button(c, checkLabel).Height(26).Disabled(a.checking || a.installingUpdate || a.version == "").
+				OnClick(func() { a.checkForUpdate(true) })
+		})
+		if a.updateText != "" {
+			ui.Text(c, a.updateText).FontSize(12).TextColor(t.TextMuted).Wrap()
+		}
 	})
 }
