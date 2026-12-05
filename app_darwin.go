@@ -327,6 +327,11 @@ func SNPSelectionCancelled() {
 	app.previews.syncWindow(&app)
 }
 
+//export SNPSelectionCompletedForText
+func SNPSelectionCompletedForText() {
+	app.capturing = false
+}
+
 //export SNPSelectionFinished
 func SNPSelectionFinished(png unsafe.Pointer, pngSize C.int, thumb unsafe.Pointer, thumbW, thumbH, width, height C.int, display C.uint, clipboard C.SNPClipboardResult, message *C.char) {
 	var pngBytes []byte

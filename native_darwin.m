@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "native.h"
+#include "screenshot_text.h"
 #include "selection_markup.h"
 #include "_cgo_export.h"
 
@@ -1637,10 +1638,14 @@ static SNPMarkupCapture *BeginMarkupCapture(NSScreen *screen, CGRect selectionFr
         if (candidate != panel) [otherPanels addObject:candidate];
     }
     // Swap the contents of the visible panels synchronously. The capture source is supplied separately.
-    if (!SNPShowMarkupEditor(panel, otherPanels, selectionFrame, ^(BOOL confirmed, NSArray<SNPMarkupOutline *> *outlines, CGFloat imageShortSide) {
+    if (!SNPShowMarkupEditor(panel, otherPanels, selectionFrame, ^(SNPMarkupAction action, NSArray<SNPMarkupOutline *> *outlines, CGFloat imageShortSide) {
         if (activeMarkupCapture != capture) return;
         activeMarkupCapture = nil;
-        if (confirmed && capture.image) {
+        if (action == SNPMarkupActionRecognizeText && capture.image) {
+            capturing = NO;
+            SNPSelectionCompletedForText();
+            SNPShowScreenshotTextWindow((__bridge CGImageRef)capture.image, screen);
+        } else if (action == SNPMarkupActionCopyImage && capture.image) {
             EncodeCapture((__bridge CGImageRef)capture.image, outlines, imageShortSide, capture.displayID);
         } else if (capture.error) {
             ReturnCapture(nil, nil, 0, 0, 0, 0, capture.displayID, 0, capture.error);

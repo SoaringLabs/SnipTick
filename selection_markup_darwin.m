@@ -1162,10 +1162,11 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
 @property (nonatomic, readonly) SNPMarkupIconButton *rectangleButton;
 @property (nonatomic, readonly) SNPMarkupIconButton *circleButton;
 @property (nonatomic, readonly) SNPMarkupIconButton *undoButton;
+@property (nonatomic, readonly) SNPMarkupIconButton *recognizeTextButton;
 @property (nonatomic, readonly) SNPMarkupIconButton *cancelButton;
 @property (nonatomic, readonly) SNPMarkupIconButton *confirmButton;
 - (void)updateForActiveTool:(SNPMarkupTool)activeTool hasMarkup:(BOOL)hasMarkup;
-- (void)setConfirmPending:(BOOL)pending;
+- (void)setPendingAction:(SNPMarkupAction)action;
 @end
 
 @implementation SNPMarkupToolbarView {
@@ -1208,6 +1209,13 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
 
     _separator = [self makeSeparatorViewWithHeight:16.0];
 
+    _recognizeTextButton = [self makeIconButtonWithSymbolName:@"text.viewfinder"
+                                               symbolConfig:actionConfig
+                                                 buttonType:NSButtonTypeMomentaryPushIn
+                                                       role:SNPMarkupButtonRoleNeutral];
+    _recognizeTextButton.toolTip = SNPMarkupLocalized(@"Recognize Text");
+    _recognizeTextButton.accessibilityLabel = SNPMarkupLocalized(@"Recognize Text");
+
     _cancelButton = [self makeIconButtonWithSymbolName:@"xmark"
                                           symbolConfig:actionConfig
                                             buttonType:NSButtonTypeMomentaryPushIn
@@ -1222,7 +1230,9 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
     _confirmButton.toolTip = SNPMarkupLocalized(@"Copy Screenshot");
     _confirmButton.accessibilityLabel = SNPMarkupLocalized(@"Copy");
 
-    _stack = [NSStackView stackViewWithViews:@[_rectangleButton, _circleButton, _undoButton, _separator, _cancelButton, _confirmButton]];
+    _stack = [NSStackView stackViewWithViews:@[
+        _rectangleButton, _circleButton, _undoButton, _separator, _recognizeTextButton, _cancelButton, _confirmButton,
+    ]];
     _stack.translatesAutoresizingMaskIntoConstraints = NO;
     _stack.orientation = NSUserInterfaceLayoutOrientationHorizontal;
     _stack.alignment = NSLayoutAttributeCenterY;
@@ -1289,8 +1299,9 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
     [self refreshAppearance];
 }
 
-- (void)setConfirmPending:(BOOL)pending {
-    _confirmButton.pendingEmphasis = pending;
+- (void)setPendingAction:(SNPMarkupAction)action {
+    _recognizeTextButton.pendingEmphasis = action == SNPMarkupActionRecognizeText;
+    _confirmButton.pendingEmphasis = action == SNPMarkupActionCopyImage;
 }
 
 - (void)refreshAppearance {
@@ -1301,6 +1312,7 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
         [_rectangleButton refreshAppearance];
         [_circleButton refreshAppearance];
         [_undoButton refreshAppearance];
+        [_recognizeTextButton refreshAppearance];
         [_cancelButton refreshAppearance];
         [_confirmButton refreshAppearance];
     }];
@@ -1871,6 +1883,7 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     CGImageRef _image;
     SNPMarkupCompletion _completion;
     BOOL _finished;
+    SNPMarkupAction _pendingAction;
     NSArray<SNPMarkupOutline *> *_pendingOutlines;
 
     SNPMarkupSavedPanel *_savedSelectionPanel;
@@ -1976,6 +1989,8 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     _toolbarView.circleButton.action = @selector(toggleCircleTool:);
     _toolbarView.undoButton.target = self;
     _toolbarView.undoButton.action = @selector(undoMarkupAction:);
+    _toolbarView.recognizeTextButton.target = self;
+    _toolbarView.recognizeTextButton.action = @selector(recognizeTextAction:);
     _toolbarView.cancelButton.target = self;
     _toolbarView.cancelButton.action = @selector(cancelAction:);
     _toolbarView.confirmButton.target = self;
@@ -2076,8 +2091,8 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     if (_image) CGImageRelease(_image);
     _image = retained;
 
-    if (_pendingOutlines) {
-        [self finishConfirmed:YES outlines:_pendingOutlines];
+    if (_pendingAction != SNPMarkupActionCancel) {
+        [self finishWithAction:_pendingAction outlines:_pendingOutlines ?: @[]];
         return;
     }
 
@@ -2123,8 +2138,9 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     if (_canvasView.hasCommittedMarkup) {
         [loop addObject:_toolbarView.undoButton];
     } else {
-        _toolbarView.undoButton.nextKeyView = _toolbarView.cancelButton;
+        _toolbarView.undoButton.nextKeyView = _toolbarView.recognizeTextButton;
     }
+    [loop addObject:_toolbarView.recognizeTextButton];
     [loop addObject:_toolbarView.cancelButton];
     [loop addObject:_toolbarView.confirmButton];
 
@@ -2324,6 +2340,11 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     [self confirm];
 }
 
+- (void)recognizeTextAction:(id)sender {
+    (void)sender;
+    [self commitAction:SNPMarkupActionRecognizeText outlines:@[]];
+}
+
 - (void)refreshPendingOutlines {
     if (_pendingOutlines) _pendingOutlines = [_canvasView outlinesForConfirmation];
 }
@@ -2399,7 +2420,7 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     [NSCursor.arrowCursor set];
 }
 
-- (void)finishConfirmed:(BOOL)confirmed outlines:(NSArray<SNPMarkupOutline *> *)outlines {
+- (void)finishWithAction:(SNPMarkupAction)action outlines:(NSArray<SNPMarkupOutline *> *)outlines {
     if (_finished) return;
     _finished = YES;
     _pendingOutlines = nil;
@@ -2413,23 +2434,27 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     }
 
     if (completion) {
-        completion(confirmed, outlines, imageShortSide);
+        completion(action, outlines, imageShortSide);
     }
 }
 
 - (void)confirm {
+    [self commitAction:SNPMarkupActionCopyImage outlines:[_canvasView outlinesForConfirmation]];
+}
+
+- (void)commitAction:(SNPMarkupAction)action outlines:(NSArray<SNPMarkupOutline *> *)outlines {
     if (_finished) return;
-    NSArray<SNPMarkupOutline *> *outlines = [_canvasView outlinesForConfirmation];
     if (!_image) {
-        _pendingOutlines = outlines;
-        [_toolbarView setConfirmPending:YES];
+        _pendingAction = action;
+        _pendingOutlines = action == SNPMarkupActionCopyImage ? outlines : nil;
+        [_toolbarView setPendingAction:action];
         return;
     }
-    [self finishConfirmed:YES outlines:outlines];
+    [self finishWithAction:action outlines:outlines];
 }
 
 - (void)cancel {
-    [self finishConfirmed:NO outlines:@[]];
+    [self finishWithAction:SNPMarkupActionCancel outlines:@[]];
 }
 @end
 

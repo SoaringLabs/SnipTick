@@ -3,50 +3,61 @@
 #import <Vision/Vision.h>
 #include <string.h>
 #include "native.h"
+#include "screenshot_text.h"
 #include "_cgo_export.h"
+
+static NSString *RecognizeScreenshotText(VNImageRequestHandler *handler) {
+    VNRecognizeTextRequest *request = [[VNRecognizeTextRequest alloc] init];
+    // Prefer the revision that can recognize the bilingual fixture without
+    // waiting for the newer Chinese model to compile on first use.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    NSUInteger bilingualRevision = VNRecognizeTextRequestRevision2;
+#pragma clang diagnostic pop
+    if ([VNRecognizeTextRequest.supportedRevisions containsIndex:bilingualRevision]) {
+        request.revision = bilingualRevision;
+    }
+    request.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
+    request.recognitionLanguages = @[@"zh-Hans", @"en-US"];
+
+    NSDictionary<VNComputeStage, NSArray<id<MLComputeDeviceProtocol>> *> *devices =
+        [request supportedComputeStageDevicesAndReturnError:nil];
+    for (VNComputeStage stage in devices) {
+        for (id<MLComputeDeviceProtocol> device in devices[stage]) {
+            if ([device isKindOfClass:MLCPUComputeDevice.class]) {
+                [request setComputeDevice:device forComputeStage:stage];
+                break;
+            }
+        }
+    }
+
+    NSError *error = nil;
+    if (![handler performRequests:@[request] error:&error]) {
+        NSLog(@"Recognize screenshot text: %@", error.localizedDescription);
+        return nil;
+    }
+
+    NSMutableArray<NSString *> *lines = [NSMutableArray array];
+    for (VNRecognizedTextObservation *observation in request.results) {
+        NSString *line = [[observation topCandidates:1].firstObject.string
+            stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if (line.length > 0) [lines addObject:line];
+    }
+    return [lines componentsJoinedByString:@"\n"];
+}
+
+NSString *SNPRecognizeScreenshotImage(CGImageRef image) {
+    VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:image options:@{}];
+    return RecognizeScreenshotText(handler);
+}
 
 char *SNPCopyRecognizedScreenshotText(const void *bytes, size_t size) {
     if (!bytes || size == 0) return NULL;
     @autoreleasepool {
         NSData *png = [NSData dataWithBytesNoCopy:(void *)bytes length:size freeWhenDone:NO];
         VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithData:png options:@{}];
-        VNRecognizeTextRequest *request = [[VNRecognizeTextRequest alloc] init];
-        // Prefer the revision that can recognize the bilingual fixture without
-        // waiting for the newer Chinese model to compile on first use.
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-        NSUInteger bilingualRevision = VNRecognizeTextRequestRevision2;
-#pragma clang diagnostic pop
-        if ([VNRecognizeTextRequest.supportedRevisions containsIndex:bilingualRevision]) {
-            request.revision = bilingualRevision;
-        }
-        request.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
-        request.recognitionLanguages = @[@"zh-Hans", @"en-US"];
-
-        NSDictionary<VNComputeStage, NSArray<id<MLComputeDeviceProtocol>> *> *devices =
-            [request supportedComputeStageDevicesAndReturnError:nil];
-        for (VNComputeStage stage in devices) {
-            for (id<MLComputeDeviceProtocol> device in devices[stage]) {
-                if ([device isKindOfClass:MLCPUComputeDevice.class]) {
-                    [request setComputeDevice:device forComputeStage:stage];
-                    break;
-                }
-            }
-        }
-
-        NSError *error = nil;
-        if (![handler performRequests:@[request] error:&error]) {
-            NSLog(@"Recognize screenshot text: %@", error.localizedDescription);
-            return NULL;
-        }
-
-        NSMutableArray<NSString *> *lines = [NSMutableArray array];
-        for (VNRecognizedTextObservation *observation in request.results) {
-            NSString *line = [[observation topCandidates:1].firstObject.string
-                stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-            if (line.length > 0) [lines addObject:line];
-        }
-        return strdup([lines componentsJoinedByString:@"\n"].UTF8String);
+        NSString *text = RecognizeScreenshotText(handler);
+        return text ? strdup(text.UTF8String) : NULL;
     }
 }
 

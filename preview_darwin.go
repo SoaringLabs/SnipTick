@@ -391,7 +391,10 @@ func (s *previewStack) advance(a *snipTick, now time.Time) {
 	}
 	if len(next) < len(s.items) {
 		s.layout(next, s.heightLimit(), false, now)
-		s.syncWindow(a)
+		// Expiry updates a visible stack without surfacing a hidden preview.
+		if a.preview != nil && a.preview.IsVisible() {
+			s.syncWindow(a)
+		}
 	} else if a.preview != nil {
 		a.preview.Invalidate()
 	}
