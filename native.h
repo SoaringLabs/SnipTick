@@ -33,6 +33,11 @@ void SNPPlacePreview(uintptr_t window, unsigned displayID, int width, int height
 int SNPShowLargePreview(const void *bytes, size_t size, unsigned displayID);
 void SNPHideLargePreview(void);
 SNPClipboardResult SNPWriteClipboard(const void *bytes, int size);
+char *SNPCopyRecognizedScreenshotText(const void *bytes, size_t size);
+long SNPScreenshotClipboardChangeCount(void);
+SNPClipboardResult SNPWriteRecognizedScreenshotText(const char *text, long expectedChangeCount);
+void SNPOpenScreenshotInPreview(const char *path);
+void SNPShareScreenshot(const char *path, uintptr_t handle, double x, double y, double width, double height);
 typedef struct {
     double left, top, right, bottom;
     double strokeFraction;

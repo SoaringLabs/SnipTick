@@ -20,6 +20,10 @@
 "Copied" = "已复制";
 "Copy" = "复制";
 "Copy Screenshot" = "复制截图";
+"Copy Text" = "复制文字";
+"Couldn’t Open in Preview" = "无法用「预览」打开";
+"Couldn’t Open Share Menu" = "无法打开分享菜单";
+"Couldn’t Recognize Text" = "文字识别失败";
 "Couldn’t change the login item. Try again." = "无法更改登录时启动设置，请重试。";
 "Couldn’t check for updates. Check your connection and try again." = "检查更新失败，请检查网络后重试。";
 "Couldn’t create a PNG screenshot." = "无法生成 PNG 截图。";
@@ -52,7 +56,10 @@
 "Markup Toolbar" = "标注工具栏";
 "Medium Stroke" = "中等线条";
 "Move SnipTick to Applications to launch it at login." = "将 SnipTick 移到「应用程序」后可设置登录时启动。";
+"More Screenshot Actions" = "更多截图操作";
 "New version available: %s" = "发现新版本 %s";
+"No Text Found" = "未识别到文字";
+"Open in Preview" = "用「预览」打开";
 "Open Login Items" = "打开登录项";
 "Open Large Screenshot Preview" = "查看截图大图";
 "Open System Settings" = "打开系统设置";
@@ -62,6 +69,7 @@
 "Pin Screenshot Preview" = "固定这张截图预览";
 "Press a shortcut…" = "请按下组合键…";
 "Quit SnipTick" = "退出 SnipTick";
+"Recognizing Text…" = "正在识别文字…";
 "Record Screenshot Shortcut" = "录制截图快捷键";
 "Rectangle" = "矩形";
 "Rectangle Style" = "矩形样式";
@@ -80,12 +88,15 @@
 "Screenshot Thumbnail" = "截图缩略图";
 "Settings took effect but couldn’t be saved." = "设置已生效，但无法保存到下次启动。";
 "Settings…" = "设置…";
+"Share…" = "分享…";
 "SnipTick Logo" = "SnipTick 标志";
 "SnipTick Screenshot Preview" = "SnipTick 截图预览";
 "SnipTick Settings" = "SnipTick 设置";
 "Space" = "空格";
 "Stop Drawing Circle" = "退出圆形绘制";
 "Stop Drawing Rectangle" = "退出矩形绘制";
+"Text Copied" = "已复制文字";
+"Text Not Copied" = "未复制文字";
 "The selected display disconnected or the selection is empty." = "选区所在的显示器已断开或选区为空。";
 "The selected display disconnected." = "选区所在的显示器已断开。";
 "The selected window closed or couldn’t be captured." = "选中的窗口已关闭或无法截图。";

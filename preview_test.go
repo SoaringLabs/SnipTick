@@ -100,10 +100,11 @@ func TestPreviewClipboardFeedbackKeepsActionsAndCornersInPlace(t *testing.T) {
 		pin.X-previewPadX != previewPadX+previewCardWidth-closeButton.X-closeButton.W {
 		t.Fatalf("corner controls are not symmetric: pin %v, close %v", pin, closeButton)
 	}
-	copyButton, saveButton := bounds("Copy"), bounds("Save Screenshot as PNG")
+	copyButton, saveButton, moreButton := bounds("Copy"), bounds("Save Screenshot as PNG"), bounds("More Screenshot Actions")
 	meta := bounds(item.meta)
-	if meta.W < 150 || copyButton.X+copyButton.W+1 != saveButton.X || copyButton.Y != saveButton.Y {
-		t.Fatalf("metadata or grouped action bounds: metadata %v, copy %v, save %v", meta, copyButton, saveButton)
+	if meta.W < 120 || copyButton.X+copyButton.W+1 != saveButton.X || copyButton.Y != saveButton.Y ||
+		saveButton.X+saveButton.W+1 != moreButton.X || saveButton.Y != moreButton.Y {
+		t.Fatalf("metadata or grouped action bounds: metadata %v, copy %v, save %v, more %v", meta, copyButton, saveButton, moreButton)
 	}
 
 	// A skipped automatic copy protects a newer clipboard item.
@@ -141,7 +142,8 @@ func TestPreviewClipboardFeedbackKeepsActionsAndCornersInPlace(t *testing.T) {
 		t.Fatal("successful retry should replace the error with in-place confirmation")
 	}
 	view.Advance(previewCopyFeedback + previewCopyFade)
-	if bounds("Copy") != copyButton || bounds("Save Screenshot as PNG") != saveButton || bounds(item.meta) != meta {
+	if bounds("Copy") != copyButton || bounds("Save Screenshot as PNG") != saveButton ||
+		bounds("More Screenshot Actions") != moreButton || bounds(item.meta) != meta {
 		t.Fatal("manual copy feedback moved an action or the metadata")
 	}
 }

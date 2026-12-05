@@ -56,8 +56,7 @@ func (a *snipTick) enableThumbnailDrag(thumbnail ui.Element, item *previewItem) 
 }
 
 func (s *previewStack) beginScreenshotDrag(a *snipTick, item *previewItem, now time.Time) bool {
-	if a.quitting || a.capturing || s.exporting != nil || s.saving != nil || s.viewing != nil ||
-		len(item.png) == 0 || !item.leaveAt.IsZero() || (item.pausedAt.IsZero() && !now.Before(item.expiresAt())) {
+	if !s.canUseScreenshot(a, item) || (item.pausedAt.IsZero() && !now.Before(item.expiresAt())) {
 		return false
 	}
 	s.exporting = item
@@ -72,19 +71,11 @@ func (d *screenshotDrag) data(item *previewItem, root string) transfer.Data {
 		return transfer.New(transfer.NewItem(png))
 	}
 	file := transfer.Lazy(transfer.FileList, func() ([]byte, error) {
-		if err := os.MkdirAll(root, 0700); err != nil {
-			return nil, err
-		}
-		directory, err := os.MkdirTemp(root, screenshotDragDirectoryPrefix)
+		path, err := writeTemporaryScreenshot(root, screenshotDragDirectoryPrefix, item)
 		if err != nil {
 			return nil, err
 		}
-		path := filepath.Join(directory, screenshotFilename(item.created))
-		if err := writeScreenshotPNG(path, item.png); err != nil {
-			removeScreenshotDragDirectory(directory)
-			return nil, err
-		}
-		d.directory = directory
+		d.directory = filepath.Dir(path)
 		fileURL := url.URL{Scheme: "file", Path: path}
 		return []byte(fileURL.String()), nil
 	})
@@ -104,10 +95,10 @@ func (d *screenshotDrag) finish(result transfer.Result) {
 		if err := os.Chtimes(d.directory, now, now); err != nil {
 			log.Printf("refresh screenshot drag cache age: %v", err)
 		}
-		time.AfterFunc(screenshotDragRetention, func() { removeScreenshotDragDirectory(d.directory) })
+		time.AfterFunc(screenshotDragRetention, func() { removeTemporaryScreenshot(d.directory) })
 		return
 	}
-	go removeScreenshotDragDirectory(d.directory)
+	go removeTemporaryScreenshot(d.directory)
 }
 
 func screenshotDragCacheDirectory() (string, error) {
@@ -123,12 +114,32 @@ func pruneScreenshotDragCache() {
 	if err != nil {
 		return
 	}
+	pruneTemporaryScreenshots(root, screenshotDragDirectoryPrefix, screenshotDragRetention)
+}
+
+func writeTemporaryScreenshot(root, prefix string, item *previewItem) (string, error) {
+	if err := os.MkdirAll(root, 0700); err != nil {
+		return "", err
+	}
+	directory, err := os.MkdirTemp(root, prefix)
+	if err != nil {
+		return "", err
+	}
+	path := filepath.Join(directory, screenshotFilename(item.created))
+	if err := writeScreenshotPNG(path, item.png); err != nil {
+		removeTemporaryScreenshot(directory)
+		return "", err
+	}
+	return path, nil
+}
+
+func pruneTemporaryScreenshots(root, prefix string, retention time.Duration) {
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		return
 	}
 	for _, entry := range entries {
-		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), screenshotDragDirectoryPrefix) {
+		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), prefix) {
 			continue
 		}
 		info, err := entry.Info()
@@ -136,17 +147,17 @@ func pruneScreenshotDragCache() {
 			continue
 		}
 		path := filepath.Join(root, entry.Name())
-		remaining := time.Until(info.ModTime().Add(screenshotDragRetention))
+		remaining := time.Until(info.ModTime().Add(retention))
 		if remaining <= 0 {
-			removeScreenshotDragDirectory(path)
+			removeTemporaryScreenshot(path)
 		} else {
-			time.AfterFunc(remaining, func() { removeScreenshotDragDirectory(path) })
+			time.AfterFunc(remaining, func() { removeTemporaryScreenshot(path) })
 		}
 	}
 }
 
-func removeScreenshotDragDirectory(directory string) {
+func removeTemporaryScreenshot(directory string) {
 	if err := os.RemoveAll(directory); err != nil {
-		log.Printf("remove screenshot drag file: %v", err)
+		log.Printf("remove temporary screenshot: %v", err)
 	}
 }

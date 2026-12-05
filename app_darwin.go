@@ -75,6 +75,7 @@ func main() {
 func (a *snipTick) ready() {
 	C.SNPPrepare()
 	go pruneScreenshotDragCache()
+	go pruneScreenshotActionCache()
 	a.version = mygo.App.Version()
 	a.permission = C.SNPHasCaptureAccess() != 0
 	a.initializeLoginItem()
@@ -158,7 +159,7 @@ func (a *snipTick) hideSettings() {
 }
 
 func (a *snipTick) beginCapture(trigger float64, mode C.SNPSelectionMode) {
-	if a.capturing || a.previews.saving != nil || a.previews.exporting != nil {
+	if a.capturing || a.previews.saving != nil || a.previews.exporting != nil || a.previews.systemAction != nil {
 		return
 	}
 	if !a.permission {
