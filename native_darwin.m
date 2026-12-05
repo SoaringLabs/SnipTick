@@ -1760,25 +1760,41 @@ static void CaptureDisplayRegion(NSScreen *screen, CGRect region, BOOL preserveM
             completion(NULL, DisplayCaptureError(SNPLocalized(@"The selected display disconnected or the selection is empty.")));
             return;
         }
+        void (^finish)(CGImageRef, NSError *) = completion;
+        if (!CGRectEqualToRect(captureRegion, region)) {
+            CGRect localRegion = CGRectOffset(region, -CGRectGetMinX(captureRegion), -CGRectGetMinY(captureRegion));
+            CGRect crop = CGRectIntegral(CGRectApplyAffineTransform(localRegion, CGAffineTransformMakeScale(scale, scale)));
+            finish = ^(CGImageRef image, NSError *captureError) {
+                CGImageRef cropped = image && !captureError ? CGImageCreateWithImageInRect(image, crop) : NULL;
+                completion(cropped, captureError);
+                if (cropped) CGImageRelease(cropped);
+            };
+        }
+
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 260000
+        if (@available(macOS 26.0, *)) {
+            // The stream screenshot omits native window framing even with ignoreShadowsDisplay disabled.
+            SCScreenshotConfiguration *config = [[SCScreenshotConfiguration alloc] init];
+            config.sourceRect = captureRegion;
+            config.width = width;
+            config.height = height;
+            config.showsCursor = NO;
+            config.ignoreShadows = NO;
+            [SCScreenshotManager captureScreenshotWithFilter:filter configuration:config
+                completionHandler:^(SCScreenshotOutput *output, NSError *captureError) {
+                    finish(output.sdrImage, captureError);
+                }];
+            return;
+        }
+#endif
+
         SCStreamConfiguration *config = [[SCStreamConfiguration alloc] init];
         config.sourceRect = captureRegion;
         config.width = (size_t)width;
         config.height = (size_t)height;
         config.showsCursor = NO;
         config.colorSpaceName = kCGColorSpaceSRGB;
-
-        if (CGRectEqualToRect(captureRegion, region)) {
-            [SCScreenshotManager captureImageWithFilter:filter configuration:config completionHandler:completion];
-            return;
-        }
-        CGRect localRegion = CGRectOffset(region, -CGRectGetMinX(captureRegion), -CGRectGetMinY(captureRegion));
-        CGRect crop = CGRectIntegral(CGRectApplyAffineTransform(localRegion, CGAffineTransformMakeScale(scale, scale)));
-        [SCScreenshotManager captureImageWithFilter:filter configuration:config
-                                 completionHandler:^(CGImageRef image, NSError *captureError) {
-            CGImageRef cropped = image && !captureError ? CGImageCreateWithImageInRect(image, crop) : NULL;
-            completion(cropped, captureError);
-            if (cropped) CGImageRelease(cropped);
-        }];
+        [SCScreenshotManager captureImageWithFilter:filter configuration:config completionHandler:finish];
     }];
 }
 
