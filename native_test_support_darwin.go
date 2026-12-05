@@ -1,14 +1,43 @@
-//go:build darwin && !ios
+//go:build darwin && !ios && !sniptick_release
 
 package main
 
 /*
+#cgo CFLAGS: -DSNP_ENABLE_TEST_SUPPORT=1
 #include <stdlib.h>
 #include "native.h"
 */
 import "C"
 
 import "unsafe"
+
+func testCopyPNG(kind, width, height int) []byte {
+	var n C.size_t
+	ptr := C.SNPCopyTestPNG(C.int(kind), C.int(width), C.int(height), &n)
+	if ptr == nil || n == 0 {
+		return nil
+	}
+	defer C.free(ptr)
+	return C.GoBytes(ptr, C.int(n))
+}
+
+func testCopyThumbnailRGBA(width, height int) ([]byte, int, int) {
+	var tw, th C.int
+	var n C.size_t
+	ptr := C.SNPCopyTestThumbnailRGBA(C.int(width), C.int(height), &tw, &th, &n)
+	if ptr == nil || n == 0 {
+		return nil, 0, 0
+	}
+	defer C.free(ptr)
+	return C.GoBytes(ptr, C.int(n)), int(tw), int(th)
+}
+
+func testVerifyImageIODecodesPNG(data []byte, wantWidth, wantHeight int) bool {
+	if len(data) == 0 {
+		return false
+	}
+	return C.SNPVerifyImageIODecodesPNG(unsafe.Pointer(unsafe.SliceData(data)), C.size_t(len(data)), C.int(wantWidth), C.int(wantHeight)) != 0
+}
 
 const (
 	markupRectangleRed   = 235

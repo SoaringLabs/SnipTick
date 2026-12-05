@@ -30,7 +30,6 @@
 "Couldn’t create a PNG screenshot." = "无法生成 PNG 截图。";
 "Couldn’t open the release page. Try again." = "无法打开发布页，请重试。";
 "Couldn’t preserve the open menu." = "无法保留展开的菜单画面。";
-"Couldn’t read releases. For a private repository, sign in to GitHub CLI with an account that has access." = "无法读取发布记录。私有仓库需用已获授权的 GitHub CLI 登录。";
 "Couldn’t read settings. Defaults are in use." = "无法读取设置，已使用默认值。";
 "Couldn’t read the display’s pixel scale." = "无法读取显示器的像素比例。";
 "Couldn’t read the login item status. Try turning it on again." = "暂时无法读取系统登录项。可尝试重新开启。";
@@ -59,6 +58,7 @@
 "Move SnipTick to Applications to launch it at login." = "将 SnipTick 移到「应用程序」后可设置登录时启动。";
 "More Screenshot Actions" = "更多截图操作";
 "New version available: %s" = "发现新版本 %s";
+"No release is available right now. Try again later." = "暂时没有可用的发布版本，请稍后再试。";
 "No Text Found" = "未识别到文字";
 "Open in Preview" = "用「预览」打开";
 "Open Login Items" = "打开登录项";

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -32,10 +31,7 @@ func TestFindUpdate(t *testing.T) {
 			}))
 			defer server.Close()
 
-			tag, err := findUpdate(t.Context(), tc.current, server.URL, func(context.Context) (githubRelease, error) {
-				t.Fatal("unexpected authenticated lookup")
-				return githubRelease{}, nil
-			})
+			tag, err := findUpdate(t.Context(), tc.current, server.URL)
 			if tc.invalid {
 				if !errors.Is(err, errReleaseVersion) || tag != "" {
 					t.Fatalf("got tag %q and error %v, want version error", tag, err)
@@ -47,22 +43,13 @@ func TestFindUpdate(t *testing.T) {
 	}
 }
 
-func TestFindUpdatePrivateRelease(t *testing.T) {
+func TestFindUpdateMissingRelease(t *testing.T) {
 	server := httptest.NewServer(http.NotFoundHandler())
 	defer server.Close()
 
-	tag, err := findUpdate(t.Context(), "0.2.0", server.URL, func(context.Context) (githubRelease, error) {
-		return githubRelease{Tag: "v0.3.0"}, nil
-	})
-	if err != nil || tag != "v0.3.0" {
-		t.Fatalf("got tag %q and error %v, want v0.3.0 from authenticated lookup", tag, err)
-	}
-
-	tag, err = findUpdate(t.Context(), "0.2.0", server.URL, func(context.Context) (githubRelease, error) {
-		return githubRelease{}, errReleaseAccess
-	})
-	if !errors.Is(err, errReleaseAccess) || tag != "" {
-		t.Fatalf("got tag %q and error %v, want access error", tag, err)
+	tag, err := findUpdate(t.Context(), "0.2.0", server.URL)
+	if !errors.Is(err, errReleaseUnavailable) || tag != "" {
+		t.Fatalf("got tag %q and error %v, want unavailable release error", tag, err)
 	}
 }
 
@@ -72,10 +59,7 @@ func TestFindUpdateServerFailure(t *testing.T) {
 	}))
 	defer server.Close()
 
-	tag, err := findUpdate(t.Context(), "0.2.0", server.URL, func(context.Context) (githubRelease, error) {
-		t.Fatal("unexpected authenticated lookup")
-		return githubRelease{}, nil
-	})
+	tag, err := findUpdate(t.Context(), "0.2.0", server.URL)
 	if err == nil || tag != "" {
 		t.Fatalf("got tag %q and error %v, want server error", tag, err)
 	}

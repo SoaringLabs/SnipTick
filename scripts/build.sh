@@ -35,7 +35,7 @@ export MACOSX_DEPLOYMENT_TARGET=14.2
 export CGO_CFLAGS="${CGO_CFLAGS:--O2 -g} -mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET"
 export CGO_LDFLAGS="${CGO_LDFLAGS:--O2 -g} -mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET"
 CGO_ENABLED=1 go build -trimpath \
-    -tags mygo_noinspector -ldflags "$ldflags" \
+    -tags mygo_noinspector,sniptick_release -ldflags "$ldflags" \
     -o "$app/Contents/MacOS/SnipTick" .
 codesign --force --sign "$sign_identity" --timestamp=none --identifier dev.sniptick.mac "$app"
 codesign --verify --strict "$app"

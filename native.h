@@ -1,5 +1,6 @@
 #pragma once
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -24,7 +25,7 @@ char *SNPCopyLocalizedString(const char *english);
 int SNPHasCaptureAccess(void);
 void SNPRequestCaptureAccess(void);
 void SNPOpenCaptureSettings(void);
-void SNPBeginSelection(double eventTime, SNPSelectionMode mode, uintptr_t settingsHandle);
+void SNPBeginSelection(bool fromShortcut, SNPSelectionMode mode, uintptr_t settingsHandle);
 int SNPRegisterShortcut(unsigned key, unsigned modifiers);
 void SNPRecordShortcut(uintptr_t window);
 void SNPStopRecording(void);
@@ -38,6 +39,9 @@ long SNPScreenshotClipboardChangeCount(void);
 SNPClipboardResult SNPWriteRecognizedScreenshotText(const char *text, long expectedChangeCount);
 void SNPOpenScreenshotInPreview(const char *path);
 void SNPShareScreenshot(const char *path, uintptr_t handle, double x, double y, double width, double height);
+void SNPPlayCaptureSound(void);
+
+#ifdef SNP_ENABLE_TEST_SUPPORT
 typedef struct {
     double left, top, right, bottom;
     double strokeFraction;
@@ -45,7 +49,7 @@ typedef struct {
     int shape;
 } SNPMarkupTestOutline;
 void *SNPCopyMarkedPNG(const void *bytes, size_t len, const SNPMarkupTestOutline *outlines, size_t count, int *outLen);
-void SNPPlayCaptureSound(void);
 void *SNPCopyTestPNG(int kind, int width, int height, size_t *outLen);
 void *SNPCopyTestThumbnailRGBA(int width, int height, int *outWidth, int *outHeight, size_t *outLen);
 int SNPVerifyImageIODecodesPNG(const void *bytes, size_t len, int wantWidth, int wantHeight);
+#endif
