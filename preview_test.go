@@ -512,22 +512,25 @@ func TestShouldDismissSwipeHeuristics(t *testing.T) {
 func TestPreviewSwipeRightDismissAndSnapBack(t *testing.T) {
 	newCardView := func() (*previewItem, *ui.Tester) {
 		now := time.Now()
-		item := &previewItem{id: 1, created: now.Add(-time.Second), png: []byte{1}, dimensions: "800 × 600"}
+		item := &previewItem{
+			id: 1, created: now.Add(-time.Second), png: []byte{1}, dimensions: "800 × 600",
+			bitmap: ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 200, 120))),
+		}
 		h := testPreviewHeight(item)
 		a := snipTick{previews: previewStack{items: []*previewItem{item}, height: h}}
 		view := ui.NewTesterWith(a.previewView, previewWidth, h, ui.TesterOptions{Now: now})
 		return item, view
 	}
 
-	midY := float32(previewPadTop + placeholderCardHeight/2)
+	toolbarY := float32(previewPadTop + 120 + 2*previewStagePadding + 1 + previewToolbarHeight/2)
 
 	// 1. Small slow drag right should snap back and stay open.
 	item, view := newCardView()
-	view.Press(60, midY)
+	view.Press(60, toolbarY)
 	view.Advance(100 * time.Millisecond)
-	view.Move(92, midY)
+	view.Move(92, toolbarY)
 	view.Advance(250 * time.Millisecond)
-	view.Release(92, midY)
+	view.Release(92, toolbarY)
 	if !item.leaveAt.IsZero() {
 		t.Fatalf("small slow drag should not dismiss")
 	}
@@ -535,41 +538,41 @@ func TestPreviewSwipeRightDismissAndSnapBack(t *testing.T) {
 		t.Fatalf("small slow drag target offset = %v; want 0", item.dragOffset.X)
 	}
 
-	// 2. Deliberate drag right from thumbnail area should dismiss cleanly.
+	// 2. Deliberate drag right from the toolbar background should dismiss cleanly.
 	item, view = newCardView()
-	view.Press(60, midY)
+	view.Press(60, toolbarY)
 	view.Advance(60 * time.Millisecond)
-	view.Move(170, midY)
+	view.Move(170, toolbarY)
 	view.Advance(120 * time.Millisecond)
-	view.Release(170, midY)
+	view.Release(170, toolbarY)
 	if item.leaveAt.IsZero() || !item.swipedOut {
 		t.Fatalf("deliberate drag right did not dismiss: leaveAt=%v swipedOut=%v", item.leaveAt, item.swipedOut)
 	}
 
 	// 3. Quick short flick right should smartly recognize dismiss intent.
 	item, view = newCardView()
-	view.Press(120, midY)
+	view.Press(120, toolbarY)
 	view.Advance(16 * time.Millisecond)
-	view.Move(140, midY)
+	view.Move(140, toolbarY)
 	view.Advance(16 * time.Millisecond)
-	view.Move(162, midY)
+	view.Move(162, toolbarY)
 	view.Advance(16 * time.Millisecond)
-	view.Release(162, midY)
+	view.Release(162, toolbarY)
 	if item.leaveAt.IsZero() || !item.swipedOut {
 		t.Fatalf("quick right flick did not dismiss: leaveAt=%v swipedOut=%v offset=%v", item.leaveAt, item.swipedOut, item.dragOffset.X)
 	}
 
 	// 4. Drag far right, pause, then flick back left (changed mind) should cancel and snap back.
 	item, view = newCardView()
-	view.Press(60, midY)
+	view.Press(60, toolbarY)
 	view.Advance(60 * time.Millisecond)
-	view.Move(190, midY)
+	view.Move(190, toolbarY)
 	view.Advance(140 * time.Millisecond)
-	view.Move(172, midY)
+	view.Move(172, toolbarY)
 	view.Advance(16 * time.Millisecond)
-	view.Move(152, midY)
+	view.Move(152, toolbarY)
 	view.Advance(16 * time.Millisecond)
-	view.Release(152, midY)
+	view.Release(152, toolbarY)
 	if !item.leaveAt.IsZero() {
 		t.Fatalf("drag right then flick left should cancel dismissal")
 	}
