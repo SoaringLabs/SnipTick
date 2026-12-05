@@ -106,7 +106,7 @@ func screenshotDragCacheDirectory() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(cache, "dev.sniptick.mac", "ScreenshotDrags"), nil
+	return filepath.Join(cache, appBundleID, "ScreenshotDrags"), nil
 }
 
 func pruneScreenshotDragCache() {

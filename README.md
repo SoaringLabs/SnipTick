@@ -45,10 +45,14 @@
 
 ```sh
 go test ./...
-app_bundle=$(./scripts/build.sh) && open "$app_bundle"
+./scripts/run-dev.sh
 ```
 
-开发构建位于 `dist/Builds.noindex`。重新构建后，使用临时签名的应用可能需要重新授权屏幕录制。可以用 `SNIPTICK_SIGN_IDENTITY` 指定本机签名身份，或把身份名称写入本地的 `.sniptick-signing-identity`。
+启动脚本从当前 worktree 构建，验证签名后替换并启动 `~/Applications/SnipTick Dev.app`。开发版使用独立的设置和录屏授权，默认快捷键是 `⌃⌥⇧4`，通过重新构建更新。只构建时可运行 `./scripts/build.sh`，产物位于 `dist/Builds.noindex`。
+
+构建脚本会选用钥匙串中唯一有效的 Apple Development 签名身份。也可以用 `SNIPTICK_SIGN_IDENTITY` 或本地的 `.sniptick-signing-identity` 指定身份。没有开发证书时，可显式用 `SNIPTICK_SIGN_IDENTITY=- ./scripts/build.sh` 做临时签名构建，每次重建后可能需要重新授予录屏权限。
+
+`./scripts/build.sh prod` 生成使用 Developer ID Application 签名的 `SnipTick.app`。可用 `SNIPTICK_RELEASE_SIGN_IDENTITY` 指定发行签名身份。
 
 ## 许可证
 

@@ -16,7 +16,7 @@ import (
 )
 
 func (a *snipTick) checkForUpdate(manual bool) {
-	if a.checking || a.installingUpdate || a.version == "" {
+	if isDevelopmentBuild() || a.checking || a.installingUpdate || a.version == "" {
 		return
 	}
 	a.checking = true

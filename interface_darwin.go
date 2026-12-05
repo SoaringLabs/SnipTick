@@ -51,7 +51,7 @@ func (a *snipTick) settingsView(c *ui.Context) {
 				ui.Image(c, logo).Size(56, 56).Fit(ui.Contain).Label(localized("SnipTick Logo"))
 			}
 			ui.Column(c).Gap(3).Grow(1).Children(func() {
-				ui.Text(c, "SnipTick").FontSize(29).Bold()
+				ui.Text(c, appDisplayName()).FontSize(29).Bold()
 				ui.Text(c, localized("Click to capture a window, drag to select an area, or press Esc to cancel.")).
 					FontSize(12).TextColor(t.TextMuted).Wrap()
 			})
@@ -82,10 +82,11 @@ func (a *snipTick) settingsView(c *ui.Context) {
 					a.beginRecording()
 				}
 			})
-			ui.Button(c, localized("Reset to Default")).Disabled(!a.recording && a.registered && a.prefs.Shortcut == defaultShortcut).
+			defaultKey := defaultScreenshotShortcut()
+			ui.Button(c, localized("Reset to Default")).Disabled(!a.recording && a.registered && a.prefs.Shortcut == defaultKey).
 				OnClick(func() {
 					a.stopRecording()
-					a.setShortcut(defaultShortcut)
+					a.setShortcut(defaultKey)
 				})
 		})
 		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
@@ -101,7 +102,7 @@ func (a *snipTick) settingsView(c *ui.Context) {
 			if a.permission {
 				ui.Text(c, localized("Allowed")).FontSize(12).TextColor(t.Success)
 			} else {
-				ui.Text(c, localized("Allow SnipTick to record your screen in System Settings. Reopen the app if prompted.")).
+				ui.Text(c, fmt.Sprintf(localized("Allow %s to record your screen in System Settings. Reopen the app if prompted."), appDisplayName())).
 					FontSize(12).TextColor(t.TextMuted).Wrap()
 				ui.Row(c).Gap(8).Children(func() {
 					ui.PrimaryButton(c, localized("Request Permission")).OnClick(func() { C.SNPRequestCaptureAccess() })
@@ -109,8 +110,10 @@ func (a *snipTick) settingsView(c *ui.Context) {
 				})
 			}
 		})
-		ui.Divider(c)
-		ui.Column(c).Gap(7).Children(func() { a.loginItemView(c) })
+		if !isDevelopmentBuild() {
+			ui.Divider(c)
+			ui.Column(c).Gap(7).Children(func() { a.loginItemView(c) })
+		}
 		if a.status != "" {
 			ui.Text(c, a.status).FontSize(12).TextColor(t.Danger).Wrap()
 		}
@@ -122,6 +125,9 @@ func (a *snipTick) settingsView(c *ui.Context) {
 					version = fmt.Sprintf(localized("Version %s"), display)
 				}
 				ui.Text(c, version).FontSize(13).Bold().Grow(1)
+				if isDevelopmentBuild() {
+					return
+				}
 				checkLabel := localized("Check for Updates")
 				if a.checking {
 					checkLabel = localized("Checking…")

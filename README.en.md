@@ -45,10 +45,14 @@ Requires Go 1.27.3 or later and the Xcode command-line tools.
 
 ```sh
 go test ./...
-app_bundle=$(./scripts/build.sh) && open "$app_bundle"
+./scripts/run-dev.sh
 ```
 
-Development builds go to `dist/Builds.noindex`. macOS may ask you to grant screen recording access again after rebuilding an ad hoc signed app. You can set a local signing identity with `SNIPTICK_SIGN_IDENTITY` or put its name in the local `.sniptick-signing-identity` file.
+The launcher builds from the current worktree, verifies its signature, and restarts `~/Applications/SnipTick Dev.app`. The Dev app has its own settings and screen recording permission, and its default shortcut is `⌃⌥⇧4`. Rebuild it to update it. To build without launching, run `./scripts/build.sh` and find the app in `dist/Builds.noindex`.
+
+The build script selects the sole valid Apple Development identity in your keychain. Set `SNIPTICK_SIGN_IDENTITY` or use the local `.sniptick-signing-identity` file to select one explicitly. Without a development certificate, run `SNIPTICK_SIGN_IDENTITY=- ./scripts/build.sh` for an ad hoc build. macOS may ask you to grant screen recording access again after rebuilding.
+
+`./scripts/build.sh prod` produces `SnipTick.app` signed with Developer ID Application. Use `SNIPTICK_RELEASE_SIGN_IDENTITY` to select a release signing identity.
 
 ## License
 

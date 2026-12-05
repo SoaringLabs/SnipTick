@@ -6,6 +6,56 @@ import (
 	"testing"
 )
 
+func TestDevelopmentPreferencesAreSeparate(t *testing.T) {
+	config := t.TempDir()
+	t.Setenv("HOME", config)
+	t.Setenv("XDG_CONFIG_HOME", config)
+	previousID := appBundleID
+	t.Cleanup(func() { appBundleID = previousID })
+
+	appBundleID = productionBundleID
+	prodPath, err := preferencesPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Base(filepath.Dir(prodPath)) != "SnipTick" {
+		t.Fatalf("production preferences moved to %s", prodPath)
+	}
+	prod := defaultPreferences()
+	prod.CaptureSound = false
+	if err := savePreferences(prodPath, prod); err != nil {
+		t.Fatal(err)
+	}
+
+	appBundleID = "dev.sniptick.mac.dev"
+	devPath, err := preferencesPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Base(filepath.Dir(devPath)) != "SnipTick Dev" {
+		t.Fatalf("unexpected development preferences path %s", devPath)
+	}
+	dev, err := loadPreferences(devPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !dev.CaptureSound || dev.Shortcut == prod.Shortcut {
+		t.Fatalf("unexpected development defaults: %+v", dev)
+	}
+	dev.Shortcut = shortcut{Key: 0x16, Modifiers: modControl | modOption, Label: "6"}
+	if err := savePreferences(devPath, dev); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := loadPreferences(devPath); err != nil || got != dev {
+		t.Fatalf("saved development preferences = %+v, %v; want %+v", got, err, dev)
+	}
+
+	appBundleID = productionBundleID
+	if got, err := loadPreferences(prodPath); err != nil || got != prod {
+		t.Fatalf("production preferences changed to %+v, %v; want %+v", got, err, prod)
+	}
+}
+
 func TestPreferencesRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "SnipTick", "preferences.json")
 	want := defaultPreferences()

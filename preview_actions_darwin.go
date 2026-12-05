@@ -211,7 +211,7 @@ func screenshotActionCacheDirectory() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(cache, "dev.sniptick.mac", "ScreenshotActions"), nil
+	return filepath.Join(cache, appBundleID, "ScreenshotActions"), nil
 }
 
 func pruneScreenshotActionCache() {

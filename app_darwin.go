@@ -7,6 +7,7 @@ package main
 #cgo LDFLAGS: -framework AppKit -framework Carbon -framework CoreGraphics -framework ImageIO -framework QuartzCore -framework ScreenCaptureKit -lz
 #include <stdlib.h>
 #include "native.h"
+#include "login.h"
 */
 import "C"
 
@@ -90,16 +91,23 @@ func (a *snipTick) ready() {
 	go pruneScreenshotActionCache()
 	a.version = mygo.App.Version()
 	a.permission = C.SNPHasCaptureAccess() != 0
-	a.initializeLoginItem()
+	if isDevelopmentBuild() {
+		// Remove any login item registered by earlier development builds.
+		if C.SNPLoginItemStatus() != C.SNPLoginNotInstalled && C.SNPSetLoginItemEnabled(0) == 0 {
+			log.Print("could not disable the SnipTick Dev login item")
+		}
+	} else {
+		a.initializeLoginItem()
+	}
 	a.language = settingsLanguageLabel(mygo.App.ChosenLocale())
 
 	a.settings = mygo.NewWindow(mygo.WindowOptions{
-		Title: localized("SnipTick Settings"), Width: 470, Height: 550, UseContentSize: true,
+		Title: localized(appDisplayName() + " Settings"), Width: 470, Height: 550, UseContentSize: true,
 		Hidden: true, DisableResize: true, DisableMinimize: true, DisableMaximize: true,
 		DisableFullScreen: true, Content: ui.View(a.settingsView),
 	})
 	a.preview = mygo.NewWindow(mygo.WindowOptions{
-		Title: localized("SnipTick Screenshot Preview"), Panel: true, Hidden: true, Frameless: true,
+		Title: localized(appDisplayName() + " Screenshot Preview"), Panel: true, Hidden: true, Frameless: true,
 		Width: previewWidth, Height: previewPlaceholderStage + 1 + previewToolbarHeight, DisableResize: true, DisableMove: true,
 		Transparent: true, DisableShadow: true,
 		Content: ui.View(a.previewView),
@@ -132,12 +140,12 @@ func (a *snipTick) ready() {
 			a.settings.Update(a.showSettings)
 		}},
 		mygo.Separator(),
-		{Label: localized("Quit SnipTick"), Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
+		{Label: localized("Quit " + appDisplayName()), Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
 	})
 	var err error
 	a.tray, err = mygo.NewTray(mygo.TrayOptions{
-		ID: "dev.sniptick.mac.capture", Icon: trayIcon(), IconIsTemplate: true,
-		ToolTip: "SnipTick", Menu: menu,
+		ID: appBundleID + ".capture", Icon: trayIcon(), IconIsTemplate: true,
+		ToolTip: appDisplayName(), Menu: menu,
 	})
 	if err != nil {
 		log.Fatal(err)

@@ -39,7 +39,7 @@ import (
 const updateStagePrefix = ".sniptick-update-"
 
 // Require the same notarized Developer ID identity as the public SnipTick release.
-const releaseSignature = `identifier "dev.sniptick.mac" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "45JA4GW37W" and notarized`
+const releaseSignature = `identifier "` + productionBundleID + `" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "45JA4GW37W" and notarized`
 
 func stageReleaseUpdate(ctx context.Context, tag, installedVersion string, asset releaseAsset, progress func(float64)) error {
 	if err := requireNewerVersion(tag, installedVersion); err != nil {
@@ -220,6 +220,9 @@ func requireNewerVersion(tag, installed string) error {
 }
 
 func runningAppBundle() (executable, bundle string, err error) {
+	if isDevelopmentBuild() {
+		return "", "", errors.New("release updates are unavailable in SnipTick Dev")
+	}
 	executable, err = os.Executable()
 	if err == nil {
 		executable, err = filepath.EvalSymlinks(executable)
