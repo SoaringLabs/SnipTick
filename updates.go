@@ -13,8 +13,9 @@ import (
 )
 
 const (
-	githubReleaseAPI  = "https://api.github.com/repos/SoaringLabs/SnipTick/releases/latest"
-	githubReleasePage = "https://github.com/SoaringLabs/SnipTick/releases/tag/"
+	githubReleaseAPI   = "https://api.github.com/repos/SoaringLabs/SnipTick/releases/latest"
+	githubReleasePage  = "https://github.com/SoaringLabs/SnipTick/releases/tag/"
+	githubDownloadBase = "https://github.com/SoaringLabs/SnipTick/releases/download/"
 )
 
 var (
@@ -36,32 +37,50 @@ func formatDisplayVersion(version, commit string) string {
 }
 
 type githubRelease struct {
-	Tag        string `json:"tag_name"`
-	Draft      bool   `json:"draft"`
-	Prerelease bool   `json:"prerelease"`
+	Tag        string         `json:"tag_name"`
+	Body       string         `json:"body"`
+	Draft      bool           `json:"draft"`
+	Prerelease bool           `json:"prerelease"`
+	Assets     []releaseAsset `json:"assets"`
 }
 
-// findUpdate returns an empty tag when the installed version is up to date.
-func findUpdate(ctx context.Context, current, endpoint string) (string, error) {
+type releaseAsset struct {
+	Name   string `json:"name"`
+	Size   int64  `json:"size"`
+	Digest string `json:"digest"`
+}
+
+func (r githubRelease) macOSAsset(arch string) (releaseAsset, bool) {
+	name := fmt.Sprintf("SnipTick-%s-macos-%s.zip", r.Tag, arch)
+	for _, asset := range r.Assets {
+		if asset.Name == name && asset.Size > 0 && asset.Size <= 128<<20 {
+			return asset, true
+		}
+	}
+	return releaseAsset{}, false
+}
+
+// findUpdate returns an empty release when the installed version is up to date.
+func findUpdate(ctx context.Context, current, endpoint string) (githubRelease, error) {
 	installed, err := releaseVersion(current)
 	if err != nil {
-		return "", err
+		return githubRelease{}, err
 	}
 	release, err := latestRelease(ctx, endpoint)
 	if err != nil {
-		return "", err
+		return githubRelease{}, err
 	}
 	if release.Draft || release.Prerelease {
-		return "", errReleaseVersion
+		return githubRelease{}, errReleaseVersion
 	}
 	latest, err := releaseVersion(release.Tag)
 	if err != nil {
-		return "", err
+		return githubRelease{}, err
 	}
 	if slices.Compare(latest[:], installed[:]) <= 0 {
-		return "", nil
+		return githubRelease{}, nil
 	}
-	return release.Tag, nil
+	return release, nil
 }
 
 func releaseVersion(tag string) ([3]uint64, error) {

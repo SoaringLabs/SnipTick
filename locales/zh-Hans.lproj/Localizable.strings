@@ -22,6 +22,7 @@
 "Copy All" = "复制全文";
 "Copy Screenshot" = "复制截图";
 "Copy Text" = "复制文字";
+"Couldn’t install the update. SnipTick is still on the previous version." = "无法安装更新，SnipTick 仍是原来的版本。";
 "Couldn’t Open in Preview" = "无法用「预览」打开";
 "Couldn’t Open Share Menu" = "无法打开分享菜单";
 "Couldn’t Recognize Text" = "文字识别失败";
@@ -40,6 +41,7 @@
 "Couldn’t restore %s. Choose a different shortcut." = "无法重新注册 %s，请设置其他快捷键。";
 "Couldn’t take a screenshot. Try again." = "截图失败，请重试。";
 "Dismiss Screenshot Preview" = "移除这张截图预览";
+"Downloading update… %d%%" = "正在下载更新… %d%%";
 "Draw Circle" = "绘制圆形";
 "Draw Circle on Screenshot" = "在截图上绘制圆形";
 "Draw Rectangle" = "绘制矩形";
@@ -50,7 +52,9 @@
 "Green" = "绿色";
 "Drag to select an area · Space to switch modes · Esc to cancel" = "拖动选择区域 · 空格切换模式 · Esc 取消";
 "Include at least one modifier: ⌘, ⌥, or ⌃." = "请同时按住 ⌘、⌥ 或 ⌃ 中的至少一个键。";
+"Installing…" = "安装中…";
 "Language" = "语言";
+"Later" = "稍后";
 "Launch at Login" = "登录时启动";
 "Markup Style" = "标注样式";
 "Markup Toolbar" = "标注工具栏";
@@ -75,6 +79,8 @@
 "Recognize Text" = "识别文字";
 "Recognized Text" = "识别结果";
 "Record Screenshot Shortcut" = "录制截图快捷键";
+"Release notes are available on GitHub." = "可在 GitHub 发布页查看更新说明。";
+"Release page ↗" = "发布页 ↗";
 "Rectangle" = "矩形";
 "Rectangle Style" = "矩形样式";
 "Red" = "红色";
@@ -97,6 +103,7 @@
 "SnipTick Logo" = "SnipTick 标志";
 "SnipTick Screenshot Preview" = "SnipTick 截图预览";
 "SnipTick Settings" = "SnipTick 设置";
+"SnipTick Update" = "SnipTick 更新";
 "Space" = "空格";
 "Stop Drawing Circle" = "退出圆形绘制";
 "Stop Drawing Rectangle" = "退出矩形绘制";
@@ -111,6 +118,7 @@
 "Undo Last Markup" = "撤销上一笔标注";
 "Unknown Version" = "版本未知";
 "Unpin Screenshot Preview" = "取消固定这张截图预览";
+"Update" = "更新";
 "Version %s" = "当前版本 %s";
 "View GitHub Release" = "查看 GitHub 发布页";
 "White" = "白色";
