@@ -19,6 +19,7 @@
 "Close" = "关闭";
 "Copied" = "已复制";
 "Copy" = "复制";
+"Copy All" = "复制全文";
 "Copy Screenshot" = "复制截图";
 "Copy Text" = "复制文字";
 "Couldn’t Open in Preview" = "无法用「预览」打开";
@@ -70,6 +71,8 @@
 "Press a shortcut…" = "请按下组合键…";
 "Quit SnipTick" = "退出 SnipTick";
 "Recognizing Text…" = "正在识别文字…";
+"Recognize Text" = "识别文字";
+"Recognized Text" = "识别结果";
 "Record Screenshot Shortcut" = "录制截图快捷键";
 "Rectangle" = "矩形";
 "Rectangle Style" = "矩形样式";
@@ -85,6 +88,7 @@
 "Screenshot" = "截图";
 "Screenshot Markup" = "截图标注";
 "Screenshot Shortcut" = "截图快捷键";
+"Screenshot Text" = "截图文字识别";
 "Screenshot Thumbnail" = "截图缩略图";
 "Settings took effect but couldn’t be saved." = "设置已生效，但无法保存到下次启动。";
 "Settings…" = "设置…";

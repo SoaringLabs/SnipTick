@@ -19,7 +19,13 @@ typedef NS_ENUM(NSInteger, SNPMarkupShape) {
                           shape:(SNPMarkupShape)shape;
 @end
 
-typedef void (^SNPMarkupCompletion)(BOOL confirmed, NSArray<SNPMarkupOutline *> *outlines, CGFloat imageShortSide);
+typedef NS_ENUM(NSInteger, SNPMarkupAction) {
+    SNPMarkupActionCancel,
+    SNPMarkupActionCopyImage,
+    SNPMarkupActionRecognizeText,
+};
+
+typedef void (^SNPMarkupCompletion)(SNPMarkupAction action, NSArray<SNPMarkupOutline *> *outlines, CGFloat imageShortSide);
 
 BOOL SNPShowMarkupEditor(NSPanel *selectionPanel, NSArray<NSPanel *> *otherPanels, CGRect selectionFrame, SNPMarkupCompletion completion);
 void SNPSetMarkupImage(CGImageRef image);
