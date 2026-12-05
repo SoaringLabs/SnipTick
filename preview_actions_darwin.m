@@ -11,11 +11,18 @@ char *SNPCopyRecognizedScreenshotText(const void *bytes, size_t size) {
         NSData *png = [NSData dataWithBytesNoCopy:(void *)bytes length:size freeWhenDone:NO];
         VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithData:png options:@{}];
         VNRecognizeTextRequest *request = [[VNRecognizeTextRequest alloc] init];
+        // Prefer the revision that can recognize the bilingual fixture without
+        // waiting for the newer Chinese model to compile on first use.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        NSUInteger bilingualRevision = VNRecognizeTextRequestRevision2;
+#pragma clang diagnostic pop
+        if ([VNRecognizeTextRequest.supportedRevisions containsIndex:bilingualRevision]) {
+            request.revision = bilingualRevision;
+        }
         request.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
         request.recognitionLanguages = @[@"zh-Hans", @"en-US"];
-        request.automaticallyDetectsLanguage = YES;
 
-        // Avoid the Neural Engine model compilation on the first copy request.
         NSDictionary<VNComputeStage, NSArray<id<MLComputeDeviceProtocol>> *> *devices =
             [request supportedComputeStageDevicesAndReturnError:nil];
         for (VNComputeStage stage in devices) {
@@ -97,6 +104,7 @@ void SNPShareScreenshot(const char *path, uintptr_t handle, double x, double y, 
     NSWindow *window = (__bridge NSWindow *)(void *)handle;
     NSView *view = window.contentView;
     if (!window.visible || !view || activeShare) {
+        NSLog(@"Share screenshot: preview window is unavailable or sharing is already active");
         SNPScreenshotSystemActionFinished(0, 1);
         return;
     }
@@ -105,6 +113,7 @@ void SNPShareScreenshot(const char *path, uintptr_t handle, double x, double y, 
     CGFloat originY = view.isFlipped ? y : NSHeight(bounds) - y - height;
     NSRect anchor = NSIntersectionRect(NSMakeRect(NSMinX(bounds) + x, NSMinY(bounds) + originY, width, height), bounds);
     if (NSIsEmptyRect(anchor)) {
+        NSLog(@"Share screenshot: the actions button is outside the preview window");
         SNPScreenshotSystemActionFinished(0, 1);
         return;
     }
@@ -113,5 +122,9 @@ void SNPShareScreenshot(const char *path, uintptr_t handle, double x, double y, 
     activeShare = [[SNPScreenshotShareDelegate alloc] init];
     activeShare.picker = [[NSSharingServicePicker alloc] initWithItems:@[file]];
     activeShare.picker.delegate = activeShare;
+    // The preview normally stays inactive. The share popover needs a key
+    // window so that AppKit can focus its destinations.
+    [NSApp activate];
+    [window makeKeyAndOrderFront:nil];
     [activeShare.picker showRelativeToRect:anchor ofView:view preferredEdge:NSMaxYEdge];
 }
