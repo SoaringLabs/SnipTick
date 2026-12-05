@@ -4,10 +4,6 @@
 
 Whenever you finish modifying application code in this workspace (skip for pure read-only Q&A or doc-only edits):
 
-1. Run tests: `go test ./...`
-2. Build the macOS app bundle and capture its path: `app_bundle=$(./scripts/build.sh)`
-3. Restart the app so the user can test the updated build immediately:
-   ```sh
-   pkill -x SnipTick 2>/dev/null || true; sleep 0.3; open "$app_bundle"
-   ```
-4. Verify the new `SnipTick` process is running before replying.
+1. Run `go test ./...` in the worktree containing the changes.
+2. Run `./scripts/run-dev.sh` from that worktree. It builds, verifies and relaunches `~/Applications/SnipTick Dev.app`.
+3. Confirm the launcher reports a running Dev PID before handing off the build.

@@ -21,7 +21,27 @@ type shortcut struct {
 	Label     string `json:"label"`
 }
 
-var defaultShortcut = shortcut{Key: 0x15, Modifiers: modOption | modShift, Label: "4"}
+const productionBundleID = "dev.sniptick.mac"
+
+// build.sh sets this to the bundle's signing identifier.
+var appBundleID = productionBundleID
+
+func isDevelopmentBuild() bool { return appBundleID != productionBundleID }
+
+func appDisplayName() string {
+	if isDevelopmentBuild() {
+		return "SnipTick Dev"
+	}
+	return "SnipTick"
+}
+
+func defaultScreenshotShortcut() shortcut {
+	key := shortcut{Key: 0x15, Modifiers: modOption | modShift, Label: "4"}
+	if isDevelopmentBuild() {
+		key.Modifiers |= modControl
+	}
+	return key
+}
 
 func (s shortcut) valid() bool {
 	const known = modCommand | modShift | modOption | modControl
@@ -52,7 +72,7 @@ type preferences struct {
 }
 
 func defaultPreferences() preferences {
-	return preferences{Shortcut: defaultShortcut, CaptureSound: true}
+	return preferences{Shortcut: defaultScreenshotShortcut(), CaptureSound: true}
 }
 
 func preferencesPath() (string, error) {
@@ -60,7 +80,7 @@ func preferencesPath() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(base, "SnipTick", "preferences.json"), nil
+	return filepath.Join(base, appDisplayName(), "preferences.json"), nil
 }
 
 func loadPreferences(path string) (preferences, error) {

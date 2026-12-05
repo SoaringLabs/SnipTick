@@ -1,6 +1,6 @@
 "Actual Pixels" = "实际像素";
 "Allow SnipTick in System Settings." = "请在系统设置中允许启动。";
-"Allow SnipTick to record your screen in System Settings. Reopen the app if prompted." = "在系统设置中允许 SnipTick 读取屏幕。授权后如有系统提示，请重新打开应用。";
+"Allow %s to record your screen in System Settings. Reopen the app if prompted." = "在系统设置中允许 %s 读取屏幕。授权后如有系统提示，请重新打开应用。";
 "Allowed" = "已授权";
 "Amber" = "琥珀色";
 "Area Screenshot" = "区域截图";
@@ -75,6 +75,7 @@
 "Press a shortcut…" = "请按下组合键…";
 "Preparing Screenshot…" = "正在准备截图…";
 "Quit SnipTick" = "退出 SnipTick";
+"Quit SnipTick Dev" = "退出 SnipTick Dev";
 "Recognizing Text…" = "正在识别文字…";
 "Recognize Text" = "识别文字";
 "Recognized Text" = "识别结果";
@@ -103,6 +104,8 @@
 "SnipTick Logo" = "SnipTick 标志";
 "SnipTick Screenshot Preview" = "SnipTick 截图预览";
 "SnipTick Settings" = "SnipTick 设置";
+"SnipTick Dev Screenshot Preview" = "SnipTick Dev 截图预览";
+"SnipTick Dev Settings" = "SnipTick Dev 设置";
 "SnipTick Update" = "SnipTick 更新";
 "Space" = "空格";
 "Stop Drawing Circle" = "退出圆形绘制";
