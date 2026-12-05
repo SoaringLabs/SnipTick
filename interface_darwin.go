@@ -8,8 +8,6 @@ package main
 import "C"
 
 import (
-	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -127,54 +125,15 @@ func (a *snipTick) settingsView(c *ui.Context) {
 				checkLabel := localized("Check for Updates")
 				if a.checking {
 					checkLabel = localized("Checking…")
+					// Give the pending state a follow-up frame when a fast reply
+					// coalesces with the frame requested by the button click.
+					c.After(100 * time.Millisecond)
 				}
-				ui.PrimaryButton(c, checkLabel).Disabled(a.checking || a.version == "").OnClick(a.checkForUpdate)
+				ui.PrimaryButton(c, checkLabel).Disabled(a.checking || a.installingUpdate || a.version == "").OnClick(func() { a.checkForUpdate(true) })
 			})
 			if a.updateText != "" {
 				ui.Text(c, a.updateText).FontSize(12).TextColor(t.TextMuted).Wrap()
 			}
-			if a.updateURL != "" {
-				releaseURL := a.updateURL
-				ui.Button(c, localized("View GitHub Release")).OnClick(func() {
-					if err := mygo.Shell.OpenExternal(releaseURL); err != nil {
-						a.updateText = localized("Couldn’t open the release page. Try again.")
-						a.settings.Invalidate()
-					}
-				})
-			}
 		})
 	})
-}
-
-func (a *snipTick) checkForUpdate() {
-	if a.checking {
-		return
-	}
-	a.checking = true
-	a.updateText, a.updateURL = "", ""
-	a.settings.Invalidate()
-	go func(version string) {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		tag, err := findUpdate(ctx, version, githubReleaseAPI)
-		a.settings.Update(func() {
-			if a.quitting {
-				return
-			}
-			a.checking = false
-			switch {
-			case errors.Is(err, errReleaseUnavailable):
-				a.updateText = localized("No release is available right now. Try again later.")
-			case errors.Is(err, errReleaseVersion):
-				a.updateText = localized("Couldn’t read the version number. Try again later.")
-			case err != nil:
-				a.updateText = localized("Couldn’t check for updates. Check your connection and try again.")
-			case tag == "":
-				a.updateText = localized("You’re up to date.")
-			default:
-				a.updateText = fmt.Sprintf(localized("New version available: %s"), tag)
-				a.updateURL = githubReleasePage + tag
-			}
-		})
-	}(a.version)
 }

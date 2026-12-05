@@ -25,24 +25,30 @@ import (
 // All app state belongs to the main thread. ScreenCaptureKit encodes PNG data
 // on its completion queue, then reports the result back on the main thread.
 type snipTick struct {
-	prefs       preferences
-	prefsPath   string
-	settings    *mygo.Window
-	preview     *mygo.Window
-	tray        *mygo.Tray
-	captureItem *mygo.MenuItem
-	version     string
-	checking    bool
-	updateText  string
-	updateURL   string
-	permission  bool
-	capturing   bool
-	recording   bool
-	registered  bool
-	quitting    bool
-	status      string
-	previews    previewStack
-	language    string
+	prefs              preferences
+	prefsPath          string
+	settings           *mygo.Window
+	preview            *mygo.Window
+	tray               *mygo.Tray
+	captureItem        *mygo.MenuItem
+	version            string
+	checking           bool
+	updateText         string
+	updateWindow       *mygo.Window
+	updateRelease      githubRelease
+	installingUpdate   bool
+	updateProgress     float64
+	updateInstallError bool
+	updateNotes        string
+	updateLinkError    bool
+	permission         bool
+	capturing          bool
+	recording          bool
+	registered         bool
+	quitting           bool
+	status             string
+	previews           previewStack
+	language           string
 
 	loginItemStatus  int
 	loginItemEnabled bool
@@ -52,6 +58,12 @@ type snipTick struct {
 var app snipTick
 
 func main() {
+	if len(os.Args) == 5 && os.Args[1] == "--install-staged-update" {
+		if err := finishStagedUpdate(os.Args[2], os.Args[3], os.Args[4]); err != nil {
+			log.Printf("finish update: %v", err)
+		}
+		return
+	}
 	app.prefs = defaultPreferences()
 	var err error
 	app.prefsPath, err = preferencesPath()
@@ -141,9 +153,17 @@ func (a *snipTick) ready() {
 	})
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) { a.tray.Destroy() })
 
-	if len(os.Args) > 1 && os.Args[1] == "--settings" {
-		a.showSettings()
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "--settings":
+			a.showSettings()
+		case "--update-install-failed":
+			a.updateInstallError = true
+			a.status = localized("Couldn’t install the update. SnipTick is still on the previous version.")
+			a.showSettings()
+		}
 	}
+	a.checkForUpdate(false)
 }
 
 func (a *snipTick) showSettings() {
