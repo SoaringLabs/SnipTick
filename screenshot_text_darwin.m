@@ -5,6 +5,16 @@ static NSString *TextWindowLocalized(NSString *key) {
     return [NSBundle.mainBundle localizedStringForKey:key value:key table:nil];
 }
 
+@interface SNPScreenshotReferenceView : NSImageView
+@end
+
+@implementation SNPScreenshotReferenceView
+- (NSSize)intrinsicContentSize {
+    // The split determines the viewport size independently of the screenshot pixels.
+    return NSMakeSize(NSViewNoIntrinsicMetric, NSViewNoIntrinsicMetric);
+}
+@end
+
 @interface SNPScreenshotTextWindowController : NSWindowController <NSWindowDelegate, NSTextViewDelegate>
 - (instancetype)initWithImage:(CGImageRef)image screen:(NSScreen *)screen;
 - (void)recognizeImage:(CGImageRef)image;
@@ -63,7 +73,7 @@ static NSMutableSet<SNPScreenshotTextWindowController *> *textWindows;
 
 - (NSView *)imagePane:(CGImageRef)image {
     NSView *pane = [[NSView alloc] init];
-    NSImageView *preview = [[NSImageView alloc] init];
+    NSImageView *preview = [[SNPScreenshotReferenceView alloc] init];
     preview.image = [[NSImage alloc] initWithCGImage:image size:NSZeroSize];
     preview.imageScaling = NSImageScaleProportionallyUpOrDown;
     preview.imageAlignment = NSImageAlignCenter;
