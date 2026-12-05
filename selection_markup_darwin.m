@@ -43,6 +43,7 @@ static const CGFloat SNPMarkupMinDragPoints = 2.0;
 static const CGFloat SNPMarkupToolbarGap = 8.0;
 static const CGFloat SNPMarkupStyleStripGap = 6.0;
 static NSString *const SNPMarkupStyleStripOpeningKey = @"styleStripOpening";
+static NSString *const SNPMarkupTooltipOpeningKey = @"tooltipOpening";
 static const CGFloat SNPMarkupScreenMargin = 12.0;
 static const CGFloat SNPMarkupInsideMargin = 16.0;
 static const CGFloat SNPMarkupToolbarCornerRadius = 9.0;
@@ -53,6 +54,29 @@ static const CGFloat SNPMarkupButtonCornerRadius = 6.0;
 
 static NSString *SNPMarkupLocalized(NSString *english) {
     return [NSBundle.mainBundle localizedStringForKey:english value:english table:nil];
+}
+
+static void SNPMarkupAnimateOpening(CALayer *layer, CGPoint offset, NSString *key) {
+    [layer removeAnimationForKey:key];
+    if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) return;
+
+    const CFTimeInterval duration = 0.15;
+    CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
+    fade.fromValue = @0.0;
+    fade.toValue = @1.0;
+    fade.duration = duration;
+
+    CABasicAnimation *move = [CABasicAnimation animationWithKeyPath:@"position"];
+    move.additive = YES;
+    move.fromValue = [NSValue valueWithPoint:offset];
+    move.toValue = [NSValue valueWithPoint:NSZeroPoint];
+    move.duration = duration;
+
+    CAAnimationGroup *opening = [CAAnimationGroup animation];
+    opening.animations = @[fade, move];
+    opening.duration = duration;
+    opening.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+    [layer addAnimation:opening forKey:key];
 }
 
 static BOOL SNPMarkupIsDarkAppearance(NSAppearance *appearance) {
@@ -445,6 +469,8 @@ typedef NS_ENUM(NSInteger, SNPMarkupButtonRole) {
 @property (nonatomic) BOOL pendingEmphasis;
 @property (nonatomic, readonly) BOOL isHovered;
 @property (nonatomic, copy) void (^onRightClick)(void);
+@property (nonatomic, copy) NSString *hint;
+@property (nonatomic, copy) void (^onHoverChange)(SNPMarkupIconButton *button, BOOL hovering);
 - (void)refreshAppearance;
 @end
 
@@ -463,6 +489,7 @@ typedef NS_ENUM(NSInteger, SNPMarkupButtonRole) {
 
 @implementation SNPMarkupIconButton {
     BOOL _hovered;
+    NSTrackingArea *_hoverTrackingArea;
     NSColor *_pillFillColor;
     NSColor *_pillBorderColor;
     CGFloat _pillBorderWidth;
@@ -526,27 +553,38 @@ typedef NS_ENUM(NSInteger, SNPMarkupButtonRole) {
     [self refreshAppearance];
 }
 
+- (void)setHint:(NSString *)hint {
+    _hint = [hint copy];
+    self.accessibilityHelp = hint;
+}
+
 - (void)updateTrackingAreas {
     [super updateTrackingAreas];
-    for (NSTrackingArea *area in self.trackingAreas) {
-        [self removeTrackingArea:area];
-    }
+    if (_hoverTrackingArea) [self removeTrackingArea:_hoverTrackingArea];
     NSTrackingAreaOptions options = NSTrackingMouseEnteredAndExited |
                                     NSTrackingActiveAlways |
                                     NSTrackingInVisibleRect;
-    [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect options:options owner:self userInfo:nil]];
+    _hoverTrackingArea = [[NSTrackingArea alloc] initWithRect:NSZeroRect options:options owner:self userInfo:nil];
+    [self addTrackingArea:_hoverTrackingArea];
 }
 
 - (void)mouseEntered:(NSEvent *)event {
+    if (self.onHoverChange) self.onHoverChange(self, YES);
     if (!self.enabled) return;
     _hovered = YES;
     [self refreshAppearance];
 }
 
 - (void)mouseExited:(NSEvent *)event {
+    if (self.onHoverChange) self.onHoverChange(self, NO);
     if (!_hovered) return;
     _hovered = NO;
     [self refreshAppearance];
+}
+
+- (void)mouseDown:(NSEvent *)event {
+    if (self.onHoverChange) self.onHoverChange(self, NO);
+    [super mouseDown:event];
 }
 
 - (void)rightMouseDown:(NSEvent *)event {
@@ -1158,6 +1196,43 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
 }
 @end
 
+@interface SNPMarkupTooltipView : SNPMarkupFloatingSurfaceView
+- (NSSize)setText:(NSString *)text;
+@end
+
+@implementation SNPMarkupTooltipView {
+    NSTextField *_label;
+}
+
+- (instancetype)initWithFrame:(NSRect)frame {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+    [self setAccessibilityElement:NO];
+    _label = [NSTextField labelWithString:@""];
+    _label.font = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
+    _label.alignment = NSTextAlignmentCenter;
+    _label.lineBreakMode = NSLineBreakByTruncatingTail;
+    [_label setAccessibilityElement:NO];
+    [self.surfaceView addSubview:_label];
+    return self;
+}
+
+- (NSSize)setText:(NSString *)text {
+    _label.stringValue = text;
+    NSSize size = _label.intrinsicContentSize;
+    return NSMakeSize(ceil(size.width) + 18, 26);
+}
+
+- (void)layout {
+    [super layout];
+    NSRect bounds = self.surfaceView.bounds;
+    CGFloat height = _label.intrinsicContentSize.height;
+    _label.frame = NSMakeRect(8, floor((NSHeight(bounds) - height) / 2), MAX(0, NSWidth(bounds) - 16), height);
+}
+
+- (NSView *)hitTest:(NSPoint)point { return nil; }
+@end
+
 @interface SNPMarkupToolbarView : SNPMarkupFloatingSurfaceView
 @property (nonatomic, readonly) SNPMarkupIconButton *rectangleButton;
 @property (nonatomic, readonly) SNPMarkupIconButton *circleButton;
@@ -1165,6 +1240,7 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
 @property (nonatomic, readonly) SNPMarkupIconButton *recognizeTextButton;
 @property (nonatomic, readonly) SNPMarkupIconButton *cancelButton;
 @property (nonatomic, readonly) SNPMarkupIconButton *confirmButton;
+@property (nonatomic, copy) void (^onHoverChange)(SNPMarkupIconButton *button, BOOL hovering);
 - (void)updateForActiveTool:(SNPMarkupTool)activeTool hasMarkup:(BOOL)hasMarkup;
 - (void)setPendingAction:(SNPMarkupAction)action;
 @end
@@ -1204,7 +1280,7 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
                                          symbolConfig:toolConfig
                                            buttonType:NSButtonTypeMomentaryPushIn
                                                  role:SNPMarkupButtonRoleNeutral];
-    _undoButton.toolTip = SNPMarkupLocalized(@"Undo Last Markup");
+    _undoButton.hint = SNPMarkupLocalized(@"Undo Last Markup");
     _undoButton.accessibilityLabel = SNPMarkupLocalized(@"Undo Last Markup");
 
     _separator = [self makeSeparatorViewWithHeight:16.0];
@@ -1213,21 +1289,21 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
                                                symbolConfig:actionConfig
                                                  buttonType:NSButtonTypeMomentaryPushIn
                                                        role:SNPMarkupButtonRoleNeutral];
-    _recognizeTextButton.toolTip = SNPMarkupLocalized(@"Recognize Text");
+    _recognizeTextButton.hint = SNPMarkupLocalized(@"Recognize Text");
     _recognizeTextButton.accessibilityLabel = SNPMarkupLocalized(@"Recognize Text");
 
     _cancelButton = [self makeIconButtonWithSymbolName:@"xmark"
                                           symbolConfig:actionConfig
                                             buttonType:NSButtonTypeMomentaryPushIn
                                                   role:SNPMarkupButtonRoleNeutral];
-    _cancelButton.toolTip = SNPMarkupLocalized(@"Cancel Screenshot");
+    _cancelButton.hint = SNPMarkupLocalized(@"Cancel Screenshot");
     _cancelButton.accessibilityLabel = SNPMarkupLocalized(@"Cancel");
 
     _confirmButton = [self makeIconButtonWithSymbolName:@"checkmark"
                                            symbolConfig:confirmConfig
                                              buttonType:NSButtonTypeMomentaryPushIn
                                                    role:SNPMarkupButtonRolePrimaryAccent];
-    _confirmButton.toolTip = SNPMarkupLocalized(@"Copy Screenshot");
+    _confirmButton.hint = SNPMarkupLocalized(@"Copy Screenshot");
     _confirmButton.accessibilityLabel = SNPMarkupLocalized(@"Copy");
 
     _stack = [NSStackView stackViewWithViews:@[
@@ -1280,6 +1356,10 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (strongSelf && strongSelf.onRightClick) strongSelf.onRightClick();
     };
+    button.onHoverChange = ^(SNPMarkupIconButton *hoveredButton, BOOL hovering) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (strongSelf.onHoverChange) strongSelf.onHoverChange(hoveredButton, hovering);
+    };
     return button;
 }
 
@@ -1287,12 +1367,12 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
     BOOL rectangleActive = (activeTool == SNPMarkupToolRectangle);
     _rectangleButton.state = rectangleActive ? NSControlStateValueOn : NSControlStateValueOff;
     _rectangleButton.accentSelected = rectangleActive;
-    _rectangleButton.toolTip = SNPMarkupLocalized(rectangleActive ? @"Stop Drawing Rectangle" : @"Draw Rectangle");
+    _rectangleButton.hint = SNPMarkupLocalized(rectangleActive ? @"Stop Drawing Rectangle" : @"Draw Rectangle");
 
     BOOL circleActive = (activeTool == SNPMarkupToolCircle);
     _circleButton.state = circleActive ? NSControlStateValueOn : NSControlStateValueOff;
     _circleButton.accentSelected = circleActive;
-    _circleButton.toolTip = SNPMarkupLocalized(circleActive ? @"Stop Drawing Circle" : @"Draw Circle");
+    _circleButton.hint = SNPMarkupLocalized(circleActive ? @"Stop Drawing Circle" : @"Draw Circle");
 
     // Keep the Undo button in its fixed slot.
     _undoButton.enabled = hasMarkup;
@@ -1892,6 +1972,9 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     SNPMarkupCanvasView *_canvasView;
     SNPMarkupToolbarView *_toolbarView;
     SNPMarkupStyleStripView *_styleStripView;
+    SNPMarkupTooltipView *_tooltipView;
+    __weak SNPMarkupIconButton *_tooltipButton;
+    NSTimer *_tooltipDelay;
     CGRect _imageRect;
     id _keyMonitor;
     id _accessibilityObserver;
@@ -1912,6 +1995,7 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
 }
 
 - (void)dealloc {
+    [_tooltipDelay invalidate];
     if (_keyMonitor) {
         [NSEvent removeMonitor:_keyMonitor];
         _keyMonitor = nil;
@@ -1982,6 +2066,9 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     _toolbarView.onRightClick = ^{
         __strong typeof(weakSelf) strongSelf = weakSelf;
         [strongSelf cancel];
+    };
+    _toolbarView.onHoverChange = ^(SNPMarkupIconButton *button, BOOL hovering) {
+        [weakSelf trackTooltipForButton:button hovering:hovering];
     };
     _toolbarView.rectangleButton.target = self;
     _toolbarView.rectangleButton.action = @selector(toggleRectangleTool:);
@@ -2066,6 +2153,7 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
         [strongSelf->_backdropView refreshAppearance];
         [strongSelf->_toolbarView refreshAppearance];
         [strongSelf->_styleStripView refreshAppearance];
+        [strongSelf->_tooltipView refreshAppearance];
     }];
 
     for (SNPMarkupSavedPanel *saved in _savedOtherPanels) {
@@ -2225,7 +2313,6 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     CGRect strip = _styleStripView.frame;
     CALayer *layer = _styleStripView.layer;
     const CGFloat travel = 4.0;
-    const CFTimeInterval duration = 0.15;
     CGPoint offset = CGPointZero;
     if (CGRectGetMinY(strip) >= CGRectGetMaxY(toolbar)) {
         offset.y = -travel;
@@ -2239,22 +2326,64 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     // The layout uses flipped view coordinates, while position uses the parent layer.
     if (!layer.superlayer.geometryFlipped) offset.y = -offset.y;
 
-    CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
-    fade.fromValue = @0.0;
-    fade.toValue = @1.0;
-    fade.duration = duration;
+    SNPMarkupAnimateOpening(layer, offset, SNPMarkupStyleStripOpeningKey);
+}
 
-    CABasicAnimation *move = [CABasicAnimation animationWithKeyPath:@"position"];
-    move.additive = YES;
-    move.fromValue = [NSValue valueWithPoint:offset];
-    move.toValue = [NSValue valueWithPoint:NSZeroPoint];
-    move.duration = duration;
+- (void)hideTooltip {
+    [_tooltipDelay invalidate];
+    _tooltipDelay = nil;
+    _tooltipButton = nil;
+    [_tooltipView.layer removeAnimationForKey:SNPMarkupTooltipOpeningKey];
+    _tooltipView.hidden = YES;
+}
 
-    CAAnimationGroup *opening = [CAAnimationGroup animation];
-    opening.animations = @[fade, move];
-    opening.duration = duration;
-    opening.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
-    [layer addAnimation:opening forKey:SNPMarkupStyleStripOpeningKey];
+- (void)showTooltipText:(NSString *)text forButton:(SNPMarkupIconButton *)button {
+    NSView *root = _toolbarView.superview;
+    if (_finished || !root || !text.length) return;
+    if (!_tooltipView) {
+        _tooltipView = [[SNPMarkupTooltipView alloc] initWithFrame:NSZeroRect];
+        [root addSubview:_tooltipView];
+    }
+
+    NSRect screenBounds, visible;
+    [self computeScreenBounds:&screenBounds visibleFlipped:&visible];
+    visible = NSInsetRect(NSIntersectionRect(visible, screenBounds), 6, 6);
+    NSSize size = [_tooltipView setText:text];
+    size.width = MIN(size.width, NSWidth(visible));
+    NSRect anchor = [root convertRect:button.bounds fromView:button];
+    const CGFloat gap = 8.0;
+    BOOL above = NSMinY(anchor) - gap - size.height >= NSMinY(visible);
+    CGFloat left = MAX(NSMinX(visible), MIN(NSMidX(anchor) - size.width / 2, NSMaxX(visible) - size.width));
+    CGFloat top = above ? NSMinY(anchor) - gap - size.height : NSMaxY(anchor) + gap;
+    top = MAX(NSMinY(visible), MIN(top, NSMaxY(visible) - size.height));
+    _tooltipView.frame = NSMakeRect(round(left), round(top), size.width, size.height);
+    _tooltipView.hidden = NO;
+    [_tooltipView refreshAppearance];
+    [_tooltipView layoutSubtreeIfNeeded];
+    CALayer *layer = _tooltipView.layer;
+    CGFloat travel = above ? 4.0 : -4.0;
+    if (!layer.superlayer.geometryFlipped) travel = -travel;
+    SNPMarkupAnimateOpening(layer, CGPointMake(0, travel), SNPMarkupTooltipOpeningKey);
+}
+
+- (void)trackTooltipForButton:(SNPMarkupIconButton *)button hovering:(BOOL)hovering {
+    if (!hovering && _tooltipButton != button) return;
+    [self hideTooltip];
+    if (_finished || !hovering || !button.hint.length) return;
+
+    _tooltipButton = button;
+    __weak typeof(self) weakSelf = self;
+    _tooltipDelay = [NSTimer scheduledTimerWithTimeInterval:0.28 repeats:NO block:^(NSTimer *timer) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf || timer != strongSelf->_tooltipDelay) return;
+        strongSelf->_tooltipDelay = nil;
+        SNPMarkupIconButton *anchor = strongSelf->_tooltipButton;
+        NSWindow *window = anchor.window;
+        if (!window) return;
+        NSPoint point = [window convertPointFromScreen:NSEvent.mouseLocation];
+        if (!NSPointInRect([anchor convertPoint:point fromView:nil], anchor.bounds)) return;
+        [strongSelf showTooltipText:anchor.hint forButton:anchor];
+    }];
 }
 
 - (void)setActiveTool:(SNPMarkupTool)nextTool {
@@ -2374,6 +2503,8 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
 }
 
 - (void)disposeOverlay {
+    [self hideTooltip];
+    _tooltipView = nil;
     if (_keyMonitor) {
         [NSEvent removeMonitor:_keyMonitor];
         _keyMonitor = nil;
@@ -2448,6 +2579,9 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
         _pendingAction = action;
         _pendingOutlines = action == SNPMarkupActionCopyImage ? outlines : nil;
         [_toolbarView setPendingAction:action];
+        if (action == SNPMarkupActionRecognizeText) {
+            [self showTooltipText:SNPMarkupLocalized(@"Preparing Screenshot…") forButton:_toolbarView.recognizeTextButton];
+        }
         return;
     }
     [self finishWithAction:action outlines:outlines];

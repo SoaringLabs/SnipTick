@@ -44,6 +44,7 @@ static NSMutableSet<SNPScreenshotTextWindowController *> *textWindows;
     window.delegate = self;
     window.releasedWhenClosed = NO;
     window.restorable = NO;
+    window.collectionBehavior = NSWindowCollectionBehaviorMoveToActiveSpace | NSWindowCollectionBehaviorFullScreenAuxiliary;
     window.contentMinSize = NSMakeSize(490, 320);
 
     NSSplitViewController *split = [[NSSplitViewController alloc] init];
@@ -205,6 +206,7 @@ void SNPShowScreenshotTextWindow(CGImageRef image, NSScreen *screen) {
     if (!textWindows) textWindows = [NSMutableSet set];
     [textWindows addObject:controller];
     [NSApp activate];
-    [controller.window makeKeyAndOrderFront:nil];
+    [controller.window orderFrontRegardless];
+    [controller.window makeKeyWindow];
     [controller recognizeImage:image];
 }
