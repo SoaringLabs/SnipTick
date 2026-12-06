@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"image/color"
 	"image/png"
 	"math"
 	"os"
@@ -110,10 +111,10 @@ func TestSettingsFooterRendersLogo(t *testing.T) {
 		{name: "dark", dark: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			view := ui.NewTesterWith(a.settingsView, 442, 350, ui.TesterOptions{Dark: tc.dark})
+			view := ui.NewTesterWith(a.settingsView, 442, 350+settingsTitleBarHeight, ui.TesterOptions{Dark: tc.dark})
 			logo, found := view.Find(localized("SnipTick Logo"))
 			permission, _ := view.Find(localized("Screen Recording Permission"))
-			if !found || logo.Y <= permission.Y || logo.Y+logo.H > 350 {
+			if !found || logo.Y <= permission.Y || logo.Y+logo.H > 350+settingsTitleBarHeight {
 				t.Fatalf("expected the logo in the visible settings footer, got %+v", logo)
 			}
 			img := view.Image()
@@ -142,8 +143,8 @@ func TestSettingsPermissionAndShortcutFeedback(t *testing.T) {
 		bundleID string
 		height   int
 	}{
-		{name: "release", bundleID: productionBundleID, height: 350},
-		{name: "development", bundleID: productionBundleID + ".dev", height: 308},
+		{name: "release", bundleID: productionBundleID, height: 350 + settingsTitleBarHeight},
+		{name: "development", bundleID: productionBundleID + ".dev", height: 308 + settingsTitleBarHeight},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			appBundleID = tc.bundleID
@@ -210,5 +211,28 @@ func TestSettingsPermissionAndShortcutFeedback(t *testing.T) {
 				t.Error("shortcut error should appear between the shortcut and sound rows")
 			}
 		})
+	}
+}
+
+func TestSettingsLightSurfaces(t *testing.T) {
+	a := snipTick{prefs: defaultPreferences(), permission: true}
+	view := ui.NewTesterWith(a.settingsView, 442, 350+settingsTitleBarHeight, ui.TesterOptions{Dark: false})
+	row, found := view.Find(localized("Screenshot Shortcut"))
+	if !found {
+		t.Fatal("expected screenshot settings")
+	}
+	y := int(row.Y + row.H/2)
+	for _, sample := range []struct {
+		name string
+		x, y int
+		want color.RGBA
+	}{
+		{"title bar", 120, 12, color.RGBA{0xec, 0xec, 0xef, 0xff}},
+		{"window background", 8, y, color.RGBA{0xf5, 0xf5, 0xf7, 0xff}},
+		{"settings group", 24, y, color.RGBA{0xff, 0xff, 0xff, 0xff}},
+	} {
+		if got := view.Image().RGBAAt(sample.x, sample.y); got != sample.want {
+			t.Errorf("%s color = %v, want %v", sample.name, got, sample.want)
+		}
 	}
 }
