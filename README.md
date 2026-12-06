@@ -1,9 +1,7 @@
 <div align="center">
-  <img src="assets/logo.png" width="76" height="76" alt="SnipTick 应用图标">
-  <h1>SnipTick</h1>
-  <p>开源的 macOS 菜单栏截图工具。截取区域或窗口，标出重点，立即复制原尺寸 PNG 或在本机识别文字。</p>
+  <h1><img src="docs/images/readme-cover-zh.png" width="760" alt="SnipTick，轻量、快捷的 Mac 截图工具。"></h1>
+  <p>开源的 macOS 菜单栏应用。按 <kbd>⌥⇧4</kbd> 开始截图，拖选区域或点选窗口，确认后即可粘贴原尺寸截图。</p>
   <p><strong><a href="https://github.com/SoaringLabs/SnipTick/releases/latest">下载 Mac 版</a></strong> · macOS 14.2+（Apple 芯片） · <a href="README.en.md">English</a> · <a href="CHANGELOG.md">更新记录</a></p>
-  <img src="docs/images/webhook-capture.png" width="760" alt="SnipTick 截取 Billing Webhook 诊断卡片，蓝色椭圆标出 504 Timeout，红色矩形标出响应耗时行，下方是标注与样式工具栏">
 </div>
 
 ## 截下问题，标出关键细节
@@ -15,6 +13,10 @@
 | **截取** | 按 `⌥⇧4`，拖动框选区域或点击高亮窗口。菜单展开时也可以按快捷键截下菜单。 |
 | **标注** | 用矩形或椭圆标出重点。两种形状分别记住上次使用的描边颜色和粗细。 |
 | **确认** | 按 `Return` 或点击勾选按钮。SnipTick 将带标注的原尺寸 PNG 复制到剪贴板，并在截图所在的屏幕显示预览卡片。 |
+
+<p align="center">
+  <img src="docs/images/webhook-capture.png" width="640" alt="SnipTick 截取 Billing Webhook 诊断卡片，蓝色椭圆标出 504 Timeout，红色矩形标出响应耗时行，下方是标注与样式工具栏">
+</p>
 
 ## 从预览卡片继续处理
 
