@@ -1,5 +1,6 @@
 <div align="center">
-  <h1><img src="docs/images/readme-cover-en.png" width="760" alt="SnipTick. Fast, lightweight screenshots for Mac."></h1>
+  <img src="assets/logo.png" width="76" height="76" alt="SnipTick app icon">
+  <h1>SnipTick</h1>
   <p>An open-source tool for the Mac menu bar. Press <kbd>⌥⇧4</kbd>, select a region or window, and confirm to copy a full-resolution screenshot.</p>
   <p><strong><a href="https://github.com/SoaringLabs/SnipTick/releases/latest">Download for Mac</a></strong> · macOS 14.2+ (Apple silicon) · <a href="README.md">简体中文</a> · <a href="CHANGELOG.en.md">Changelog</a></p>
 </div>
@@ -15,7 +16,7 @@ Say a webhook in staging returns a 504. Capture the diagnostic panel, mark the s
 | **Confirm** | Press `Return` or click the checkmark. SnipTick copies the annotated PNG at full resolution and shows a preview on the display you captured. |
 
 <p align="center">
-  <img src="docs/images/webhook-capture.png" width="640" alt="SnipTick capturing a Billing Webhook card with a blue ellipse around 504 Timeout, a red rectangle around the latency row, and the floating markup and style toolbars below">
+  <img src="docs/images/readme-cover-en.png" width="640" alt="SnipTick capture illustration. Press ⌥⇧4 to start a capture, and use the crosshair to select part of a sunset coastline.">
 </p>
 
 ## Work from the preview
