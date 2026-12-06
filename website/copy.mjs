@@ -1,4 +1,14 @@
-export const locales = [
+import { guideCopy } from './guide-copy.mjs';
+import de from './locales/de.mjs';
+import es from './locales/es.mjs';
+import fr from './locales/fr.mjs';
+import ja from './locales/ja.mjs';
+import ko from './locales/ko.mjs';
+import ptBR from './locales/pt-BR.mjs';
+import ru from './locales/ru.mjs';
+import zhTW from './locales/zh-TW.mjs';
+
+const baseLocales = [
   {
     lang: 'en',
     path: '/',
@@ -9,6 +19,20 @@ export const locales = [
     description: 'A free, lightweight screenshot tool for Mac. Capture a region or window, paste a full-resolution PNG, and add markup or copy text with local OCR.',
     shareAlt: 'SnipTick product artwork showing a region selection and floating capture toolbar',
     navigation: 'Site navigation',
+    languageLabel: 'Website language',
+    githubStarsLabel: 'GitHub stars',
+    resetCaptureLabel: 'Reset selection',
+    confirmCaptureLabel: 'Confirm capture',
+    strokeStyleLabel: 'Stroke style',
+    thinStrokeLabel: 'Thin',
+    mediumStrokeLabel: 'Medium',
+    thickStrokeLabel: 'Thick',
+    redLabel: 'Red',
+    blueLabel: 'Blue',
+    greenLabel: 'Green',
+    amberLabel: 'Amber',
+    blackLabel: 'Black',
+    pinPreviewLabel: 'Pin preview',
     featuresLabel: 'Screenshot features',
     guideLabel: 'User guide',
     guideLink: 'Set up SnipTick and take your first screenshot',
@@ -114,6 +138,20 @@ export const locales = [
     description: 'SnipTick 是免费开源的 Mac 菜单栏截图工具。按 ⌥⇧4 截取区域或窗口，回车复制原尺寸 PNG，还可即时标注、置顶预览和本地识别中英文。',
     shareAlt: 'SnipTick 截图示意图，展示选区和浮动截图工具栏',
     navigation: '网站导航',
+    languageLabel: '网站语言',
+    githubStarsLabel: 'GitHub 星标数',
+    resetCaptureLabel: '重置选区',
+    confirmCaptureLabel: '确认截图',
+    strokeStyleLabel: '线条样式',
+    thinStrokeLabel: '细线',
+    mediumStrokeLabel: '中等',
+    thickStrokeLabel: '粗线',
+    redLabel: '红色',
+    blueLabel: '蓝色',
+    greenLabel: '绿色',
+    amberLabel: '琥珀色',
+    blackLabel: '黑色',
+    pinPreviewLabel: '置顶预览',
     featuresLabel: '截图功能',
     guideLabel: '使用指南',
     guideLink: '查看安装、截屏权限和截图操作',
@@ -210,3 +248,43 @@ export const locales = [
     },
   },
 ];
+
+const languageOrder = ['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'de', 'es', 'fr', 'pt-BR', 'ru'];
+
+// These strings are data shown inside the sample screenshots.
+const sampleCopy = {
+  markupEndpoint: 'POST /v2/billing/invoices',
+  markupSpikeLabel: '12.4 s · 504 Timeout',
+  ocrCardTitle: '网格、光学与精确度',
+  ocrCardLine1: 'Tue–Sun 10:00 – 18:00',
+  ocrCardLine2: 'Hall B2 · Free Admission',
+  tipsItem2Key: '⌘Z',
+  tipsItem3Key: 'Esc',
+};
+
+const addedLocales = [
+  ['zh-TW', 'zh-Hant', '繁體中文', 'zh_TW', zhTW],
+  ['ja', 'ja', '日本語', 'ja_JP', ja],
+  ['ko', 'ko', '한국어', 'ko_KR', ko],
+  ['de', 'de', 'Deutsch', 'de_DE', de],
+  ['es', 'es', 'Español', 'es_ES', es],
+  ['fr', 'fr', 'Français', 'fr_FR', fr],
+  ['pt-BR', 'pt-BR', 'Português (Brasil)', 'pt_BR', ptBR],
+  ['ru', 'ru', 'Русский', 'ru_RU', ru],
+].map(([lang, hreflang, languageName, ogLocale, { home, demo, guide }]) => ({
+  ...sampleCopy,
+  ...home,
+  lang,
+  hreflang,
+  languageName,
+  ogLocale,
+  path: `/${lang}/`,
+  shareImage: 'en',
+  demo,
+  guide,
+}));
+
+export const locales = [
+  ...baseLocales.map((locale) => ({ ...locale, shareImage: locale.lang, guide: guideCopy[locale.lang] })),
+  ...addedLocales,
+].map((locale) => ({ ...locale, order: languageOrder.indexOf(locale.lang) }));
