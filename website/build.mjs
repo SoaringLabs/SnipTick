@@ -1,30 +1,125 @@
 import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { locales } from './copy.mjs';
+import { guideCopy } from './guide-copy.mjs';
 
 const site = 'https://sniptick.soaring-labs.com';
+const repository = 'https://github.com/SoaringLabs/SnipTick';
+const releaseUrl = repository + '/releases/latest';
 const file = (path) => new URL(path, import.meta.url);
-const template = await readFile(file('page.html'), 'utf8');
+const read = (path) => readFile(file(path), 'utf8');
+const [layout, home, guide] = await Promise.all(['layout.html', 'page.html', 'guide.html'].map(read));
 const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' };
 const escapeHtml = (value) => value.replace(/[&<>"]/g, (character) => entities[character]);
+const scriptJson = (value) => JSON.stringify(value).replaceAll('<', '\\u003c');
+
+function render(template, values, markup = {}) {
+  return template.replace(/\[\[(\w+)\]\]/g, (_, name) => {
+    if (Object.hasOwn(markup, name)) return markup[name];
+    if (!Object.hasOwn(values, name)) throw new Error(`Missing ${values.lang} copy for ${name}`);
+    return escapeHtml(values[name]);
+  });
+}
+
+const routeGroups = [
+  { template: home, isHome: true, pages: locales.map((locale) => ({ locale, path: locale.path, copy: locale })) },
+  {
+    template: guide,
+    isHome: false,
+    pages: locales.map((locale) => ({
+      locale,
+      path: locale.path + 'guide/',
+      copy: guideCopy[locale.lang],
+    })),
+  },
+];
+
+const websiteId = site + '/#website';
+const appId = site + '/#app';
+
+function structuredData({ locale, copy }, canonical, isHome) {
+  const page = {
+    '@type': 'WebPage',
+    '@id': canonical + '#page',
+    url: canonical,
+    name: copy.title,
+    description: copy.description,
+    inLanguage: locale.hreflang,
+    isPartOf: { '@id': websiteId },
+    [isHome ? 'mainEntity' : 'about']: { '@id': appId },
+  };
+  const graph = [page];
+  if (isHome) {
+    graph.push(
+      { '@type': 'WebSite', '@id': websiteId, name: 'SnipTick', url: site + '/' },
+      {
+        '@type': 'SoftwareApplication',
+        '@id': appId,
+        name: 'SnipTick',
+        url: site + '/',
+        description: copy.description,
+        applicationCategory: 'UtilitiesApplication',
+        operatingSystem: 'macOS 14.2 or later',
+        processorRequirements: 'Apple silicon',
+        screenshot: site + '/assets/guide-capture.webp',
+        sameAs: repository,
+        softwareHelp: { '@id': site + locale.path + 'guide/#page' },
+        isAccessibleForFree: true,
+        license: repository + '/blob/main/LICENSE',
+        offers: { '@type': 'Offer', price: 0, priceCurrency: 'USD', url: releaseUrl },
+      },
+    );
+  }
+  return scriptJson({ '@context': 'https://schema.org', '@graph': graph });
+}
 
 await mkdir(file('dist/'), { recursive: true });
 await Promise.all(['assets', 'styles.css', 'demo.js'].map((path) => (
   cp(file(path), file(`dist/${path}`), { recursive: true })
 )));
 
-await Promise.all(locales.map(async (locale) => {
-  const destination = file(`dist${locale.path}`);
-  const values = { ...locale.demo, ...locale, canonical: site + locale.path };
-  const html = template.replace(/\[\[(\w+)\]\]/g, (_, name) => {
-    if (name === 'demoCopyJson') return JSON.stringify(locale.demo).replaceAll('<', '\\u003c');
-    if (!Object.hasOwn(values, name)) throw new Error(`Missing ${locale.lang} copy for ${name}`);
-    return escapeHtml(values[name]);
-  });
+for (const { template, isHome, pages } of routeGroups) {
+  const alternates = [...pages.map(({ locale, path }) => [locale.hreflang, path]), ['x-default', pages[0].path]];
+  const alternateLinks = alternates.map(([lang, path]) => (
+    `<link rel="alternate" hreflang="${lang}" href="${site}${path}">`
+  )).join('\n');
 
-  await mkdir(destination, { recursive: true });
-  await writeFile(new URL('index.html', destination), html);
-}));
+  for (const page of pages) {
+    const { locale, path, copy } = page;
+    const alternate = pages.find((candidate) => candidate !== page);
+    const canonical = site + path;
+    const values = {
+      ...locale.demo,
+      ...locale,
+      ...copy,
+      canonical,
+      homePath: locale.path,
+      guidePath: locale.path + 'guide/',
+      alternatePath: alternate.path,
+      alternateLang: alternate.locale.lang,
+      alternateHreflang: alternate.locale.hreflang,
+      alternateLabel: alternate.locale.languageName,
+      ogAlternate: alternate.locale.ogLocale,
+      shareUrl: site + '/assets/share-' + locale.lang + '.jpg',
+      releaseUrl,
+    };
+    const html = render(layout, values, {
+      alternateLinks,
+      structuredData: structuredData(page, canonical, isHome),
+      content: render(template, values),
+      guideCurrent: isHome ? '' : ' aria-current="page"',
+      pageScripts: isHome
+        ? `<script id="demo-copy" type="application/json">${scriptJson(locale.demo)}</script>\n<script src="/demo.js" defer></script>`
+        : '',
+    });
 
-const urls = locales.map(({ path }) => `  <url><loc>${site}${path}</loc></url>`).join('\n');
+    const destination = file(`dist${path}`);
+    await mkdir(destination, { recursive: true });
+    await writeFile(new URL('index.html', destination), html);
+  }
+}
+
+const urls = routeGroups.flatMap(({ pages }) => pages.map(({ path }) => (
+  `  <url><loc>${site}${path}</loc></url>`
+))).join('\n');
 await writeFile(file('dist/sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`);
 await writeFile(file('dist/robots.txt'), `User-agent: *\nAllow: /\nSitemap: ${site}/sitemap.xml\n`);
