@@ -200,10 +200,16 @@ func TestSettingsPermissionAndShortcutFeedback(t *testing.T) {
 			// The last row ends half a row below the permission label,
 			// followed by the group's one-point border.
 			spaceAbove := footerCenter - (permissionCenter + settingsRowHeight/2 + 1)
-			spaceBelow := float32(height) - footerCenter
-			if math.Abs(float64(spaceAbove-spaceBelow)) > 5 {
-				t.Errorf("footer center has %.1f points above and %.1f below", spaceAbove, spaceBelow)
+			// The 12-point group gap and half the 26-point footer row give 25 points.
+			if math.Abs(float64(spaceAbove-25)) > 1 {
+				t.Errorf("expected the footer immediately after the last group, got %.1f points to its center", spaceAbove)
 			}
+			view.SetSize(settingsWindowWidth, height+180)
+			if resizedLogo, found := view.Find(localized("SnipTick Logo")); !found || math.Abs(float64(resizedLogo.Y-logo.Y)) > 1 {
+				t.Errorf("expected the footer to stay at y=%.1f in a taller window, got y=%.1f", logo.Y, resizedLogo.Y)
+			}
+			view.SetSize(settingsWindowWidth, height)
+
 			if visible("Request Permission") || visible("Open System Settings") {
 				t.Error("authorized settings should not show permission actions")
 			}

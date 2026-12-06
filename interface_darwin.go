@@ -72,7 +72,6 @@ func (a *snipTick) settingsView(c *ui.Context) {
 		c.SetTheme(t)
 	}
 	c.OnShortcut(ui.Cmd, ui.KeyW, a.hideSettings)
-	_, height := c.Size()
 	bar := c.TitleBar()
 	titleHeight := max(bar.Height, settingsTitleBarHeight)
 	titleInset := max(bar.Left, bar.Right) + 8
@@ -83,14 +82,14 @@ func (a *snipTick) settingsView(c *ui.Context) {
 			BorderWidth(0, 0, 1).BorderColor(settingsHairline(c)).DragWindow().Children(func() {
 			ui.Text(c, localized(appDisplayName()+" Settings")).FontSize(13).FontWeight(600).SingleLine()
 		})
-		a.settingsBody(c, height-titleHeight)
+		a.settingsBody(c)
 	})
 }
 
-func (a *snipTick) settingsBody(c *ui.Context, height float32) {
+func (a *snipTick) settingsBody(c *ui.Context) {
 	t := c.Theme()
 	ui.Scroll(c).Grow(1).Children(func() {
-		ui.Column(c).AlignSelf(ui.Stretch).Shrink(0).MinHeight(height).Padding(14, 16).Gap(12).Children(func() {
+		ui.Column(c).AlignSelf(ui.Stretch).Shrink(0).Padding(14, 16).Gap(12).Children(func() {
 			if !a.permission {
 				a.capturePermissionNotice(c)
 			}
@@ -126,7 +125,7 @@ func (a *snipTick) settingsBody(c *ui.Context, height float32) {
 			if a.status != "" {
 				ui.Text(c, a.status).FontSize(12).TextColor(t.Danger).Wrap()
 			}
-			ui.Column(c).Grow(1).Justify(ui.Center).Children(func() { a.settingsFooter(c) })
+			a.settingsFooter(c)
 		})
 	})
 }
