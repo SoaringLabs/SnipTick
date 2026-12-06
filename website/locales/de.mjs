@@ -113,7 +113,7 @@ export default {
     intro: "Richte SnipTick ein, erfasse einen Bereich oder ein Fenster und füge das Bild dort ein, wo du es brauchst. SnipTick ist kostenlos und quelloffen für Macs mit Apple-Chip und macOS 14.2 oder neuer.",
     contentsLabel: "Auf dieser Seite",
     installHeading: "Installieren und Berechtigung erteilen",
-    installDownload: ". Lade dazu die ZIP-Datei für Macs mit Apple-Chip von GitHub Releases herunter und entpacke sie.",
+    installDownload: ". Lade die DMG-Datei für Macs mit Apple-Chip von GitHub Releases herunter und öffne sie.",
     installOpen: "Verschiebe SnipTick.app nach „Programme“ und öffne die App. Das SnipTick-Symbol erscheint in der Menüleiste.",
     installPermission: "Starte die erste Aufnahme und erlaube die Bildschirmaufnahme, sobald macOS danach fragt.",
     permissionHelp: "Ist die Aufnahme gesperrt, aktiviere SnipTick in den Systemeinstellungen unter „Datenschutz & Sicherheit → Bildschirmaufnahme“ (auf neueren macOS-Versionen „Bildschirm- & Systemaudioaufnahme“). Beende und öffne SnipTick erneut, wenn macOS dich dazu auffordert.",

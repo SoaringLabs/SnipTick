@@ -113,7 +113,7 @@ export default {
     intro: "設定 SnipTick 後，就能截取區域或視窗，並把截圖貼到需要的地方。SnipTick 免費開源，支援搭載 Apple 晶片並執行 macOS 14.2 或以上版本的 Mac。",
     contentsLabel: "本頁內容",
     installHeading: "安裝並授予權限",
-    installDownload: "，從 GitHub Releases 取得 Apple 晶片版 ZIP 後解壓縮。",
+    installDownload: "，從 GitHub Releases 下載並開啟 Apple 晶片版 DMG。",
     installOpen: "將 SnipTick.app 移到「應用程式」並打開。選單列會出現 SnipTick 圖示。",
     installPermission: "開始第一次截圖，依 macOS 提示允許螢幕錄製。",
     permissionHelp: "如果無法截圖，請前往「系統設定 → 隱私權與安全性」，找到「螢幕錄製」或較新版本中的「螢幕與系統音訊錄製」，為 SnipTick 開啟權限。若系統提示重新打開，請結束後再開啟 SnipTick。",

@@ -22,7 +22,7 @@ Press <kbd>⌥⇧4</kbd> to capture a region or window, highlight a detail, and 
 
 ## Quick start
 
-1. **Install.** Download the Apple silicon ZIP from [GitHub Releases](https://github.com/SoaringLabs/SnipTick/releases/latest). Unzip it, move `SnipTick.app` to Applications, and open it. Grant Screen Recording access when prompted on your first capture.
+1. **Install.** Download and open the Apple silicon DMG from [GitHub Releases](https://github.com/SoaringLabs/SnipTick/releases/latest). Drag `SnipTick.app` into Applications, then open it from there. Grant Screen Recording access when prompted on your first capture.
 2. **Select.** Press `⌥⇧4`, then drag over a region or click a highlighted window. You can also choose **Screenshot** from the menu bar.
 3. **Paste.** Press `Return` or click the checkmark to copy the full-resolution PNG. Use `⌘V` to paste it into a chat, document, or issue.
 

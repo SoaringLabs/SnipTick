@@ -113,7 +113,7 @@ export default {
     intro: "Configura SnipTick, captura un área o una ventana y pega la captura donde la necesites. SnipTick es gratuito y de código abierto para equipos Mac con chip de Apple y macOS 14.2 o posterior.",
     contentsLabel: "En esta página",
     installHeading: "Instala y concede permiso",
-    installDownload: ". Descarga el ZIP para chip de Apple desde GitHub Releases y descomprímelo.",
+    installDownload: ". Descarga y abre el archivo DMG para Mac con chip de Apple desde GitHub Releases.",
     installOpen: "Mueve SnipTick.app a Aplicaciones y ábrelo. El icono de SnipTick aparecerá en la barra de menús.",
     installPermission: "Inicia la primera captura y permite la grabación de pantalla cuando macOS te lo pida.",
     permissionHelp: "Si la captura está bloqueada, abre «Ajustes del Sistema → Privacidad y seguridad → Grabación de pantalla» (en versiones recientes, «Grabación de pantalla y audio del sistema») y activa SnipTick. Sal de la aplicación y vuelve a abrirla si macOS te lo indica.",

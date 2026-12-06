@@ -113,7 +113,7 @@ export default {
     intro: "Configurez SnipTick, capturez une zone ou une fenêtre et collez la capture là où vous en avez besoin. SnipTick est gratuit et open source sur les Mac équipés d’une puce Apple sous macOS 14.2 ou version ultérieure.",
     contentsLabel: "Sur cette page",
     installHeading: "Installer et accorder l’autorisation",
-    installDownload: ". Téléchargez le ZIP pour puce Apple depuis GitHub Releases, puis décompressez-le.",
+    installDownload: ". Téléchargez le fichier DMG pour les Mac avec puce Apple depuis GitHub Releases, puis ouvrez-le.",
     installOpen: "Déplacez SnipTick.app dans Applications et ouvrez-le. L’icône de SnipTick apparaît dans la barre des menus.",
     installPermission: "Lancez une première capture et autorisez l’enregistrement de l’écran quand macOS vous le demande.",
     permissionHelp: "Si la capture est bloquée, ouvrez Réglages Système → Confidentialité et sécurité → Enregistrement de l’écran (« Enregistrement de l’écran et de l’audio système » sur les versions récentes), puis autorisez SnipTick. Quittez et rouvrez l’app si macOS le demande.",

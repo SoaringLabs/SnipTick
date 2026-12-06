@@ -42,6 +42,8 @@ func TestReleaseNotesUsesMatchingHistoricalEntry(t *testing.T) {
 	for _, tc := range []struct {
 		tag, locale, contains string
 	}{
+		{tag: "v0.3.1", locale: "zh-Hans", contains: "DMG 安装包"},
+		{tag: "v0.3.1", locale: "en", contains: "DMG installer"},
 		{tag: "v0.3.0", locale: "zh-Hans", contains: "首个开源版本"},
 		{tag: "v0.3.0", locale: "en", contains: "first open-source release"},
 		{tag: "0.2.0", locale: "zh-Hans", contains: "首个 GitHub Release"},
@@ -55,7 +57,7 @@ func TestReleaseNotesUsesMatchingHistoricalEntry(t *testing.T) {
 }
 
 func TestReleaseNotesDoesNotUseOtherLanguageOrVersion(t *testing.T) {
-	release := githubRelease{Tag: "v0.3.1", Body: "## English\nEnglish only."}
+	release := githubRelease{Tag: "v999.0.0", Body: "## English\nEnglish only."}
 	if got := releaseNotes(release, "zh-Hans"); got != "" {
 		t.Errorf("got notes in another language or version: %q", got)
 	}
