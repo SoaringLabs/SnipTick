@@ -51,10 +51,15 @@ type releaseAsset struct {
 }
 
 func (r githubRelease) macOSAsset(arch string) (releaseAsset, bool) {
-	name := fmt.Sprintf("SnipTick-%s-macos-%s.zip", r.Tag, arch)
-	for _, asset := range r.Assets {
-		if asset.Name == name && asset.Size > 0 && asset.Size <= 128<<20 {
-			return asset, true
+	if arch != "arm64" && arch != "amd64" {
+		return releaseAsset{}, false
+	}
+	for _, target := range []string{"universal", arch} {
+		name := fmt.Sprintf("SnipTick-%s-macos-%s.zip", r.Tag, target)
+		for _, asset := range r.Assets {
+			if asset.Name == name && asset.Size > 0 && asset.Size <= 128<<20 {
+				return asset, true
+			}
 		}
 	}
 	return releaseAsset{}, false
