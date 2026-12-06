@@ -71,6 +71,7 @@ go test ./...
 - 脚本会选用钥匙串中唯一有效的 Apple Development 签名身份。也可以用 `SNIPTICK_SIGN_IDENTITY` 或本地 `.sniptick-signing-identity` 文件指定。
 - 缺少开发证书时，可运行 `SNIPTICK_SIGN_IDENTITY=- ./scripts/build.sh` 做临时签名构建。重建后可能需要重新授予屏幕录制权限。
 - 运行 `./scripts/build.sh prod` 生成用 Developer ID Application 签名的 `SnipTick.app`。可通过 `SNIPTICK_RELEASE_SIGN_IDENTITY` 指定发行签名身份。
+- 构建发行版后，运行 `uv run --script scripts/build-dmg.py`，在 `dist/` 生成并验证可拖拽安装的 DMG。对外分发前需对 DMG 签名并公证。
 
 </details>
 
