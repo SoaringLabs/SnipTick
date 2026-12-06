@@ -8,7 +8,7 @@
 
 **Fast, lightweight screenshots for Mac.**
 
-Press <kbd>⌥⇧4</kbd>, capture a region or window, and paste the full-resolution screenshot.
+Press <kbd>⌥⇧4</kbd> to capture a region or window, highlight a detail, and paste at full resolution.
 
 [**Download for Mac**](https://github.com/SoaringLabs/SnipTick/releases/latest) · [Website](https://sniptick.soaring-labs.com/) · [Quick start](#quick-start) · [Changelog](CHANGELOG.en.md)
 
@@ -16,15 +16,15 @@ Press <kbd>⌥⇧4</kbd>, capture a region or window, and paste the full-resolut
 
 </div>
 
+<p align="center">
+  <img src="docs/images/readme-cover-en.png" width="780" alt="SnipTick capturing a region on macOS with a dimmed overlay, pixel dimension badge, crosshair, and floating markup and copy toolbar">
+</p>
+
 ## Quick start
 
 1. **Install.** Download the Apple silicon ZIP from [GitHub Releases](https://github.com/SoaringLabs/SnipTick/releases/latest). Unzip it, move `SnipTick.app` to Applications, and open it. Grant Screen Recording access when prompted on your first capture.
 2. **Select.** Press `⌥⇧4`, then drag over a region or click a highlighted window. You can also choose **Screenshot** from the menu bar.
 3. **Paste.** Press `Return` or click the checkmark to copy the full-resolution PNG. Use `⌘V` to paste it into a chat, document, or issue.
-
-<p align="center">
-  <img src="docs/images/readme-cover-en.png" width="760" alt="SnipTick capture illustration showing the shortcut and crosshair selecting part of a sunset coastline">
-</p>
 
 ## Markup, previews, and text recognition
 
