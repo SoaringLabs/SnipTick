@@ -1,0 +1,79 @@
+<div align="center">
+
+**简体中文** · [English](README.md)
+
+<img src="assets/logo.png" width="96" height="96" alt="SnipTick 应用图标">
+
+# SnipTick
+
+**轻量、快捷的 Mac 截图工具。**
+
+按 <kbd>⌥⇧4</kbd> 开始，截下需要的区域或窗口，确认后直接粘贴原尺寸截图。
+
+[**下载 Mac 版**](https://github.com/SoaringLabs/SnipTick/releases/latest) · [快速上手](#快速上手) · [更新记录](CHANGELOG.md)
+
+<sub>macOS 14.2+ · Apple 芯片 · [MIT 许可证](LICENSE)</sub>
+
+</div>
+
+## 快速上手
+
+1. **安装。** 从 [GitHub Releases](https://github.com/SoaringLabs/SnipTick/releases/latest) 下载 Apple 芯片版 ZIP，解压后把 `SnipTick.app` 拖进「应用程序」并打开。首次截图时按提示授予屏幕录制权限。
+2. **选取。** 按 `⌥⇧4`，拖动框选区域，或点击高亮的窗口。也可以从菜单栏图标选择「截图」。
+3. **粘贴。** 按 `Return` 或点击勾选按钮，原尺寸 PNG 会复制到剪贴板。到聊天、文档或工单里按 `⌘V` 即可粘贴。
+
+<p align="center">
+  <img src="docs/images/readme-cover-zh.png" width="760" alt="SnipTick 示意。按 ⌥⇧4 开始截图，用十字光标框选日落海岸画面的一部分。">
+</p>
+
+## 标注、预览和文字识别
+
+- **标出重点。** 确认前可用矩形或椭圆圈出细节，两种形状各自记住上次的描边颜色和粗细。
+- **从预览接着用。** 预览出现在截图所在的屏幕。可以再次复制、保存原尺寸 PNG，或把缩略图拖进支持图片拖放的应用。悬停会暂停倒计时，固定后可留着对照，点击缩略图可放大查看。
+- **复制图里的文字。** 从截图工具栏选择「识别文字」，对照原图编辑并复制结果。也可以在预览的更多菜单里直接复制文字。简体中文和英文识别均在 Mac 本机完成。
+
+<details>
+<summary>查看预览卡片与文字识别实拍</summary>
+
+<p align="center">
+  <img src="docs/images/webhook-preview.png" width="360" alt="SnipTick 截图预览卡片，显示带标注的示例和固定、复制、保存按钮">
+</p>
+
+<p align="center">
+  <img src="docs/images/webhook-text.png" width="640" alt="SnipTick 在左侧显示原图，右侧显示可编辑的中英文识别结果">
+</p>
+
+</details>
+
+## 使用提示
+
+- 拖动选区时按住 `Space` 可以移动选区。菜单展开时，按截图快捷键可以截下菜单。
+- 按 `⌘Z` 撤销上一笔标注，按 `Esc` 或右键取消截图。
+- 预览的更多菜单还可以用 macOS「预览」打开图片，或调出系统分享菜单。
+- 在设置里可以更改快捷键和界面语言，开关截图提示音和登录时启动，或手动检查更新。界面支持简体中文、英文和跟随系统。
+- 如果 macOS 在首次授权后提示重新打开应用，从菜单栏退出 SnipTick 后再打开即可。
+
+## 从源码构建
+
+需要 Go 1.27.3 或更新版本，以及 Xcode 命令行工具。
+
+```sh
+go test ./...
+./scripts/run-dev.sh
+```
+
+脚本会从当前工作区构建、验证签名并重启 `~/Applications/SnipTick Dev.app`。开发版使用独立的设置和屏幕录制权限，默认快捷键为 `⌃⌥⇧4`。
+
+<details>
+<summary>构建产物与签名</summary>
+
+- 运行 `./scripts/build.sh` 仅生成构建产物，输出到 `dist/Builds.noindex`。
+- 脚本会选用钥匙串中唯一有效的 Apple Development 签名身份。也可以用 `SNIPTICK_SIGN_IDENTITY` 或本地 `.sniptick-signing-identity` 文件指定。
+- 缺少开发证书时，可运行 `SNIPTICK_SIGN_IDENTITY=- ./scripts/build.sh` 做临时签名构建。重建后可能需要重新授予屏幕录制权限。
+- 运行 `./scripts/build.sh prod` 生成用 Developer ID Application 签名的 `SnipTick.app`。可通过 `SNIPTICK_RELEASE_SIGN_IDENTITY` 指定发行签名身份。
+
+</details>
+
+## 许可证
+
+采用 [MIT 许可证](LICENSE)。第三方依赖许可声明见 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)。
