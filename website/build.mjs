@@ -1,6 +1,5 @@
 import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { locales } from './copy.mjs';
-import { guideCopy } from './guide-copy.mjs';
 
 const site = 'https://sniptick.soaring-labs.com';
 const repository = 'https://github.com/SoaringLabs/SnipTick';
@@ -28,7 +27,7 @@ const routeGroups = [
     pages: locales.map((locale) => ({
       locale,
       path: locale.path + 'guide/',
-      copy: guideCopy[locale.lang],
+      copy: locale.guide,
     })),
   },
 ];
@@ -73,7 +72,7 @@ function structuredData({ locale, copy }, canonical, isHome) {
 }
 
 await mkdir(file('dist/'), { recursive: true });
-await Promise.all(['assets', 'styles.css', 'demo.js'].map((path) => (
+await Promise.all(['assets', 'styles.css', 'demo.js', 'header.js'].map((path) => (
   cp(file(path), file(`dist/${path}`), { recursive: true })
 )));
 
@@ -85,25 +84,30 @@ for (const { template, isHome, pages } of routeGroups) {
 
   for (const page of pages) {
     const { locale, path, copy } = page;
-    const alternate = pages.find((candidate) => candidate !== page);
     const canonical = site + path;
     const values = {
       ...locale.demo,
       ...locale,
       ...copy,
       canonical,
+      currentLanguageName: locale.lang === 'pt-BR' ? 'Português' : locale.languageName,
       homePath: locale.path,
       guidePath: locale.path + 'guide/',
-      alternatePath: alternate.path,
-      alternateLang: alternate.locale.lang,
-      alternateHreflang: alternate.locale.hreflang,
-      alternateLabel: alternate.locale.languageName,
-      ogAlternate: alternate.locale.ogLocale,
-      shareUrl: site + '/assets/share-' + locale.lang + '.jpg',
+      shareUrl: site + '/assets/share-' + locale.shareImage + '.jpg',
       releaseUrl,
     };
+    const languageOptions = [...pages].sort((a, b) => a.locale.order - b.locale.order).map(({ locale: option, path: optionPath }) => {
+      const current = optionPath === path ? ' aria-current="page"' : '';
+      const check = current ? '<span class="language-check" aria-hidden="true">✓</span>' : '';
+      return `<li><a lang="${option.lang}" hreflang="${option.hreflang}" href="${optionPath}"${current}>${escapeHtml(option.languageName)}${check}</a></li>`;
+    }).join('\n');
+    const ogAlternates = pages.filter((candidate) => candidate !== page).map(({ locale: option }) => (
+      `<meta property="og:locale:alternate" content="${option.ogLocale}">`
+    )).join('\n');
     const html = render(layout, values, {
       alternateLinks,
+      languageOptions,
+      ogAlternates,
       structuredData: structuredData(page, canonical, isHome),
       content: render(template, values),
       guideCurrent: isHome ? '' : ' aria-current="page"',

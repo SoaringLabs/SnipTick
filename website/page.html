@@ -111,10 +111,10 @@
                   <button type="button" class="snp-btn" data-jump="ocr" title="[[tabOcr]]" aria-label="[[tabOcr]]">
                     <svg width="16" height="16" viewBox="0 0 18 18" fill="none"><path d="M3.2 6.2V4.7C3.2 3.87 3.87 3.2 4.7 3.2H6.2M11.8 3.2H13.3C14.13 3.2 14.8 3.87 14.8 4.7V6.2M14.8 11.8V13.3C14.8 14.13 14.13 14.8 13.3 14.8H11.8M6.2 14.8H4.7C3.87 14.8 3.2 14.13 3.2 13.3V11.8" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"/><path d="M6.1 7.2H11.9M6.1 9.4H11.9M6.1 11.6H9.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
                   </button>
-                  <button type="button" class="snp-btn" id="cap-reset" title="Esc" aria-label="Reset">
+                  <button type="button" class="snp-btn" id="cap-reset" title="Esc" aria-label="[[resetCaptureLabel]]">
                     <svg width="15" height="15" viewBox="0 0 18 18" fill="none"><path d="M4.6 4.6L13.4 13.4M13.4 4.6L4.6 13.4" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/></svg>
                   </button>
-                  <button type="button" class="snp-btn snp-btn-confirm" id="cap-confirm" title="Return" aria-label="Confirm">
+                  <button type="button" class="snp-btn snp-btn-confirm" id="cap-confirm" title="Return" aria-label="[[confirmCaptureLabel]]">
                     <svg width="15" height="15" viewBox="0 0 18 18" fill="none"><path d="M3.8 9.4L7.3 12.9L14.3 5.4" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"/></svg>
                   </button>
                 </div>
@@ -174,16 +174,16 @@
                 </div>
 
                 <!-- Real In-App Style Strip (3 widths + 5 main swatches) -->
-                <div class="snp-style-strip" role="group" aria-label="Stroke style">
-                  <button type="button" class="width-btn" data-width="1.8" aria-pressed="false" aria-label="Thin"><i class="w-dot w-sm"></i></button>
-                  <button type="button" class="width-btn" data-width="2.6" aria-pressed="true" aria-label="Medium"><i class="w-dot w-md"></i></button>
-                  <button type="button" class="width-btn" data-width="3.8" aria-pressed="false" aria-label="Thick"><i class="w-dot w-lg"></i></button>
+                <div class="snp-style-strip" role="group" aria-label="[[strokeStyleLabel]]">
+                  <button type="button" class="width-btn" data-width="1.8" aria-pressed="false" aria-label="[[thinStrokeLabel]]"><i class="w-dot w-sm"></i></button>
+                  <button type="button" class="width-btn" data-width="2.6" aria-pressed="true" aria-label="[[mediumStrokeLabel]]"><i class="w-dot w-md"></i></button>
+                  <button type="button" class="width-btn" data-width="3.8" aria-pressed="false" aria-label="[[thickStrokeLabel]]"><i class="w-dot w-lg"></i></button>
                   <span class="snp-sep snp-sep-sm" aria-hidden="true"></span>
-                  <button type="button" class="swatch-btn" data-color="#EB3741" aria-pressed="true" aria-label="Red" style="--sw:#EB3741"></button>
-                  <button type="button" class="swatch-btn" data-color="#2488E8" aria-pressed="false" aria-label="Blue" style="--sw:#2488E8"></button>
-                  <button type="button" class="swatch-btn" data-color="#28A662" aria-pressed="false" aria-label="Green" style="--sw:#28A662"></button>
-                  <button type="button" class="swatch-btn" data-color="#F4B52C" aria-pressed="false" aria-label="Amber" style="--sw:#F4B52C"></button>
-                  <button type="button" class="swatch-btn" data-color="#20232A" aria-pressed="false" aria-label="Black" style="--sw:#20232A"></button>
+                  <button type="button" class="swatch-btn" data-color="#EB3741" aria-pressed="true" aria-label="[[redLabel]]" style="--sw:#EB3741"></button>
+                  <button type="button" class="swatch-btn" data-color="#2488E8" aria-pressed="false" aria-label="[[blueLabel]]" style="--sw:#2488E8"></button>
+                  <button type="button" class="swatch-btn" data-color="#28A662" aria-pressed="false" aria-label="[[greenLabel]]" style="--sw:#28A662"></button>
+                  <button type="button" class="swatch-btn" data-color="#F4B52C" aria-pressed="false" aria-label="[[amberLabel]]" style="--sw:#F4B52C"></button>
+                  <button type="button" class="swatch-btn" data-color="#20232A" aria-pressed="false" aria-label="[[blackLabel]]" style="--sw:#20232A"></button>
                 </div>
               </div>
             </div>
@@ -200,7 +200,7 @@
 
               <div class="float-card" id="float-card" data-pinned="false">
                 <div class="float-thumb">
-                  <button type="button" class="pin-btn" id="pin-btn" aria-pressed="false" aria-label="Pin preview">
+                  <button type="button" class="pin-btn" id="pin-btn" aria-pressed="false" aria-label="[[pinPreviewLabel]]">
                     <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M9.8 2.4L13.6 6.2L12.1 7.7L10.7 7.1L7.8 10L8.4 11.8L7.2 13L4.9 10.7L2.2 13.4L2.6 13.8L5.3 11.1L3 8.8L4.2 7.6L6 8.2L8.9 5.3L8.3 3.9L9.8 2.4Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/></svg>
                   </button>
                   <span class="close-ring" aria-hidden="true">×</span>
