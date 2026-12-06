@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"image/png"
+	"math"
 	"os"
 	"strings"
 	"testing"
@@ -160,10 +161,35 @@ func TestSettingsPermissionAndShortcutFeedback(t *testing.T) {
 					t.Errorf("expected %q in the visible settings", label)
 				}
 			}
-			for _, label := range []string{"Launch at Login", "Check for Updates"} {
-				if visible(label) == isDevelopmentBuild() {
-					t.Errorf("unexpected visibility for %q", label)
+			if visible("Launch at Login") == isDevelopmentBuild() {
+				t.Error("unexpected visibility for Launch at Login")
+			}
+			if !visible("Check for Updates") {
+				t.Error("expected Check for Updates in the visible footer")
+			}
+
+			update, found := view.AccessByRole(ui.RoleButton, localized("Check for Updates"))
+			if !found || update.Disabled != isDevelopmentBuild() {
+				t.Error("expected the update button enabled only in the release build")
+			}
+			logo, _ := view.Find(localized("SnipTick Logo"))
+			footerCenter := logo.Y + logo.H/2
+			version := appDisplayName() + " " + formatDisplayVersion(a.version, buildCommit)
+			for _, text := range []string{version, localized("Check for Updates")} {
+				box, found := view.Find(text)
+				if !found || math.Abs(float64(box.Y+box.H/2-footerCenter)) > 1 {
+					t.Errorf("expected %q centered vertically with the footer icon", text)
 				}
+			}
+
+			permission, _ := view.Find(localized("Screen Recording Permission"))
+			permissionCenter := permission.Y + permission.H/2
+			// The permission label is centered in the last row, 19 points
+			// above the bottom of that row and the group's bottom padding.
+			spaceAbove := footerCenter - (permissionCenter + 21)
+			spaceBelow := float32(tc.height) - footerCenter
+			if math.Abs(float64(spaceAbove-spaceBelow)) > 5 {
+				t.Errorf("footer center has %.1f points above and %.1f below", spaceAbove, spaceBelow)
 			}
 			if visible("Request Permission") || visible("Open System Settings") {
 				t.Error("authorized settings should not show permission actions")

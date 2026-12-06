@@ -48,9 +48,10 @@ func applySnipTickTheme(c *ui.Context) *ui.Theme {
 func (a *snipTick) settingsView(c *ui.Context) {
 	t := applySnipTickTheme(c)
 	c.OnShortcut(ui.Cmd, ui.KeyW, a.hideSettings)
+	_, height := c.Size()
 
 	ui.Scroll(c).Fill().Children(func() {
-		ui.Column(c).AlignSelf(ui.Stretch).Shrink(0).Padding(16, 18).Gap(13).Children(func() {
+		ui.Column(c).AlignSelf(ui.Stretch).Shrink(0).MinHeight(height).Padding(16, 18).Gap(13).Children(func() {
 			if !a.permission {
 				a.capturePermissionNotice(c)
 			}
@@ -86,7 +87,7 @@ func (a *snipTick) settingsView(c *ui.Context) {
 			if a.status != "" {
 				ui.Text(c, a.status).FontSize(12).TextColor(t.Danger).Wrap()
 			}
-			a.settingsFooter(c)
+			ui.Column(c).Grow(1).Justify(ui.Center).Children(func() { a.settingsFooter(c) })
 		})
 	})
 }
@@ -180,17 +181,19 @@ func (a *snipTick) settingsFooter(c *ui.Context) {
 				version = fmt.Sprintf("%s %s", appDisplayName(), display)
 			}
 			ui.Text(c, version).Grow(1).FontSize(12).TextColor(t.TextMuted).Wrap()
-			if isDevelopmentBuild() {
-				return
-			}
 			checkLabel := localized("Check for Updates")
 			if a.checking {
 				checkLabel = localized("Checking…")
 				// Show the pending state even when a fast reply coalesces with the click frame.
 				c.After(100 * time.Millisecond)
 			}
-			ui.Button(c, checkLabel).Height(26).Disabled(a.checking || a.installingUpdate || a.version == "").
+			dev := isDevelopmentBuild()
+			button := ui.Button(c, checkLabel).Height(28).Padding(0, 12).
+				Disabled(dev || a.checking || a.installingUpdate || a.version == "").
 				OnClick(func() { a.checkForUpdate(true) })
+			if dev {
+				button.Tooltip(localized("Rebuild SnipTick Dev to update it."))
+			}
 		})
 		if a.updateText != "" {
 			ui.Text(c, a.updateText).FontSize(12).TextColor(t.TextMuted).Wrap()
