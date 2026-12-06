@@ -25,104 +25,359 @@
 <meta name="twitter:card" content="summary_large_image">
 </head>
 <body>
-<div class="site">
-  <header class="nav wrap">
-    <div class="brand">
-      <img src="/assets/sniptick.png" width="32" height="32" alt="">
-      SnipTick
+<div class="page">
+  <div class="sheet">
+    <!-- Precision Swiss Top Ruler -->
+    <div class="ruler" aria-hidden="true">
+      <span>000</span>
+      <span>320</span>
+      <span>640</span>
+      <span>960</span>
     </div>
-    <nav class="nav-links" aria-label="[[navigation]]">
-      <a class="link" href="https://github.com/SoaringLabs/SnipTick">GitHub <span aria-hidden="true">↗</span></a>
-      <a class="link language-link" lang="[[alternateLang]]" hreflang="[[alternateLang]]" href="[[alternatePath]]">[[alternateLabel]]</a>
-    </nav>
-  </header>
 
-  <main class="wrap">
-    <section class="hero" aria-labelledby="headline">
-      <div class="hero-intro">
-        <h1 id="headline">[[headline]]<span class="hero-line">[[headlineAccent]]</span></h1>
-        <p class="hero-copy">[[heroBeforeKey]]<kbd class="key">⌥⇧4</kbd>[[heroAfterKey]]</p>
+    <!-- 4-Column Hairline Grid Header -->
+    <header class="grid-nav">
+      <div class="nav-cell nav-brand">
+        <img src="/assets/sniptick.png" width="26" height="26" alt="">
+        <span>SnipTick</span>
       </div>
-      <div class="hero-actions">
-        <a class="download" href="https://github.com/SoaringLabs/SnipTick/releases/latest">[[download]] <span aria-hidden="true">↓</span></a>
-        <p class="platform">[[compatibility]]</p>
-      </div>
-    </section>
+      <div class="nav-cell nav-meta mono">[[platformCell]]</div>
+      <div class="nav-cell nav-meta mono">[[licenseCell]]</div>
+      <nav class="nav-cell nav-links" aria-label="[[navigation]]">
+        <a class="nav-link" href="https://github.com/SoaringLabs/SnipTick">GitHub <span aria-hidden="true">↗</span></a>
+        <a class="nav-link nav-lang" lang="[[alternateLang]]" hreflang="[[alternateLang]]" href="[[alternatePath]]">[[alternateLabel]]</a>
+      </nav>
+    </header>
 
-    <section class="demo" aria-labelledby="demo-title">
-      <div class="demo-bar">
-        <h2 class="demo-title" id="demo-title">[[demoTitle]]</h2>
-        <div class="mode-picker" role="group" aria-label="[[modeLabel]]">
-          <button class="mode" type="button" data-mode="region" aria-pressed="true"><span>[[region]]</span></button>
-          <button class="mode" type="button" data-mode="window" aria-pressed="false"><span>[[window]]</span></button>
+    <main>
+      <!-- Asymmetric Swiss Poster Hero -->
+      <section class="hero" aria-labelledby="headline">
+        <div class="hero-main">
+          <div class="hero-kicker mono">[[kicker]]</div>
+          <h1 id="headline">[[headlineTop]]<br>[[headlineBottom]]</h1>
+          <p class="hero-copy">[[heroBeforeKey]]<kbd class="kbd">⌥⇧4</kbd>[[heroAfterKey]]</p>
         </div>
-      </div>
 
-      <div class="stage" data-mode="region" data-step="capture">
-        <div class="sample" tabindex="0" aria-label="[[sampleLabel]]" aria-describedby="demo-status">
-          <div class="window-content">
-            <div class="window-bar" aria-hidden="true">
-              <span class="lights"><i></i><i></i><i></i></span>
-              <span>[[coastline]]</span>
+        <aside class="hero-rail">
+          <dl class="spec-list mono">
+            <div class="spec-row"><dt>[[specHotkeyLabel]]</dt><dd>⌥ ⇧ 4</dd></div>
+            <div class="spec-row"><dt>[[specOutputLabel]]</dt><dd>[[specOutputValue]]</dd></div>
+            <div class="spec-row"><dt>[[specOcrLabel]]</dt><dd>[[specOcrValue]]</dd></div>
+          </dl>
+          <div class="cta-block">
+            <a class="cta-btn" href="https://github.com/SoaringLabs/SnipTick/releases/latest">
+              <span>[[download]]</span>
+              <span class="cta-arrow" aria-hidden="true">↓</span>
+            </a>
+            <p class="cta-meta mono">[[downloadMeta]]</p>
+          </div>
+        </aside>
+      </section>
+
+      <!-- Interactive Decluttered Workbench (01 - 04) -->
+      <section class="workbench" id="workbench" aria-label="[[workbenchLabel]]">
+        <div class="wb-bar">
+          <div class="wb-left">
+            <span class="wb-label mono">[[workbenchLabel]]</span>
+            <div class="cmode-group mono" id="cmode-group" role="group" aria-label="[[modeLabel]]">
+              <button type="button" class="cmode-btn" data-cmode="region" aria-pressed="true">[[region]]</button>
+              <button type="button" class="cmode-btn" data-cmode="window" aria-pressed="false">[[window]]</button>
             </div>
-            <img class="art" src="/assets/coastline.png" width="413" height="283" alt="[[coastlineAlt]]" draggable="false">
           </div>
-          <div class="overlay" aria-hidden="true">
-            <div class="selection"><span class="capture-flash"></span><span class="measure"></span></div>
-          </div>
-        </div>
-        <div class="draft" aria-hidden="true">
-          <div class="draft-title">[[draft]]</div>
-          <div class="draft-preview"></div>
-        </div>
-      </div>
 
-      <div class="demo-foot">
-        <p class="status" id="demo-status" role="status" aria-atomic="true">[[dragPrompt]]</p>
-        <button class="action" type="button" data-step="capture">
-          <span class="action-label">[[copy]]</span>
-          <kbd class="key" aria-hidden="true">↵</kbd>
+          <div class="wb-tabs mono" role="tablist" aria-label="[[workbenchLabel]]">
+            <button type="button" role="tab" class="wb-tab" data-step="capture" aria-selected="true">[[tabCapture]]</button>
+            <button type="button" role="tab" class="wb-tab" data-step="markup" aria-selected="false">[[tabMarkup]]</button>
+            <button type="button" role="tab" class="wb-tab" data-step="preview" aria-selected="false">[[tabPreview]]</button>
+            <button type="button" role="tab" class="wb-tab" data-step="ocr" aria-selected="false">[[tabOcr]]</button>
+          </div>
+        </div>
+
+        <div class="wb-stage">
+          <!-- PANEL 01: Interactive Capture (Drag Region / Whole Window + Real In-App Toolbar) -->
+          <div class="wb-panel" data-panel="capture">
+            <div class="cap-stage" id="cap-stage" tabindex="0" data-mode="region" aria-label="[[regionAria]]" aria-describedby="wb-status">
+              <div class="cap-desktop">
+                <div class="cap-window">
+                  <div class="win-bar" aria-hidden="true">
+                    <span class="lights"><i></i><i></i><i></i></span>
+                    <span class="win-title">[[docWindowTitle]]</span>
+                  </div>
+                  <div class="win-editorial">
+                    <div class="arch-art" aria-hidden="true">
+                      <svg viewBox="0 0 380 300" preserveAspectRatio="xMidYMid slice">
+                        <defs>
+                          <linearGradient id="arch-sky" x1="0" y1="0" x2="1" y2="1">
+                            <stop offset="0%" stop-color="#1b1f42"/>
+                            <stop offset="56%" stop-color="#4338ca"/>
+                            <stop offset="100%" stop-color="#818cf8"/>
+                          </linearGradient>
+                        </defs>
+                        <rect width="380" height="300" fill="url(#arch-sky)"/>
+                        <circle cx="266" cy="96" r="46" fill="#ffffff" opacity="0.95"/>
+                        <polygon points="0,300 0,130 174,80 174,300" fill="#0f1224"/>
+                        <polygon points="174,80 254,118 254,300 174,300" fill="#232852"/>
+                        <g stroke="rgba(255,255,255,0.2)" stroke-width="1">
+                          <line x1="44" y1="117" x2="44" y2="300"/>
+                          <line x1="88" y1="104" x2="88" y2="300"/>
+                          <line x1="132" y1="92" x2="132" y2="300"/>
+                          <line x1="0" y1="194" x2="174" y2="156"/>
+                          <line x1="0" y1="246" x2="174" y2="216"/>
+                        </g>
+                      </svg>
+                    </div>
+                    <div class="ed-copy">
+                      <div>
+                        <div class="ed-tag mono">[[docTag]]</div>
+                        <div class="ed-head">[[docHeadingLine1]]<br>[[docHeadingLine2]]<br>[[docHeadingLine3]]</div>
+                        <p class="ed-sub">[[docCaption]]</p>
+                      </div>
+                      <div class="ed-foot mono"><span>FIG. 04</span><span>47.37° N · 8.54° E</span></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Dimmed Selection Cutout + Live Dimension Pill -->
+              <div class="cap-overlay" aria-hidden="true">
+                <div class="cap-box" id="cap-box">
+                  <span class="cap-flash" id="cap-flash"></span>
+                  <span class="cap-badge mono" id="cap-badge">920 × 456</span>
+                </div>
+              </div>
+
+              <!-- Real In-App SnipTick Floating Toolbar -->
+              <div class="cap-toolbar-wrap" id="cap-toolbar-wrap">
+                <div class="snp-toolbar">
+                  <button type="button" class="snp-btn" data-jump="markup" title="[[tabMarkup]]" aria-label="[[tabMarkup]]">
+                    <svg width="16" height="16" viewBox="0 0 18 18" fill="none"><rect x="2.25" y="4" width="13.5" height="10" rx="1.6" stroke="currentColor" stroke-width="1.5"/></svg>
+                  </button>
+                  <button type="button" class="snp-btn" data-jump="markup" title="[[tabMarkup]]" aria-label="[[tabMarkup]]">
+                    <svg width="16" height="16" viewBox="0 0 18 18" fill="none"><circle cx="9" cy="9" r="6" stroke="currentColor" stroke-width="1.5"/></svg>
+                  </button>
+                  <span class="snp-btn snp-btn-disabled" aria-hidden="true">
+                    <svg width="16" height="16" viewBox="0 0 18 18" fill="none"><path d="M6.2 7.2H11.1C13.03 7.2 14.6 8.77 14.6 10.7C14.6 12.63 13.03 14.2 11.1 14.2H7.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M8.1 4.8L5.6 7.2L8.1 9.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  </span>
+                  <span class="snp-sep" aria-hidden="true"></span>
+                  <button type="button" class="snp-btn" data-jump="ocr" title="[[tabOcr]]" aria-label="[[tabOcr]]">
+                    <svg width="16" height="16" viewBox="0 0 18 18" fill="none"><path d="M3.2 6.2V4.7C3.2 3.87 3.87 3.2 4.7 3.2H6.2M11.8 3.2H13.3C14.13 3.2 14.8 3.87 14.8 4.7V6.2M14.8 11.8V13.3C14.8 14.13 14.13 14.8 13.3 14.8H11.8M6.2 14.8H4.7C3.87 14.8 3.2 14.13 3.2 13.3V11.8" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"/><path d="M6.1 7.2H11.9M6.1 9.4H11.9M6.1 11.6H9.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+                  </button>
+                  <button type="button" class="snp-btn" id="cap-reset" title="Esc" aria-label="Reset">
+                    <svg width="15" height="15" viewBox="0 0 18 18" fill="none"><path d="M4.6 4.6L13.4 13.4M13.4 4.6L4.6 13.4" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/></svg>
+                  </button>
+                  <button type="button" class="snp-btn snp-btn-confirm" id="cap-confirm" title="Return" aria-label="Confirm">
+                    <svg width="15" height="15" viewBox="0 0 18 18" fill="none"><path d="M3.8 9.4L7.3 12.9L14.3 5.4" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- PANEL 02: Decluttered Single-Focus Markup + Live Real Color Strip -->
+          <div class="wb-panel" data-panel="markup" hidden>
+            <div class="markup-stack">
+              <div class="markup-frame">
+                <div class="markup-head">
+                  <span class="markup-title">[[markupTitleBar]]</span>
+                  <span class="markup-ep mono">[[markupEndpoint]]</span>
+                </div>
+                <div class="markup-body">
+                  <svg viewBox="0 0 600 172" class="markup-svg" role="img" aria-label="[[markupTitleBar]]">
+                    <g stroke="#f0f0ec" stroke-width="1">
+                      <line x1="0" y1="36" x2="600" y2="36"/>
+                      <line x1="0" y1="88" x2="600" y2="88"/>
+                      <line x1="0" y1="140" x2="600" y2="140"/>
+                    </g>
+                    <path d="M10 132 L92 126 L176 128 L260 118 L340 122 L418 34 L498 112 L590 116" fill="none" stroke="#5145CD" stroke-width="2.4" stroke-linejoin="round"/>
+                    <path d="M10 132 L92 126 L176 128 L260 118 L340 122 L418 34 L498 112 L590 116 L590 156 L10 156 Z" fill="rgba(81,69,205,0.06)"/>
+                    <circle cx="418" cy="34" r="4.5" fill="#111111"/>
+                    <text x="432" y="38" font-size="13" font-family="SF Mono, ui-monospace, monospace" fill="#111111" font-weight="600">[[markupSpikeLabel]]</text>
+                    <rect id="markup-rect" x="394" y="14" width="194" height="42" rx="4" fill="none" stroke="#EB3741" stroke-width="2.6"/>
+                    <text x="10" y="164" font-size="10.5" font-family="SF Mono, ui-monospace, monospace" fill="#a1a1aa">14:20</text>
+                    <text x="290" y="164" font-size="10.5" font-family="SF Mono, ui-monospace, monospace" fill="#a1a1aa">14:28</text>
+                    <text x="556" y="164" font-size="10.5" font-family="SF Mono, ui-monospace, monospace" fill="#a1a1aa">14:35</text>
+                  </svg>
+                </div>
+              </div>
+
+              <!-- Real In-App Dual-Pill Toolbar (Active Rectangle + Style Strip) -->
+              <div class="toolbar-pair">
+                <div class="snp-toolbar">
+                  <span class="snp-btn snp-btn-active" aria-hidden="true">
+                    <svg width="16" height="16" viewBox="0 0 18 18" fill="none"><rect x="2.25" y="4" width="13.5" height="10" rx="1.6" stroke="currentColor" stroke-width="1.5"/></svg>
+                  </span>
+                  <span class="snp-btn" aria-hidden="true">
+                    <svg width="16" height="16" viewBox="0 0 18 18" fill="none"><circle cx="9" cy="9" r="6" stroke="currentColor" stroke-width="1.5"/></svg>
+                  </span>
+                  <span class="snp-btn" aria-hidden="true">
+                    <svg width="16" height="16" viewBox="0 0 18 18" fill="none"><path d="M6.2 7.2H11.1C13.03 7.2 14.6 8.77 14.6 10.7C14.6 12.63 13.03 14.2 11.1 14.2H7.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M8.1 4.8L5.6 7.2L8.1 9.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  </span>
+                  <span class="snp-sep" aria-hidden="true"></span>
+                  <button type="button" class="snp-btn" data-jump="ocr" aria-label="[[tabOcr]]">
+                    <svg width="16" height="16" viewBox="0 0 18 18" fill="none"><path d="M3.2 6.2V4.7C3.2 3.87 3.87 3.2 4.7 3.2H6.2M11.8 3.2H13.3C14.13 3.2 14.8 3.87 14.8 4.7V6.2M14.8 11.8V13.3C14.8 14.13 14.13 14.8 13.3 14.8H11.8M6.2 14.8H4.7C3.87 14.8 3.2 14.13 3.2 13.3V11.8" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"/><path d="M6.1 7.2H11.9M6.1 9.4H11.9M6.1 11.6H9.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+                  </button>
+                  <span class="snp-btn" aria-hidden="true">
+                    <svg width="15" height="15" viewBox="0 0 18 18" fill="none"><path d="M4.6 4.6L13.4 13.4M13.4 4.6L4.6 13.4" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/></svg>
+                  </span>
+                  <button type="button" class="snp-btn snp-btn-confirm" data-jump="preview" aria-label="[[tabPreview]]">
+                    <svg width="15" height="15" viewBox="0 0 18 18" fill="none"><path d="M3.8 9.4L7.3 12.9L14.3 5.4" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  </button>
+                </div>
+
+                <!-- Real In-App Style Strip (3 widths + 5 main swatches) -->
+                <div class="snp-style-strip" role="group" aria-label="Stroke style">
+                  <button type="button" class="width-btn" data-width="1.8" aria-pressed="false" aria-label="Thin"><i class="w-dot w-sm"></i></button>
+                  <button type="button" class="width-btn" data-width="2.6" aria-pressed="true" aria-label="Medium"><i class="w-dot w-md"></i></button>
+                  <button type="button" class="width-btn" data-width="3.8" aria-pressed="false" aria-label="Thick"><i class="w-dot w-lg"></i></button>
+                  <span class="snp-sep snp-sep-sm" aria-hidden="true"></span>
+                  <button type="button" class="swatch-btn" data-color="#EB3741" aria-pressed="true" aria-label="Red" style="--sw:#EB3741"></button>
+                  <button type="button" class="swatch-btn" data-color="#2488E8" aria-pressed="false" aria-label="Blue" style="--sw:#2488E8"></button>
+                  <button type="button" class="swatch-btn" data-color="#28A662" aria-pressed="false" aria-label="Green" style="--sw:#28A662"></button>
+                  <button type="button" class="swatch-btn" data-color="#F4B52C" aria-pressed="false" aria-label="Amber" style="--sw:#F4B52C"></button>
+                  <button type="button" class="swatch-btn" data-color="#20232A" aria-pressed="false" aria-label="Black" style="--sw:#20232A"></button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- PANEL 03: Contextual Floating Preview -->
+          <div class="wb-panel" data-panel="preview" hidden>
+            <div class="preview-scene">
+              <div class="issue-doc">
+                <div class="issue-tag mono">[[previewIssueTag]]</div>
+                <div class="issue-title">[[previewIssueTitle]]</div>
+                <p class="issue-body">[[previewIssueBody]]</p>
+              </div>
+
+              <div class="float-card" id="float-card" data-pinned="false">
+                <div class="float-thumb">
+                  <button type="button" class="pin-btn" id="pin-btn" aria-pressed="false" aria-label="Pin preview">
+                    <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M9.8 2.4L13.6 6.2L12.1 7.7L10.7 7.1L7.8 10L8.4 11.8L7.2 13L4.9 10.7L2.2 13.4L2.6 13.8L5.3 11.1L3 8.8L4.2 7.6L6 8.2L8.9 5.3L8.3 3.9L9.8 2.4Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/></svg>
+                  </button>
+                  <span class="close-ring" aria-hidden="true">×</span>
+                  <svg viewBox="0 0 240 78" class="float-svg" aria-hidden="true">
+                    <path d="M6 62 L60 58 L112 56 L154 18 L194 52 L234 54" fill="none" stroke="#5145CD" stroke-width="2"/>
+                    <rect x="138" y="8" width="90" height="24" rx="2" fill="none" stroke="#EB3741" stroke-width="2"/>
+                  </svg>
+                </div>
+                <div class="float-foot">
+                  <span class="float-meta mono">1418 × 724 · 109 KB</span>
+                  <div class="seg-group">
+                    <button type="button" class="seg-btn" id="preview-copy-btn">[[previewCopyBtn]]</button>
+                    <span class="seg-btn seg-static">[[previewSaveBtn]]</span>
+                    <span class="seg-btn seg-static">···</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- PANEL 04: Authentic Split-Pane Local OCR -->
+          <div class="wb-panel" data-panel="ocr" hidden>
+            <div class="ocr-window">
+              <div class="ocr-bar">
+                <span class="ocr-title">[[ocrWindowTitle]]</span>
+                <span class="ocr-badge mono">[[ocrBadge]]</span>
+              </div>
+              <div class="ocr-split">
+                <div class="ocr-left">
+                  <div class="ocr-source-card">
+                    <div class="ocr-src-tag mono">ZURICH PAVILION · 2026</div>
+                    <div class="ocr-src-title">[[ocrCardTitle]]</div>
+                    <div class="ocr-src-lines">[[ocrCardLine1]]<br>[[ocrCardLine2]]</div>
+                  </div>
+                </div>
+                <div class="ocr-right">
+                  <pre class="ocr-output">ZURICH PAVILION · 2026
+[[ocrCardTitle]]
+[[ocrCardLine1]]
+[[ocrCardLine2]]<span class="caret" aria-hidden="true"></span></pre>
+                  <div class="ocr-foot">
+                    <button type="button" class="ocr-copy-btn" id="ocr-copy-btn">[[ocrCopyAll]]</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="wb-foot">
+          <p class="wb-status" id="wb-status" role="status" aria-live="polite">[[captureHint]]</p>
+          <span class="wb-shortcut mono" id="wb-shortcut">[[shortcutCapture]]</span>
+        </div>
+      </section>
+
+      <!-- 4-Column Engineering Spec Matrix (replaces hidden <details>) -->
+      <section class="spec-grid" aria-label="Features">
+        <button type="button" class="spec-card" data-jump="capture">
+          <span class="spec-tag mono">[[spec01Tag]]</span>
+          <h2>[[spec01Title]]</h2>
+          <p>[[spec01Body]]</p>
         </button>
-      </div>
-    </section>
+        <button type="button" class="spec-card" data-jump="markup">
+          <span class="spec-tag mono spec-tag-red">[[spec02Tag]]</span>
+          <h2>[[spec02Title]]</h2>
+          <p>[[spec02Body]]</p>
+        </button>
+        <button type="button" class="spec-card" data-jump="preview">
+          <span class="spec-tag mono">[[spec03Tag]]</span>
+          <h2>[[spec03Title]]</h2>
+          <p>[[spec03Body]]</p>
+        </button>
+        <button type="button" class="spec-card" data-jump="ocr">
+          <span class="spec-tag mono spec-tag-ink">[[spec04Tag]]</span>
+          <h2>[[spec04Title]]</h2>
+          <p>[[spec04Body]]</p>
+        </button>
+      </section>
 
-    <section class="extras" aria-labelledby="extras-title">
-      <h2 id="extras-title">[[extrasTitle]]</h2>
-      <div class="details-list">
-        <details>
-          <summary>[[previewTitle]]</summary>
-          <div class="detail-body">
-            <p>[[previewBody]]</p>
-            <img loading="lazy" decoding="async" class="preview-photo" src="/assets/webhook-preview.png" alt="[[previewAlt]]">
+      <!-- Shortcuts & Closing Download 2-Column Band -->
+      <section class="info-band">
+        <div class="info-col">
+          <div class="info-label mono">[[tipsLabel]]</div>
+          <h2>[[tipsTitle]]</h2>
+          <ul class="tips-list">
+            <li><kbd class="kbd mono">[[tipsItem1Key]]</kbd><span>[[tipsItem1Text]]</span></li>
+            <li><kbd class="kbd mono">[[tipsItem2Key]]</kbd><span>[[tipsItem2Text]]</span></li>
+            <li><kbd class="kbd mono">[[tipsItem3Key]]</kbd><span>[[tipsItem3Text]]</span></li>
+            <li><kbd class="kbd mono">[[tipsItem4Key]]</kbd><span>[[tipsItem4Text]]</span></li>
+          </ul>
+        </div>
+        <div class="info-col info-cta">
+          <div>
+            <div class="info-label mono">[[closingLabel]]</div>
+            <h2>[[closingTitle]]</h2>
+            <p>[[closingBody]]</p>
           </div>
-        </details>
-        <details>
-          <summary>[[markupTitle]]</summary>
-          <div class="detail-body">
-            <p>[[markupBody]]</p>
-            <img loading="lazy" decoding="async" src="/assets/webhook-capture.png" alt="[[markupAlt]]">
+          <div class="closing-actions">
+            <div class="closing-buttons">
+              <a class="cta-btn" href="https://github.com/SoaringLabs/SnipTick/releases/latest">
+                <span>[[download]]</span>
+                <span class="cta-arrow" aria-hidden="true">↓</span>
+              </a>
+              <a class="cta-btn-secondary" href="https://github.com/SoaringLabs/SnipTick">
+                <span>[[closingSecondary]]</span>
+                <span aria-hidden="true">↗</span>
+              </a>
+            </div>
+            <p class="cta-meta mono">[[platformCell]] · [[licenseCell]]</p>
           </div>
-        </details>
-        <details>
-          <summary>[[textTitle]]</summary>
-          <div class="detail-body">
-            <p>[[textBody]]</p>
-            <img loading="lazy" decoding="async" src="/assets/webhook-text.png" alt="[[textAlt]]">
-          </div>
-        </details>
-      </div>
-    </section>
-    <section class="install" aria-labelledby="install-title">
-      <h2 id="install-title">[[installTitle]]</h2>
-      <p>[[installBody]]</p>
-    </section>
-  </main>
+        </div>
+      </section>
+    </main>
 
-  <footer class="footer wrap">
-    <a class="link" href="https://github.com/SoaringLabs/SnipTick/blob/main/LICENSE">[[license]]</a>
-    <a class="link" href="https://github.com/SoaringLabs/SnipTick/issues">[[support]] <span aria-hidden="true">↗</span></a>
-    <a class="link" href="https://github.com/SoaringLabs/SnipTick/releases">[[releases]] <span aria-hidden="true">↗</span></a>
-  </footer>
+    <!-- Clean Hairline Footer -->
+    <footer class="footer">
+      <div class="footer-left mono">
+        <a class="foot-link" href="https://github.com/SoaringLabs/SnipTick/blob/main/LICENSE">[[license]]</a>
+        <a class="foot-link" href="https://github.com/SoaringLabs/SnipTick/releases">[[releases]] <span aria-hidden="true">↗</span></a>
+        <a class="foot-link" href="https://github.com/SoaringLabs/SnipTick/issues">[[support]] <span aria-hidden="true">↗</span></a>
+      </div>
+      <div class="footer-right mono">
+        <a class="foot-link" href="https://github.com/SoaringLabs/SnipTick">SoaringLabs/SnipTick <span aria-hidden="true">↗</span></a>
+      </div>
+    </footer>
+  </div>
 </div>
 <script id="demo-copy" type="application/json">[[demoCopyJson]]</script>
 <script src="/demo.js" defer></script>

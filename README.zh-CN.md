@@ -6,9 +6,9 @@
 
 # SnipTick
 
-**轻量、快捷的 Mac 截图工具。**
+**轻巧、顺手的 Mac 截图工具。**
 
-按 <kbd>⌥⇧4</kbd> 开始，截下需要的区域或窗口，确认后直接粘贴原尺寸截图。
+按 <kbd>⌥⇧4</kbd> 框选区域或点选窗口，顺手标注、悬浮对照或提取文字，回车即粘贴原图。
 
 [**下载 Mac 版**](https://github.com/SoaringLabs/SnipTick/releases/latest) · [官网](https://sniptick.soaring-labs.com/zh-CN/) · [快速上手](#快速上手) · [更新记录](CHANGELOG.md)
 
@@ -16,15 +16,15 @@
 
 </div>
 
+<p align="center">
+  <img src="docs/images/readme-cover-zh.png" width="780" alt="SnipTick 在 macOS 上框选区域的界面示意，包含暗色遮罩、像素尺寸标签、十字准星与悬浮标注确认工具栏">
+</p>
+
 ## 快速上手
 
 1. **安装。** 从 [GitHub Releases](https://github.com/SoaringLabs/SnipTick/releases/latest) 下载 Apple 芯片版 ZIP，解压后把 `SnipTick.app` 拖进「应用程序」并打开。首次截图时按提示授予屏幕录制权限。
 2. **选取。** 按 `⌥⇧4`，拖动框选区域，或点击高亮的窗口。也可以从菜单栏图标选择「截图」。
 3. **粘贴。** 按 `Return` 或点击勾选按钮，原尺寸 PNG 会复制到剪贴板。到聊天、文档或工单里按 `⌘V` 即可粘贴。
-
-<p align="center">
-  <img src="docs/images/readme-cover-zh.png" width="760" alt="SnipTick 示意。按 ⌥⇧4 开始截图，用十字光标框选日落海岸画面的一部分。">
-</p>
 
 ## 标注、预览和文字识别
 
