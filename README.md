@@ -71,6 +71,7 @@ The script builds from your checkout, verifies the signature, and restarts `~/Ap
 - The script uses the sole valid Apple Development signing identity in your keychain. Override it with `SNIPTICK_SIGN_IDENTITY` or a local `.sniptick-signing-identity` file.
 - Without a development certificate, run `SNIPTICK_SIGN_IDENTITY=- ./scripts/build.sh` to make an ad hoc build. macOS may ask for Screen Recording permission again after a rebuild.
 - Run `./scripts/build.sh prod` to build `SnipTick.app` signed with Developer ID Application. Override the release identity with `SNIPTICK_RELEASE_SIGN_IDENTITY`.
+- After the production build, run `uv run --script scripts/build-dmg.py` to create and verify a drag-to-install DMG in `dist/`. Sign and notarize the DMG before distributing it.
 
 </details>
 
