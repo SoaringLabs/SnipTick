@@ -4,10 +4,13 @@
 
 In the GitHub release description, put the current version's notes under the level-two headings `## English` and `## 简体中文`. SnipTick reads the section that matches its interface language. Use level-three or deeper headings inside each section.
 
-## Unreleased
+## v0.3.1 (Build 5) · 2026-12-06
 
 - SnipTick checks for updates once at launch. You can also check manually in Settings.
 - When an update is available, its release notes open in the app's language. Click Update to download and install it and restart automatically.
+- Settings groups related options together and includes a link to the SnipTick website.
+- Region captures preserve native window shadows on macOS 26 and later.
+- Open the new DMG installer and drag SnipTick into Applications.
 
 ## v0.3.0 (Build 4) · 2026-12-05
 

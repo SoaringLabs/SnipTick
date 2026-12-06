@@ -113,7 +113,7 @@ export default {
     intro: "SnipTick을 설정하고 영역이나 윈도우를 캡처해 필요한 곳에 붙여넣으세요. SnipTick은 macOS 14.2 이상을 실행하는 Apple Silicon Mac용 무료 오픈 소스 앱입니다.",
     contentsLabel: "이 페이지의 내용",
     installHeading: "설치 및 권한 허용",
-    installDownload: ". GitHub Releases에서 Apple Silicon용 ZIP 파일을 받아 압축을 풉니다.",
+    installDownload: ". GitHub Releases에서 Apple Silicon용 DMG 파일을 다운로드해 엽니다.",
     installOpen: "SnipTick.app을 ‘응용 프로그램’ 폴더로 옮긴 뒤 실행합니다. 메뉴 막대에 SnipTick 아이콘이 나타납니다.",
     installPermission: "첫 캡처를 시작하고 macOS 메시지가 표시되면 화면 기록을 허용합니다.",
     permissionHelp: "캡처가 차단되면 ‘시스템 설정 → 개인정보 보호 및 보안 → 화면 기록’(최신 macOS에서는 ‘화면 및 시스템 오디오 기록’)에서 SnipTick을 허용합니다. 안내가 표시되면 앱을 종료한 뒤 다시 실행하세요.",

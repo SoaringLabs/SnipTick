@@ -113,7 +113,7 @@ export default {
     intro: "SnipTickを設定すると、範囲やウインドウを撮影して、必要な場所に貼り付けられます。macOS 14.2以降を搭載したAppleシリコンMac向けの、無料のオープンソースアプリです。",
     contentsLabel: "このページの内容",
     installHeading: "インストールと権限の設定",
-    installDownload: "。GitHub ReleasesからAppleシリコン版のZIPを取得し、展開します。",
+    installDownload: "。GitHub ReleasesからAppleシリコン版のDMGをダウンロードして開きます。",
     installOpen: "SnipTick.appを「アプリケーション」フォルダに移動し、開きます。メニューバーにSnipTickのアイコンが表示されます。",
     installPermission: "初めて撮影するときにmacOSの確認画面が表示されたら、画面収録を許可します。",
     permissionHelp: "撮影できない場合は「システム設定」→「プライバシーとセキュリティ」で「画面収録」（新しいmacOSでは「画面とシステムオーディオ録音」）を開き、SnipTickを許可します。再起動を求められた場合は、アプリを終了して開き直します。",
