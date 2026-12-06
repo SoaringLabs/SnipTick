@@ -76,14 +76,14 @@ def main() -> None:
     output.parent.mkdir(exist_ok=True)
     width, height = 600, 310
     window_height = height + 60  # Space for the Finder title and status bars.
-    icon_y = 192
+    app_x, applications_x, icon_y = 158, 442, 192
     with TemporaryDirectory(prefix=".build-dmg-", dir=output.parent) as temporary:
         work = Path(temporary)
         image = work / output.name
         background = work / "background.png"
         subprocess.run(
             ["/usr/bin/swift", ROOT / "scripts/dmg-background.swift", background,
-             str(width), str(height), str(icon_y)],
+             str(width), str(height), str(app_x), str(applications_x), str(icon_y)],
             check=True,
         )
         build_dmg(str(image), "SnipTick", settings={
@@ -92,7 +92,7 @@ def main() -> None:
             "symlinks": {"Applications": "/Applications"},
             "background": str(background),
             "window_rect": ((140, 140), (width, window_height)),
-            "icon_locations": {APP_NAME: (158, icon_y), "Applications": (442, icon_y)},
+            "icon_locations": {APP_NAME: (app_x, icon_y), "Applications": (applications_x, icon_y)},
             "icon_size": 94,
             "text_size": 13,
             "grid_spacing": 64,
