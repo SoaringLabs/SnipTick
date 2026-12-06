@@ -27,15 +27,25 @@ const routes = ['', 'guide/'].flatMap((suffix) => languages.map(([lang, hreflang
   return { lang, hreflang, name, ogLocale, home, path: home + suffix, guide: home + 'guide/' };
 }));
 
-let scratch;
-let output;
-before(async () => {
-  scratch = await mkdtemp(join(tmpdir(), 'sniptick-seo-'));
-  await cp(fileURLToPath(new URL('./', import.meta.url)), scratch, {
+const runBuild = (cwd, env = {}) => promisify(execFile)(process.execPath, ['build.mjs'], {
+  cwd,
+  env: { ...process.env, POSTHOG_PROJECT_TOKEN: '', POSTHOG_HOST: '', VERCEL_ENV: '', ...env },
+});
+
+async function copyWebsite() {
+  const directory = await mkdtemp(join(tmpdir(), 'sniptick-site-'));
+  await cp(fileURLToPath(new URL('./', import.meta.url)), directory, {
     recursive: true,
     filter: (path) => !['dist', 'node_modules', '.vercel'].includes(basename(path)),
   });
-  await promisify(execFile)(process.execPath, ['build.mjs'], { cwd: scratch });
+  return directory;
+}
+
+let scratch;
+let output;
+before(async () => {
+  scratch = await copyWebsite();
+  await runBuild(scratch);
   output = join(scratch, 'dist');
 });
 after(async () => {
@@ -203,4 +213,96 @@ test('header shows the real star count and keeps the fallback for missing or inv
   assert.equal(menu.open, true);
   documentHandlers.get('click')({ target: {} });
   assert.equal(menu.open, false);
+});
+
+test('PostHog tracks pageviews and download activations on every locale when configured', async (t) => {
+  const directory = await copyWebsite();
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const token = 'phc_sniptick_test';
+  const host = 'https://eu.i.posthog.com';
+  await runBuild(directory, { POSTHOG_PROJECT_TOKEN: token, POSTHOG_HOST: host, VERCEL_ENV: 'production' });
+  const dist = join(directory, 'dist');
+  const script = await readFile(join(dist, 'analytics.js'), 'utf8');
+
+  for (const route of routes) {
+    const pageUrl = site + route.path;
+    const html = await readFile(join(dist, route.path, 'index.html'), 'utf8');
+    const tags = [...html.matchAll(/<script src="\/analytics\.js" defer data-project-token="([^"]+)" data-capture-url="([^"]+)"><\/script>/g)];
+    assert.equal(tags.length, 1, route.path);
+    const [, projectToken, captureUrl] = tags[0];
+    assert.equal(projectToken, token);
+    assert.equal(captureUrl, `${host}/i/v0/e/`);
+
+    const downloads = [...html.matchAll(/<a\b[^>]* href="([^"]+)" data-posthog-download="([^"]+)"/g)];
+    const placements = route.path === route.guide ? ['guide'] : ['hero', 'bottom'];
+    assert.deepEqual(downloads.map(([, href, placement]) => [href, placement]), placements.map((placement) => [release, placement]), route.path);
+
+    const links = placements.map((placement) => ({
+      dataset: { posthogDownload: placement },
+      handlers: new Map(),
+      addEventListener(type, handler) { this.handlers.set(type, handler); },
+    }));
+    const events = [];
+    runInNewContext(script, {
+      document: {
+        currentScript: { dataset: { projectToken, captureUrl } },
+        documentElement: { lang: route.lang },
+        querySelector(selector) {
+          assert.equal(selector, 'link[rel="canonical"]');
+          return { href: pageUrl };
+        },
+        querySelectorAll(selector) {
+          assert.equal(selector, 'a[data-posthog-download]');
+          return links;
+        },
+      },
+      crypto: { randomUUID: () => 'test-page-id' },
+      fetch(url, options) {
+        assert.equal(url, captureUrl);
+        assert.equal(options.method, 'POST');
+        assert.equal(options.headers['Content-Type'], 'application/json');
+        assert.equal(options.keepalive, true);
+        assert.equal(options.credentials, 'omit');
+        assert.equal(options.referrerPolicy, 'no-referrer');
+        events.push(JSON.parse(options.body));
+        return Promise.reject(new Error('network unavailable'));
+      },
+    });
+
+    const expected = (event, properties = {}) => ({
+      api_key: token,
+      event,
+      distinct_id: 'test-page-id',
+      properties: {
+        $current_url: pageUrl,
+        $process_person_profile: false,
+        $geoip_disable: true,
+        language: route.lang,
+        ...properties,
+      },
+    });
+    assert.deepEqual(events, [expected('$pageview')]);
+    for (const link of links) {
+      link.handlers.get('click')({ type: 'click', button: 0 });
+      link.handlers.get('auxclick')({ type: 'auxclick', button: 1 });
+      link.handlers.get('auxclick')({ type: 'auxclick', button: 2 });
+      link.handlers.get('click')({ type: 'click', button: 0, defaultPrevented: true });
+    }
+    assert.deepEqual(events.slice(1), placements.flatMap((placement) => [
+      expected('download_clicked', { placement }),
+      expected('download_clicked', { placement }),
+    ]));
+  }
+});
+
+test('PostHog stays off in unconfigured and preview builds and rejects private keys', async (t) => {
+  for (const { path } of routes) assert.doesNotMatch(await htmlFor(path), /<script src="\/analytics\.js"/, path);
+
+  const directory = await copyWebsite();
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const config = { POSTHOG_PROJECT_TOKEN: 'phc_sniptick_test', POSTHOG_HOST: 'https://us.i.posthog.com' };
+  await runBuild(directory, { ...config, VERCEL_ENV: 'preview' });
+  assert.doesNotMatch(await readFile(join(directory, 'dist', 'index.html'), 'utf8'), /analytics\.js|phc_sniptick_test/);
+  await assert.rejects(runBuild(directory, { ...config, POSTHOG_PROJECT_TOKEN: 'phx_private_test' }), /public PostHog project token/);
+  await assert.rejects(runBuild(directory, { ...config, POSTHOG_HOST: 'http://us.i.posthog.com' }), /HTTPS ingestion origin/);
 });

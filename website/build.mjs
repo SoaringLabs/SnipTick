@@ -11,6 +11,26 @@ const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' };
 const escapeHtml = (value) => value.replace(/[&<>"]/g, (character) => entities[character]);
 const scriptJson = (value) => JSON.stringify(value).replaceAll('<', '\\u003c');
 
+function postHogScript(env) {
+  if (env.VERCEL_ENV && env.VERCEL_ENV !== 'production') return '';
+
+  const token = env.POSTHOG_PROJECT_TOKEN?.trim() ?? '';
+  const host = env.POSTHOG_HOST?.trim() ?? '';
+  if (!token && !host) return '';
+  if (!/^phc_[\w-]+$/.test(token)) {
+    throw new Error('POSTHOG_PROJECT_TOKEN must be a public PostHog project token (phc_…).');
+  }
+
+  if (!URL.canParse(host)) throw new Error('POSTHOG_HOST must be an HTTPS ingestion origin.');
+  const url = new URL(host);
+  if (url.protocol !== 'https:' || url.href !== `${url.origin}/`) {
+    throw new Error('POSTHOG_HOST must be an HTTPS ingestion origin.');
+  }
+
+  const endpoint = escapeHtml(new URL('/i/v0/e/', url).href);
+  return `<script src="/analytics.js" defer data-project-token="${token}" data-capture-url="${endpoint}"></script>`;
+}
+
 function render(template, values, markup = {}) {
   return template.replace(/\[\[(\w+)\]\]/g, (_, name) => {
     if (Object.hasOwn(markup, name)) return markup[name];
@@ -71,8 +91,9 @@ function structuredData({ locale, copy }, canonical, isHome) {
   return scriptJson({ '@context': 'https://schema.org', '@graph': graph });
 }
 
+const analyticsScript = postHogScript(process.env);
 await mkdir(file('dist/'), { recursive: true });
-await Promise.all(['assets', 'styles.css', 'demo.js', 'header.js'].map((path) => (
+await Promise.all(['assets', 'styles.css', 'demo.js', 'header.js', 'analytics.js'].map((path) => (
   cp(file(path), file(`dist/${path}`), { recursive: true })
 )));
 
@@ -111,6 +132,7 @@ for (const { template, isHome, pages } of routeGroups) {
       structuredData: structuredData(page, canonical, isHome),
       content: render(template, values),
       guideCurrent: isHome ? '' : ' aria-current="page"',
+      analyticsScript,
       pageScripts: isHome
         ? `<script id="demo-copy" type="application/json">${scriptJson(locale.demo)}</script>\n<script src="/demo.js" defer></script>`
         : '',
