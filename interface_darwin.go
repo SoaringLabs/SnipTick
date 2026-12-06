@@ -17,7 +17,12 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-const settingsTitleBarHeight = 38
+const (
+	settingsWindowWidth    = 442
+	settingsTitleBarHeight = 38
+	settingsBodyHeight     = 346
+	settingsRowHeight      = 44
+)
 
 var settingsLanguageTags = [...]string{"", "zh-Hans", "en"}
 
@@ -47,6 +52,14 @@ func applySnipTickTheme(c *ui.Context) *ui.Theme {
 	return t
 }
 
+func settingsWindowHeight() int {
+	height := settingsTitleBarHeight + settingsBodyHeight
+	if isDevelopmentBuild() {
+		height -= settingsRowHeight + 1 // The login row and its divider.
+	}
+	return height
+}
+
 func (a *snipTick) settingsView(c *ui.Context) {
 	t := applySnipTickTheme(c)
 	titleColor := ui.Hex("#25252a")
@@ -54,6 +67,7 @@ func (a *snipTick) settingsView(c *ui.Context) {
 		titleColor = ui.Hex("#ececef")
 		t.Background = ui.Hex("#f5f5f7")
 		t.Surface = ui.RGB(255, 255, 255)
+		t.TextMuted = ui.Hex("#6e6e73")
 		c.SetTheme(t)
 	}
 	c.OnShortcut(ui.Cmd, ui.KeyW, a.hideSettings)
@@ -65,8 +79,8 @@ func (a *snipTick) settingsView(c *ui.Context) {
 	ui.Column(c).Fill().Children(func() {
 		ui.Row(c).Height(titleHeight).Shrink(0).Padding(0, titleInset).
 			AlignItems(ui.Center).Justify(ui.Center).Background(titleColor).
-			BorderWidth(0, 0, 1).BorderColor(t.Border).DragWindow().Children(func() {
-			ui.Text(c, localized(appDisplayName()+" Settings")).FontSize(13).Bold().SingleLine()
+			BorderWidth(0, 0, 1).BorderColor(settingsHairline(c)).DragWindow().Children(func() {
+			ui.Text(c, localized(appDisplayName()+" Settings")).FontSize(13).FontWeight(600).SingleLine()
 		})
 		a.settingsBody(c, height-titleHeight)
 	})
@@ -75,13 +89,13 @@ func (a *snipTick) settingsView(c *ui.Context) {
 func (a *snipTick) settingsBody(c *ui.Context, height float32) {
 	t := c.Theme()
 	ui.Scroll(c).Grow(1).Children(func() {
-		ui.Column(c).AlignSelf(ui.Stretch).Shrink(0).MinHeight(height).Padding(16, 18).Gap(13).Children(func() {
+		ui.Column(c).AlignSelf(ui.Stretch).Shrink(0).MinHeight(height).Padding(14, 16).Gap(12).Children(func() {
 			if !a.permission {
 				a.capturePermissionNotice(c)
 			}
 			settingsGroup(c, localized("Screenshot"), func() {
 				a.shortcutSettingsRow(c)
-				ui.Divider(c)
+				ui.Divider(c).Background(settingsHairline(c))
 				settingsRow(c, localized("Play Capture Sound"), func(label string) {
 					if ui.Switch(c, &a.prefs.CaptureSound).Label(label).Changed() {
 						a.status = ""
@@ -91,10 +105,10 @@ func (a *snipTick) settingsBody(c *ui.Context, height float32) {
 			})
 			settingsGroup(c, localized("System"), func() {
 				a.languageSettingsRow(c)
-				ui.Divider(c)
+				ui.Divider(c).Background(settingsHairline(c))
 				if !isDevelopmentBuild() {
 					ui.Column(c).Children(func() { a.loginItemView(c) })
-					ui.Divider(c)
+					ui.Divider(c).Background(settingsHairline(c))
 				}
 				settingsRow(c, localized("Screen Recording Permission"), func(string) {
 					label, color := localized("Not Authorized"), t.Warning
@@ -119,14 +133,25 @@ func (a *snipTick) settingsBody(c *ui.Context, height float32) {
 func settingsGroup(c *ui.Context, label string, content func()) {
 	t := c.Theme()
 	ui.Column(c).Gap(5).Children(func() {
-		ui.Text(c, label).Padding(0, 2).FontSize(11).Bold().TextColor(t.TextMuted)
-		ui.Column(c).Padding(2, 12).Radius(10).Background(t.Surface).Border(1, t.Border).Children(content)
+		ui.Text(c, label).Padding(0, 10).FontSize(11).FontWeight(600).TextColor(t.TextMuted)
+		ui.Column(c).Padding(0, 12).Radius(10).Background(t.Surface).Border(1, settingsHairline(c)).Children(content)
 	})
 }
 
+func settingsHairline(c *ui.Context) ui.Color {
+	t := c.Theme()
+	if c.Preferences().HighContrast {
+		return t.Border
+	}
+	if t.Dark {
+		return ui.RGBA(255, 255, 255, 0.075)
+	}
+	return ui.RGBA(0, 0, 0, 0.07)
+}
+
 func settingsRow(c *ui.Context, label string, controls func(string)) {
-	ui.Row(c).MinHeight(37).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, label).Grow(1).FontSize(13).Wrap()
+	ui.Row(c).MinHeight(settingsRowHeight).Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, label).Grow(1).FontSize(13).FontWeight(500).Wrap()
 		controls(label)
 	})
 }
@@ -139,7 +164,7 @@ func (a *snipTick) shortcutSettingsRow(c *ui.Context) {
 			if a.recording {
 				label = localized("Press a shortcut…")
 			}
-			ui.Button(c, label).Size(118, 26).Label(localized("Record Screenshot Shortcut")).OnClick(func() {
+			ui.Button(c, label).MinWidth(96).Height(26).Padding(0, 10).Label(localized("Record Screenshot Shortcut")).OnClick(func() {
 				if a.recording {
 					a.stopRecording()
 				} else {
@@ -148,7 +173,7 @@ func (a *snipTick) shortcutSettingsRow(c *ui.Context) {
 			})
 			defaultKey := defaultScreenshotShortcut()
 			resetLabel := localized("Reset to Default")
-			ui.Button(c, "").Size(28, 26).Padding(0).Label(resetLabel).Tooltip(resetLabel).
+			ui.Button(c, "").Size(26, 26).Padding(0).Label(resetLabel).Tooltip(resetLabel).
 				Disabled(!a.recording && a.registered && a.prefs.Shortcut == defaultKey).OnClick(func() {
 				a.stopRecording()
 				a.setShortcut(defaultKey)
@@ -165,7 +190,8 @@ func (a *snipTick) shortcutSettingsRow(c *ui.Context) {
 func (a *snipTick) languageSettingsRow(c *ui.Context) {
 	settingsRow(c, localized("Language"), func(label string) {
 		choices := settingsLanguageLabels()
-		if ui.Select(c, &a.language, choices[:]).Label(label).Width(154).Changed() {
+		if ui.Select(c, &a.language, choices[:]).Label(label).MinWidth(118).
+			Height(26).Padding(0, 10).FontSize(12).Changed() {
 			tag := settingsLanguageTags[slices.Index(choices[:], a.language)]
 			a.settings.Update(func() {
 				mygo.App.SetLocale(tag)
@@ -195,10 +221,10 @@ func (a *snipTick) capturePermissionNotice(c *ui.Context) {
 
 func (a *snipTick) settingsFooter(c *ui.Context) {
 	t := c.Theme()
-	ui.Column(c).Gap(5).Padding(0, 3).Children(func() {
-		ui.Row(c).Gap(8).MinHeight(27).AlignItems(ui.Center).Children(func() {
+	ui.Column(c).Gap(5).Padding(0, 4).Children(func() {
+		ui.Row(c).Gap(7).MinHeight(26).AlignItems(ui.Center).Children(func() {
 			if logo := appLogoBitmap(); logo != nil {
-				ui.Image(c, logo).Size(18, 18).Fit(ui.Contain).Label(localized("SnipTick Logo"))
+				ui.Image(c, logo).Size(22, 22).Fit(ui.Contain).Label(localized("SnipTick Logo"))
 			}
 			version := localized("Unknown Version")
 			if display := formatDisplayVersion(a.version, buildCommit); display != "" {
@@ -212,7 +238,7 @@ func (a *snipTick) settingsFooter(c *ui.Context) {
 				c.After(100 * time.Millisecond)
 			}
 			dev := isDevelopmentBuild()
-			button := ui.Button(c, checkLabel).Height(28).Padding(0, 12).
+			button := ui.Button(c, checkLabel).Height(26).Padding(0, 10).FontSize(12).
 				Disabled(dev || a.checking || a.installingUpdate || a.version == "").
 				OnClick(func() { a.checkForUpdate(true) })
 			if dev {
