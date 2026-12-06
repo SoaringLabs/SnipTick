@@ -178,8 +178,15 @@ func TestSettingsPermissionAndShortcutFeedback(t *testing.T) {
 			if !found || update.Disabled != isDevelopmentBuild() {
 				t.Error("expected the update button enabled only in the release build")
 			}
+			website, found := view.AccessByRole(ui.RoleLink, localized("Visit the SnipTick website"))
+			if !found || website.Disabled || !website.Focusable || website.Offscreen {
+				t.Error("expected a visible, keyboard-focusable website link in the footer")
+			}
 			logo, _ := view.Find(localized("SnipTick Logo"))
 			footerCenter := logo.Y + logo.H/2
+			if math.Abs(float64(website.Bounds.Y+website.Bounds.H/2-footerCenter)) > 1 {
+				t.Error("expected the website link centered vertically with the footer icon")
+			}
 			version := appDisplayName() + " " + formatDisplayVersion(a.version, buildCommit)
 			for _, text := range []string{version, localized("Check for Updates")} {
 				box, found := view.Find(text)

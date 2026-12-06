@@ -10,7 +10,7 @@
 
 Press <kbd>⌥⇧4</kbd>, capture a region or window, and paste the full-resolution screenshot.
 
-[**Download for Mac**](https://github.com/SoaringLabs/SnipTick/releases/latest) · [Quick start](#quick-start) · [Changelog](CHANGELOG.en.md)
+[**Download for Mac**](https://github.com/SoaringLabs/SnipTick/releases/latest) · [Website](https://sniptick.soaring-labs.com/) · [Quick start](#quick-start) · [Changelog](CHANGELOG.en.md)
 
 <sub>macOS 14.2+ · Apple silicon · [MIT License](LICENSE)</sub>
 

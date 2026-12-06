@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="[[lang]]">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="[[description]]">
+<title>[[title]]</title>
+<link rel="icon" href="/assets/sniptick.png" type="image/png">
+<link rel="stylesheet" href="/styles.css">
+<link rel="canonical" href="[[canonical]]">
+<link rel="alternate" hreflang="en" href="https://sniptick.soaring-labs.com/">
+<link rel="alternate" hreflang="zh-CN" href="https://sniptick.soaring-labs.com/zh-CN/">
+<link rel="alternate" hreflang="x-default" href="https://sniptick.soaring-labs.com/">
+<meta property="og:site_name" content="SnipTick">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="[[ogLocale]]">
+<meta property="og:locale:alternate" content="[[ogAlternate]]">
+<meta property="og:title" content="[[title]]">
+<meta property="og:description" content="[[description]]">
+<meta property="og:url" content="[[canonical]]">
+<meta property="og:image" content="https://sniptick.soaring-labs.com/assets/share-[[lang]].jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="600">
+<meta property="og:image:alt" content="[[shareAlt]]">
+<meta name="twitter:card" content="summary_large_image">
+</head>
+<body>
+<div class="site">
+  <header class="nav wrap">
+    <div class="brand">
+      <img src="/assets/sniptick.png" width="32" height="32" alt="">
+      SnipTick
+    </div>
+    <nav class="nav-links" aria-label="[[navigation]]">
+      <a class="link" href="https://github.com/SoaringLabs/SnipTick">GitHub <span aria-hidden="true">↗</span></a>
+      <a class="link language-link" lang="[[alternateLang]]" hreflang="[[alternateLang]]" href="[[alternatePath]]">[[alternateLabel]]</a>
+    </nav>
+  </header>
+
+  <main class="wrap">
+    <section class="hero" aria-labelledby="headline">
+      <div class="hero-intro">
+        <h1 id="headline">[[headline]]<span class="hero-line">[[headlineAccent]]</span></h1>
+        <p class="hero-copy">[[heroBeforeKey]]<kbd class="key">⌥⇧4</kbd>[[heroAfterKey]]</p>
+      </div>
+      <div class="hero-actions">
+        <a class="download" href="https://github.com/SoaringLabs/SnipTick/releases/latest">[[download]] <span aria-hidden="true">↓</span></a>
+        <p class="platform">[[compatibility]]</p>
+      </div>
+    </section>
+
+    <section class="demo" aria-labelledby="demo-title">
+      <div class="demo-bar">
+        <h2 class="demo-title" id="demo-title">[[demoTitle]]</h2>
+        <div class="mode-picker" role="group" aria-label="[[modeLabel]]">
+          <button class="mode" type="button" data-mode="region" aria-pressed="true"><span>[[region]]</span></button>
+          <button class="mode" type="button" data-mode="window" aria-pressed="false"><span>[[window]]</span></button>
+        </div>
+      </div>
+
+      <div class="stage" data-mode="region" data-step="capture">
+        <div class="sample" tabindex="0" aria-label="[[sampleLabel]]" aria-describedby="demo-status">
+          <div class="window-content">
+            <div class="window-bar" aria-hidden="true">
+              <span class="lights"><i></i><i></i><i></i></span>
+              <span>[[coastline]]</span>
+            </div>
+            <img class="art" src="/assets/coastline.png" width="413" height="283" alt="[[coastlineAlt]]" draggable="false">
+          </div>
+          <div class="overlay" aria-hidden="true">
+            <div class="selection"><span class="capture-flash"></span><span class="measure"></span></div>
+          </div>
+        </div>
+        <div class="draft" aria-hidden="true">
+          <div class="draft-title">[[draft]]</div>
+          <div class="draft-preview"></div>
+        </div>
+      </div>
+
+      <div class="demo-foot">
+        <p class="status" id="demo-status" role="status" aria-atomic="true">[[dragPrompt]]</p>
+        <button class="action" type="button" data-step="capture">
+          <span class="action-label">[[copy]]</span>
+          <kbd class="key" aria-hidden="true">↵</kbd>
+        </button>
+      </div>
+    </section>
+
+    <section class="extras" aria-labelledby="extras-title">
+      <h2 id="extras-title">[[extrasTitle]]</h2>
+      <div class="details-list">
+        <details>
+          <summary>[[previewTitle]]</summary>
+          <div class="detail-body">
+            <p>[[previewBody]]</p>
+            <img loading="lazy" decoding="async" class="preview-photo" src="/assets/webhook-preview.png" alt="[[previewAlt]]">
+          </div>
+        </details>
+        <details>
+          <summary>[[markupTitle]]</summary>
+          <div class="detail-body">
+            <p>[[markupBody]]</p>
+            <img loading="lazy" decoding="async" src="/assets/webhook-capture.png" alt="[[markupAlt]]">
+          </div>
+        </details>
+        <details>
+          <summary>[[textTitle]]</summary>
+          <div class="detail-body">
+            <p>[[textBody]]</p>
+            <img loading="lazy" decoding="async" src="/assets/webhook-text.png" alt="[[textAlt]]">
+          </div>
+        </details>
+      </div>
+    </section>
+    <section class="install" aria-labelledby="install-title">
+      <h2 id="install-title">[[installTitle]]</h2>
+      <p>[[installBody]]</p>
+    </section>
+  </main>
+
+  <footer class="footer wrap">
+    <a class="link" href="https://github.com/SoaringLabs/SnipTick/blob/main/LICENSE">[[license]]</a>
+    <a class="link" href="https://github.com/SoaringLabs/SnipTick/issues">[[support]] <span aria-hidden="true">↗</span></a>
+    <a class="link" href="https://github.com/SoaringLabs/SnipTick/releases">[[releases]] <span aria-hidden="true">↗</span></a>
+  </footer>
+</div>
+<script id="demo-copy" type="application/json">[[demoCopyJson]]</script>
+<script src="/demo.js" defer></script>
+</body>
+</html>

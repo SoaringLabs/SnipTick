@@ -10,7 +10,7 @@
 
 按 <kbd>⌥⇧4</kbd> 开始，截下需要的区域或窗口，确认后直接粘贴原尺寸截图。
 
-[**下载 Mac 版**](https://github.com/SoaringLabs/SnipTick/releases/latest) · [快速上手](#快速上手) · [更新记录](CHANGELOG.md)
+[**下载 Mac 版**](https://github.com/SoaringLabs/SnipTick/releases/latest) · [官网](https://sniptick.soaring-labs.com/zh-CN/) · [快速上手](#快速上手) · [更新记录](CHANGELOG.md)
 
 <sub>macOS 14.2+ · Apple 芯片 · [MIT 许可证](LICENSE)</sub>
 

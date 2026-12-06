@@ -22,6 +22,7 @@ const (
 	settingsTitleBarHeight = 38
 	settingsBodyHeight     = 346
 	settingsRowHeight      = 44
+	snipTickWebsiteURL     = "https://sniptick.soaring-labs.com/"
 )
 
 var settingsLanguageTags = [...]string{"", "zh-Hans", "en"}
@@ -231,6 +232,19 @@ func (a *snipTick) settingsFooter(c *ui.Context) {
 				version = fmt.Sprintf("%s %s", appDisplayName(), display)
 			}
 			ui.Text(c, version).Grow(1).FontSize(12).TextColor(t.TextMuted).Wrap()
+			ui.Link(c, localized("Website ↗"), "").FontSize(12).Label(localized("Visit the SnipTick website")).OnClick(func() {
+				url := snipTickWebsiteURL
+				if mygo.App.Locale() == "zh-Hans" {
+					url += "zh-CN/"
+				}
+				message := localized("Couldn’t open the website. Try again.")
+				if err := mygo.Shell.OpenExternal(url); err != nil {
+					a.status = message
+				} else if a.status == message {
+					a.status = ""
+				}
+				a.settings.Invalidate()
+			})
 			checkLabel := localized("Check for Updates")
 			if a.checking {
 				checkLabel = localized("Checking…")
