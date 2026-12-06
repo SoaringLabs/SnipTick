@@ -88,7 +88,7 @@ if [[ "${1-dev}" == prod ]]; then
     build_binary arm64 "$staging/arm64"
     build_binary amd64 "$staging/amd64"
     xcrun lipo -create "$staging/arm64" "$staging/amd64" -output "$executable"
-    xcrun lipo -verify_arch arm64 x86_64 "$executable"
+    xcrun lipo "$executable" -verify_arch arm64 x86_64
 else
     build_binary "$(go env GOARCH)" "$executable"
 fi
