@@ -7,6 +7,10 @@ let height = Int(arguments[3])!
 let appX = CGFloat(Int(arguments[4])!)
 let applicationsX = CGFloat(Int(arguments[5])!)
 let iconY = CGFloat(Int(arguments[6])!)
+let photoURL = URL(fileURLWithPath: arguments[7])
+guard let photo = NSImage(contentsOf: photoURL) else {
+    throw CocoaError(.fileReadCorruptFile, userInfo: [NSURLErrorKey: photoURL])
+}
 
 func color(_ rgb: UInt32) -> NSColor {
     NSColor(
@@ -17,69 +21,69 @@ func color(_ rgb: UInt32) -> NSColor {
     )
 }
 
-func drawCentered(_ value: String, top: CGFloat, font: NSFont, color: NSColor) {
+func drawText(_ value: String, top: CGFloat, font: NSFont, color: NSColor, leading: CGFloat? = nil) {
     let text = NSAttributedString(string: value, attributes: [
         .font: font,
         .foregroundColor: color,
     ])
     let size = text.size()
-    text.draw(at: CGPoint(x: (CGFloat(width) - size.width) / 2, y: CGFloat(height) - top - size.height))
+    let x = leading ?? (CGFloat(width) - size.width) / 2
+    text.draw(at: CGPoint(x: x, y: CGFloat(height) - top - size.height))
 }
 
-func drawGlow(at center: CGPoint, radius: CGFloat, tint: NSColor) {
-    NSGradient(starting: tint, ending: tint.withAlphaComponent(0))!.draw(
-        fromCenter: center, radius: 0, toCenter: center, radius: radius, options: []
+func drawCaptureHeader(in frame: CGRect, accent: NSColor) {
+    let scale = max(frame.width / photo.size.width, frame.height / photo.size.height)
+    let size = CGSize(width: photo.size.width * scale, height: photo.size.height * scale)
+    let photoBounds = CGRect(
+        x: frame.midX - size.width / 2, y: frame.midY - size.height / 2,
+        width: size.width, height: size.height
     )
-}
+    NSGraphicsContext.saveGraphicsState()
+    NSBezierPath(rect: frame).addClip()
+    NSGraphicsContext.current?.imageInterpolation = .high
+    photo.draw(in: photoBounds)
+    NSGraphicsContext.restoreGraphicsState()
 
-func drawSelection(at center: CGPoint, tint: NSColor, captionColor: NSColor) {
-    let box = CGRect(x: center.x - 64, y: center.y - 43, width: 128, height: 96)
-    let surface = NSBezierPath(roundedRect: box, xRadius: 19, yRadius: 19)
-    NSColor.white.withAlphaComponent(0.56).setFill()
-    surface.fill()
-    tint.withAlphaComponent(0.22).setStroke()
-    surface.lineWidth = 1
-    surface.stroke()
+    let selection = CGRect(x: 259, y: frame.maxY - 122, width: 257, height: 109)
+    let mask = NSBezierPath(rect: frame)
+    mask.appendRect(selection)
+    mask.windingRule = .evenOdd
+    color(0x1A264A).withAlphaComponent(0.48).setFill()
+    mask.fill()
 
-    let corners = NSBezierPath()
-    for xDirection: CGFloat in [-1, 1] {
-        for yDirection: CGFloat in [-1, 1] {
-            let x = box.midX + xDirection * (box.width / 2 + 4)
-            let y = box.midY + yDirection * (box.height / 2 + 4)
-            corners.move(to: CGPoint(x: x, y: y - yDirection * 12))
-            corners.line(to: CGPoint(x: x, y: y - yDirection * 4))
-            corners.curve(
-                to: CGPoint(x: x - xDirection * 4, y: y),
-                controlPoint1: CGPoint(x: x, y: y - yDirection * 2),
-                controlPoint2: CGPoint(x: x - xDirection * 2, y: y)
-            )
-            corners.line(to: CGPoint(x: x - xDirection * 12, y: y))
-        }
-    }
-    tint.setStroke()
-    corners.lineWidth = 2.5
-    corners.lineCapStyle = .round
-    corners.stroke()
+    let outline = NSBezierPath(rect: selection)
+    accent.setStroke()
+    outline.lineWidth = 1.5
+    outline.stroke()
+    let innerOutline = NSBezierPath(rect: selection.insetBy(dx: 1, dy: 1))
+    NSColor.white.withAlphaComponent(0.8).setStroke()
+    innerOutline.lineWidth = 0.65
+    innerOutline.stroke()
 
-    // Finder draws its own dark or light icon labels over these midtone captions.
-    let caption = CGRect(x: center.x - 67, y: center.y - 77, width: 134, height: 25)
-    captionColor.setFill()
-    NSBezierPath(roundedRect: caption, xRadius: 12.5, yRadius: 12.5).fill()
+    let crosshair = NSBezierPath()
+    let center = CGPoint(x: selection.maxX, y: selection.minY)
+    crosshair.move(to: CGPoint(x: center.x - 8, y: center.y))
+    crosshair.line(to: CGPoint(x: center.x + 8, y: center.y))
+    crosshair.move(to: CGPoint(x: center.x, y: center.y - 8))
+    crosshair.line(to: CGPoint(x: center.x, y: center.y + 8))
+    crosshair.lineCapStyle = .round
+    color(0x20202A).setStroke()
+    crosshair.lineWidth = 3.6
+    crosshair.stroke()
+    NSColor.white.setStroke()
+    crosshair.lineWidth = 1.9
+    crosshair.stroke()
 }
 
 func drawDragArrow(at center: CGPoint, tint: NSColor) {
     let arrow = NSBezierPath()
-    arrow.move(to: CGPoint(x: center.x - 45, y: center.y - 7))
-    arrow.curve(
-        to: CGPoint(x: center.x + 42, y: center.y + 7),
-        controlPoint1: CGPoint(x: center.x - 12, y: center.y - 7),
-        controlPoint2: CGPoint(x: center.x + 8, y: center.y + 7)
-    )
-    arrow.move(to: CGPoint(x: center.x + 30, y: center.y + 18))
-    arrow.line(to: CGPoint(x: center.x + 42, y: center.y + 7))
-    arrow.line(to: CGPoint(x: center.x + 30, y: center.y - 4))
+    arrow.move(to: CGPoint(x: center.x - 20, y: center.y))
+    arrow.line(to: CGPoint(x: center.x + 20, y: center.y))
+    arrow.move(to: CGPoint(x: center.x + 11, y: center.y + 9))
+    arrow.line(to: CGPoint(x: center.x + 20, y: center.y))
+    arrow.line(to: CGPoint(x: center.x + 11, y: center.y - 9))
     tint.setStroke()
-    arrow.lineWidth = 3
+    arrow.lineWidth = 2.8
     arrow.lineCapStyle = .round
     arrow.lineJoinStyle = .round
     arrow.stroke()
@@ -103,34 +107,31 @@ func render() -> NSBitmapImageRep {
     NSGraphicsContext.current = graphics
 
     let bounds = CGRect(x: 0, y: 0, width: width, height: height)
-    let violet = color(0x5145CD)
-    let blue = color(0x3875C8)
-    NSGradient(starting: color(0xFDFCFF), ending: color(0xEDEAFF))!.draw(in: bounds, angle: 270)
-    drawGlow(at: CGPoint(x: appX - 26, y: 85), radius: 228, tint: color(0xC7ACFF).withAlphaComponent(0.77))
-    drawGlow(
-        at: CGPoint(x: applicationsX + 44, y: 89),
-        radius: 240,
-        tint: color(0xAFE3FF).withAlphaComponent(0.85)
+    let accent = color(0x5145CD)
+    color(0xFBF7F2).setFill()
+    bounds.fill()
+    let header = CGRect(x: 0, y: bounds.height - 134, width: bounds.width, height: 134)
+    drawCaptureHeader(in: header, accent: accent)
+
+    drawText("SnipTick", top: 25, font: .systemFont(ofSize: 32, weight: .bold), color: .white, leading: 39)
+    drawText(
+        "Quick Mac screenshots", top: 64, font: .systemFont(ofSize: 14, weight: .semibold),
+        color: .white, leading: 39
+    )
+    drawText(
+        "轻量 Mac 截图工具", top: 84, font: .systemFont(ofSize: 13, weight: .medium),
+        color: color(0xEDF1FA), leading: 39
     )
 
-    drawCentered("SnipTick", top: 27, font: .systemFont(ofSize: 34, weight: .bold), color: color(0x201942))
-    drawCentered(
-        "Drag SnipTick to Applications",
-        top: 75,
-        font: .systemFont(ofSize: 15, weight: .semibold),
-        color: color(0x322B60)
+    drawText(
+        "Drag SnipTick to Applications", top: 144, font: .systemFont(ofSize: 15, weight: .semibold),
+        color: color(0x23232B)
     )
-    drawCentered(
-        "将 SnipTick 拖到「应用程序」",
-        top: 98,
-        font: .systemFont(ofSize: 13, weight: .medium),
-        color: color(0x534D76)
+    drawText(
+        "将 SnipTick 拖到「应用程序」", top: 163, font: .systemFont(ofSize: 13, weight: .medium),
+        color: color(0x575762)
     )
-
-    let itemY = bounds.height - iconY
-    drawSelection(at: CGPoint(x: appX, y: itemY), tint: violet, captionColor: color(0x806D9C))
-    drawSelection(at: CGPoint(x: applicationsX, y: itemY), tint: blue, captionColor: color(0x5E7891))
-    drawDragArrow(at: CGPoint(x: (appX + applicationsX) / 2, y: itemY), tint: violet)
+    drawDragArrow(at: CGPoint(x: (appX + applicationsX) / 2, y: bounds.height - iconY), tint: accent)
 
     NSGraphicsContext.restoreGraphicsState()
     return bitmap
