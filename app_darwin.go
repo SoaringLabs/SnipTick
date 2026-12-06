@@ -102,13 +102,10 @@ func (a *snipTick) ready() {
 	}
 	a.language = settingsLanguageLabel(mygo.App.ChosenLocale())
 
-	settingsHeight := 350
-	if isDevelopmentBuild() {
-		settingsHeight = 308
-	}
 	a.settings = mygo.NewWindow(mygo.WindowOptions{
-		Title: localized(appDisplayName() + " Settings"), Width: 442, Height: settingsHeight, UseContentSize: true,
-		Hidden: true, DisableResize: true, DisableMinimize: true, DisableMaximize: true,
+		Title: localized(appDisplayName() + " Settings"), Width: settingsWindowWidth, Height: settingsWindowHeight(), UseContentSize: true,
+		TitleBarStyle: mygo.TitleBarHidden,
+		Hidden:        true, DisableResize: true, DisableMinimize: true, DisableMaximize: true,
 		DisableFullScreen: true, Content: ui.View(a.settingsView),
 	})
 	a.preview = mygo.NewWindow(mygo.WindowOptions{

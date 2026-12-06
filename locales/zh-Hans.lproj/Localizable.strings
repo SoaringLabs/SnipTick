@@ -76,6 +76,7 @@
 "Preparing Screenshot…" = "正在准备截图…";
 "Quit SnipTick" = "退出 SnipTick";
 "Quit SnipTick Dev" = "退出 SnipTick Dev";
+"Rebuild SnipTick Dev to update it." = "重新构建 SnipTick Dev 即可更新。";
 "Recognizing Text…" = "正在识别文字…";
 "Recognize Text" = "识别文字";
 "Recognized Text" = "识别结果";

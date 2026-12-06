@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"image/color"
 	"image/png"
+	"math"
 	"os"
 	"strings"
 	"testing"
@@ -109,10 +111,10 @@ func TestSettingsFooterRendersLogo(t *testing.T) {
 		{name: "dark", dark: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			view := ui.NewTesterWith(a.settingsView, 442, 350, ui.TesterOptions{Dark: tc.dark})
+			view := ui.NewTesterWith(a.settingsView, settingsWindowWidth, settingsWindowHeight(), ui.TesterOptions{Dark: tc.dark})
 			logo, found := view.Find(localized("SnipTick Logo"))
 			permission, _ := view.Find(localized("Screen Recording Permission"))
-			if !found || logo.Y <= permission.Y || logo.Y+logo.H > 350 {
+			if !found || logo.Y <= permission.Y || logo.Y+logo.H > float32(settingsWindowHeight()) {
 				t.Fatalf("expected the logo in the visible settings footer, got %+v", logo)
 			}
 			img := view.Image()
@@ -139,10 +141,9 @@ func TestSettingsPermissionAndShortcutFeedback(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		bundleID string
-		height   int
 	}{
-		{name: "release", bundleID: productionBundleID, height: 350},
-		{name: "development", bundleID: productionBundleID + ".dev", height: 308},
+		{name: "release", bundleID: productionBundleID},
+		{name: "development", bundleID: productionBundleID + ".dev"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			appBundleID = tc.bundleID
@@ -150,20 +151,51 @@ func TestSettingsPermissionAndShortcutFeedback(t *testing.T) {
 				prefs: defaultPreferences(), language: settingsLanguageLabel(""),
 				version: "0.3.1", permission: true, registered: true,
 			}
-			view := ui.NewTester(a.settingsView, 442, tc.height)
+			height := settingsWindowHeight()
+			view := ui.NewTester(a.settingsView, settingsWindowWidth, height)
 			visible := func(label string) bool {
 				bounds, found := view.Find(localized(label))
-				return found && bounds.Y >= 0 && bounds.Y+bounds.H <= float32(tc.height)
+				return found && bounds.Y >= 0 && bounds.Y+bounds.H <= float32(height)
 			}
 			for _, label := range []string{"Screenshot Shortcut", "Play Capture Sound", "Language", "Allowed"} {
 				if !visible(label) {
 					t.Errorf("expected %q in the visible settings", label)
 				}
 			}
-			for _, label := range []string{"Launch at Login", "Check for Updates"} {
-				if visible(label) == isDevelopmentBuild() {
-					t.Errorf("unexpected visibility for %q", label)
+			shortcutRow, _ := view.Find(localized("Screenshot Shortcut"))
+			soundRow, _ := view.Find(localized("Play Capture Sound"))
+			if distance := soundRow.Y - shortcutRow.Y; math.Abs(float64(distance-45)) > 1 {
+				t.Errorf("expected 44-point rows with a divider, got %.1f points between labels", distance)
+			}
+			if visible("Launch at Login") == isDevelopmentBuild() {
+				t.Error("unexpected visibility for Launch at Login")
+			}
+			if !visible("Check for Updates") {
+				t.Error("expected Check for Updates in the visible footer")
+			}
+
+			update, found := view.AccessByRole(ui.RoleButton, localized("Check for Updates"))
+			if !found || update.Disabled != isDevelopmentBuild() {
+				t.Error("expected the update button enabled only in the release build")
+			}
+			logo, _ := view.Find(localized("SnipTick Logo"))
+			footerCenter := logo.Y + logo.H/2
+			version := appDisplayName() + " " + formatDisplayVersion(a.version, buildCommit)
+			for _, text := range []string{version, localized("Check for Updates")} {
+				box, found := view.Find(text)
+				if !found || math.Abs(float64(box.Y+box.H/2-footerCenter)) > 1 {
+					t.Errorf("expected %q centered vertically with the footer icon", text)
 				}
+			}
+
+			permission, _ := view.Find(localized("Screen Recording Permission"))
+			permissionCenter := permission.Y + permission.H/2
+			// The last row ends half a row below the permission label,
+			// followed by the group's one-point border.
+			spaceAbove := footerCenter - (permissionCenter + settingsRowHeight/2 + 1)
+			spaceBelow := float32(height) - footerCenter
+			if math.Abs(float64(spaceAbove-spaceBelow)) > 5 {
+				t.Errorf("footer center has %.1f points above and %.1f below", spaceAbove, spaceBelow)
 			}
 			if visible("Request Permission") || visible("Open System Settings") {
 				t.Error("authorized settings should not show permission actions")
@@ -184,5 +216,28 @@ func TestSettingsPermissionAndShortcutFeedback(t *testing.T) {
 				t.Error("shortcut error should appear between the shortcut and sound rows")
 			}
 		})
+	}
+}
+
+func TestSettingsLightSurfaces(t *testing.T) {
+	a := snipTick{prefs: defaultPreferences(), permission: true}
+	view := ui.NewTesterWith(a.settingsView, settingsWindowWidth, settingsWindowHeight(), ui.TesterOptions{Dark: false})
+	row, found := view.Find(localized("Screenshot Shortcut"))
+	if !found {
+		t.Fatal("expected screenshot settings")
+	}
+	y := int(row.Y + row.H/2)
+	for _, sample := range []struct {
+		name string
+		x, y int
+		want color.RGBA
+	}{
+		{"title bar", 120, 12, color.RGBA{0xec, 0xec, 0xef, 0xff}},
+		{"window background", 8, y, color.RGBA{0xf5, 0xf5, 0xf7, 0xff}},
+		{"settings group", 24, y, color.RGBA{0xff, 0xff, 0xff, 0xff}},
+	} {
+		if got := view.Image().RGBAAt(sample.x, sample.y); got != sample.want {
+			t.Errorf("%s color = %v, want %v", sample.name, got, sample.want)
+		}
 	}
 }
