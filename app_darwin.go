@@ -104,8 +104,9 @@ func (a *snipTick) ready() {
 
 	a.settings = mygo.NewWindow(mygo.WindowOptions{
 		Title: localized(appDisplayName() + " Settings"), Width: settingsWindowWidth, Height: settingsWindowHeight(), UseContentSize: true,
+		MinWidth: 400, MinHeight: 260,
 		TitleBarStyle: mygo.TitleBarHidden,
-		Hidden:        true, DisableResize: true, DisableMinimize: true, DisableMaximize: true,
+		Hidden:        true, DisableMinimize: true, DisableMaximize: true,
 		DisableFullScreen: true, Content: ui.View(a.settingsView),
 	})
 	a.preview = mygo.NewWindow(mygo.WindowOptions{
