@@ -107,9 +107,12 @@ for (const btn of cmodeBtns) {
 }
 for (const jumper of document.querySelectorAll('[data-jump]')) {
   jumper.addEventListener('click', (event) => {
+    const featureLink = jumper.matches('a');
+    if (featureLink && (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)) return;
+    if (featureLink) event.preventDefault();
     event.stopPropagation();
     setStep(jumper.dataset.jump);
-    if (jumper.classList.contains('spec-card')) {
+    if (featureLink) {
       document.getElementById('workbench').scrollIntoView({
         behavior: reducedMotion.matches ? 'auto' : 'smooth',
         block: 'nearest',

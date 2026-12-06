@@ -1,0 +1,57 @@
+    <main class="guide">
+      <header class="guide-header">
+        <h1>[[heading]]</h1>
+        <p>[[intro]]</p>
+        <nav class="guide-contents" aria-label="[[contentsLabel]]">
+          <a class="text-link" href="#install">[[installHeading]]</a>
+          <a class="text-link" href="#capture">[[captureHeading]]</a>
+          <a class="text-link" href="#save">[[saveHeading]]</a>
+          <a class="text-link" href="#ocr">[[ocrHeading]]</a>
+        </nav>
+      </header>
+
+      <section class="guide-section" id="install" aria-labelledby="install-title">
+        <h2 id="install-title">[[installHeading]]</h2>
+        <ol>
+          <li><a class="text-link" href="[[releaseUrl]]">[[download]]</a>[[installDownload]]</li>
+          <li>[[installOpen]]</li>
+          <li>[[installPermission]]</li>
+        </ol>
+        <p>[[permissionHelp]]</p>
+      </section>
+
+      <section class="guide-section" id="capture" aria-labelledby="capture-title">
+        <h2 id="capture-title">[[captureHeading]]</h2>
+        <p>[[captureStart]] <kbd class="kbd">⌥⇧4</kbd>[[captureOpen]]</p>
+        <ul>
+          <li>[[captureRegion]]</li>
+          <li>[[captureWindow]]</li>
+          <li>[[captureMenu]]</li>
+        </ul>
+        <p>[[captureMarkup]]</p>
+        <figure>
+          <img src="/assets/guide-capture.webp" width="1290" height="888" loading="lazy" decoding="async" alt="[[captureAlt]]">
+        </figure>
+      </section>
+
+      <section class="guide-section" id="save" aria-labelledby="save-title">
+        <h2 id="save-title">[[saveHeading]]</h2>
+        <p>[[copyImage]]</p>
+        <p>[[saveImage]]</p>
+      </section>
+
+      <section class="guide-section" id="ocr" aria-labelledby="ocr-title">
+        <h2 id="ocr-title">[[ocrHeading]]</h2>
+        <p>[[ocrReview]]</p>
+        <p>[[ocrDirect]]</p>
+        <figure>
+          <img src="/assets/guide-ocr.webp" width="1170" height="660" loading="lazy" decoding="async" alt="[[ocrAlt]]">
+        </figure>
+      </section>
+
+      <section class="guide-section" id="shortcut" aria-labelledby="shortcut-title">
+        <h2 id="shortcut-title">[[shortcutHeading]]</h2>
+        <p>[[shortcutHelp]]</p>
+        <a class="text-link guide-link" href="[[homePath]]#workbench">[[tryDemo]] <span aria-hidden="true">→</span></a>
+      </section>
+    </main>
