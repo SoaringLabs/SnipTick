@@ -20,7 +20,7 @@ import (
 const (
 	settingsWindowWidth    = 520
 	settingsTitleBarHeight = 38
-	settingsBodyHeight     = 360
+	settingsBodyHeight     = 378
 	settingsRowHeight      = 44
 	snipTickWebsiteURL     = "https://sniptick.soaring-labs.com/"
 )
@@ -65,6 +65,18 @@ func settingsWindowHeight() int {
 	return settingsTitleBarHeight + settingsBodyHeight
 }
 
+func (a *snipTick) selectSettingsPage(page settingsPage) {
+	if a.settingsPage == page {
+		return
+	}
+	a.stopRecording()
+	a.ai.keyVisible = false
+	a.settingsPage = page
+	if page == settingsAI && a.settings != nil {
+		a.findCodexAccount()
+	}
+}
+
 func (a *snipTick) settingsView(c *ui.Context) {
 	t := applySnipTickTheme(c)
 	titleColor := ui.Hex("#25252a")
@@ -104,23 +116,27 @@ func (a *snipTick) settingsBody(c *ui.Context) {
 		ui.Column(c).Width(116).Shrink(0).Padding(10, 8).Gap(2).Background(sidebar).
 			BorderWidth(0, 1, 0, 0).BorderColor(settingsHairline(c)).
 			Role(ui.RoleTabList).Label(localized("Settings Sections")).FocusGroup(ui.Vertical).Children(func() {
-			for page, label := range []string{"Screenshot", "AI Connections", "System"} {
+			sections := []string{"Screenshot", "AI Connections", "System"}
+			for page, label := range sections {
 				p := settingsPage(page)
 				selected := a.settingsPage == p
 				tab := ui.ButtonBase(c.Key(label)).Role(ui.RoleTab).Label(localized(label)).AccessSelected(selected).
 					FillWidth().MinHeight(30).Padding(4, 8).Gap(7).Radius(7).
 					Justify(ui.Start).AlignItems(ui.Center).
-					Transition(ui.ElementTransition{Duration: 140 * time.Millisecond, Colors: true}).OnClick(func() {
-					if a.settingsPage == p {
-						return
-					}
-					a.stopRecording()
-					a.ai.keyVisible = false
-					a.settingsPage = p
-					if p == settingsAI && a.settings != nil {
-						a.findCodexAccount()
-					}
-				})
+					Transition(ui.ElementTransition{Duration: 140 * time.Millisecond, Colors: true}).
+					OnClick(func() { a.selectSettingsPage(p) }).
+					OnShortcut(0, ui.KeyUp, func() {
+						a.settingsPageFocus = true
+						a.selectSettingsPage(settingsPage((page + len(sections) - 1) % len(sections)))
+					}).
+					OnShortcut(0, ui.KeyDown, func() {
+						a.settingsPageFocus = true
+						a.selectSettingsPage(settingsPage((page + 1) % len(sections)))
+					})
+				if selected && a.settingsPageFocus {
+					tab.Focus()
+					a.settingsPageFocus = false
+				}
 				fg, bg, weight := t.Text, sidebar, 500
 				switch {
 				case selected:
@@ -131,7 +147,13 @@ func (a *snipTick) settingsBody(c *ui.Context) {
 				tab.Background(bg).Children(func() {
 					ui.Text(c, localized(label)).Grow(1).MinWidth(0).FontSize(13).FontWeight(weight).TextColor(fg).Wrap()
 					if p == settingsAI {
-						ui.Box(c).Size(6, 6).Shrink(0).Radius(3).Background(a.aiStatusColor(t)).
+						dot := a.aiStatusColor(t)
+						if dot == t.Accent && !c.Preferences().ReduceMotion {
+							elapsed := c.Now().UnixMilli() % 1200
+							dot = dot.Alpha(0.55 + 0.45*float32(min(elapsed, 1200-elapsed))/600)
+							c.After(60 * time.Millisecond)
+						}
+						ui.Box(c).Size(6, 6).Shrink(0).Radius(3).Background(dot).
 							Transition(ui.ElementTransition{Duration: 140 * time.Millisecond, Colors: true})
 					}
 				})

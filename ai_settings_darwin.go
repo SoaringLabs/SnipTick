@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/url"
 	"slices"
 	"strings"
@@ -21,20 +22,30 @@ type aiJob struct {
 }
 
 type codexAccountJob struct {
-	cancel context.CancelFunc
-	signIn bool
+	cancel   context.CancelFunc
+	signIn   bool
+	targetID string
+}
+
+type detectedAISubscription struct {
+	protocol aiProtocol
+	name     string
+	account  string
+	mark     string
 }
 
 type aiSettings struct {
 	adding                bool
 	preset, endpoint, key string
 	keyVisible            bool
+	formError             string
+	focusForm             bool
+	authOpen              bool
 	editID                string
 	manualID, manualModel string
-	issues                map[string]error
 	jobs                  map[string]*aiJob
 	codexJob              *codexAccountJob
-	codexEmail            string
+	detected              []detectedAISubscription
 	codexError            error
 	codexSignInError      string
 	notice                string
@@ -54,6 +65,19 @@ func (a *aiSettings) clearKey() {
 	a.keyVisible = false
 }
 
+func (a *aiSettings) closeForm() {
+	a.clearKey()
+	a.preset, a.endpoint, a.editID, a.formError = "", "", "", ""
+	a.focusForm = false
+}
+
+func (a *aiSettings) setCodexAccount(email string) {
+	a.detected = slices.DeleteFunc(a.detected, func(item detectedAISubscription) bool { return item.protocol == aiCodex })
+	if email != "" {
+		a.detected = append(a.detected, detectedAISubscription{protocol: aiCodex, name: "Codex", account: email, mark: "CX"})
+	}
+}
+
 func (a *aiSettings) cancelCodexJob() {
 	if job := a.codexJob; job != nil {
 		a.codexJob = nil
@@ -67,16 +91,16 @@ func (a *snipTick) cancelAIJobs() {
 	}
 	a.ai.cancelCodexJob()
 	a.ai.jobs = nil
-	a.ai.clearKey()
+	a.ai.closeForm()
 }
 
 func (a *snipTick) findCodexAccount() {
-	a.startCodexAccountJob(false)
+	a.startCodexAccountJob(false, "")
 }
 
-func (a *snipTick) startCodexAccountJob(signIn bool) {
+func (a *snipTick) startCodexAccountJob(signIn bool, targetID string) {
 	if job := a.ai.codexJob; job != nil {
-		if !signIn || job.signIn {
+		if !signIn || (job.signIn && job.targetID == targetID) {
 			return
 		}
 		// An explicit browser sign-in can start while local detection is pending.
@@ -85,10 +109,11 @@ func (a *snipTick) startCodexAccountJob(signIn bool) {
 	timeout := 8 * time.Second
 	if signIn {
 		timeout = 3 * time.Minute
+		a.ai.authOpen = true
 		a.ai.codexSignInError = ""
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	job := &codexAccountJob{cancel: cancel, signIn: signIn}
+	job := &codexAccountJob{cancel: cancel, signIn: signIn, targetID: targetID}
 	a.ai.codexJob = job
 	go func() {
 		defer cancel()
@@ -133,10 +158,16 @@ func (a *snipTick) finishCodexAccountJob(job *codexAccountJob, email string, err
 	}
 	a.ai.codexJob = nil
 	if !job.signIn {
-		a.ai.codexEmail, a.ai.codexError = email, err
+		a.ai.setCodexAccount(email)
+		a.ai.codexError = err
 		return
 	}
 	if err != nil {
+		if errors.Is(err, errAICodexMissing) {
+			a.ai.codexError = err
+			a.ai.authOpen = true
+			return
+		}
 		if errors.Is(err, context.DeadlineExceeded) {
 			a.ai.codexSignInError = "Codex sign-in timed out. Try again."
 		} else {
@@ -144,8 +175,25 @@ func (a *snipTick) finishCodexAccountJob(job *codexAccountJob, email string, err
 		}
 		return
 	}
-	a.ai.codexEmail, a.ai.codexError = email, nil
-	a.connectCodex()
+	a.ai.setCodexAccount(email)
+	a.ai.codexError = nil
+	if job.targetID != "" {
+		conn, ok := a.aiConnection(job.targetID)
+		if !ok {
+			return
+		}
+		if !strings.EqualFold(conn.Account, email) {
+			a.forgetAIJob(conn.ID)
+			conn.Model, conn.Effort, conn.CheckIssue = "", "", aiCheckAuth
+			a.storeAISettings(a.preferencesWithAIConnection(conn))
+			a.ai.codexSignInError = "Sign in with this connection’s Codex account."
+			return
+		}
+		a.ai.adding, a.ai.authOpen = false, false
+		a.startAIProbe(conn)
+		return
+	}
+	a.connectAISubscription(detectedAISubscription{protocol: aiCodex, name: "Codex", account: email})
 }
 
 func (a *snipTick) storeAISettings(prefs preferences) bool {
@@ -189,7 +237,7 @@ func (a *snipTick) addAIConnection(conn aiConnection, key string) {
 	} else {
 		prefs.AIConnections = append(prefs.AIConnections, conn)
 	}
-	if prefs.ActiveAIConnection == "" || (editing && prefs.ActiveAIConnection == old.ID) {
+	if editing && prefs.ActiveAIConnection == old.ID {
 		prefs.ActiveAIConnection = conn.ID
 	}
 	if !a.storeAISettings(prefs) {
@@ -206,62 +254,80 @@ func (a *snipTick) addAIConnection(conn aiConnection, key string) {
 			}
 		}
 	}
-	a.ai.clearKey()
-	a.ai.editID = ""
-	a.ai.adding = false
+	a.ai.closeForm()
+	a.ai.adding, a.ai.authOpen = false, false
 	a.startAIProbe(conn)
 }
 
-func (a *snipTick) connectCodex() {
-	if a.ai.codexEmail == "" {
-		return
+func (a *snipTick) savedSubscription(subscription detectedAISubscription) (aiConnection, bool) {
+	for _, conn := range a.prefs.AIConnections {
+		if conn.Protocol == subscription.protocol && strings.EqualFold(conn.Account, subscription.account) {
+			return conn, true
+		}
 	}
+	return aiConnection{}, false
+}
+
+func (a *snipTick) availableAISubscriptions() []detectedAISubscription {
+	return slices.DeleteFunc(slices.Clone(a.ai.detected), func(item detectedAISubscription) bool {
+		_, exists := a.savedSubscription(item)
+		return exists
+	})
+}
+
+func (a *snipTick) connectAISubscription(subscription detectedAISubscription) {
 	a.ai.cancelCodexJob()
 	a.ai.codexSignInError = ""
-	for _, conn := range a.prefs.AIConnections {
-		if conn.Protocol == aiCodex && strings.EqualFold(a.ai.codexEmail, conn.Account) {
-			a.ai.adding = false
-			a.ai.editID = ""
-			a.startAIProbe(conn)
-			return
-		}
+	a.ai.closeForm()
+	if existing, ok := a.savedSubscription(subscription); ok {
+		a.ai.adding, a.ai.authOpen = false, false
+		a.startAIProbe(existing)
+		return
 	}
-	a.addAIConnection(aiConnection{Name: "Codex", Account: a.ai.codexEmail, Protocol: aiCodex}, "")
+	a.addAIConnection(aiConnection{Name: subscription.name, Account: subscription.account, Protocol: subscription.protocol}, "")
+	if _, ok := a.savedSubscription(subscription); ok && len(a.availableAISubscriptions()) > 0 {
+		a.ai.adding = true
+	}
 }
 
-func aiPresetName(preset aiPreset) string {
-	return localized(preset.name)
-}
-
-func aiPresetForForm(name string) aiPreset {
-	for _, preset := range aiPresets {
-		if aiPresetName(preset) == name {
-			return preset
-		}
+func aiPresetForForm(name string) (aiPreset, bool) {
+	index := slices.IndexFunc(aiPresets, func(preset aiPreset) bool { return preset.name == name })
+	if index < 0 {
+		return aiPreset{}, false
 	}
-	return aiPresets[0]
+	return aiPresets[index], true
 }
 
 func (a *snipTick) connectAIKey() {
-	key := strings.TrimSpace(a.ai.key)
-	if key == "" {
-		a.ai.notice = "Enter an API key."
+	preset, ok := aiPresetForForm(a.ai.preset)
+	if !ok {
 		return
 	}
-	preset := aiPresetForForm(a.ai.preset)
 	endpoint := preset.endpoint
 	name := preset.name
 	if endpoint == "" {
 		var err error
 		endpoint, err = normalizeAIEndpoint(a.ai.endpoint)
 		if err != nil {
-			a.ai.notice = "Enter a valid API address."
+			a.ai.formError = "Enter a valid HTTPS API address. HTTP is allowed for loopback only."
+			a.ai.focusForm = true
 			return
 		}
 		u, _ := url.Parse(endpoint)
 		name = u.Host
 	}
-	a.addAIConnection(aiConnection{Name: name, Protocol: preset.protocol, Endpoint: endpoint}, key)
+	key := strings.TrimSpace(a.ai.key)
+	if key == "" {
+		a.ai.formError = "Enter an API key."
+		a.ai.focusForm = true
+		return
+	}
+	conn := aiConnection{Name: name, Protocol: preset.protocol, Endpoint: endpoint}
+	if old, ok := a.aiConnection(a.ai.editID); ok && old.Protocol == conn.Protocol && old.Endpoint == endpoint {
+		conn.ManualModel = old.ManualModel
+	}
+	a.ai.formError = ""
+	a.addAIConnection(conn, key)
 }
 
 func aiBackendFor(conn aiConnection) (aiBackend, error) {
@@ -276,12 +342,17 @@ func aiBackendFor(conn aiConnection) (aiBackend, error) {
 }
 
 func (a *snipTick) startAIProbe(conn aiConnection) {
+	saved, ok := a.aiConnection(conn.ID)
+	if !ok {
+		return
+	}
+	conn.Model, conn.Effort, conn.CheckIssue = "", "", ""
+	if conn != saved && !a.storeAISettings(a.preferencesWithAIConnection(conn)) {
+		return
+	}
 	a.forgetAIJob(conn.ID)
 	if a.ai.jobs == nil {
 		a.ai.jobs = make(map[string]*aiJob)
-	}
-	if a.ai.issues == nil {
-		a.ai.issues = make(map[string]error)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 55*time.Second)
 	job := &aiJob{cancel: cancel}
@@ -294,29 +365,55 @@ func (a *snipTick) startAIProbe(conn aiConnection) {
 			model, err = chooseAIModel(ctx, backend, conn.ManualModel)
 		}
 		a.settings.Update(func() {
-			if a.quitting || a.ai.jobs[conn.ID] != job {
-				return
-			}
-			delete(a.ai.jobs, conn.ID)
-			prefs := a.prefs
-			prefs.AIConnections = slices.Clone(prefs.AIConnections)
-			i := slices.IndexFunc(prefs.AIConnections, func(item aiConnection) bool { return conn.ID == item.ID })
-			if i < 0 {
-				return
-			}
-			prefs.AIConnections[i].Model = model.ID
-			prefs.AIConnections[i].Effort = model.Effort
-			prefs.AIConnections[i].ManualModel = conn.ManualModel
-			if !a.storeAISettings(prefs) && err == nil {
-				err = errAIConnect
-			}
-			a.ai.issues[conn.ID] = err
-			if !errors.Is(err, errAIModelID) && a.ai.manualID == conn.ID {
-				a.ai.manualID = ""
-				a.ai.manualModel = ""
-			}
+			a.finishAIProbe(conn.ID, job, model, err)
 		})
 	}()
+}
+
+func (a *snipTick) preferencesWithAIConnection(conn aiConnection) preferences {
+	prefs := a.prefs
+	prefs.AIConnections = slices.Clone(prefs.AIConnections)
+	i := slices.IndexFunc(prefs.AIConnections, func(item aiConnection) bool { return conn.ID == item.ID })
+	prefs.AIConnections[i] = conn
+	return prefs
+}
+
+func (a *snipTick) finishAIProbe(id string, job *aiJob, model aiModel, err error) {
+	if a.quitting || a.ai.jobs[id] != job {
+		return
+	}
+	delete(a.ai.jobs, id)
+	conn, ok := a.aiConnection(id)
+	if !ok {
+		return
+	}
+	if err != nil {
+		conn.CheckIssue = aiCheckFailure(err)
+	} else {
+		conn.Model, conn.Effort = model.ID, model.Effort
+	}
+	prefs := a.preferencesWithAIConnection(conn)
+	if conn.verified() && prefs.ActiveAIConnection == "" && !prefs.AISelectionRequired {
+		prefs.ActiveAIConnection = conn.ID
+	}
+	if !a.storeAISettings(prefs) {
+		return
+	}
+	if conn.CheckIssue == aiCheckModelID && a.ai.manualID == "" && a.ai.preset == "" && a.ai.editID == "" {
+		a.ai.manualID = id
+		a.ai.manualModel = conn.ManualModel
+	}
+}
+
+func (a *snipTick) cancelAIProbe(id string) {
+	if a.ai.jobs[id] == nil {
+		return
+	}
+	a.forgetAIJob(id)
+	if conn, ok := a.aiConnection(id); ok {
+		conn.CheckIssue = aiCheckCancelled
+		a.storeAISettings(a.preferencesWithAIConnection(conn))
+	}
 }
 
 func (a *snipTick) forgetAIJob(id string) {
@@ -324,7 +421,6 @@ func (a *snipTick) forgetAIJob(id string) {
 		job.cancel()
 		delete(a.ai.jobs, id)
 	}
-	delete(a.ai.issues, id)
 	if a.ai.manualID == id {
 		a.ai.manualID = ""
 		a.ai.manualModel = ""
@@ -332,11 +428,13 @@ func (a *snipTick) forgetAIJob(id string) {
 }
 
 func (a *snipTick) selectAIConnection(id string) {
-	if a.prefs.ActiveAIConnection == id {
+	conn, ok := a.aiConnection(id)
+	if !ok || !conn.verified() || a.ai.jobs[id] != nil || a.prefs.ActiveAIConnection == id {
 		return
 	}
 	prefs := a.prefs
 	prefs.ActiveAIConnection = id
+	prefs.AISelectionRequired = false
 	a.storeAISettings(prefs)
 }
 
@@ -345,15 +443,21 @@ func (a *snipTick) removeAIConnection(conn aiConnection) {
 	prefs.AIConnections = slices.DeleteFunc(slices.Clone(prefs.AIConnections), func(item aiConnection) bool { return item.ID == conn.ID })
 	if conn.ID == prefs.ActiveAIConnection {
 		prefs.ActiveAIConnection = ""
+		prefs.AISelectionRequired = len(prefs.AIConnections) > 0
+	}
+	if len(prefs.AIConnections) == 0 {
+		prefs.AISelectionRequired = false
 	}
 	if !a.storeAISettings(prefs) {
 		return
 	}
 	a.forgetAIJob(conn.ID)
+	if a.ai.codexJob != nil && a.ai.codexJob.targetID == conn.ID {
+		a.ai.cancelCodexJob()
+		a.ai.authOpen = false
+	}
 	if a.ai.editID == conn.ID {
-		a.ai.editID = ""
-		a.ai.clearKey()
-		a.ai.adding = false
+		a.ai.closeForm()
 	}
 	if conn.Protocol != aiCodex {
 		if err := deleteAIKey(conn.ID); err != nil {
@@ -363,69 +467,68 @@ func (a *snipTick) removeAIConnection(conn aiConnection) {
 }
 
 func (a *snipTick) editAIKey(conn aiConnection) {
-	a.ai.preset = localized("Custom API")
-	for _, preset := range aiPresets {
-		if preset.endpoint == conn.Endpoint && preset.protocol == conn.Protocol {
-			a.ai.preset = aiPresetName(preset)
-			break
-		}
+	a.ai.closeForm()
+	a.ai.manualID, a.ai.manualModel = "", ""
+	a.ai.preset = "Custom API"
+	if preset, ok := presetForConnection(conn); ok {
+		a.ai.preset = preset.name
 	}
 	a.ai.endpoint = conn.Endpoint
-	a.ai.clearKey()
 	a.ai.editID = conn.ID
-	a.ai.adding = true
+	a.ai.focusForm = true
 }
 
-func aiStatus(err error) string {
+func presetForConnection(conn aiConnection) (aiPreset, bool) {
+	for _, preset := range aiPresets {
+		if preset.endpoint != "" && preset.endpoint == conn.Endpoint && preset.protocol == conn.Protocol {
+			return preset, true
+		}
+	}
+	return aiPreset{}, false
+}
+
+func aiCheckFailure(err error) aiCheckIssue {
 	switch {
-	case errors.Is(err, errAIAuth):
-		return "Sign-in or key needs attention"
-	case errors.Is(err, errAIKey):
-		return "API key unavailable"
+	case errors.Is(err, errAIAuth), errors.Is(err, errAIKey):
+		return aiCheckAuth
 	case errors.Is(err, errAIModelID):
-		return "Model ID needed"
+		return aiCheckModelID
 	case errors.Is(err, errAICredit):
-		return "Usage limit reached"
+		return aiCheckCredit
 	case errors.Is(err, errAIModel), errors.Is(err, errAIOutput):
-		return "No model passed the image check"
+		return aiCheckVision
 	default:
-		return "Connection failed"
+		return aiCheckConnect
 	}
-}
-
-func (a *snipTick) connectionStatus(conn aiConnection) string {
-	if a.ai.jobs[conn.ID] != nil {
-		return "Choosing a model…"
-	}
-	if issue := a.ai.issues[conn.ID]; issue != nil {
-		return aiStatus(issue)
-	}
-	if conn.Model == "" {
-		return "Needs verification"
-	}
-	return "Ready"
 }
 
 func (a *snipTick) aiStatusColor(t *ui.Theme) ui.Color {
 	conn, ok := a.aiConnection(a.prefs.ActiveAIConnection)
 	if !ok {
+		if len(a.ai.jobs) > 0 || a.ai.browserAuthPending() {
+			return t.Accent
+		}
 		return t.TextMuted
 	}
-	switch a.connectionStatus(conn) {
-	case "Ready":
+	switch {
+	case conn.verified():
 		return t.Success
-	case "Choosing a model…":
+	case a.ai.jobs[conn.ID] != nil:
 		return t.Accent
 	default:
 		return t.Warning
 	}
 }
 
+func (a *aiSettings) browserAuthPending() bool {
+	return a.codexJob != nil && a.codexJob.signIn
+}
+
 // currentAIAnalyzer snapshots the user-selected connection on the main thread.
 // The returned function performs a single request and can run off the UI thread.
 func (a *snipTick) currentAIAnalyzer() (func(context.Context, []byte) (aiDetection, error), bool) {
 	conn, ok := a.aiConnection(a.prefs.ActiveAIConnection)
-	if !ok || conn.Model == "" || a.ai.jobs[conn.ID] != nil || a.ai.issues[conn.ID] != nil {
+	if !ok || !conn.verified() || a.ai.jobs[conn.ID] != nil {
 		return nil, false
 	}
 	return func(ctx context.Context, png []byte) (aiDetection, error) {
@@ -439,8 +542,18 @@ func (a *snipTick) currentAIAnalyzer() (func(context.Context, []byte) (aiDetecti
 }
 
 func (a *snipTick) aiSettingsView(c *ui.Context) {
-	if len(a.prefs.AIConnections) > 0 {
-		settingsGroup(c, localized("Saved Connections"), func() {
+	t := c.Theme()
+	detected := a.availableAISubscriptions()
+	saved := len(a.prefs.AIConnections)
+	showCatalog := saved == 0 || a.ai.adding
+	if a.ai.editID != "" || a.ai.manualID != "" || a.ai.preset != "" || a.ai.authOpen || (saved > 0 && a.ai.adding) {
+		c.OnWindowShortcut(0, ui.KeyEscape, a.dismissAISubview)
+	}
+
+	if saved > 0 {
+		aiSettingsGroup(c.Key("saved"), "Saved Connections", false, func() {
+			ui.Text(c, fmt.Sprintf(localized("%d connections"), saved)).FontSize(11).TextColor(t.TextMuted)
+		}, func() {
 			for i, conn := range a.prefs.AIConnections {
 				if i > 0 {
 					ui.Divider(c).Background(settingsHairline(c))
@@ -448,251 +561,521 @@ func (a *snipTick) aiSettingsView(c *ui.Context) {
 				a.aiConnectionRow(c.Key(conn.ID), conn)
 			}
 		})
-		ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
-			label := "Add Connection…"
-			if a.ai.adding {
-				label = "Cancel"
-			}
-			ui.Button(c, localized(label)).OnClick(func() {
-				a.ai.adding = !a.ai.adding
-				a.ai.editID = ""
-				a.ai.clearKey()
-				a.ai.notice = ""
-				if a.ai.adding {
-					a.findCodexAccount()
-				} else {
-					a.ai.cancelCodexJob()
-				}
-			})
+		if a.prefs.ActiveAIConnection == "" && slices.ContainsFunc(a.prefs.AIConnections, aiConnection.verified) {
+			ui.Text(c, localized("Choose a ready connection to use for analysis.")).Role(ui.RoleStatus).
+				FontSize(11).TextColor(t.TextMuted).Wrap()
+		}
+	}
+	if showCatalog {
+		a.aiSubscriptionView(c, detected, saved > 0)
+		a.aiAPIKeyView(c, saved > 0)
+	} else {
+		hint := localized("Existing subscription or API Key")
+		if len(detected) > 0 {
+			hint = fmt.Sprintf(localized("Detected local sign-ins (%d)"), len(detected))
+		}
+		ui.ButtonBase(c.Key("add")).Role(ui.RoleButton).Label(localized("Add Another Connection")).
+			Height(36).Padding(0, 11).Gap(8).Radius(9).FillWidth().MinWidth(0).
+			Justify(ui.Start).Border(1, t.Border).BorderStyle(ui.BorderDashed).Background(t.Surface).
+			Expanded(false).OnClick(a.toggleAICatalog).Children(func() {
+			ui.Text(c, "+ "+localized("Add Another Connection")).Grow(1).MinWidth(0).
+				FontSize(12.5).FontWeight(500).SingleLine()
+			ui.Text(c, hint).FontSize(11).TextColor(t.TextMuted).SingleLine().Shrink(1)
 		})
 	}
-	if len(a.prefs.AIConnections) == 0 || a.ai.adding {
-		if a.ai.editID == "" {
-			a.aiSubscriptionView(c)
-		}
-		a.aiAPIKeyView(c)
-	}
 	if a.ai.notice != "" {
-		ui.Text(c, localized(a.ai.notice)).FontSize(12).TextColor(c.Theme().Danger).Wrap()
+		ui.Text(c, localized(a.ai.notice)).Role(ui.RoleStatus).FontSize(12).TextColor(t.Danger).Wrap()
 	}
 }
 
-func (a *snipTick) aiSubscriptionView(c *ui.Context) {
-	t := c.Theme()
-	if a.ai.codexEmail != "" {
-		aiSettingsGroup(c.Key("local"), "Quick Connect · Signed-in client detected", "Subscription", true, func() {
-			ui.Row(c).MinHeight(settingsRowHeight).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, localized("Local Codex Account")).FontSize(13).FontWeight(500).Wrap()
-				ui.Text(c, a.ai.codexEmail).Grow(1).MinWidth(0).FontSize(11.5).TextColor(t.TextMuted).
-					SingleLine().TruncateMiddle()
-				aiPrimaryButton(c, "Use This Login").OnClick(a.connectCodex)
-			})
-		})
+func (a *snipTick) toggleAICatalog() {
+	// The add and replace forms share a draft, so only one is open at a time.
+	a.ai.closeForm()
+	a.ai.adding = !a.ai.adding
+	if a.ai.adding && a.settings != nil {
+		a.findCodexAccount()
 	}
-	aiSettingsGroup(c.Key("subscription"), "Existing Subscription", "Subscription", false, func() {
-		settingsRow(c, localized("Sign In to Codex in Browser"), func(string) {
+}
+
+func (a *snipTick) dismissAISubview() {
+	switch {
+	case a.ai.editID != "" || a.ai.preset != "":
+		a.ai.closeForm()
+	case a.ai.manualID != "":
+		a.ai.manualID, a.ai.manualModel = "", ""
+	case a.ai.authOpen:
+		a.ai.cancelCodexJob()
+		a.ai.authOpen = false
+		a.ai.codexSignInError = ""
+	default:
+		a.ai.adding = false
+	}
+}
+
+func (a *snipTick) aiSubscriptionView(c *ui.Context, detected []detectedAISubscription, saved bool) {
+	t := c.Theme()
+	title := "Existing Subscription"
+	if saved {
+		title = "Add Connection · Existing Subscription"
+	}
+	aiSettingsGroup(c.Key("subscription"), title, len(detected) > 0, func() {
+		aiBadge(c, localized("Subscription"), t.Accent)
+		if saved {
+			ui.Link(c, localized("Collapse"), "").OnClick(a.toggleAICatalog)
+		}
+	}, func() {
+		if len(detected) > 0 {
+			ui.Text(c, fmt.Sprintf(localized("Detected local sign-ins (%d)"), len(detected))).
+				FontSize(11).TextColor(t.TextMuted).Padding(7, 0, 1)
+		}
+		for _, sub := range detected {
+			ui.Row(c.Key(sub)).MinHeight(48).Gap(8).AlignItems(ui.Center).Children(func() {
+				aiMonogram(c, sub.mark, t.Accent)
+				ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
+					ui.Row(c).MinWidth(0).Gap(5).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, sub.name).FontSize(13).FontWeight(600).SingleLine().Shrink(1)
+						aiBadge(c, localized("Detected"), t.Accent)
+					})
+					ui.Text(c, maskedAIAccount(sub.account)).FontSize(11).TextColor(t.TextMuted).SingleLine().TruncateMiddle()
+				})
+				aiPrimaryButton(c, "Use This Login").
+					Label(localized("Use This Login") + " " + sub.name + " " + maskedAIAccount(sub.account)).
+					OnClick(func() { a.connectAISubscription(sub) })
+			})
+			ui.Divider(c).Background(settingsHairline(c))
+		}
+
+		missingCodex := errors.Is(a.ai.codexError, errAICodexMissing)
+		ui.Row(c).MinHeight(48).Gap(8).AlignItems(ui.Center).Children(func() {
+			aiMonogram(c, "CX", t.Accent)
+			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
+				ui.Text(c, "Codex").FontSize(13).FontWeight(500).SingleLine()
+				ui.Text(c, localized("Sign in through the local Codex client")).FontSize(11).
+					TextColor(t.TextMuted).SingleLine()
+			})
 			switch {
-			case a.ai.codexJob != nil && a.ai.codexJob.signIn:
-				ui.Text(c, localized("Waiting for browser…")).FontSize(11).TextColor(t.TextMuted).Wrap()
-				ui.Button(c, localized("Cancel")).Height(26).Radius(6).Padding(0, 10).FontSize(12).
-					Label(localized("Cancel Codex Sign-In")).OnClick(a.ai.cancelCodexJob)
-			case errors.Is(a.ai.codexError, errAICodexMissing):
-				ui.Link(c, localized("Get Codex ↗"), "").OnClick(func() {
+			case a.ai.browserAuthPending():
+				aiButton(c, "Cancel Authorization").Label(localized("Cancel Codex Sign-In")).
+					OnClick(a.cancelCodexAuthorization)
+			case missingCodex:
+				aiButton(c, "Get Codex ↗").Expanded(a.ai.authOpen).OnClick(func() { a.ai.authOpen = !a.ai.authOpen })
+			default:
+				aiButton(c, "Sign In…").OnClick(func() { a.startCodexAccountJob(true, "") })
+			}
+		})
+		if a.ai.browserAuthPending() {
+			ui.Row(c).Gap(5).AlignItems(ui.Center).Padding(0, 0, 8).Children(func() {
+				aiProgressIndicator(c)
+				ui.Text(c, localized("Waiting for OpenAI authorization in the browser…")).Role(ui.RoleStatus).
+					FontSize(11).TextColor(t.Accent).Wrap()
+			})
+		} else if missingCodex && a.ai.authOpen {
+			ui.Row(c).MinHeight(31).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, localized("Install Codex to connect your ChatGPT plan.")).Grow(1).FontSize(11).Wrap()
+				ui.Link(c, localized("Open Setup Guide ↗"), "").OnClick(func() {
 					if err := mygo.Shell.OpenExternal("https://developers.openai.com/codex/cli"); err != nil {
 						a.ai.notice = "Couldn’t open the Codex setup page."
 					}
 				})
-			default:
-				var button ui.Element
-				if a.ai.codexEmail == "" {
-					button = aiPrimaryButton(c, "Sign In…")
-				} else {
-					button = ui.Button(c, localized("Sign In…")).Height(26).Radius(6).Padding(0, 10).FontSize(12)
-				}
-				button.OnClick(func() { a.startCodexAccountJob(true) })
-			}
-		})
+			})
+		}
 		if a.ai.codexSignInError != "" {
-			ui.Text(c, localized(a.ai.codexSignInError)).FontSize(11).TextColor(t.Warning).Padding(0, 0, 8).Wrap()
+			ui.Text(c, localized(a.ai.codexSignInError)).Role(ui.RoleStatus).
+				FontSize(11).TextColor(t.Warning).Padding(0, 0, 8).Wrap()
 		}
 	})
 }
 
-func aiSettingsGroup(c *ui.Context, title, billing string, highlighted bool, content func()) {
-	t := c.Theme()
-	badgeColor := t.TextMuted
-	if billing == "Subscription" {
-		badgeColor = t.Accent
+func (a *snipTick) cancelCodexAuthorization() {
+	a.ai.cancelCodexJob()
+	a.ai.authOpen = false
+	a.ai.codexSignInError = ""
+}
+
+func maskedAIAccount(account string) string {
+	name, domain, ok := strings.Cut(account, "@")
+	if !ok || domain == "" {
+		return "•••"
 	}
+	runes := []rune(name)
+	prefix := string(runes[:min(len(runes), 2)])
+	if len(runes) > 4 {
+		return prefix + "***" + string(runes[len(runes)-2:]) + "@" + domain
+	}
+	return prefix + "***@" + domain
+}
+
+func aiSettingsGroup(c *ui.Context, title string, highlighted bool, header, content func()) {
+	t := c.Theme()
 	surface, border := t.Surface, settingsHairline(c)
 	if highlighted {
-		surface = surface.Mix(t.Accent, 0.08)
-		border = t.Accent.Alpha(0.55)
+		surface = surface.Mix(t.Accent, 0.055)
+		border = t.Accent.Alpha(0.45)
 		if c.Preferences().HighContrast {
 			border = t.Accent
 		}
 	}
 	group := ui.Column(c).Gap(5)
 	if !c.Preferences().ReduceMotion {
-		group.Transition(ui.ElementTransition{Duration: 160 * time.Millisecond, Position: true, Enter: &ui.Motion{Y: 3, Opacity: 0}})
+		group.Transition(ui.ElementTransition{Duration: 140 * time.Millisecond, Position: true, Enter: &ui.Motion{Y: 3}})
 	}
 	group.Children(func() {
-		ui.Row(c).MinHeight(18).Padding(0, 10).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, localized(title)).Grow(1).FontSize(11).FontWeight(600).TextColor(t.TextMuted).Wrap()
-			ui.Row(c).MinHeight(18).Padding(1, 6).Radius(6).Shrink(0).AlignItems(ui.Center).
-				Background(t.Background.Mix(badgeColor, 0.11)).Children(func() {
-				ui.Text(c, localized(billing)).FontSize(10.5).FontWeight(600).TextColor(badgeColor).SingleLine()
-			})
+		ui.Row(c).MinHeight(18).Padding(0, 8).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, localized(title)).Grow(1).MinWidth(0).FontSize(11).FontWeight(600).TextColor(t.TextMuted).SingleLine()
+			header()
 		})
-		ui.Column(c).Padding(0, 12).Radius(10).Background(surface).Border(1, border).Children(content)
+		ui.Column(c).Padding(0, 10).Radius(10).Background(surface).Border(1, border).Children(content)
 	})
 }
 
+func aiBadge(c *ui.Context, text string, color ui.Color) {
+	ui.Row(c).Shrink(0).Padding(1, 5).Radius(5).AlignItems(ui.Center).
+		Background(c.Theme().Background.Mix(color, 0.12)).Children(func() {
+		ui.Text(c, text).FontSize(10).FontWeight(600).TextColor(color).SingleLine()
+	})
+}
+
+func aiMonogram(c *ui.Context, mark string, color ui.Color) {
+	ui.Row(c).Size(22, 22).Shrink(0).Radius(6).Center().AccessHidden(true).
+		Background(c.Theme().Surface.Mix(color, 0.12)).Children(func() {
+		ui.Text(c, mark).FontSize(10).FontWeight(700).TextColor(color).SingleLine()
+	})
+}
+
+func aiButton(c *ui.Context, label string) ui.Element {
+	return ui.Button(c, localized(label)).MinHeight(24).Padding(0, 8).Radius(6).FontSize(11)
+}
+
 func aiPrimaryButton(c *ui.Context, label string) ui.Element {
-	return ui.PrimaryButton(c, localized(label)).Height(26).Padding(0, 10).Radius(6).FontSize(12).FontWeight(600)
+	return ui.PrimaryButton(c, localized(label)).MinHeight(26).Padding(0, 9).Radius(6).FontSize(11).FontWeight(600)
 }
 
 func aiFormRow(c *ui.Context, label string, controls func(string)) {
 	label = localized(label)
-	ui.Row(c).MinHeight(40).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, label).Width(74).Shrink(0).FontSize(12.5).FontWeight(500).Wrap()
+	ui.Row(c).MinHeight(30).Gap(7).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, label).Width(66).Shrink(0).FontSize(12).FontWeight(500).Wrap()
 		controls(label)
 	})
 }
 
-func (a *snipTick) aiAPIKeyView(c *ui.Context) {
-	names := make([]string, 0, len(aiPresets))
-	for _, p := range aiPresets {
-		names = append(names, aiPresetName(p))
+func (a *snipTick) aiAPIKeyView(c *ui.Context, saved bool) {
+	t := c.Theme()
+	title := "Bring Your Own API Key"
+	if saved {
+		title = "Add Connection · Bring Your Own API Key"
 	}
-	if a.ai.preset == "" {
-		a.ai.preset = names[0]
-	}
-	preset := aiPresetForForm(a.ai.preset)
-	aiSettingsGroup(c.Key("api"), "Bring Your Own API Key", "Provider Billing", false, func() {
-		aiFormRow(c.Key("preset"), "API Preset", func(label string) {
-			ui.Select(c, &a.ai.preset, names).Label(label).Grow(1).MinWidth(0).Height(26).Padding(0, 10).Radius(6).FontSize(12)
+	aiSettingsGroup(c.Key("api"), title, false, func() {
+		aiBadge(c, localized("Provider Billing"), t.TextMuted)
+	}, func() {
+		ui.Column(c).Gap(6).Padding(8, 0).Children(func() {
+			for i := 0; i < len(aiPresets); i += 2 {
+				ui.Row(c.Key(i)).Gap(6).AlignItems(ui.Stretch).Children(func() {
+					for _, preset := range aiPresets[i:min(i+2, len(aiPresets))] {
+						a.aiPresetTile(c.Key(preset.name), preset)
+					}
+				})
+			}
 		})
-		if preset.endpoint == "" {
+		if preset, ok := aiPresetForForm(a.ai.preset); ok && a.ai.editID == "" {
 			ui.Divider(c).Background(settingsHairline(c))
-			aiFormRow(c.Key("endpoint"), "API Address", func(label string) {
-				ui.TextInput(c, &a.ai.endpoint).Label(label).Grow(1).MinWidth(0).Height(26).Padding(0, 8).
-					Radius(6).Placeholder("https://…/v1").OnSubmit(a.connectAIKey)
+			ui.Column(c.Key(preset.name)).Padding(5, 0, 8).Gap(4).Children(func() {
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, localized(preset.name)).Grow(1).FontSize(12).FontWeight(600).SingleLine()
+					ui.Link(c, localized("Collapse"), "").OnClick(a.ai.closeForm)
+				})
+				a.aiKeyForm(c, preset, false)
 			})
 		}
-		ui.Divider(c).Background(settingsHairline(c))
-		aiFormRow(c.Key("key"), "API Key", func(label string) {
-			ui.Row(c).Grow(1).MinWidth(0).Gap(4).AlignItems(ui.Center).Children(func() {
-				field := ui.TextInput(c, &a.ai.key).Label(label).Grow(1).MinWidth(0).Height(26).Padding(0, 8).
-					Radius(6).OnSubmit(a.connectAIKey)
-				icon, toggleLabel := aiIconHideKey, localized("Hide API Key")
-				if !a.ai.keyVisible {
-					field.Password()
-					icon, toggleLabel = aiIconShowKey, localized("Show API Key")
-				}
-				ui.Button(c, "").Size(26, 26).Padding(0).Radius(6).Label(toggleLabel).Tooltip(toggleLabel).
-					OnClick(func() { a.ai.keyVisible = !a.ai.keyVisible }).Children(func() {
-					ui.Icon(c, icon).Size(13, 13).TextColor(c.Theme().Text)
-				})
-				aiPrimaryButton(c, "Connect").OnClick(a.connectAIKey)
-			})
-		})
 	})
+}
+
+func (a *snipTick) aiPresetTile(c *ui.Context, preset aiPreset) {
+	t := c.Theme()
+	open := a.ai.preset == preset.name && a.ai.editID == ""
+	subtitle := localized("Chat Completions compatible · Enter an API address")
+	exists := false
+	if preset.endpoint != "" {
+		u, _ := url.Parse(preset.endpoint)
+		subtitle = u.Host
+		exists = slices.ContainsFunc(a.prefs.AIConnections, func(conn aiConnection) bool {
+			return conn.Endpoint == preset.endpoint && conn.Protocol == preset.protocol
+		})
+	}
+	tile := ui.ButtonBase(c).Role(ui.RoleButton).Label(localized(preset.name)).Expanded(open).
+		Grow(1).Basis(0).MinWidth(0).MinHeight(46).Padding(6, 8).Gap(8).Radius(8).
+		Justify(ui.Start).AlignItems(ui.Center).OnClick(func() {
+		a.ai.closeForm()
+		a.ai.manualID, a.ai.manualModel = "", ""
+		if !open {
+			a.ai.preset = preset.name
+			a.ai.focusForm = true
+		}
+	})
+	surface, border := t.Surface.Mix(t.Background, 0.45), settingsHairline(c)
+	switch {
+	case open:
+		surface, border = t.Surface.Mix(t.Accent, 0.07), t.Accent
+	case tile.Hovered():
+		surface = t.Surface.Mix(t.Accent, 0.04)
+	}
+	tile.Background(surface).Border(1, border).
+		Transition(ui.ElementTransition{Duration: 120 * time.Millisecond, Colors: true}).Children(func() {
+		aiMonogram(c, preset.mark, t.TextMuted)
+		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
+			ui.Text(c, localized(preset.name)).FontSize(12).FontWeight(600).SingleLine()
+			ui.Text(c, subtitle).FontSize(10.5).TextColor(t.TextMuted).SingleLine()
+		})
+		if exists {
+			aiDot(c, t.Success)
+		}
+	})
+}
+
+func (a *snipTick) aiKeyForm(c *ui.Context, preset aiPreset, editing bool) {
+	form := ui.Column(c).Gap(4)
+	if a.ai.focusForm {
+		form.ScrollIntoView()
+	}
+	form.Children(func() { a.aiKeyFields(c, preset, editing) })
+}
+
+func (a *snipTick) aiKeyFields(c *ui.Context, preset aiPreset, editing bool) {
+	t := c.Theme()
+	custom := preset.endpoint == ""
+	addressInvalid := a.ai.formError == "Enter a valid HTTPS API address. HTTP is allowed for loopback only."
+	keyInvalid := a.ai.formError == "Enter an API key."
+	focusAddress := a.ai.focusForm && custom && !keyInvalid
+	if custom {
+		aiFormRow(c.Key("endpoint"), "API Address", func(label string) {
+			field := ui.TextInput(c, &a.ai.endpoint).Label(label).Grow(1).MinWidth(0).Height(26).Padding(0, 7).
+				Radius(6).Placeholder("https://api.example.com/v1").OnSubmit(a.connectAIKey).
+				Invalid(addressInvalid).OnChange(func() { a.ai.formError = "" })
+			if focusAddress {
+				field.Focus(ui.FocusOptions{PreventScroll: true})
+			}
+		})
+	}
+	aiFormRow(c.Key("key"), "API Key", func(label string) {
+		placeholder := localized("Paste an API key…")
+		if editing {
+			placeholder = localized("Paste a new API key…")
+		}
+		field := ui.TextInput(c, &a.ai.key).Label(label).Grow(1).MinWidth(0).Height(26).Padding(0, 7).
+			Radius(6).Placeholder(placeholder).OnSubmit(a.connectAIKey).
+			Invalid(keyInvalid).OnChange(func() { a.ai.formError = "" })
+		if a.ai.focusForm && !focusAddress {
+			field.Focus(ui.FocusOptions{PreventScroll: true})
+		}
+		icon, toggleLabel := aiIconHideKey, localized("Hide API Key")
+		if !a.ai.keyVisible {
+			field.Password()
+			icon, toggleLabel = aiIconShowKey, localized("Show API Key")
+		}
+		ui.Button(c, "").Size(26, 26).Padding(0).Radius(6).Label(toggleLabel).Tooltip(toggleLabel).
+			OnClick(func() { a.ai.keyVisible = !a.ai.keyVisible }).Children(func() {
+			ui.Icon(c, icon).Size(13, 13).TextColor(t.Text)
+		})
+		action := "Connect"
+		if editing {
+			action = "Update Credential"
+		}
+		aiPrimaryButton(c, action).OnClick(a.connectAIKey)
+	})
+	a.ai.focusForm = false
+	if a.ai.formError != "" {
+		ui.Text(c, localized(a.ai.formError)).Role(ui.RoleStatus).FontSize(11).TextColor(t.Danger).Wrap()
+	}
+	ui.Text(c, localized("Keys are stored in Keychain. A sample image verifies the connection.")).FontSize(10.5).
+		TextColor(t.TextMuted).Wrap()
+}
+
+func aiDot(c *ui.Context, color ui.Color) {
+	ui.Box(c).Size(5, 5).Shrink(0).Radius(3).Background(color).AccessHidden(true)
+}
+
+func aiProgressIndicator(c *ui.Context) {
+	color := c.Theme().Accent
+	if c.Preferences().ReduceMotion {
+		ui.Box(c).Size(10, 10).Shrink(0).Radius(5).Border(1, color).AccessHidden(true)
+		return
+	}
+	ui.Spinner(c).Size(12, 12).TextColor(color).AccessHidden(true)
 }
 
 func (a *snipTick) aiConnectionRow(c *ui.Context, conn aiConnection) {
 	t := c.Theme()
 	active := conn.ID == a.prefs.ActiveAIConnection
-	status := a.connectionStatus(conn)
-	ui.Column(c).Gap(5).Padding(0, 0, 8).Children(func() {
-		ui.Row(c).MinHeight(37).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, localized(conn.Name)).Grow(1).FontWeight(600).FontSize(13).Wrap()
-			if active {
-				ui.Text(c, localized("Current")).FontSize(11).TextColor(t.Accent)
-			} else {
-				ui.Button(c, localized("Use")).Label(localized("Use") + " " + localized(conn.Name)).OnClick(func() { a.selectAIConnection(conn.ID) })
-			}
-			a.aiConnectionMenu(c, conn)
-		})
-		billing := "Provider Billing"
-		if conn.Protocol == aiCodex {
-			billing = "Subscription"
-		}
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			textColor := t.TextMuted
-			if status == "Ready" {
-				textColor = t.Success
-			}
-			if a.ai.issues[conn.ID] != nil {
-				textColor = t.Warning
-			}
-			ui.Text(c, localized(status)+" · "+localized(billing)).FontSize(11).TextColor(textColor).Grow(1).Wrap()
-		})
-		if status == "Ready" {
-			mode := "Automatic Model"
-			if conn.ManualModel != "" {
-				mode = "Specified Model"
-			}
-			model := conn.Model
-			if model == aiEndpointDefault {
-				model = localized("Provider Default Model")
-			}
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, localized("Model")).FontSize(11).TextColor(t.TextMuted)
-				ui.Text(c, model).Grow(1).FontSize(12).Wrap()
-				ui.Text(c, localized(mode)).FontSize(11).TextColor(t.TextMuted).Wrap()
-			})
-		}
+	probing := a.ai.jobs[conn.ID] != nil
+	billing, color := "Provider Billing", t.TextMuted
+	detail := maskedAIAccount(conn.Account)
+	if conn.Protocol == aiCodex {
+		billing, color = "Subscription", t.Accent
+	} else if u, err := url.Parse(conn.Endpoint); err == nil && u.Host != "" {
+		detail = u.Host + " · ••••"
+	}
 
-		if a.ai.manualID == conn.ID {
-			settingsRow(c, localized("Model ID"), func(label string) {
-				ui.TextInput(c, &a.ai.manualModel).Label(label).Width(112)
-				ui.Button(c, localized("Connect")).Disabled(strings.TrimSpace(a.ai.manualModel) == "").OnClick(func() {
-					conn.ManualModel = strings.TrimSpace(a.ai.manualModel)
-					a.startAIProbe(conn)
-				})
+	ui.Column(c).Padding(8, 0).Gap(4).Children(func() {
+		ui.Row(c).MinHeight(24).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, localized(conn.Name)).Grow(1).MinWidth(0).FontWeight(600).FontSize(13).
+				SingleLine().Tooltip(localized(conn.Name))
+			aiBadge(c, localized(billing), color)
+			if active {
+				label, tint := "Current", t.Accent
+				switch {
+				case probing:
+					label = "Current · Verifying"
+				case !conn.verified():
+					label, tint = "Current · Action needed", t.Warning
+				}
+				aiBadge(c, localized(label), tint)
+			} else if conn.verified() && !probing {
+				aiButton(c, "Set as Current").Label(localized("Set as Current") + " " + localized(conn.Name)).
+					OnClick(func() { a.selectAIConnection(conn.ID) })
+			}
+			a.aiConnectionMenu(c, conn, probing)
+		})
+		if detail != "" {
+			ui.Text(c, detail).FontSize(11).TextColor(t.TextMuted).SingleLine().TruncateMiddle()
+		}
+		a.aiConnectionStatusRow(c, conn, probing)
+		if a.ai.manualID == conn.ID && !probing {
+			ui.Row(c.Key("manual")).MinHeight(28).Gap(6).AlignItems(ui.Center).Children(func() {
+				verify := func() {
+					if modelID := strings.TrimSpace(a.ai.manualModel); modelID != "" {
+						conn.ManualModel = modelID
+						a.startAIProbe(conn)
+					}
+				}
+				input := ui.TextInput(c, &a.ai.manualModel).Label(localized("Model ID")).
+					Grow(1).MinWidth(0).MinHeight(26).Padding(0, 7).Radius(6).
+					Placeholder(localized("Model ID")).OnSubmit(verify)
+				if a.ai.focusForm {
+					input.ScrollIntoView().Focus(ui.FocusOptions{PreventScroll: true})
+					a.ai.focusForm = false
+				}
+				aiPrimaryButton(c, "Verify Connection").Disabled(strings.TrimSpace(a.ai.manualModel) == "").OnClick(verify)
 			})
+		}
+		if a.ai.editID == conn.ID {
+			if preset, ok := aiPresetForForm(a.ai.preset); ok {
+				ui.Divider(c).Background(settingsHairline(c))
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, localized("Replace API Key…")).Grow(1).FontSize(11).FontWeight(600)
+					ui.Link(c, localized("Cancel"), "").OnClick(a.ai.closeForm)
+				})
+				a.aiKeyForm(c.Key("edit"), preset, true)
+			}
 		}
 	})
 }
 
-func (a *snipTick) aiConnectionMenu(c *ui.Context, conn aiConnection) {
-	issue := a.ai.issues[conn.ID]
-	actions := []string{}
-	if a.ai.jobs[conn.ID] == nil {
+func (a *snipTick) aiConnectionStatusRow(c *ui.Context, conn aiConnection, probing bool) {
+	t := c.Theme()
+	ui.Row(c).MinHeight(17).MinWidth(0).Gap(5).AlignItems(ui.Center).Children(func() {
 		switch {
-		case errors.Is(issue, errAIModelID):
-			actions = append(actions, localized("Enter Model ID…"))
-		case issue != nil || conn.Model == "":
-			actions = append(actions, localized("Retry Connection"))
+		case probing:
+			aiProgressIndicator(c)
+			ui.Text(c, localized("Authorized · Verifying with a sample image…")).Role(ui.RoleStatus).
+				Grow(1).FontSize(11).TextColor(t.Accent).Wrap()
+			aiButton(c, "Cancel").Label(localized("Cancel Verification") + " " + localized(conn.Name)).
+				OnClick(func() { a.cancelAIProbe(conn.ID) })
+		case conn.verified():
+			aiDot(c, t.Success)
+			ui.Text(c, localized("Ready")+" ·").FontSize(11).TextColor(t.Success).SingleLine()
+			model := conn.Model
+			if model == aiEndpointDefault {
+				model = localized("Provider Default Model")
+			}
+			ui.Text(c, model).Grow(1).MinWidth(0).FontSize(11.5).FontWeight(500).SingleLine().Tooltip(model)
+			mode := "Automatic Model"
+			if conn.ManualModel != "" {
+				mode = "Specified Model"
+			}
+			ui.Text(c, localized(mode)).FontSize(10.5).TextColor(t.TextMuted).SingleLine()
+		default:
+			a.aiConnectionRecovery(c, conn)
 		}
-		if conn.Protocol != aiCodex {
-			actions = append(actions, localized("Replace API Key…"))
+	})
+}
+
+func (a *snipTick) aiConnectionRecovery(c *ui.Context, conn aiConnection) {
+	t := c.Theme()
+	status, color := "Needs verification", t.TextMuted
+	action := func() { a.startAIProbe(conn) }
+	actionLabel := "Continue Verification"
+	switch conn.CheckIssue {
+	case aiCheckCancelled:
+		status = "Authorized · Verification canceled"
+	case aiCheckAuth:
+		status, color = "API key unavailable", t.Warning
+		actionLabel, action = "Replace API Key", func() { a.editAIKey(conn) }
+		if conn.Protocol == aiCodex {
+			status = "Codex authorization needs attention."
+			actionLabel, action = "Sign In Again", func() { a.reauthorizeCodex(conn) }
 		}
-		actions = append(actions, localized("Remove Connection"))
-		ui.MenuButton(c, "⋯", func(menu *ui.Menu) {
-			for _, name := range actions {
-				if !menu.Item(name).Chosen() {
-					continue
+	case aiCheckModelID:
+		status, color = "Model ID needed", t.Warning
+		actionLabel, action = "Specify Model", func() { a.openAIModelForm(conn) }
+	case aiCheckVision:
+		status, color = "No model passed the image check", t.Warning
+		actionLabel, action = "Retry", func() { a.reselectAIModel(conn) }
+	case aiCheckCredit:
+		status, color = "Usage limit reached", t.Warning
+		actionLabel = "Retry"
+	case aiCheckConnect:
+		status, color = "Connection failed", t.Warning
+		actionLabel = "Retry"
+	}
+	aiDot(c, color)
+	ui.Text(c, localized(status)).Role(ui.RoleStatus).Grow(1).FontSize(11).TextColor(color).Wrap()
+	if conn.CheckIssue == aiCheckVision {
+		ui.Link(c, localized("Specify Model"), "").OnClick(func() { a.openAIModelForm(conn) })
+	}
+	if !(conn.CheckIssue == aiCheckModelID && a.ai.manualID == conn.ID) {
+		aiButton(c, actionLabel).OnClick(action)
+	}
+}
+
+func (a *snipTick) openAIModelForm(conn aiConnection) {
+	a.ai.closeForm()
+	a.ai.manualID, a.ai.manualModel = conn.ID, conn.ManualModel
+	a.ai.focusForm = true
+}
+
+func (a *snipTick) reauthorizeCodex(conn aiConnection) {
+	a.ai.closeForm()
+	a.ai.adding = true
+	a.startCodexAccountJob(true, conn.ID)
+}
+
+func (a *snipTick) reselectAIModel(conn aiConnection) {
+	conn.ManualModel = ""
+	a.startAIProbe(conn)
+}
+
+func (a *snipTick) aiConnectionMenu(c *ui.Context, conn aiConnection, probing bool) {
+	ui.ButtonBase(c).Size(24, 22).Radius(5).Role(ui.RoleMenuButton).
+		Label(localized("Connection Actions") + " " + localized(conn.Name)).
+		Menu(func(menu *ui.Menu) {
+			if !probing && menu.Item(localized("Verify With Automatic Model")).Chosen() {
+				a.reselectAIModel(conn)
+			}
+			if !probing && conn.Protocol == aiCodex && menu.Item(localized("Sign In Again")).Chosen() {
+				a.reauthorizeCodex(conn)
+			}
+			if !probing && conn.Protocol != aiCodex {
+				label := "Replace API Key…"
+				if _, ok := presetForConnection(conn); !ok {
+					label = "Replace API Key or Address…"
 				}
-				switch name {
-				case localized("Enter Model ID…"):
-					a.ai.manualID = conn.ID
-					a.ai.manualModel = conn.ManualModel
-				case localized("Replace API Key…"):
+				if menu.Item(localized(label)).Chosen() {
 					a.editAIKey(conn)
-				case localized("Retry Connection"):
-					if conn.Protocol == aiCodex && errors.Is(issue, errAIAuth) {
-						a.ai.adding = true
-						a.startCodexAccountJob(true)
-					} else {
-						a.startAIProbe(conn)
-					}
-				case localized("Remove Connection"):
-					a.removeAIConnection(conn)
 				}
 			}
-		}).Width(42).Height(26).Padding(0, 5).
-			Label(localized("Connection Actions") + " " + localized(conn.Name))
-	}
+			if menu.Item(localized("Remove Connection")).Chosen() {
+				a.removeAIConnection(conn)
+			}
+		}).Children(func() {
+		ui.Text(c, "⋯").FontSize(14).TextColor(c.Theme().TextMuted).SingleLine()
+	})
 }

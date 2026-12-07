@@ -7,6 +7,7 @@ import (
 	"image/png"
 	"math"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -288,16 +289,35 @@ func TestAISettingsSidebarAndConnectionForm(t *testing.T) {
 	if !found || !tab.Selected {
 		t.Fatal("expected the AI sidebar item to be selected")
 	}
+	view.Key(0, ui.KeyDown)
+	if a.settingsPage != settingsSystem {
+		t.Fatal("down arrow should activate the next sidebar section")
+	}
+	view.Key(0, ui.KeyUp)
+	if a.settingsPage != settingsAI {
+		t.Fatal("up arrow should activate the previous sidebar section")
+	}
 	if _, found := view.Find(localized("API Address")); found {
 		t.Fatal("provider presets should supply the API address")
 	}
 	if _, found := view.Find(localized("Model ID")); found {
 		t.Fatal("automatic setup should not ask for a model ID")
 	}
-	a.ai.preset = localized("Custom API")
-	view.Frame()
+	if err := view.Click(localized("Custom API")); err != nil {
+		t.Fatal(err)
+	}
 	if _, found := view.Find(localized("API Address")); !found {
 		t.Fatal("custom providers need an address field")
+	}
+	if err := view.Click(localized("Connect")); err != nil {
+		t.Fatal(err)
+	}
+	if _, found := view.Find(localized("Enter a valid HTTPS API address. HTTP is allowed for loopback only.")); !found {
+		t.Fatal("invalid URLs should show a form-level error")
+	}
+	view.Key(0, ui.KeyEscape)
+	if _, found := view.Find(localized("API Address")); found {
+		t.Fatal("Escape should collapse the selected provider form")
 	}
 	a.prefs.AIConnections = []aiConnection{{ID: "present", Name: "OpenAI", Model: "vision-mini", Protocol: aiResponses}}
 	a.prefs.ActiveAIConnection = "present"
@@ -305,7 +325,7 @@ func TestAISettingsSidebarAndConnectionForm(t *testing.T) {
 	if _, found := view.Find(localized("Current")); !found {
 		t.Fatal("expected the selected connection to be marked")
 	}
-	if _, found := view.Find(localized("Ready") + " · " + localized("Provider Billing")); !found {
+	if _, found := view.Find(localized("Ready") + " ·"); !found {
 		t.Fatal("expected the saved model and billing source to be ready")
 	}
 	if _, found := view.Find("vision-mini"); !found {
@@ -326,9 +346,14 @@ func TestAISettingsSidebarAndConnectionForm(t *testing.T) {
 func TestAIQuickSetupLayoutAndKeyVisibility(t *testing.T) {
 	a := snipTick{
 		prefs: defaultPreferences(), permission: true, settingsPage: settingsAI,
-		ai: aiSettings{codexEmail: "alex@example.com", key: "fixture-key"},
+		ai: aiSettings{
+			detected: []detectedAISubscription{
+				{protocol: aiCodex, name: "Codex", account: "alex@example.com"},
+				{protocol: aiCodex, name: "Codex", account: "work@example.com"},
+			},
+		},
 	}
-	view := ui.NewTester(a.settingsView, settingsWindowWidth, settingsWindowHeight())
+	view := ui.NewTester(a.settingsView, settingsWindowWidth, 600)
 	bounds := func(role ui.Role, title string) ui.AccessInfo {
 		t.Helper()
 		item, found := view.AccessByRole(role, localized(title))
@@ -337,17 +362,28 @@ func TestAIQuickSetupLayoutAndKeyVisibility(t *testing.T) {
 		}
 		return item
 	}
-	local := bounds(ui.RoleButton, "Use This Login")
+	local := bounds(ui.RoleButton, "Use This Login"+" Codex "+maskedAIAccount("alex@example.com"))
+	second := bounds(ui.RoleButton, "Use This Login"+" Codex "+maskedAIAccount("work@example.com"))
 	signIn := bounds(ui.RoleButton, "Sign In…")
-	preset := bounds(ui.RolePopUpButton, "API Preset")
-	key := bounds(ui.RoleTextField, "API Key")
-	connect := bounds(ui.RoleButton, "Connect")
-	if local.Bounds.Y >= signIn.Bounds.Y || signIn.Bounds.Y >= preset.Bounds.Y || preset.Bounds.Y >= key.Bounds.Y {
-		t.Fatal("expected separate quick connect, subscription and API key sections in order")
+	openAI := bounds(ui.RoleButton, "OpenAI")
+	gemini := bounds(ui.RoleButton, "Google Gemini")
+	if local.Bounds.Y >= second.Bounds.Y || second.Bounds.Y >= signIn.Bounds.Y || signIn.Bounds.Y >= openAI.Bounds.Y {
+		t.Fatal("detected accounts and manual login should share the subscription group above the providers")
 	}
-	if preset.Bounds.X != key.Bounds.X || key.Bounds.H != preset.Bounds.H ||
-		preset.Bounds.X+preset.Bounds.W != connect.Bounds.X+connect.Bounds.W {
-		t.Fatalf("API form controls are misaligned: preset=%+v key=%+v connect=%+v", preset.Bounds, key.Bounds, connect.Bounds)
+	if openAI.Bounds.Y != gemini.Bounds.Y || openAI.Bounds.X >= gemini.Bounds.X {
+		t.Fatal("expected the API catalog to use a two-column grid")
+	}
+	if view.HasText("alex@example.com") || view.HasText("work@example.com") {
+		t.Fatal("detected account identifiers should be masked in the interface")
+	}
+	if err := view.Click("OpenAI"); err != nil {
+		t.Fatal(err)
+	}
+	a.ai.key = "fixture-key"
+	view.Frame()
+	key := bounds(ui.RoleTextField, "API Key")
+	if _, found := view.AccessByRole(ui.RoleTextField, localized("API Address")); found {
+		t.Fatal("a provider preset should only ask for the API key")
 	}
 	if !key.Password {
 		t.Fatal("the API key should start masked")
@@ -376,8 +412,9 @@ func TestAISettingsCancelsPendingCodexSignIn(t *testing.T) {
 	job := &codexAccountJob{cancel: cancel, signIn: true}
 	a := snipTick{
 		prefs: defaultPreferences(), permission: true, settingsPage: settingsAI,
-		ai: aiSettings{codexEmail: "alex@example.com", codexJob: job},
+		ai: aiSettings{codexJob: job},
 	}
+	a.ai.setCodexAccount("alex@example.com")
 	view := ui.NewTester(a.settingsView, settingsWindowWidth, settingsWindowHeight())
 	if err := view.Click(localized("Cancel Codex Sign-In")); err != nil {
 		t.Fatalf("waiting for the browser left no way to cancel: %v", err)
@@ -389,7 +426,7 @@ func TestAISettingsCancelsPendingCodexSignIn(t *testing.T) {
 		t.Fatal("after cancellation, sign-in should be available again")
 	}
 	a.finishCodexAccountJob(job, "other@example.com", nil)
-	if a.ai.codexEmail != "alex@example.com" || len(a.prefs.AIConnections) != 0 {
+	if len(a.ai.detected) != 1 || a.ai.detected[0].account != "alex@example.com" || len(a.prefs.AIConnections) != 0 {
 		t.Fatal("a late browser result must not connect after cancellation")
 	}
 }
@@ -398,8 +435,9 @@ func TestAISettingsDistinguishesDetectionAndSignInTimeout(t *testing.T) {
 	detection := &codexAccountJob{}
 	a := snipTick{
 		prefs: defaultPreferences(), permission: true, settingsPage: settingsAI,
-		ai: aiSettings{codexEmail: "alex@example.com", codexJob: detection},
+		ai: aiSettings{codexJob: detection},
 	}
+	a.ai.setCodexAccount("alex@example.com")
 	view := ui.NewTester(a.settingsView, settingsWindowWidth, settingsWindowHeight())
 	if _, found := view.AccessByRole(ui.RoleButton, localized("Sign In…")); !found {
 		t.Fatal("local detection should leave browser sign-in available")
@@ -409,7 +447,7 @@ func TestAISettingsDistinguishesDetectionAndSignInTimeout(t *testing.T) {
 	a.ai.codexJob = signIn
 	a.finishCodexAccountJob(signIn, "", context.DeadlineExceeded)
 	view.Frame()
-	if a.ai.codexEmail != "alex@example.com" || a.ai.codexJob != nil {
+	if len(a.ai.detected) != 1 || a.ai.detected[0].account != "alex@example.com" || a.ai.codexJob != nil {
 		t.Fatal("sign-in expiry must preserve the local login and clear the pending job")
 	}
 	if _, found := view.Find(localized("Codex sign-in timed out. Try again.")); !found {
@@ -417,5 +455,64 @@ func TestAISettingsDistinguishesDetectionAndSignInTimeout(t *testing.T) {
 	}
 	if _, found := view.AccessByRole(ui.RoleButton, localized("Sign In…")); !found {
 		t.Fatal("sign-in should be available to retry after a timeout")
+	}
+}
+
+func TestAIConnectionSelectionWaitsForVerificationAndDoesNotFailOver(t *testing.T) {
+	prefs := defaultPreferences()
+	prefs.AIConnections = []aiConnection{
+		{ID: "first", Name: "First", Protocol: aiCodex},
+		{ID: "second", Name: "Second", Protocol: aiResponses},
+	}
+	first, second := &aiJob{}, &aiJob{}
+	a := snipTick{
+		prefs: prefs, prefsPath: filepath.Join(t.TempDir(), "preferences.json"),
+		ai: aiSettings{jobs: map[string]*aiJob{"first": first, "second": second}},
+	}
+	a.selectAIConnection("first")
+	if a.prefs.ActiveAIConnection != "" {
+		t.Fatal("an unverified connection must not be selectable")
+	}
+	a.finishAIProbe("first", first, aiModel{ID: "vision-first"}, nil)
+	if a.prefs.ActiveAIConnection != "first" {
+		t.Fatal("the first verified connection should become current")
+	}
+	a.finishAIProbe("second", second, aiModel{ID: "vision-second"}, nil)
+	if a.prefs.ActiveAIConnection != "first" {
+		t.Fatal("adding a verified connection must not replace the current one")
+	}
+	connection, _ := a.aiConnection("first")
+	a.removeAIConnection(connection)
+	late := &aiJob{}
+	a.ai.jobs["second"] = late
+	a.finishAIProbe("second", late, aiModel{ID: "vision-updated"}, nil)
+	saved, err := loadPreferences(a.prefsPath)
+	if err != nil || saved.ActiveAIConnection != "" || !saved.AISelectionRequired {
+		t.Fatalf("removing the current connection should persist the need for explicit selection: %v", err)
+	}
+	a.selectAIConnection("second")
+	if a.prefs.ActiveAIConnection != "second" || a.prefs.AISelectionRequired {
+		t.Fatal("a verified connection should become current on explicit selection")
+	}
+}
+
+func TestAIConnectionCancellationDiscardsLateResult(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	job := &aiJob{cancel: cancel}
+	prefs := defaultPreferences()
+	prefs.AIConnections = []aiConnection{{ID: "present", Protocol: aiResponses}}
+	a := snipTick{
+		prefs: prefs, prefsPath: filepath.Join(t.TempDir(), "preferences.json"),
+		ai: aiSettings{jobs: map[string]*aiJob{"present": job}},
+	}
+	a.cancelAIProbe("present")
+	a.finishAIProbe("present", job, aiModel{ID: "late"}, nil)
+	saved, err := loadPreferences(a.prefsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.ActiveAIConnection != "" || saved.AIConnections[0].CheckIssue != aiCheckCancelled || saved.AIConnections[0].verified() || ctx.Err() != context.Canceled {
+		t.Fatal("canceling must retain the connection as unverified and ignore a late result")
 	}
 }

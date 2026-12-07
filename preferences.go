@@ -81,11 +81,12 @@ func modifierSymbols(modifiers uint32) string {
 }
 
 type preferences struct {
-	Shortcut           shortcut       `json:"shortcut"`
-	PendingShortcut    *shortcut      `json:"pending_shortcut,omitempty"`
-	CaptureSound       bool           `json:"capture_sound"`
-	AIConnections      []aiConnection `json:"ai_connections,omitempty"`
-	ActiveAIConnection string         `json:"active_ai_connection,omitempty"`
+	Shortcut            shortcut       `json:"shortcut"`
+	PendingShortcut     *shortcut      `json:"pending_shortcut,omitempty"`
+	CaptureSound        bool           `json:"capture_sound"`
+	AIConnections       []aiConnection `json:"ai_connections,omitempty"`
+	ActiveAIConnection  string         `json:"active_ai_connection,omitempty"`
+	AISelectionRequired bool           `json:"ai_selection_required,omitempty"`
 }
 
 func (p preferences) selectedShortcut() shortcut {

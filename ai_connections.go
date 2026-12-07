@@ -37,28 +37,42 @@ const (
 )
 
 type aiPreset struct {
-	name, endpoint string
-	protocol       aiProtocol
+	name, endpoint, mark string
+	protocol             aiProtocol
 }
 
 var aiPresets = []aiPreset{
-	{"OpenAI", "https://api.openai.com/v1", aiResponses},
-	{"Google Gemini", "https://generativelanguage.googleapis.com/v1beta", aiGemini},
-	{"Anthropic", "https://api.anthropic.com/v1", aiMessages},
-	{"DeepSeek", "https://api.deepseek.com", aiCompletions},
-	{"Custom API", "", aiCompletions},
+	{"OpenAI", "https://api.openai.com/v1", "OA", aiResponses},
+	{"Google Gemini", "https://generativelanguage.googleapis.com/v1beta", "GM", aiGemini},
+	{"Anthropic", "https://api.anthropic.com/v1", "AN", aiMessages},
+	{"DeepSeek", "https://api.deepseek.com", "DS", aiCompletions},
+	{"Custom API", "", "+/", aiCompletions},
 }
 
+type aiCheckIssue string
+
+const (
+	aiCheckCancelled aiCheckIssue = "cancelled"
+	aiCheckAuth      aiCheckIssue = "auth"
+	aiCheckModelID   aiCheckIssue = "model_id"
+	aiCheckVision    aiCheckIssue = "vision"
+	aiCheckCredit    aiCheckIssue = "credit"
+	aiCheckConnect   aiCheckIssue = "connect"
+)
+
 type aiConnection struct {
-	ID          string     `json:"id"`
-	Name        string     `json:"name"`
-	Protocol    aiProtocol `json:"protocol"`
-	Endpoint    string     `json:"endpoint,omitempty"`
-	Account     string     `json:"account,omitempty"`
-	Model       string     `json:"model,omitempty"`
-	ManualModel string     `json:"manual_model,omitempty"`
-	Effort      string     `json:"effort,omitempty"`
+	ID          string       `json:"id"`
+	Name        string       `json:"name"`
+	Protocol    aiProtocol   `json:"protocol"`
+	Endpoint    string       `json:"endpoint,omitempty"`
+	Account     string       `json:"account,omitempty"`
+	Model       string       `json:"model,omitempty"`
+	ManualModel string       `json:"manual_model,omitempty"`
+	Effort      string       `json:"effort,omitempty"`
+	CheckIssue  aiCheckIssue `json:"check_issue,omitempty"`
 }
+
+func (c aiConnection) verified() bool { return c.Model != "" && c.CheckIssue == "" }
 
 type aiRegion struct {
 	Label string `json:"label"`

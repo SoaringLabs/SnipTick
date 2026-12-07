@@ -53,6 +53,7 @@ type snipTick struct {
 	previews           previewStack
 	language           string
 	settingsPage       settingsPage
+	settingsPageFocus  bool
 	ai                 aiSettings
 
 	loginItemStatus  int
@@ -121,7 +122,7 @@ func (a *snipTick) ready() {
 	a.settings.OnFocus(func() {
 		a.permission = C.SNPHasCaptureAccess() != 0
 		a.refreshLoginItem()
-		if a.settingsPage == settingsAI && a.ai.codexEmail == "" {
+		if a.settingsPage == settingsAI && len(a.ai.detected) == 0 {
 			a.findCodexAccount()
 		}
 		a.settings.Invalidate()
@@ -203,8 +204,10 @@ func (a *snipTick) showSettings() {
 
 func (a *snipTick) hideSettings() {
 	a.stopRecording()
-	a.ai.cancelCodexJob()
-	a.maskSettingsAPIKey()
+	a.cancelCodexAuthorization()
+	a.ai.closeForm()
+	a.ai.manualID, a.ai.manualModel = "", ""
+	a.ai.adding = false
 	a.settings.Hide()
 }
 
