@@ -479,6 +479,7 @@ func (a *snipTick) aiConnectionRow(c *ui.Context, conn aiConnection) {
 			} else {
 				ui.Button(c, localized("Use")).Label(localized("Use") + " " + localized(conn.Name)).OnClick(func() { a.selectAIConnection(conn.ID) })
 			}
+			a.aiConnectionMenu(c, conn)
 		})
 		billing := "Provider Billing"
 		if conn.Protocol == aiCodex {
@@ -493,51 +494,23 @@ func (a *snipTick) aiConnectionRow(c *ui.Context, conn aiConnection) {
 				textColor = t.Warning
 			}
 			ui.Text(c, localized(status)+" · "+localized(billing)).FontSize(11).TextColor(textColor).Grow(1).Wrap()
-			if status == "Ready" {
-				mode := "Automatic Model"
-				if conn.ManualModel != "" {
-					mode = "Specified Model"
-				}
-				ui.Text(c, localized(mode)).Tooltip(conn.Model).FontSize(11).TextColor(t.TextMuted)
-			}
 		})
-		issue := a.ai.issues[conn.ID]
-		actions := []string{}
-		if a.ai.jobs[conn.ID] == nil {
-			switch {
-			case errors.Is(issue, errAIModelID):
-				actions = append(actions, localized("Enter Model ID…"))
-			case issue != nil || conn.Model == "":
-				actions = append(actions, localized("Retry Connection"))
+		if status == "Ready" {
+			mode := "Automatic Model"
+			if conn.ManualModel != "" {
+				mode = "Specified Model"
 			}
-			if conn.Protocol != aiCodex {
-				actions = append(actions, localized("Replace API Key…"))
+			model := conn.Model
+			if model == aiEndpointDefault {
+				model = localized("Provider Default Model")
 			}
-			actions = append(actions, localized("Remove Connection"))
-			ui.MenuButton(c, "⋯", func(menu *ui.Menu) {
-				for _, name := range actions {
-					if !menu.Item(name).Chosen() {
-						continue
-					}
-					switch name {
-					case localized("Enter Model ID…"):
-						a.ai.manualID = conn.ID
-						a.ai.manualModel = conn.ManualModel
-					case localized("Replace API Key…"):
-						a.editAIKey(conn)
-					case localized("Retry Connection"):
-						if conn.Protocol == aiCodex && errors.Is(issue, errAIAuth) {
-							a.ai.adding = true
-							a.runCodexDiscovery(true)
-						} else {
-							a.startAIProbe(conn)
-						}
-					case localized("Remove Connection"):
-						a.removeAIConnection(conn)
-					}
-				}
-			}).Label(localized("Connection Actions") + " " + localized(conn.Name))
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, localized("Model")).FontSize(11).TextColor(t.TextMuted)
+				ui.Text(c, model).Grow(1).FontSize(12).Wrap()
+				ui.Text(c, localized(mode)).FontSize(11).TextColor(t.TextMuted).Wrap()
+			})
 		}
+
 		if a.ai.manualID == conn.ID {
 			settingsRow(c, localized("Model ID"), func(label string) {
 				ui.TextInput(c, &a.ai.manualModel).Label(label).Width(112)
@@ -548,4 +521,45 @@ func (a *snipTick) aiConnectionRow(c *ui.Context, conn aiConnection) {
 			})
 		}
 	})
+}
+
+func (a *snipTick) aiConnectionMenu(c *ui.Context, conn aiConnection) {
+	issue := a.ai.issues[conn.ID]
+	actions := []string{}
+	if a.ai.jobs[conn.ID] == nil {
+		switch {
+		case errors.Is(issue, errAIModelID):
+			actions = append(actions, localized("Enter Model ID…"))
+		case issue != nil || conn.Model == "":
+			actions = append(actions, localized("Retry Connection"))
+		}
+		if conn.Protocol != aiCodex {
+			actions = append(actions, localized("Replace API Key…"))
+		}
+		actions = append(actions, localized("Remove Connection"))
+		ui.MenuButton(c, "⋯", func(menu *ui.Menu) {
+			for _, name := range actions {
+				if !menu.Item(name).Chosen() {
+					continue
+				}
+				switch name {
+				case localized("Enter Model ID…"):
+					a.ai.manualID = conn.ID
+					a.ai.manualModel = conn.ManualModel
+				case localized("Replace API Key…"):
+					a.editAIKey(conn)
+				case localized("Retry Connection"):
+					if conn.Protocol == aiCodex && errors.Is(issue, errAIAuth) {
+						a.ai.adding = true
+						a.runCodexDiscovery(true)
+					} else {
+						a.startAIProbe(conn)
+					}
+				case localized("Remove Connection"):
+					a.removeAIConnection(conn)
+				}
+			}
+		}).Width(42).Height(26).Padding(0, 5).
+			Label(localized("Connection Actions") + " " + localized(conn.Name))
+	}
 }

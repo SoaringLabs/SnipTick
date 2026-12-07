@@ -294,4 +294,17 @@ func TestAISettingsSidebarAndConnectionForm(t *testing.T) {
 	if _, found := view.Find(localized("Ready") + " · " + localized("Provider Billing")); !found {
 		t.Fatal("expected the saved model and billing source to be ready")
 	}
+	if _, found := view.Find("vision-mini"); !found {
+		t.Fatal("expected the selected model ID to be visible without hovering")
+	}
+	menu, found := view.AccessByRole(ui.RoleMenuButton, localized("Connection Actions")+" OpenAI")
+	if !found || menu.Bounds.W > 46 {
+		t.Fatal("expected a compact connection action menu")
+	}
+	a.prefs.AIConnections[0].Model = aiEndpointDefault
+	view.Frame()
+	if _, found := view.Find(localized("Provider Default Model")); !found {
+		t.Fatal("expected a user-facing label when the endpoint chooses its own model")
+	}
+
 }

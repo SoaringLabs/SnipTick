@@ -179,3 +179,5 @@
 "Enter an API key." = "请输入 API Key。";
 "Enter a valid API address." = "请输入有效的 API 地址。";
 "Couldn’t open the Codex setup page." = "无法打开 Codex 安装页面。";
+"Model" = "模型";
+"Provider Default Model" = "服务商默认模型";
