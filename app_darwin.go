@@ -52,6 +52,9 @@ type snipTick struct {
 	shortcutError      string
 	previews           previewStack
 	language           string
+	settingsPage       settingsPage
+	settingsPageFocus  bool
+	ai                 aiSettings
 
 	loginItemStatus  int
 	loginItemEnabled bool
@@ -105,7 +108,7 @@ func (a *snipTick) ready() {
 
 	a.settings = mygo.NewWindow(mygo.WindowOptions{
 		Title: localized(appDisplayName() + " Settings"), Width: settingsWindowWidth, Height: settingsWindowHeight(), UseContentSize: true,
-		MinWidth: 400, MinHeight: 260,
+		MinWidth: 480, MinHeight: 280,
 		TitleBarStyle: mygo.TitleBarHidden,
 		Hidden:        true, DisableMinimize: true, DisableMaximize: true,
 		DisableFullScreen: true, Content: ui.View(a.settingsView),
@@ -119,9 +122,15 @@ func (a *snipTick) ready() {
 	a.settings.OnFocus(func() {
 		a.permission = C.SNPHasCaptureAccess() != 0
 		a.refreshLoginItem()
+		if a.settingsPage == settingsAI && len(a.ai.detected) == 0 {
+			a.findCodexAccount()
+		}
 		a.settings.Invalidate()
 	})
-	a.settings.OnBlur(a.stopRecording)
+	a.settings.OnBlur(func() {
+		a.stopRecording()
+		a.maskSettingsAPIKey()
+	})
 	a.settings.OnClose(func(event *mygo.CloseEvent) {
 		if !a.quitting {
 			event.PreventDefault()
@@ -165,6 +174,7 @@ func (a *snipTick) ready() {
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 		a.quitting = true
 		a.stopRecording()
+		a.cancelAIJobs()
 		a.previews.stopTimer()
 	})
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) { a.tray.Destroy() })
@@ -185,13 +195,27 @@ func (a *snipTick) ready() {
 func (a *snipTick) showSettings() {
 	a.permission = C.SNPHasCaptureAccess() != 0
 	a.refreshLoginItem()
+	if a.settingsPage == settingsAI {
+		a.findCodexAccount()
+	}
 	a.settings.Invalidate()
 	a.settings.Show()
 }
 
 func (a *snipTick) hideSettings() {
 	a.stopRecording()
+	a.cancelCodexAuthorization()
+	a.ai.closeForm()
+	a.ai.manualID, a.ai.manualModel = "", ""
+	a.ai.adding = false
 	a.settings.Hide()
+}
+
+func (a *snipTick) maskSettingsAPIKey() {
+	if a.ai.keyVisible {
+		a.ai.keyVisible = false
+		a.settings.Invalidate()
+	}
 }
 
 func (a *snipTick) beginCapture(fromShortcut bool, mode C.SNPSelectionMode) {
@@ -201,6 +225,7 @@ func (a *snipTick) beginCapture(fromShortcut bool, mode C.SNPSelectionMode) {
 	if !a.permission {
 		a.permission = C.SNPHasCaptureAccess() != 0
 		if !a.permission {
+			a.settingsPage = settingsSystem
 			a.showSettings()
 			return
 		}
