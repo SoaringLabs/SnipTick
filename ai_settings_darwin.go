@@ -20,6 +20,11 @@ type aiJob struct {
 	cancel context.CancelFunc
 }
 
+type codexAccountJob struct {
+	cancel context.CancelFunc
+	signIn bool
+}
+
 type aiSettings struct {
 	adding                bool
 	preset, endpoint, key string
@@ -28,9 +33,10 @@ type aiSettings struct {
 	manualID, manualModel string
 	issues                map[string]error
 	jobs                  map[string]*aiJob
-	codexJob              *aiJob
+	codexJob              *codexAccountJob
 	codexEmail            string
 	codexError            error
+	codexSignInError      string
 	notice                string
 }
 
@@ -48,34 +54,42 @@ func (a *aiSettings) clearKey() {
 	a.keyVisible = false
 }
 
+func (a *aiSettings) cancelCodexJob() {
+	if job := a.codexJob; job != nil {
+		a.codexJob = nil
+		job.cancel()
+	}
+}
+
 func (a *snipTick) cancelAIJobs() {
 	for _, job := range a.ai.jobs {
 		job.cancel()
 	}
-	if a.ai.codexJob != nil {
-		a.ai.codexJob.cancel()
-	}
+	a.ai.cancelCodexJob()
 	a.ai.jobs = nil
-	a.ai.codexJob = nil
 	a.ai.clearKey()
 }
 
 func (a *snipTick) findCodexAccount() {
-	a.runCodexDiscovery(false)
+	a.startCodexAccountJob(false)
 }
 
-func (a *snipTick) runCodexDiscovery(signIn bool) {
-	if a.ai.codexJob != nil {
-		return
+func (a *snipTick) startCodexAccountJob(signIn bool) {
+	if job := a.ai.codexJob; job != nil {
+		if !signIn || job.signIn {
+			return
+		}
+		// An explicit browser sign-in can start while local detection is pending.
+		a.ai.cancelCodexJob()
 	}
 	timeout := 8 * time.Second
 	if signIn {
 		timeout = 3 * time.Minute
+		a.ai.codexSignInError = ""
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	job := &aiJob{cancel: cancel}
+	job := &codexAccountJob{cancel: cancel, signIn: signIn}
 	a.ai.codexJob = job
-	a.ai.codexError = nil
 	go func() {
 		defer cancel()
 		var email string
@@ -88,7 +102,7 @@ func (a *snipTick) runCodexDiscovery(signIn bool) {
 				}
 				opened := make(chan error, 1)
 				a.settings.Update(func() {
-					if a.quitting || a.ai.codexJob != job {
+					if a.quitting || a.ai.codexJob != job || ctx.Err() != nil {
 						opened <- errAIAuth
 						return
 					}
@@ -104,17 +118,34 @@ func (a *snipTick) runCodexDiscovery(signIn bool) {
 		} else {
 			email, err = connectedCodexAccount(ctx)
 		}
+		if err != nil && ctx.Err() != nil {
+			err = ctx.Err()
+		}
 		a.settings.Update(func() {
-			if a.quitting || a.ai.codexJob != job {
-				return
-			}
-			a.ai.codexJob = nil
-			a.ai.codexEmail, a.ai.codexError = email, err
-			if signIn && err == nil {
-				a.connectCodex()
-			}
+			a.finishCodexAccountJob(job, email, err)
 		})
 	}()
+}
+
+func (a *snipTick) finishCodexAccountJob(job *codexAccountJob, email string, err error) {
+	if a.quitting || a.ai.codexJob != job {
+		return
+	}
+	a.ai.codexJob = nil
+	if !job.signIn {
+		a.ai.codexEmail, a.ai.codexError = email, err
+		return
+	}
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			a.ai.codexSignInError = "Codex sign-in timed out. Try again."
+		} else {
+			a.ai.codexSignInError = "Couldn’t sign in to Codex. Try again."
+		}
+		return
+	}
+	a.ai.codexEmail, a.ai.codexError = email, nil
+	a.connectCodex()
 }
 
 func (a *snipTick) storeAISettings(prefs preferences) bool {
@@ -185,6 +216,8 @@ func (a *snipTick) connectCodex() {
 	if a.ai.codexEmail == "" {
 		return
 	}
+	a.ai.cancelCodexJob()
+	a.ai.codexSignInError = ""
 	for _, conn := range a.prefs.AIConnections {
 		if conn.Protocol == aiCodex && strings.EqualFold(a.ai.codexEmail, conn.Account) {
 			a.ai.adding = false
@@ -427,6 +460,8 @@ func (a *snipTick) aiSettingsView(c *ui.Context) {
 				a.ai.notice = ""
 				if a.ai.adding {
 					a.findCodexAccount()
+				} else {
+					a.ai.cancelCodexJob()
 				}
 			})
 		})
@@ -447,7 +482,7 @@ func (a *snipTick) aiSubscriptionView(c *ui.Context) {
 	if a.ai.codexEmail != "" {
 		aiSettingsGroup(c.Key("local"), "Quick Connect · Signed-in client detected", "Subscription", true, func() {
 			ui.Row(c).MinHeight(settingsRowHeight).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, localized("Signed-in Client")).FontSize(13).FontWeight(500).Wrap()
+				ui.Text(c, localized("Local Codex Account")).FontSize(13).FontWeight(500).Wrap()
 				ui.Text(c, a.ai.codexEmail).Grow(1).MinWidth(0).FontSize(11.5).TextColor(t.TextMuted).
 					SingleLine().TruncateMiddle()
 				aiPrimaryButton(c, "Use This Login").OnClick(a.connectCodex)
@@ -455,10 +490,12 @@ func (a *snipTick) aiSubscriptionView(c *ui.Context) {
 		})
 	}
 	aiSettingsGroup(c.Key("subscription"), "Existing Subscription", "Subscription", false, func() {
-		settingsRow(c, localized("Official Account Authorization"), func(string) {
+		settingsRow(c, localized("Sign In to Codex in Browser"), func(string) {
 			switch {
-			case a.ai.codexJob != nil:
-				ui.Text(c, localized("Connecting…")).FontSize(11).TextColor(t.TextMuted)
+			case a.ai.codexJob != nil && a.ai.codexJob.signIn:
+				ui.Text(c, localized("Waiting for browser…")).FontSize(11).TextColor(t.TextMuted).Wrap()
+				ui.Button(c, localized("Cancel")).Height(26).Radius(6).Padding(0, 10).FontSize(12).
+					Label(localized("Cancel Codex Sign-In")).OnClick(a.ai.cancelCodexJob)
 			case errors.Is(a.ai.codexError, errAICodexMissing):
 				ui.Link(c, localized("Get Codex ↗"), "").OnClick(func() {
 					if err := mygo.Shell.OpenExternal("https://developers.openai.com/codex/cli"); err != nil {
@@ -472,9 +509,12 @@ func (a *snipTick) aiSubscriptionView(c *ui.Context) {
 				} else {
 					button = ui.Button(c, localized("Sign In…")).Height(26).Radius(6).Padding(0, 10).FontSize(12)
 				}
-				button.OnClick(func() { a.runCodexDiscovery(true) })
+				button.OnClick(func() { a.startCodexAccountJob(true) })
 			}
 		})
+		if a.ai.codexSignInError != "" {
+			ui.Text(c, localized(a.ai.codexSignInError)).FontSize(11).TextColor(t.Warning).Padding(0, 0, 8).Wrap()
+		}
 	})
 }
 
@@ -644,7 +684,7 @@ func (a *snipTick) aiConnectionMenu(c *ui.Context, conn aiConnection) {
 				case localized("Retry Connection"):
 					if conn.Protocol == aiCodex && errors.Is(issue, errAIAuth) {
 						a.ai.adding = true
-						a.runCodexDiscovery(true)
+						a.startCodexAccountJob(true)
 					} else {
 						a.startAIProbe(conn)
 					}

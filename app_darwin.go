@@ -198,6 +198,7 @@ func (a *snipTick) showSettings() {
 
 func (a *snipTick) hideSettings() {
 	a.stopRecording()
+	a.ai.cancelCodexJob()
 	a.maskSettingsAPIKey()
 	a.settings.Hide()
 }

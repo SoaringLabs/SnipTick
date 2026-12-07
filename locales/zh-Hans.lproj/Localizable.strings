@@ -142,10 +142,13 @@
 "Application" = "应用";
 "Existing Subscription" = "已有订阅";
 "Quick Connect · Signed-in client detected" = "快速连接 · 检测到已登录客户端";
-"Signed-in Client" = "本机已登录客户端";
-"Official Account Authorization" = "官方账号授权";
+"Local Codex Account" = "本机 Codex 账号";
+"Sign In to Codex in Browser" = "在浏览器登录 Codex";
 "Use This Login" = "使用此登录";
-"Connecting…" = "正在连接…";
+"Waiting for browser…" = "等待浏览器授权…";
+"Cancel Codex Sign-In" = "取消 Codex 登录";
+"Codex sign-in timed out. Try again." = "Codex 登录已超时，请重试。";
+"Couldn’t sign in to Codex. Try again." = "Codex 登录未完成，请重试。";
 "Get Codex ↗" = "获取 Codex ↗";
 "Sign In…" = "授权登录…";
 "Bring Your Own API Key" = "自有 API Key";

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"image/color"
 	"image/png"
 	"math"
@@ -354,5 +355,55 @@ func TestAIQuickSetupLayoutAndKeyVisibility(t *testing.T) {
 	view.Advance(200 * time.Millisecond)
 	if !bounds(ui.RoleTextField, "API Key").Password || a.ai.key != "fixture-key" {
 		t.Fatal("switching pages should preserve the draft and mask it again")
+	}
+}
+
+func TestAISettingsCancelsPendingCodexSignIn(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	job := &codexAccountJob{cancel: cancel, signIn: true}
+	a := snipTick{
+		prefs: defaultPreferences(), permission: true, settingsPage: settingsAI,
+		ai: aiSettings{codexEmail: "alex@example.com", codexJob: job},
+	}
+	view := ui.NewTester(a.settingsView, settingsWindowWidth, settingsWindowHeight())
+	if err := view.Click(localized("Cancel Codex Sign-In")); err != nil {
+		t.Fatalf("waiting for the browser left no way to cancel: %v", err)
+	}
+	if ctx.Err() != context.Canceled || a.ai.codexJob != nil {
+		t.Fatal("cancel left the browser sign-in running")
+	}
+	if _, found := view.AccessByRole(ui.RoleButton, localized("Sign In…")); !found {
+		t.Fatal("after cancellation, sign-in should be available again")
+	}
+	a.finishCodexAccountJob(job, "other@example.com", nil)
+	if a.ai.codexEmail != "alex@example.com" || len(a.prefs.AIConnections) != 0 {
+		t.Fatal("a late browser result must not connect after cancellation")
+	}
+}
+
+func TestAISettingsDistinguishesDetectionAndSignInTimeout(t *testing.T) {
+	detection := &codexAccountJob{}
+	a := snipTick{
+		prefs: defaultPreferences(), permission: true, settingsPage: settingsAI,
+		ai: aiSettings{codexEmail: "alex@example.com", codexJob: detection},
+	}
+	view := ui.NewTester(a.settingsView, settingsWindowWidth, settingsWindowHeight())
+	if _, found := view.AccessByRole(ui.RoleButton, localized("Sign In…")); !found {
+		t.Fatal("local detection should leave browser sign-in available")
+	}
+
+	signIn := &codexAccountJob{signIn: true}
+	a.ai.codexJob = signIn
+	a.finishCodexAccountJob(signIn, "", context.DeadlineExceeded)
+	view.Frame()
+	if a.ai.codexEmail != "alex@example.com" || a.ai.codexJob != nil {
+		t.Fatal("sign-in expiry must preserve the local login and clear the pending job")
+	}
+	if _, found := view.Find(localized("Codex sign-in timed out. Try again.")); !found {
+		t.Fatal("sign-in expiry should explain what happened")
+	}
+	if _, found := view.AccessByRole(ui.RoleButton, localized("Sign In…")); !found {
+		t.Fatal("sign-in should be available to retry after a timeout")
 	}
 }
