@@ -45,6 +45,7 @@ type snipTick struct {
 	permission         bool
 	capturing          bool
 	recording          bool
+	recordingFeedback  shortcutRecordingFeedback
 	registered         bool
 	quitting           bool
 	status             string
@@ -162,7 +163,11 @@ func (a *snipTick) ready() {
 		log.Fatal(err)
 	}
 
-	if !a.installShortcut(a.prefs.Shortcut) {
+	a.installShortcut(a.prefs.Shortcut)
+	if pending := a.prefs.PendingShortcut; pending != nil {
+		a.setShortcut(*pending)
+	}
+	if !a.registered {
 		a.showSettings()
 	}
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
@@ -233,7 +238,7 @@ func (a *snipTick) beginCapture(fromShortcut bool, mode C.SNPSelectionMode) {
 }
 
 func (a *snipTick) installShortcut(next shortcut) bool {
-	status := C.SNPRegisterShortcut(C.uint(next.Key), C.uint(next.Modifiers))
+	status := C.SNPRegisterShortcut(C.uint(next.Key), C.uint(next.Modifiers), C.bool(next.DoubleTap))
 	if status != 0 {
 		log.Printf("register shortcut %s: OSStatus %d", next, int(status))
 		if a.registered {
@@ -263,12 +268,14 @@ func (a *snipTick) setShortcut(next shortcut) {
 		return
 	}
 	a.prefs.Shortcut = next
+	a.prefs.PendingShortcut = nil
 	a.status = ""
 	a.savePreferences()
 }
 
 func (a *snipTick) beginRecording() {
 	a.recording = true
+	a.recordingFeedback = shortcutRecordingFeedback{}
 	a.shortcutError = ""
 	a.status = ""
 	C.SNPRecordShortcut(C.uintptr_t(a.settings.NativeHandle()))
@@ -326,10 +333,12 @@ func SNPShortcutRestoreFailed(status C.int) {
 }
 
 //export SNPShortcutRecorded
-func SNPShortcutRecorded(key, modifiers C.uint, label *C.char) {
+func SNPShortcutRecorded(key, modifiers C.uint, doubleTap C.bool, label *C.char) {
 	app.recording = false
-	next := shortcut{Key: uint32(key), Modifiers: uint32(modifiers), Label: C.GoString(label)}
-	if label == nil {
+	next := shortcut{Key: uint32(key), Modifiers: uint32(modifiers), DoubleTap: bool(doubleTap)}
+	if label != nil {
+		next.Label = C.GoString(label)
+	} else if !next.DoubleTap {
 		next.Label = app.prefs.Shortcut.Label
 	}
 	app.setShortcut(next)
@@ -337,14 +346,25 @@ func SNPShortcutRecorded(key, modifiers C.uint, label *C.char) {
 
 //export SNPShortcutRecordCancelled
 func SNPShortcutRecordCancelled() {
-	app.recording = false
-	app.status = ""
+	app.stopRecording()
+}
+
+//export SNPShortcutRecordingChanged
+func SNPShortcutRecordingChanged(held, pending C.uint) {
+	if !app.recording {
+		return
+	}
+	app.recordingFeedback = shortcutRecordingFeedback{
+		held:         uint32(held),
+		pending:      uint32(pending),
+		pendingUntil: time.Now().Add(C.SNP_MODIFIER_TAP_INTERVAL_MS * time.Millisecond),
+	}
 	app.settings.Invalidate()
 }
 
 //export SNPShortcutRecordInvalid
 func SNPShortcutRecordInvalid() {
-	app.status = localized("Include at least one modifier: ⌘, ⌥, or ⌃.")
+	app.recordingFeedback.invalid = true
 	app.settings.Invalidate()
 }
 
