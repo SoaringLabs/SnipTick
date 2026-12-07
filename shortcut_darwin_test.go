@@ -90,3 +90,20 @@ func TestNativeDoubleTapRejectsInterruptedGestures(t *testing.T) {
 		})
 	}
 }
+
+func TestBackgroundModifierTapRejectsInputSinceFirstPress(t *testing.T) {
+	startedAt := 2 * time.Second
+	now := startedAt + 250*time.Millisecond
+	if testInputAgeInterruptsModifierTap(startedAt, now, time.Second) {
+		t.Error("activity from before the gesture should not interrupt it")
+	}
+	if !testInputAgeInterruptsModifierTap(startedAt, now, 100*time.Millisecond) {
+		t.Error("ordinary input during the gesture should interrupt it")
+	}
+	if !testInputAgeInterruptsModifierTap(startedAt, now, 250*time.Millisecond) {
+		t.Error("input at the first press should interrupt the gesture")
+	}
+	if !testInputAgeInterruptsModifierTap(startedAt, startedAt-time.Millisecond, time.Second) {
+		t.Error("a gesture with a non-monotonic timestamp should be rejected")
+	}
+}

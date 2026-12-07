@@ -232,21 +232,15 @@ func TestSettingsPermissionAndShortcutFeedback(t *testing.T) {
 	}
 }
 
-func TestSettingsPendingDoubleTapShowsExplicitActivation(t *testing.T) {
+func TestSettingsDoubleTapUsesShortcutRow(t *testing.T) {
 	prefs := defaultPreferences()
-	prefs.PendingShortcut = &shortcut{Modifiers: modOption, DoubleTap: true}
-	a := snipTick{prefs: prefs, permission: true, registered: true, shortcutNeedsInput: true}
+	prefs.Shortcut = shortcut{Modifiers: modOption, DoubleTap: true}
+	a := snipTick{prefs: prefs, permission: true, registered: true}
 	view := ui.NewTester(a.settingsView, settingsWindowWidth, settingsWindowHeight())
-	label := localized("Enable Global Double Tap")
-
-	button, found := view.AccessByRole(ui.RoleButton, label)
-	if !found || button.Disabled || button.Offscreen {
-		t.Error("the saved double tap should have a visible activation button")
-	}
-	a.recording = true
-	view.Frame()
-	if _, found := view.AccessByRole(ui.RoleButton, label); found {
-		t.Error("activation should be unavailable while entering a shortcut")
+	shortcutRow, _ := view.Find(localized("Screenshot Shortcut"))
+	soundRow, _ := view.Find(localized("Play Capture Sound"))
+	if distance := soundRow.Y - shortcutRow.Y; math.Abs(float64(distance-45)) > 1 {
+		t.Errorf("double tap should use the ordinary shortcut row, got %.1f points between labels", distance)
 	}
 }
 

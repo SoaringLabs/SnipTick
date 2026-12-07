@@ -185,17 +185,6 @@ func (a *snipTick) shortcutSettingsRow(c *ui.Context) {
 		if a.shortcutError != "" {
 			ui.Text(c, a.shortcutError).Padding(0, 0, 7).FontSize(12).TextColor(t.Danger).Wrap()
 		}
-		if a.shortcutNeedsInput && !a.recording {
-			ui.Column(c).Gap(6).Padding(0, 0, 9).AlignItems(ui.Start).Children(func() {
-				message := localized("Global double tap needs Input Monitoring.")
-				if a.registered && !a.prefs.Shortcut.DoubleTap {
-					message += " " + fmt.Sprintf(localized("%s still works."), a.prefs.Shortcut.displayLabel())
-				}
-				ui.Text(c, message).FontSize(12).TextColor(t.TextMuted).Wrap()
-				ui.Button(c, localized("Enable Global Double Tap")).Height(26).Padding(0, 10).
-					OnClick(a.enableGlobalDoubleTap)
-			})
-		}
 	})
 }
 

@@ -1980,6 +1980,7 @@ typedef struct {
     ModifierTapPhase phase;
     unsigned short key;
     uint64_t changedAt;
+    uint64_t startedAt;
 } ModifierTapState;
 
 static const struct {
@@ -2017,12 +2018,14 @@ static unsigned UpdateModifierTap(ModifierTapState *state, unsigned short key,
             if (state->phase == ModifierTapFirstDown || state->phase == ModifierTapSecondDown) break;
             ModifierTapPhase phase = state->phase == ModifierTapFirstUp && sameKeyInTime
                 ? ModifierTapSecondDown : ModifierTapFirstDown;
-            *state = (ModifierTapState){phase, key, now};
+            uint64_t startedAt = phase == ModifierTapFirstDown ? now : state->startedAt;
+            *state = (ModifierTapState){phase, key, now, startedAt};
             return 0;
         }
         if (!active && sameKeyInTime) {
             if (state->phase == ModifierTapFirstDown) {
-                *state = (ModifierTapState){ModifierTapFirstUp, key, now};
+                state->phase = ModifierTapFirstUp;
+                state->changedAt = now;
                 return 0;
             }
             if (state->phase == ModifierTapSecondDown) {
@@ -2050,89 +2053,128 @@ void SNPTestModifierTapEvents(SNPModifierTapTestEvent *events, size_t count) {
 }
 #endif
 
-static CFMachPortRef modifierShortcutTap;
+static EventHandlerRef modifierShortcutHandler;
+static id modifierShortcutLocalMonitor;
 static ModifierTapState globalModifierTap;
+static bool modifierTapInBackground;
+static uint64_t modifierTapInputCount;
+static const CGEventType otherModifierInput[] = {kCGEventKeyDown, kCGEventKeyUp,
+    kCGEventLeftMouseDown, kCGEventRightMouseDown, kCGEventOtherMouseDown, kCGEventScrollWheel};
 
-bool SNPHasShortcutInputAccess(void) { return CGPreflightListenEventAccess(); }
+static bool InputAgeInterruptsModifierTap(uint64_t startedAt, EventTime now, CFTimeInterval inputAge) {
+    EventTime elapsed = now - (EventTime)startedAt / NSEC_PER_SEC;
+    return elapsed < 0 || !(inputAge > elapsed);
+}
 
-void SNPRequestShortcutInputAccess(void) {
+#ifdef SNP_ENABLE_TEST_SUPPORT
+bool SNPTestInputAgeInterruptsModifierTap(uint64_t startedAt, double now, double inputAge) {
+    return InputAgeInterruptsModifierTap(startedAt, now, inputAge);
+}
+#endif
+
+static uint64_t CountOtherModifierInput(void) {
+    uint64_t count = 0;
+    for (size_t i = 0; i < sizeof(otherModifierInput) / sizeof(otherModifierInput[0]); i++) {
+        count += CGEventSourceCounterForEventType(kCGEventSourceStateCombinedSessionState, otherModifierInput[i]);
+    }
+    return count;
+}
+
+static bool OtherInputSinceModifierTap(uint64_t startedAt) {
+    // The background monitor receives modifier events only. Quartz activity
+    // timestamps let us reject chords without receiving ordinary keystrokes.
+    EventTime now = GetCurrentEventTime();
+    for (size_t i = 0; i < sizeof(otherModifierInput) / sizeof(otherModifierInput[0]); i++) {
+        CFTimeInterval age = CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateCombinedSessionState,
+                                                                  otherModifierInput[i]);
+        if (InputAgeInterruptsModifierTap(startedAt, now, age)) return true;
+    }
+    return false;
+}
+
+static void ObserveShortcutModifier(CGKeyCode key, CGEventFlags flags, uint64_t timestamp, bool background) {
+    if (recordingMonitor || selecting || capturing) {
+        globalModifierTap = (ModifierTapState){0};
+        return;
+    }
+    if (modifierTapInBackground != background) globalModifierTap = (ModifierTapState){0};
+    modifierTapInBackground = background;
+    if (background) {
+        uint64_t inputCount = CountOtherModifierInput();
+        if (inputCount != modifierTapInputCount) globalModifierTap = (ModifierTapState){0};
+        modifierTapInputCount = inputCount;
+    }
+    uint64_t startedAt = globalModifierTap.startedAt;
+    unsigned matched = UpdateModifierTap(&globalModifierTap, key, flags, timestamp);
+    if (matched != currentModifiers || (background && OtherInputSinceModifierTap(startedAt))) return;
+
+    UInt32 id = currentShortcutID;
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (!CGRequestListenEventAccess()) {
-            NSURL *url = [NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent"];
-            [NSWorkspace.sharedWorkspace openURL:url];
-        }
+        if (modifierShortcutHandler && id == currentShortcutID && !recordingMonitor && !selecting && !capturing)
+            SNPShortcutPressed();
     });
 }
 
-static CGEventRef HandleModifierShortcut(CGEventTapProxy proxy, CGEventType type, CGEventRef event, void *context) {
-    if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput) {
+static OSStatus HandleBackgroundModifierShortcut(EventHandlerCallRef next, EventRef event, void *context) {
+    CGEventRef quartzEvent = CopyEventCGEvent(event);
+    if (!quartzEvent) return eventNotHandledErr;
+    // Posted events can be missing from the aggregate activity measurements.
+    // Keep them from contributing to a background double tap.
+    if (CGEventGetIntegerValueField(quartzEvent, kCGEventSourceUnixProcessID) == 0) {
+        CGKeyCode key = (CGKeyCode)CGEventGetIntegerValueField(quartzEvent, kCGKeyboardEventKeycode);
+        ObserveShortcutModifier(key, CGEventGetFlags(quartzEvent), CGEventGetTimestamp(quartzEvent), true);
+    } else {
         globalModifierTap = (ModifierTapState){0};
-        if (modifierShortcutTap && SNPHasShortcutInputAccess()) CGEventTapEnable(modifierShortcutTap, true);
-        return event;
     }
-    if (type != kCGEventFlagsChanged || recordingMonitor || selecting || capturing) {
-        globalModifierTap = (ModifierTapState){0};
-        return event;
-    }
-    CGKeyCode key = (CGKeyCode)CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode);
-    if (UpdateModifierTap(&globalModifierTap, key, CGEventGetFlags(event), CGEventGetTimestamp(event)) != currentModifiers) {
-        return event;
-    }
-
-    // Present the overlay after the passive listener has returned the event.
-    UInt32 id = currentShortcutID;
-    dispatch_async(dispatch_get_main_queue(), ^{
-        if (modifierShortcutTap && id == currentShortcutID && !recordingMonitor && !selecting && !capturing)
-            SNPShortcutPressed();
-    });
-    return event;
+    CFRelease(quartzEvent);
+    return eventNotHandledErr;
 }
 
 static void StopModifierShortcut(void) {
-    if (!modifierShortcutTap) return;
-    CFMachPortInvalidate(modifierShortcutTap);
-    CFRelease(modifierShortcutTap);
-    modifierShortcutTap = NULL;
+    if (!modifierShortcutHandler) return;
+    RemoveEventHandler(modifierShortcutHandler);
+    modifierShortcutHandler = NULL;
+    [NSEvent removeMonitor:modifierShortcutLocalMonitor];
+    modifierShortcutLocalMonitor = nil;
     globalModifierTap = (ModifierTapState){0};
 }
 
 static OSStatus RegisterModifierShortcut(unsigned modifiers) {
     if (modifiers != shiftKey && modifiers != controlKey && modifiers != optionKey && modifiers != cmdKey)
         return paramErr;
-    if (!SNPHasShortcutInputAccess()) return permErr;
-    if (!modifierShortcutTap) {
-        CGEventMask mask = CGEventMaskBit(kCGEventFlagsChanged) |
-                           CGEventMaskBit(kCGEventKeyDown) | CGEventMaskBit(kCGEventKeyUp) |
-                           CGEventMaskBit(kCGEventLeftMouseDown) | CGEventMaskBit(kCGEventRightMouseDown) |
-                           CGEventMaskBit(kCGEventOtherMouseDown) | CGEventMaskBit(kCGEventScrollWheel);
-        CFMachPortRef tap = CGEventTapCreate(kCGSessionEventTap, kCGHeadInsertEventTap,
-                                           kCGEventTapOptionListenOnly, mask, HandleModifierShortcut, NULL);
-        if (!tap) return eventNotHandledErr;
-        CFRunLoopSourceRef source = CFMachPortCreateRunLoopSource(NULL, tap, 0);
-        if (!source) {
-            CFMachPortInvalidate(tap);
-            CFRelease(tap);
-            return eventNotHandledErr;
-        }
+    if (!modifierShortcutHandler) {
+        EventTypeSpec type = {kEventClassKeyboard, kEventRawKeyModifiersChanged};
+        EventHandlerRef handler = NULL;
+        OSStatus status = InstallEventHandler(GetEventMonitorTarget(), HandleBackgroundModifierShortcut,
+                                              1, &type, NULL, &handler);
+        if (status != noErr) return status;
         if (shortcut) {
-            OSStatus status = UnregisterEventHotKey(shortcut);
+            status = UnregisterEventHotKey(shortcut);
             if (status != noErr) {
-                CFRelease(source);
-                CFMachPortInvalidate(tap);
-                CFRelease(tap);
+                RemoveEventHandler(handler);
                 return status;
             }
             shortcut = NULL;
         }
-        modifierShortcutTap = tap;
-        CFRunLoopAddSource(CFRunLoopGetMain(), source, kCFRunLoopCommonModes);
-        CFRelease(source);
+        modifierShortcutHandler = handler;
+        NSEventMask localEvents = NSEventMaskFlagsChanged | NSEventMaskKeyDown | NSEventMaskKeyUp |
+                                  NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown |
+                                  NSEventMaskOtherMouseDown | NSEventMaskScrollWheel;
+        modifierShortcutLocalMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:localEvents
+            handler:^NSEvent *(NSEvent *event) {
+                if (event.type == NSEventTypeFlagsChanged) {
+                    ObserveShortcutModifier(event.keyCode, (CGEventFlags)event.modifierFlags,
+                                            (uint64_t)(event.timestamp * NSEC_PER_SEC), false);
+                } else {
+                    globalModifierTap = (ModifierTapState){0};
+                }
+                return event;
+            }];
     }
     currentShortcutID++;
     currentKey = 0;
     currentModifiers = modifiers;
     globalModifierTap = (ModifierTapState){0};
-    CGEventTapEnable(modifierShortcutTap, true);
     return noErr;
 }
 
@@ -2189,7 +2231,7 @@ int SNPRegisterShortcut(unsigned key, unsigned modifiers, bool doubleTap) {
 }
 
 static BOOL MatchesMenuShortcut(NSEvent *event) {
-    return trackingMenu && !modifierShortcutTap && event.type == NSEventTypeKeyDown &&
+    return trackingMenu && !modifierShortcutHandler && event.type == NSEventTypeKeyDown &&
            event.keyCode == currentKey && ShortcutModifiers(event) == currentModifiers;
 }
 
@@ -2237,7 +2279,7 @@ static void ObserveMenuShortcuts(void) {
         CFRunLoopRemoveObserver(loop, menuKeyObserver, menuMode);
         [NSEvent removeMonitor:menuKeyMonitor];
         menuKeyMonitor = nil;
-        if (modifierShortcutTap) return;
+        if (modifierShortcutHandler) return;
         OSStatus status = SNPRegisterShortcut(currentKey, currentModifiers, false);
         if (status != noErr) SNPShortcutRestoreFailed(status);
     }];

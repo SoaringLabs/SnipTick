@@ -39,6 +39,11 @@ func testModifierTapEvents(events []modifierTapEvent) []uint32 {
 	return matches
 }
 
+func testInputAgeInterruptsModifierTap(startedAt, now, inputAge time.Duration) bool {
+	return bool(C.SNPTestInputAgeInterruptsModifierTap(C.uint64_t(startedAt.Nanoseconds()),
+		C.double(now.Seconds()), C.double(inputAge.Seconds())))
+}
+
 func testCopyPNG(kind, width, height int) []byte {
 	var n C.size_t
 	ptr := C.SNPCopyTestPNG(C.int(kind), C.int(width), C.int(height), &n)

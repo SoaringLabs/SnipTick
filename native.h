@@ -27,8 +27,6 @@ void SNPRequestCaptureAccess(void);
 void SNPOpenCaptureSettings(void);
 void SNPBeginSelection(bool fromShortcut, SNPSelectionMode mode, uintptr_t settingsHandle);
 int SNPRegisterShortcut(unsigned key, unsigned modifiers, bool doubleTap);
-bool SNPHasShortcutInputAccess(void);
-void SNPRequestShortcutInputAccess(void);
 void SNPRecordShortcut(uintptr_t window);
 void SNPStopRecording(void);
 int SNPPreviewHeightLimit(unsigned displayID, int maximum);
@@ -52,6 +50,7 @@ typedef struct {
     unsigned matchedModifier;
 } SNPModifierTapTestEvent;
 void SNPTestModifierTapEvents(SNPModifierTapTestEvent *events, size_t count);
+bool SNPTestInputAgeInterruptsModifierTap(uint64_t startedAt, double now, double inputAge);
 
 typedef struct {
     double left, top, right, bottom;
