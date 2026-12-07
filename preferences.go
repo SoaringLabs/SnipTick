@@ -76,8 +76,16 @@ func (s shortcut) String() string {
 }
 
 type preferences struct {
-	Shortcut     shortcut `json:"shortcut"`
-	CaptureSound bool     `json:"capture_sound"`
+	Shortcut        shortcut  `json:"shortcut"`
+	PendingShortcut *shortcut `json:"pending_shortcut,omitempty"`
+	CaptureSound    bool      `json:"capture_sound"`
+}
+
+func (p preferences) selectedShortcut() shortcut {
+	if p.PendingShortcut != nil {
+		return *p.PendingShortcut
+	}
+	return p.Shortcut
 }
 
 func defaultPreferences() preferences {
@@ -106,6 +114,9 @@ func loadPreferences(path string) (preferences, error) {
 	}
 	if !prefs.Shortcut.valid() {
 		return defaultPreferences(), fmt.Errorf("invalid saved settings at %s", path)
+	}
+	if pending := prefs.PendingShortcut; pending != nil && (!pending.DoubleTap || !pending.valid()) {
+		prefs.PendingShortcut = nil
 	}
 	return prefs, nil
 }

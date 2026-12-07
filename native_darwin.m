@@ -2055,7 +2055,14 @@ static ModifierTapState globalModifierTap;
 
 bool SNPHasShortcutInputAccess(void) { return CGPreflightListenEventAccess(); }
 
-void SNPRequestShortcutInputAccess(void) { CGRequestListenEventAccess(); }
+void SNPRequestShortcutInputAccess(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!CGRequestListenEventAccess()) {
+            NSURL *url = [NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent"];
+            [NSWorkspace.sharedWorkspace openURL:url];
+        }
+    });
+}
 
 static CGEventRef HandleModifierShortcut(CGEventTapProxy proxy, CGEventType type, CGEventRef event, void *context) {
     if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput) {

@@ -232,6 +232,24 @@ func TestSettingsPermissionAndShortcutFeedback(t *testing.T) {
 	}
 }
 
+func TestSettingsPendingDoubleTapShowsExplicitActivation(t *testing.T) {
+	prefs := defaultPreferences()
+	prefs.PendingShortcut = &shortcut{Modifiers: modOption, DoubleTap: true}
+	a := snipTick{prefs: prefs, permission: true, registered: true, shortcutNeedsInput: true}
+	view := ui.NewTester(a.settingsView, settingsWindowWidth, settingsWindowHeight())
+	label := localized("Enable Global Double Tap")
+
+	button, found := view.AccessByRole(ui.RoleButton, label)
+	if !found || button.Disabled || button.Offscreen {
+		t.Error("the saved double tap should have a visible activation button")
+	}
+	a.recording = true
+	view.Frame()
+	if _, found := view.AccessByRole(ui.RoleButton, label); found {
+		t.Error("activation should be unavailable while entering a shortcut")
+	}
+}
+
 func TestSettingsLightSurfaces(t *testing.T) {
 	a := snipTick{prefs: defaultPreferences(), permission: true}
 	view := ui.NewTesterWith(a.settingsView, settingsWindowWidth, settingsWindowHeight(), ui.TesterOptions{Dark: false})

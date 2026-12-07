@@ -150,3 +150,35 @@ func TestDoubleTapRequiresOneModifier(t *testing.T) {
 		}
 	}
 }
+
+func TestPendingShortcutPersistsAlongsideActiveShortcut(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "preferences.json")
+	active := shortcut{Key: 1, Modifiers: modCommand, Label: "S"}
+	pending := shortcut{Modifiers: modOption, DoubleTap: true}
+	want := preferences{Shortcut: active, PendingShortcut: &pending, CaptureSound: false}
+
+	if err := savePreferences(path, want); err != nil {
+		t.Fatal(err)
+	}
+	got, err := loadPreferences(path)
+	if err != nil || got.Shortcut != active || got.selectedShortcut() != pending || got.CaptureSound {
+		t.Fatalf("loadPreferences = %+v, %v; want active %v and selected %v", got, err, active, pending)
+	}
+}
+
+func TestInvalidPendingShortcutPreservesActiveShortcut(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "preferences.json")
+	want := defaultPreferences()
+	want.CaptureSound = false
+	bad := shortcut{Key: 1, Modifiers: modCommand, Label: "S"}
+	want.PendingShortcut = &bad
+
+	if err := savePreferences(path, want); err != nil {
+		t.Fatal(err)
+	}
+	got, err := loadPreferences(path)
+	want.PendingShortcut = nil
+	if err != nil || got != want {
+		t.Fatalf("loadPreferences = %+v, %v; want %+v", got, err, want)
+	}
+}

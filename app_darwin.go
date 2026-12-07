@@ -46,6 +46,7 @@ type snipTick struct {
 	capturing          bool
 	recording          bool
 	registered         bool
+	shortcutNeedsInput bool
 	quitting           bool
 	status             string
 	shortcutError      string
@@ -117,6 +118,7 @@ func (a *snipTick) ready() {
 	})
 	a.settings.OnFocus(func() {
 		a.permission = C.SNPHasCaptureAccess() != 0
+		a.refreshShortcutPermission()
 		a.refreshLoginItem()
 		a.settings.Invalidate()
 	})
@@ -154,7 +156,12 @@ func (a *snipTick) ready() {
 		log.Fatal(err)
 	}
 
-	if !a.installShortcut(a.prefs.Shortcut) {
+	if current := a.prefs.Shortcut; !current.DoubleTap ||
+		(a.prefs.PendingShortcut != nil && bool(C.SNPHasShortcutInputAccess())) {
+		a.installShortcut(current)
+	}
+	a.refreshShortcutPermission()
+	if !a.registered {
 		a.showSettings()
 	}
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
@@ -179,6 +186,7 @@ func (a *snipTick) ready() {
 
 func (a *snipTick) showSettings() {
 	a.permission = C.SNPHasCaptureAccess() != 0
+	a.refreshShortcutPermission()
 	a.refreshLoginItem()
 	a.settings.Invalidate()
 	a.settings.Show()
@@ -214,16 +222,7 @@ func (a *snipTick) installShortcut(next shortcut) bool {
 	status := C.SNPRegisterShortcut(C.uint(next.Key), C.uint(next.Modifiers), C.bool(next.DoubleTap))
 	if status != 0 {
 		log.Printf("register shortcut %s: OSStatus %d", next, int(status))
-		if next.DoubleTap && !bool(C.SNPHasShortcutInputAccess()) {
-			if next == a.prefs.Shortcut {
-				a.shortcutError = localized("Allow Input Monitoring in System Settings → Privacy & Security, then reopen SnipTick to use this shortcut.")
-			} else {
-				a.shortcutError = localized("Allow Input Monitoring in System Settings → Privacy & Security, then record this shortcut again.")
-				if a.registered && !a.prefs.Shortcut.DoubleTap {
-					a.shortcutError += " " + localized("Your previous shortcut still works.")
-				}
-			}
-		} else if a.registered {
+		if a.registered {
 			a.shortcutError = fmt.Sprintf(localized("Couldn’t register %s. Your previous shortcut still works."), next.displayLabel())
 		} else {
 			a.shortcutError = fmt.Sprintf(localized("Couldn’t register %s. Choose a different shortcut."), next.displayLabel())
@@ -247,14 +246,43 @@ func (a *snipTick) savePreferences() {
 
 func (a *snipTick) setShortcut(next shortcut) {
 	if next.DoubleTap && !bool(C.SNPHasShortcutInputAccess()) {
-		C.SNPRequestShortcutInputAccess()
+		// Keep the working binding until the saved double tap can replace it.
+		a.prefs.PendingShortcut = &next
+		a.shortcutNeedsInput = true
+		a.shortcutError = ""
+		a.status = ""
+		a.savePreferences()
+		return
 	}
 	if !a.installShortcut(next) {
 		return
 	}
 	a.prefs.Shortcut = next
+	a.prefs.PendingShortcut = nil
+	a.shortcutNeedsInput = false
 	a.status = ""
 	a.savePreferences()
+}
+
+func (a *snipTick) refreshShortcutPermission() {
+	next := a.prefs.selectedShortcut()
+	wasWaiting := a.shortcutNeedsInput
+	a.shortcutNeedsInput = next.DoubleTap && !bool(C.SNPHasShortcutInputAccess())
+	if next.DoubleTap && !a.shortcutNeedsInput && !a.recording &&
+		(wasWaiting || !a.registered || a.prefs.PendingShortcut != nil) {
+		if a.prefs.PendingShortcut != nil {
+			a.setShortcut(next)
+		} else {
+			a.installShortcut(next)
+		}
+	}
+}
+
+func (a *snipTick) enableGlobalDoubleTap() {
+	a.refreshShortcutPermission()
+	if a.shortcutNeedsInput {
+		C.SNPRequestShortcutInputAccess()
+	}
 }
 
 func (a *snipTick) beginRecording() {

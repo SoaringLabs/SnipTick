@@ -52,9 +52,9 @@
 "Green" = "绿色";
 "Drag to select an area · Space to switch modes · Esc to cancel" = "拖动选择区域 · 空格切换模式 · Esc 取消";
 "Use a modifier with another key, or press ⇧, ⌃, ⌥, or ⌘ twice." = "请使用修饰键搭配其他按键，或连按两次 ⇧、⌃、⌥、⌘ 中的任意一个。";
-"Allow Input Monitoring in System Settings → Privacy & Security, then record this shortcut again." = "请在「系统设置 → 隐私与安全性 → 输入监控」中授权，再重新录入此快捷键。";
-"Your previous shortcut still works." = "原快捷键仍可使用。";
-"Allow Input Monitoring in System Settings → Privacy & Security, then reopen SnipTick to use this shortcut." = "请在「系统设置 → 隐私与安全性 → 输入监控」中授权，再重新打开 SnipTick 以使用此快捷键。";
+"Global double tap needs Input Monitoring." = "全局双击需要「输入监控」权限。";
+"%s still works." = "仍可使用 %s。";
+"Enable Global Double Tap" = "启用全局双击";
 "Installing…" = "安装中…";
 "Language" = "语言";
 "Later" = "稍后";
