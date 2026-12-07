@@ -67,8 +67,10 @@ func (s shortcut) String() string {
 }
 
 type preferences struct {
-	Shortcut     shortcut `json:"shortcut"`
-	CaptureSound bool     `json:"capture_sound"`
+	Shortcut           shortcut       `json:"shortcut"`
+	CaptureSound       bool           `json:"capture_sound"`
+	AIConnections      []aiConnection `json:"ai_connections,omitempty"`
+	ActiveAIConnection string         `json:"active_ai_connection,omitempty"`
 }
 
 func defaultPreferences() preferences {

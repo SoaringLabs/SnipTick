@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -46,12 +47,12 @@ func TestDevelopmentPreferencesAreSeparate(t *testing.T) {
 	if err := savePreferences(devPath, dev); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := loadPreferences(devPath); err != nil || got != dev {
+	if got, err := loadPreferences(devPath); err != nil || !reflect.DeepEqual(got, dev) {
 		t.Fatalf("saved development preferences = %+v, %v; want %+v", got, err, dev)
 	}
 
 	appBundleID = productionBundleID
-	if got, err := loadPreferences(prodPath); err != nil || got != prod {
+	if got, err := loadPreferences(prodPath); err != nil || !reflect.DeepEqual(got, prod) {
 		t.Fatalf("production preferences changed to %+v, %v; want %+v", got, err, prod)
 	}
 }
@@ -60,17 +61,19 @@ func TestPreferencesRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "SnipTick", "preferences.json")
 	want := defaultPreferences()
 	got, err := loadPreferences(path)
-	if err != nil || got != want {
+	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("missing file: got %+v, %v, want %+v", got, err, want)
 	}
 
 	want.Shortcut = shortcut{Key: 0x16, Modifiers: modControl | modOption, Label: "6"}
 	want.CaptureSound = false
+	want.ActiveAIConnection = "test"
+	want.AIConnections = []aiConnection{{ID: "test", Name: "Service", Protocol: aiCompletions, Endpoint: "https://example.test/v1", Model: "vision-mini"}}
 	if err := savePreferences(path, want); err != nil {
 		t.Fatal(err)
 	}
 	got, err = loadPreferences(path)
-	if err != nil || got != want {
+	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("saved settings: got %+v, %v, want %+v", got, err, want)
 	}
 
@@ -79,7 +82,7 @@ func TestPreferencesRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err = loadPreferences(path)
-	if err != nil || got != want {
+	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("replaced settings: got %+v, %v, want %+v", got, err, want)
 	}
 }
@@ -90,7 +93,7 @@ func TestPreferencesRejectInvalidShortcut(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := loadPreferences(path)
-	if err == nil || got != defaultPreferences() {
+	if err == nil || !reflect.DeepEqual(got, defaultPreferences()) {
 		t.Fatalf("invalid shortcut: got %+v, %v, want defaults and an error", got, err)
 	}
 }

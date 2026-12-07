@@ -18,9 +18,9 @@ import (
 )
 
 const (
-	settingsWindowWidth    = 442
+	settingsWindowWidth    = 520
 	settingsTitleBarHeight = 38
-	settingsBodyHeight     = 346
+	settingsBodyHeight     = 388
 	settingsRowHeight      = 44
 	snipTickWebsiteURL     = "https://sniptick.soaring-labs.com/"
 )
@@ -53,12 +53,16 @@ func applySnipTickTheme(c *ui.Context) *ui.Theme {
 	return t
 }
 
+type settingsPage int
+
+const (
+	settingsScreenshot settingsPage = iota
+	settingsAI
+	settingsSystem
+)
+
 func settingsWindowHeight() int {
-	height := settingsTitleBarHeight + settingsBodyHeight
-	if isDevelopmentBuild() {
-		height -= settingsRowHeight + 1 // The login row and its divider.
-	}
-	return height
+	return settingsTitleBarHeight + settingsBodyHeight
 }
 
 func (a *snipTick) settingsView(c *ui.Context) {
@@ -88,46 +92,89 @@ func (a *snipTick) settingsView(c *ui.Context) {
 
 func (a *snipTick) settingsBody(c *ui.Context) {
 	t := c.Theme()
-	ui.Scroll(c).Grow(1).Children(func() {
-		ui.Column(c).AlignSelf(ui.Stretch).Shrink(0).Padding(14, 16).Gap(12).Children(func() {
-			if !a.permission {
-				a.capturePermissionNotice(c)
-			}
-			settingsGroup(c, localized("Screenshot"), func() {
-				a.shortcutSettingsRow(c)
-				ui.Divider(c).Background(settingsHairline(c))
-				settingsRow(c, localized("Play Capture Sound"), func(label string) {
-					if ui.Switch(c, &a.prefs.CaptureSound).Label(label).Changed() {
-						a.status = ""
-						a.savePreferences()
+	ui.Row(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
+		sidebar := ui.Hex("#ebebf0")
+		if t.Dark {
+			sidebar = ui.Hex("#222227")
+		}
+		ui.Column(c).Width(116).Shrink(0).Padding(10, 8).Gap(3).Background(sidebar).
+			BorderWidth(0, 1, 0, 0).BorderColor(settingsHairline(c)).
+			Role(ui.RoleTabList).Label(localized("Settings Sections")).FocusGroup(ui.Vertical).Children(func() {
+			for page, label := range []string{"Screenshot", "AI Connections", "System"} {
+				p := settingsPage(page)
+				selected := a.settingsPage == p
+				tab := ui.ButtonBase(c.Key(label)).Role(ui.RoleTab).Label(localized(label)).AccessSelected(selected).
+					FillWidth().MinHeight(30).Padding(4, 8).Radius(7).OnClick(func() {
+					a.stopRecording()
+					a.settingsPage = p
+					if p == settingsAI && a.settings != nil {
+						a.findCodexAccount()
 					}
 				})
-			})
-			settingsGroup(c, localized("System"), func() {
-				a.languageSettingsRow(c)
-				ui.Divider(c).Background(settingsHairline(c))
-				if !isDevelopmentBuild() {
-					ui.Column(c).Children(func() { a.loginItemView(c) })
-					ui.Divider(c).Background(settingsHairline(c))
+				fg := t.Text
+				if selected {
+					tab.Background(sidebar.Mix(t.Accent, 0.15))
+					fg = t.Accent
 				}
-				settingsRow(c, localized("Screen Recording Permission"), func(string) {
-					label, color := localized("Not Authorized"), t.Warning
-					if a.permission {
-						label, color = localized("Allowed"), t.Success
-					}
-					ui.Row(c).Gap(5).AlignItems(ui.Center).Padding(3, 8).Radius(10).
-						Background(t.Surface.Mix(color, 0.12)).Children(func() {
-						ui.Box(c).Size(5, 5).Radius(3).Background(color)
-						ui.Text(c, label).FontSize(11).TextColor(color.Mix(t.Text, 0.52))
-					})
-				})
-			})
-			if a.status != "" {
-				ui.Text(c, a.status).FontSize(12).TextColor(t.Danger).Wrap()
+				tab.Children(func() { ui.Text(c, localized(label)).FontSize(13).TextColor(fg).Wrap() })
 			}
-			a.settingsFooter(c)
+		})
+		ui.Scroll(c.Key(fmt.Sprint(a.settingsPage))).Grow(1).Role(ui.RoleTabPanel).Children(func() {
+			ui.Column(c).AlignSelf(ui.Stretch).Shrink(0).Padding(14, 16).Gap(12).Children(func() {
+				switch a.settingsPage {
+				case settingsAI:
+					a.aiSettingsView(c)
+				case settingsSystem:
+					a.systemSettingsView(c)
+				default:
+					a.screenshotSettingsView(c)
+				}
+				if a.status != "" && a.settingsPage != settingsAI {
+					ui.Text(c, a.status).FontSize(12).TextColor(t.Danger).Wrap()
+				}
+			})
 		})
 	})
+}
+
+func (a *snipTick) screenshotSettingsView(c *ui.Context) {
+	settingsGroup(c, localized("Screenshot"), func() {
+		a.shortcutSettingsRow(c)
+		ui.Divider(c).Background(settingsHairline(c))
+		settingsRow(c, localized("Play Capture Sound"), func(label string) {
+			if ui.Switch(c, &a.prefs.CaptureSound).Label(label).Changed() {
+				a.status = ""
+				a.savePreferences()
+			}
+		})
+	})
+}
+
+func (a *snipTick) systemSettingsView(c *ui.Context) {
+	t := c.Theme()
+	if !a.permission {
+		a.capturePermissionNotice(c)
+	}
+	settingsGroup(c, localized("System"), func() {
+		a.languageSettingsRow(c)
+		ui.Divider(c).Background(settingsHairline(c))
+		if !isDevelopmentBuild() {
+			a.loginItemView(c)
+			ui.Divider(c).Background(settingsHairline(c))
+		}
+		settingsRow(c, localized("Screen Recording Permission"), func(string) {
+			label, color := localized("Not Authorized"), t.Warning
+			if a.permission {
+				label, color = localized("Allowed"), t.Success
+			}
+			ui.Row(c).Gap(5).AlignItems(ui.Center).Padding(3, 8).Radius(10).
+				Background(t.Surface.Mix(color, 0.12)).Children(func() {
+				ui.Box(c).Size(5, 5).Radius(3).Background(color)
+				ui.Text(c, label).FontSize(11).TextColor(color.Mix(t.Text, 0.52))
+			})
+		})
+	})
+	settingsGroup(c, localized("Application"), func() { a.settingsFooter(c) })
 }
 
 func settingsGroup(c *ui.Context, label string, content func()) {

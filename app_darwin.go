@@ -51,6 +51,8 @@ type snipTick struct {
 	shortcutError      string
 	previews           previewStack
 	language           string
+	settingsPage       settingsPage
+	ai                 aiSettings
 
 	loginItemStatus  int
 	loginItemEnabled bool
@@ -104,7 +106,7 @@ func (a *snipTick) ready() {
 
 	a.settings = mygo.NewWindow(mygo.WindowOptions{
 		Title: localized(appDisplayName() + " Settings"), Width: settingsWindowWidth, Height: settingsWindowHeight(), UseContentSize: true,
-		MinWidth: 400, MinHeight: 260,
+		MinWidth: 480, MinHeight: 280,
 		TitleBarStyle: mygo.TitleBarHidden,
 		Hidden:        true, DisableMinimize: true, DisableMaximize: true,
 		DisableFullScreen: true, Content: ui.View(a.settingsView),
@@ -118,6 +120,9 @@ func (a *snipTick) ready() {
 	a.settings.OnFocus(func() {
 		a.permission = C.SNPHasCaptureAccess() != 0
 		a.refreshLoginItem()
+		if a.settingsPage == settingsAI && a.ai.codexEmail == "" {
+			a.findCodexAccount()
+		}
 		a.settings.Invalidate()
 	})
 	a.settings.OnBlur(a.stopRecording)
@@ -160,6 +165,7 @@ func (a *snipTick) ready() {
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 		a.quitting = true
 		a.stopRecording()
+		a.cancelAIJobs()
 		a.previews.stopTimer()
 	})
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) { a.tray.Destroy() })
@@ -180,6 +186,9 @@ func (a *snipTick) ready() {
 func (a *snipTick) showSettings() {
 	a.permission = C.SNPHasCaptureAccess() != 0
 	a.refreshLoginItem()
+	if a.settingsPage == settingsAI {
+		a.findCodexAccount()
+	}
 	a.settings.Invalidate()
 	a.settings.Show()
 }
@@ -196,6 +205,7 @@ func (a *snipTick) beginCapture(fromShortcut bool, mode C.SNPSelectionMode) {
 	if !a.permission {
 		a.permission = C.SNPHasCaptureAccess() != 0
 		if !a.permission {
+			a.settingsPage = settingsSystem
 			a.showSettings()
 			return
 		}

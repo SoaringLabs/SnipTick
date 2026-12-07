@@ -98,10 +98,11 @@ func TestSettingsFooterRendersLogo(t *testing.T) {
 		t.Fatalf("appLogoBitmap() returned nil")
 	}
 	a := snipTick{
-		prefs:      defaultPreferences(),
-		version:    "0.2.0",
-		permission: true,
-		registered: true,
+		prefs:        defaultPreferences(),
+		version:      "0.2.0",
+		settingsPage: settingsSystem,
+		permission:   true,
+		registered:   true,
 	}
 	for _, tc := range []struct {
 		name string
@@ -157,7 +158,7 @@ func TestSettingsPermissionAndShortcutFeedback(t *testing.T) {
 				bounds, found := view.Find(localized(label))
 				return found && bounds.Y >= 0 && bounds.Y+bounds.H <= float32(height)
 			}
-			for _, label := range []string{"Screenshot Shortcut", "Play Capture Sound", "Language", "Allowed"} {
+			for _, label := range []string{"Screenshot Shortcut", "Play Capture Sound"} {
 				if !visible(label) {
 					t.Errorf("expected %q in the visible settings", label)
 				}
@@ -166,6 +167,14 @@ func TestSettingsPermissionAndShortcutFeedback(t *testing.T) {
 			soundRow, _ := view.Find(localized("Play Capture Sound"))
 			if distance := soundRow.Y - shortcutRow.Y; math.Abs(float64(distance-45)) > 1 {
 				t.Errorf("expected 44-point rows with a divider, got %.1f points between labels", distance)
+			}
+			if err := view.Click(localized("System")); err != nil {
+				t.Fatal(err)
+			}
+			for _, label := range []string{"Language", "Allowed"} {
+				if !visible(label) {
+					t.Errorf("expected %q in System", label)
+				}
 			}
 			if visible("Launch at Login") == isDevelopmentBuild() {
 				t.Error("unexpected visibility for Launch at Login")
@@ -196,13 +205,9 @@ func TestSettingsPermissionAndShortcutFeedback(t *testing.T) {
 			}
 
 			permission, _ := view.Find(localized("Screen Recording Permission"))
-			permissionCenter := permission.Y + permission.H/2
-			// The last row ends half a row below the permission label,
-			// followed by the group's one-point border.
-			spaceAbove := footerCenter - (permissionCenter + settingsRowHeight/2 + 1)
-			// The 12-point group gap and half the 26-point footer row give 25 points.
-			if math.Abs(float64(spaceAbove-25)) > 1 {
-				t.Errorf("expected the footer immediately after the last group, got %.1f points to its center", spaceAbove)
+			application, found := view.Find(localized("Application"))
+			if !found || application.Y <= permission.Y || logo.Y <= application.Y {
+				t.Error("expected the Application group after system permissions")
 			}
 			view.SetSize(settingsWindowWidth, height+180)
 			if resizedLogo, found := view.Find(localized("SnipTick Logo")); !found || math.Abs(float64(resizedLogo.Y-logo.Y)) > 1 {
@@ -221,6 +226,9 @@ func TestSettingsPermissionAndShortcutFeedback(t *testing.T) {
 				if !visible(label) {
 					t.Errorf("expected %q in the visible permission notice", label)
 				}
+			}
+			if err := view.Click(localized("Screenshot")); err != nil {
+				t.Fatal(err)
 			}
 			shortcut, _ := view.Find(localized("Record Screenshot Shortcut"))
 			sound, _ := view.Find(localized("Play Capture Sound"))
@@ -246,11 +254,44 @@ func TestSettingsLightSurfaces(t *testing.T) {
 		want color.RGBA
 	}{
 		{"title bar", 120, 12, color.RGBA{0xec, 0xec, 0xef, 0xff}},
-		{"window background", 8, y, color.RGBA{0xf5, 0xf5, 0xf7, 0xff}},
-		{"settings group", 24, y, color.RGBA{0xff, 0xff, 0xff, 0xff}},
+		{"sidebar background", 8, y, color.RGBA{0xeb, 0xeb, 0xf0, 0xff}},
+		{"window background", 120, y, color.RGBA{0xf5, 0xf5, 0xf7, 0xff}},
+		{"settings group", 140, y, color.RGBA{0xff, 0xff, 0xff, 0xff}},
 	} {
 		if got := view.Image().RGBAAt(sample.x, sample.y); got != sample.want {
 			t.Errorf("%s color = %v, want %v", sample.name, got, sample.want)
 		}
+	}
+}
+
+func TestAISettingsSidebarAndConnectionForm(t *testing.T) {
+	a := snipTick{prefs: defaultPreferences(), permission: true}
+	view := ui.NewTester(a.settingsView, settingsWindowWidth, settingsWindowHeight())
+	if err := view.Click(localized("AI Connections")); err != nil {
+		t.Fatal(err)
+	}
+	tab, found := view.AccessByRole(ui.RoleTab, localized("AI Connections"))
+	if !found || !tab.Selected {
+		t.Fatal("expected the AI sidebar item to be selected")
+	}
+	if _, found := view.Find(localized("API Address")); found {
+		t.Fatal("provider presets should supply the API address")
+	}
+	if _, found := view.Find(localized("Model ID")); found {
+		t.Fatal("automatic setup should not ask for a model ID")
+	}
+	a.ai.preset = localized("Custom API")
+	view.Frame()
+	if _, found := view.Find(localized("API Address")); !found {
+		t.Fatal("custom providers need an address field")
+	}
+	a.prefs.AIConnections = []aiConnection{{ID: "present", Name: "OpenAI", Model: "vision-mini", Protocol: aiResponses}}
+	a.prefs.ActiveAIConnection = "present"
+	view.Frame()
+	if _, found := view.Find(localized("Current")); !found {
+		t.Fatal("expected the selected connection to be marked")
+	}
+	if _, found := view.Find(localized("Ready") + " · " + localized("Provider Billing")); !found {
+		t.Fatal("expected the saved model and billing source to be ready")
 	}
 }
