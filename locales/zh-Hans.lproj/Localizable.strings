@@ -40,6 +40,7 @@
 "Couldn’t register %s. Your previous shortcut still works." = "无法注册 %s，原快捷键仍可用。";
 "Couldn’t restore %s. Choose a different shortcut." = "无法重新注册 %s，请设置其他快捷键。";
 "Couldn’t take a screenshot. Try again." = "截图失败，请重试。";
+"Double-Tap Modifier" = "双击修饰键";
 "Dismiss Screenshot Preview" = "移除这张截图预览";
 "Downloading update… %d%%" = "正在下载更新… %d%%";
 "Draw Circle" = "绘制圆形";
@@ -51,8 +52,10 @@
 "Follow System" = "跟随系统";
 "Green" = "绿色";
 "Drag to select an area · Space to switch modes · Esc to cancel" = "拖动选择区域 · 空格切换模式 · Esc 取消";
-"Use a modifier with another key, or press ⇧, ⌃, ⌥, or ⌘ twice." = "请使用修饰键搭配其他按键，或连按两次 ⇧、⌃、⌥、⌘ 中的任意一个。";
+"Try another shortcut" = "请换一个快捷键";
 "Installing…" = "安装中…";
+"Key" = "键";
+"Key Combination" = "组合键";
 "Language" = "语言";
 "Later" = "稍后";
 "Launch at Login" = "登录时启动";
@@ -60,6 +63,7 @@
 "Markup Toolbar" = "标注工具栏";
 "Medium Stroke" = "中等线条";
 "Move SnipTick to Applications to launch it at login." = "将 SnipTick 移到「应用程序」后可设置登录时启动。";
+"Modifiers" = "可用修饰键";
 "More Screenshot Actions" = "更多截图操作";
 "New version available: %s" = "发现新版本 %s";
 "No release is available right now. Try again later." = "暂时没有可用的发布版本，请稍后再试。";
@@ -73,7 +77,8 @@
 "Pin" = "固定";
 "Pinned" = "已固定";
 "Pin Screenshot Preview" = "固定这张截图预览";
-"Press a shortcut…" = "请按下快捷键…";
+"Press a shortcut…" = "请按键";
+"Press %s again" = "再按一次 %s";
 "Preparing Screenshot…" = "正在准备截图…";
 "Quit SnipTick" = "退出 SnipTick";
 "Quit SnipTick Dev" = "退出 SnipTick Dev";

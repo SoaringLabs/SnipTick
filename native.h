@@ -7,6 +7,7 @@
 // Shared sRGB accent tokens for MyGo widgets and the AppKit overlay.
 #define SNP_ACCENT_LIGHT 0x5145CD
 #define SNP_ACCENT_DARK 0xA5B4FC
+#define SNP_MODIFIER_TAP_INTERVAL_MS 350
 
 typedef enum {
     SNPSelectionModeRegion,

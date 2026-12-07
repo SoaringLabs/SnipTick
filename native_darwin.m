@@ -1979,6 +1979,7 @@ typedef enum {
 typedef struct {
     ModifierTapPhase phase;
     unsigned short key;
+    unsigned modifier;
     uint64_t changedAt;
     uint64_t startedAt;
 } ModifierTapState;
@@ -2001,7 +2002,7 @@ static const struct {
 
 static unsigned UpdateModifierTap(ModifierTapState *state, unsigned short key,
                                   CGEventFlags flags, uint64_t now) {
-    static const uint64_t maxInterval = 350 * NSEC_PER_MSEC;
+    static const uint64_t maxInterval = SNP_MODIFIER_TAP_INTERVAL_MS * NSEC_PER_MSEC;
     const CGEventFlags active = flags & (kCGEventFlagMaskShift | kCGEventFlagMaskControl |
                                          kCGEventFlagMaskAlternate | kCGEventFlagMaskCommand |
                                          kCGEventFlagMaskSecondaryFn);
@@ -2019,7 +2020,7 @@ static unsigned UpdateModifierTap(ModifierTapState *state, unsigned short key,
             ModifierTapPhase phase = state->phase == ModifierTapFirstUp && sameKeyInTime
                 ? ModifierTapSecondDown : ModifierTapFirstDown;
             uint64_t startedAt = phase == ModifierTapFirstDown ? now : state->startedAt;
-            *state = (ModifierTapState){phase, key, now, startedAt};
+            *state = (ModifierTapState){phase, key, modifierKeys[i].modifier, now, startedAt};
             return 0;
         }
         if (!active && sameKeyInTime) {
@@ -2305,12 +2306,18 @@ void SNPRecordShortcut(uintptr_t handle) {
         if (event.type == NSEventTypeFlagsChanged) {
             unsigned modifier = UpdateModifierTap(&modifierTap, event.keyCode, (CGEventFlags)event.modifierFlags,
                                                   (uint64_t)(event.timestamp * NSEC_PER_SEC));
-            if (!modifier) return event;
-            SNPStopRecording();
-            SNPShortcutRecorded(0, modifier, true, NULL);
+            if (modifier) {
+                SNPStopRecording();
+                SNPShortcutRecorded(0, modifier, true, NULL);
+            } else {
+                bool awaitingTap = modifierTap.phase == ModifierTapFirstUp || modifierTap.phase == ModifierTapSecondDown;
+                SNPShortcutRecordingChanged(ShortcutModifiers(event), awaitingTap ? modifierTap.modifier : 0);
+            }
             return event;
         }
+        bool interruptedTap = modifierTap.phase != ModifierTapIdle;
         modifierTap = (ModifierTapState){0};
+        if (interruptedTap) SNPShortcutRecordingChanged(ShortcutModifiers(event), 0);
         if (event.type != NSEventTypeKeyDown) return event;
         if (event.isARepeat) return nil;
         unsigned mods = ShortcutModifiers(event);

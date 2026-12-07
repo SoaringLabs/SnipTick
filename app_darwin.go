@@ -45,6 +45,7 @@ type snipTick struct {
 	permission         bool
 	capturing          bool
 	recording          bool
+	recordingFeedback  shortcutRecordingFeedback
 	registered         bool
 	quitting           bool
 	status             string
@@ -252,6 +253,7 @@ func (a *snipTick) setShortcut(next shortcut) {
 
 func (a *snipTick) beginRecording() {
 	a.recording = true
+	a.recordingFeedback = shortcutRecordingFeedback{}
 	a.shortcutError = ""
 	a.status = ""
 	C.SNPRecordShortcut(C.uintptr_t(a.settings.NativeHandle()))
@@ -322,14 +324,25 @@ func SNPShortcutRecorded(key, modifiers C.uint, doubleTap C.bool, label *C.char)
 
 //export SNPShortcutRecordCancelled
 func SNPShortcutRecordCancelled() {
-	app.recording = false
-	app.status = ""
+	app.stopRecording()
+}
+
+//export SNPShortcutRecordingChanged
+func SNPShortcutRecordingChanged(held, pending C.uint) {
+	if !app.recording {
+		return
+	}
+	app.recordingFeedback = shortcutRecordingFeedback{
+		held:         uint32(held),
+		pending:      uint32(pending),
+		pendingUntil: time.Now().Add(C.SNP_MODIFIER_TAP_INTERVAL_MS * time.Millisecond),
+	}
 	app.settings.Invalidate()
 }
 
 //export SNPShortcutRecordInvalid
 func SNPShortcutRecordInvalid() {
-	app.status = localized("Use a modifier with another key, or press ⇧, ⌃, ⌥, or ⌘ twice.")
+	app.recordingFeedback.invalid = true
 	app.settings.Invalidate()
 }
 
