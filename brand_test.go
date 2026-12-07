@@ -232,6 +232,18 @@ func TestSettingsPermissionAndShortcutFeedback(t *testing.T) {
 	}
 }
 
+func TestSettingsDoubleTapUsesShortcutRow(t *testing.T) {
+	prefs := defaultPreferences()
+	prefs.Shortcut = shortcut{Modifiers: modOption, DoubleTap: true}
+	a := snipTick{prefs: prefs, permission: true, registered: true}
+	view := ui.NewTester(a.settingsView, settingsWindowWidth, settingsWindowHeight())
+	shortcutRow, _ := view.Find(localized("Screenshot Shortcut"))
+	soundRow, _ := view.Find(localized("Play Capture Sound"))
+	if distance := soundRow.Y - shortcutRow.Y; math.Abs(float64(distance-45)) > 1 {
+		t.Errorf("double tap should use the ordinary shortcut row, got %.1f points between labels", distance)
+	}
+}
+
 func TestSettingsLightSurfaces(t *testing.T) {
 	a := snipTick{prefs: defaultPreferences(), permission: true}
 	view := ui.NewTesterWith(a.settingsView, settingsWindowWidth, settingsWindowHeight(), ui.TesterOptions{Dark: false})

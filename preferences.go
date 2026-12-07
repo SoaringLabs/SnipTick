@@ -19,6 +19,7 @@ type shortcut struct {
 	Key       uint32 `json:"key"`
 	Modifiers uint32 `json:"modifiers"`
 	Label     string `json:"label"`
+	DoubleTap bool   `json:"double_tap,omitempty"`
 }
 
 const productionBundleID = "dev.sniptick.mac"
@@ -45,30 +46,51 @@ func defaultScreenshotShortcut() shortcut {
 
 func (s shortcut) valid() bool {
 	const known = modCommand | modShift | modOption | modControl
-	return s.Key <= 127 && s.Modifiers & ^uint32(known) == 0 &&
-		s.Modifiers&(modCommand|modOption|modControl) != 0 && s.Label != ""
+	if s.Modifiers == 0 || s.Modifiers & ^uint32(known) != 0 {
+		return false
+	}
+	if s.DoubleTap {
+		return s.Modifiers&(s.Modifiers-1) == 0 && s.Key == 0 && s.Label == ""
+	}
+	return s.Key <= 127 && s.Label != ""
 }
 
 func (s shortcut) String() string {
-	var keys string
-	if s.Modifiers&modControl != 0 {
-		keys += "⌃"
-	}
-	if s.Modifiers&modOption != 0 {
-		keys += "⌥"
-	}
-	if s.Modifiers&modShift != 0 {
-		keys += "⇧"
-	}
-	if s.Modifiers&modCommand != 0 {
-		keys += "⌘"
+	keys := modifierSymbols(s.Modifiers)
+	if s.DoubleTap {
+		return keys + " " + keys
 	}
 	return keys + s.Label
 }
 
+func modifierSymbols(modifiers uint32) string {
+	var keys string
+	if modifiers&modControl != 0 {
+		keys += "⌃"
+	}
+	if modifiers&modOption != 0 {
+		keys += "⌥"
+	}
+	if modifiers&modShift != 0 {
+		keys += "⇧"
+	}
+	if modifiers&modCommand != 0 {
+		keys += "⌘"
+	}
+	return keys
+}
+
 type preferences struct {
-	Shortcut     shortcut `json:"shortcut"`
-	CaptureSound bool     `json:"capture_sound"`
+	Shortcut        shortcut  `json:"shortcut"`
+	PendingShortcut *shortcut `json:"pending_shortcut,omitempty"`
+	CaptureSound    bool      `json:"capture_sound"`
+}
+
+func (p preferences) selectedShortcut() shortcut {
+	if p.PendingShortcut != nil {
+		return *p.PendingShortcut
+	}
+	return p.Shortcut
 }
 
 func defaultPreferences() preferences {
@@ -97,6 +119,9 @@ func loadPreferences(path string) (preferences, error) {
 	}
 	if !prefs.Shortcut.valid() {
 		return defaultPreferences(), fmt.Errorf("invalid saved settings at %s", path)
+	}
+	if pending := prefs.PendingShortcut; pending != nil && (!pending.DoubleTap || !pending.valid()) {
+		prefs.PendingShortcut = nil
 	}
 	return prefs, nil
 }
