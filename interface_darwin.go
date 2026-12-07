@@ -18,9 +18,11 @@ import (
 )
 
 const (
-	settingsWindowWidth    = 520
+	settingsWindowWidth    = 640
 	settingsTitleBarHeight = 38
-	settingsBodyHeight     = 378
+	settingsBodyHeight     = 462
+	settingsSidebarWidth   = 136
+	settingsContentInset   = 18
 	settingsRowHeight      = 44
 	snipTickWebsiteURL     = "https://sniptick.soaring-labs.com/"
 )
@@ -113,7 +115,7 @@ func (a *snipTick) settingsBody(c *ui.Context) {
 		if t.Dark {
 			sidebar = ui.Hex("#222227")
 		}
-		ui.Column(c).Width(116).Shrink(0).Padding(10, 8).Gap(2).Background(sidebar).
+		ui.Column(c).Width(settingsSidebarWidth).Shrink(0).Padding(14, 10).Gap(2).Background(sidebar).
 			BorderWidth(0, 1, 0, 0).BorderColor(settingsHairline(c)).
 			Role(ui.RoleTabList).Label(localized("Settings Sections")).FocusGroup(ui.Vertical).Children(func() {
 			sections := []string{"Screenshot", "AI Connections", "System"}
@@ -164,7 +166,7 @@ func (a *snipTick) settingsBody(c *ui.Context) {
 			pane.Transition(ui.ElementTransition{Duration: 160 * time.Millisecond, Enter: &ui.Motion{X: 4, Opacity: 0.25}})
 		}
 		pane.Children(func() {
-			ui.Column(c).AlignSelf(ui.Stretch).Shrink(0).Padding(12, 14).Gap(10).Children(func() {
+			ui.Column(c).AlignSelf(ui.Stretch).Shrink(0).Padding(16, settingsContentInset).Gap(10).Children(func() {
 				switch a.settingsPage {
 				case settingsAI:
 					a.aiSettingsView(c)

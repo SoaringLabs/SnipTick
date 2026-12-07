@@ -545,6 +545,8 @@ func (a *snipTick) aiSettingsView(c *ui.Context) {
 	t := c.Theme()
 	detected := a.availableAISubscriptions()
 	saved := len(a.prefs.AIConnections)
+	showCodexSetup := !slices.ContainsFunc(a.prefs.AIConnections, func(conn aiConnection) bool { return conn.Protocol == aiCodex })
+	showSubscriptions := showCodexSetup || len(detected) > 0 || a.ai.authOpen
 	showCatalog := saved == 0 || a.ai.adding
 	if a.ai.editID != "" || a.ai.manualID != "" || a.ai.preset != "" || a.ai.authOpen || (saved > 0 && a.ai.adding) {
 		c.OnWindowShortcut(0, ui.KeyEscape, a.dismissAISubview)
@@ -567,12 +569,17 @@ func (a *snipTick) aiSettingsView(c *ui.Context) {
 		}
 	}
 	if showCatalog {
-		a.aiSubscriptionView(c, detected, saved > 0)
-		a.aiAPIKeyView(c, saved > 0)
+		if showSubscriptions {
+			a.aiSubscriptionView(c, detected, saved > 0, showCodexSetup)
+		}
+		a.aiAPIKeyView(c, saved > 0, !showSubscriptions)
 	} else {
-		hint := localized("Existing subscription or API Key")
-		if len(detected) > 0 {
+		hint := localized("Bring Your Own API Key")
+		switch {
+		case len(detected) > 0:
 			hint = fmt.Sprintf(localized("Detected local sign-ins (%d)"), len(detected))
+		case showCodexSetup:
+			hint = localized("Existing subscription or API Key")
 		}
 		ui.ButtonBase(c.Key("add")).Role(ui.RoleButton).Label(localized("Add Another Connection")).
 			Height(36).Padding(0, 11).Gap(8).Radius(9).FillWidth().MinWidth(0).
@@ -612,8 +619,10 @@ func (a *snipTick) dismissAISubview() {
 	}
 }
 
-func (a *snipTick) aiSubscriptionView(c *ui.Context, detected []detectedAISubscription, saved bool) {
+func (a *snipTick) aiSubscriptionView(c *ui.Context, detected []detectedAISubscription, saved, showCodexSetup bool) {
 	t := c.Theme()
+	codexDetected := slices.ContainsFunc(detected, func(sub detectedAISubscription) bool { return sub.protocol == aiCodex })
+	authorizing := a.ai.browserAuthPending()
 	title := "Existing Subscription"
 	if saved {
 		title = "Add Connection · Existing Subscription"
@@ -628,7 +637,10 @@ func (a *snipTick) aiSubscriptionView(c *ui.Context, detected []detectedAISubscr
 			ui.Text(c, fmt.Sprintf(localized("Detected local sign-ins (%d)"), len(detected))).
 				FontSize(11).TextColor(t.TextMuted).Padding(7, 0, 1)
 		}
-		for _, sub := range detected {
+		for i, sub := range detected {
+			if i > 0 {
+				ui.Divider(c).Background(settingsHairline(c))
+			}
 			ui.Row(c.Key(sub)).MinHeight(48).Gap(8).AlignItems(ui.Center).Children(func() {
 				aiProviderIcon(c, sub.logo)
 				ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
@@ -638,38 +650,56 @@ func (a *snipTick) aiSubscriptionView(c *ui.Context, detected []detectedAISubscr
 					})
 					ui.Text(c, maskedAIAccount(sub.account)).FontSize(11).TextColor(t.TextMuted).SingleLine().TruncateMiddle()
 				})
+				if sub.protocol == aiCodex && authorizing {
+					return
+				}
 				aiPrimaryButton(c, "Use This Login").
 					Label(localized("Use This Login") + " " + sub.name + " " + maskedAIAccount(sub.account)).
 					OnClick(func() { a.connectAISubscription(sub) })
+				if sub.protocol == aiCodex {
+					ui.ButtonBase(c).Size(24, 26).Radius(5).Role(ui.RoleMenuButton).
+						Label(localized("Connection Actions") + " " + sub.name).
+						Menu(func(menu *ui.Menu) {
+							if menu.Item(localized("Sign In With Another Account…")).Chosen() {
+								a.startCodexAccountJob(true, "")
+							}
+						}).Children(func() {
+						ui.Text(c, "⋯").FontSize(14).TextColor(t.TextMuted).SingleLine()
+					})
+				}
 			})
-			ui.Divider(c).Background(settingsHairline(c))
 		}
 
 		missingCodex := errors.Is(a.ai.codexError, errAICodexMissing)
-		ui.Row(c).MinHeight(48).Gap(8).AlignItems(ui.Center).Children(func() {
-			aiProviderIcon(c, "codex")
-			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-				ui.Text(c, "Codex").FontSize(13).FontWeight(500).SingleLine()
-				ui.Text(c, localized("Sign in through the local Codex client")).FontSize(11).
-					TextColor(t.TextMuted).SingleLine()
-			})
-			switch {
-			case a.ai.browserAuthPending():
-				aiButton(c, "Cancel Authorization").Label(localized("Cancel Codex Sign-In")).
-					OnClick(a.cancelCodexAuthorization)
-			case missingCodex:
-				aiButton(c, "Get Codex ↗").Expanded(a.ai.authOpen).OnClick(func() { a.ai.authOpen = !a.ai.authOpen })
-			default:
-				aiButton(c, "Sign In…").OnClick(func() { a.startCodexAccountJob(true, "") })
+		if showCodexSetup && !codexDetected {
+			if len(detected) > 0 {
+				ui.Divider(c).Background(settingsHairline(c))
 			}
-		})
-		if a.ai.browserAuthPending() {
+			ui.Row(c.Key("codex-sign-in")).MinHeight(48).Gap(8).AlignItems(ui.Center).Children(func() {
+				aiProviderIcon(c, "codex")
+				ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
+					ui.Text(c, "Codex").FontSize(13).FontWeight(500).SingleLine()
+					ui.Text(c, localized("Sign in through the local Codex client")).FontSize(11).
+						TextColor(t.TextMuted).SingleLine()
+				})
+				switch {
+				case authorizing:
+					return
+				case missingCodex:
+					aiButton(c, "Get Codex ↗").Expanded(a.ai.authOpen).OnClick(func() { a.ai.authOpen = !a.ai.authOpen })
+				default:
+					aiButton(c, "Sign In…").OnClick(func() { a.startCodexAccountJob(true, "") })
+				}
+			})
+		}
+		if authorizing {
 			ui.Row(c).Gap(5).AlignItems(ui.Center).Padding(0, 0, 8).Children(func() {
 				aiProgressIndicator(c)
-				ui.Text(c, localized("Waiting for OpenAI authorization in the browser…")).Role(ui.RoleStatus).
+				ui.Text(c, localized("Waiting for OpenAI authorization in the browser…")).Role(ui.RoleStatus).Grow(1).
 					FontSize(11).TextColor(t.Accent).Wrap()
+				aiButton(c, "Cancel Authorization").Label(localized("Cancel Codex Sign-In")).OnClick(a.cancelCodexAuthorization)
 			})
-		} else if missingCodex && a.ai.authOpen {
+		} else if !codexDetected && missingCodex && a.ai.authOpen {
 			ui.Row(c).MinHeight(31).Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, localized("Install Codex to connect your ChatGPT plan.")).Grow(1).FontSize(11).Wrap()
 				ui.Link(c, localized("Open Setup Guide ↗"), "").OnClick(func() {
@@ -751,7 +781,7 @@ func aiFormRow(c *ui.Context, label string, controls func(string)) {
 	})
 }
 
-func (a *snipTick) aiAPIKeyView(c *ui.Context, saved bool) {
+func (a *snipTick) aiAPIKeyView(c *ui.Context, saved, canCollapse bool) {
 	t := c.Theme()
 	title := "Bring Your Own API Key"
 	if saved {
@@ -759,6 +789,9 @@ func (a *snipTick) aiAPIKeyView(c *ui.Context, saved bool) {
 	}
 	aiSettingsGroup(c.Key("api"), title, false, func() {
 		aiBadge(c, localized("Provider Billing"), t.TextMuted)
+		if canCollapse {
+			ui.Link(c, localized("Collapse"), "").OnClick(a.toggleAICatalog)
+		}
 	}, func() {
 		ui.Column(c).Gap(6).Padding(8, 0).Children(func() {
 			for i := 0; i < len(aiPresets); i += 2 {
@@ -1054,8 +1087,15 @@ func (a *snipTick) aiConnectionMenu(c *ui.Context, conn aiConnection, probing bo
 			if !probing && menu.Item(localized("Verify With Automatic Model")).Chosen() {
 				a.reselectAIModel(conn)
 			}
-			if !probing && conn.Protocol == aiCodex && menu.Item(localized("Sign In Again")).Chosen() {
-				a.reauthorizeCodex(conn)
+			if !probing && conn.Protocol == aiCodex {
+				if menu.Item(localized("Sign In Again")).Chosen() {
+					a.reauthorizeCodex(conn)
+				}
+				if menu.Item(localized("Sign In With Another Account…")).Chosen() {
+					a.ai.closeForm()
+					a.ai.adding = true
+					a.startCodexAccountJob(true, "")
+				}
 			}
 			if !probing && conn.Protocol != aiCodex {
 				label := "Replace API Key…"

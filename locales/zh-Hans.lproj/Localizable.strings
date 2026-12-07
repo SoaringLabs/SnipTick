@@ -161,6 +161,7 @@
 "Install Codex to connect your ChatGPT plan." = "安装 Codex 后可以接入 ChatGPT 订阅。";
 "Open Setup Guide ↗" = "打开安装指引 ↗";
 "Sign In…" = "浏览器登录…";
+"Sign In With Another Account…" = "登录其他账号…";
 "Bring Your Own API Key" = "自有 API Key";
 "Add Connection · Bring Your Own API Key" = "添加连接 · 自有 API Key";
 "Show API Key" = "显示 API Key";

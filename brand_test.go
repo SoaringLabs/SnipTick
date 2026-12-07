@@ -270,8 +270,8 @@ func TestSettingsLightSurfaces(t *testing.T) {
 	}{
 		{"title bar", 120, 12, color.RGBA{0xec, 0xec, 0xef, 0xff}},
 		{"sidebar background", 8, y, color.RGBA{0xeb, 0xeb, 0xf0, 0xff}},
-		{"window background", 120, y, color.RGBA{0xf5, 0xf5, 0xf7, 0xff}},
-		{"settings group", 140, y, color.RGBA{0xff, 0xff, 0xff, 0xff}},
+		{"window background", settingsSidebarWidth + 4, y, color.RGBA{0xf5, 0xf5, 0xf7, 0xff}},
+		{"settings group", settingsSidebarWidth + settingsContentInset + 10, y, color.RGBA{0xff, 0xff, 0xff, 0xff}},
 	} {
 		if got := view.Image().RGBAAt(sample.x, sample.y); got != sample.want {
 			t.Errorf("%s color = %v, want %v", sample.name, got, sample.want)
@@ -364,11 +364,16 @@ func TestAIQuickSetupLayoutAndKeyVisibility(t *testing.T) {
 	}
 	local := bounds(ui.RoleButton, "Use This Login"+" Codex "+maskedAIAccount("alex@example.com"))
 	second := bounds(ui.RoleButton, "Use This Login"+" Codex "+maskedAIAccount("work@example.com"))
-	signIn := bounds(ui.RoleButton, "Sign In…")
 	openAI := bounds(ui.RoleButton, "OpenAI")
 	gemini := bounds(ui.RoleButton, "Google Gemini")
-	if local.Bounds.Y >= second.Bounds.Y || second.Bounds.Y >= signIn.Bounds.Y || signIn.Bounds.Y >= openAI.Bounds.Y {
-		t.Fatal("detected accounts and manual login should share the subscription group above the providers")
+	if local.Bounds.Y >= second.Bounds.Y || second.Bounds.Y >= openAI.Bounds.Y {
+		t.Fatal("detected accounts should be listed above the API providers")
+	}
+	if _, found := view.AccessByRole(ui.RoleButton, localized("Sign In…")); found {
+		t.Fatal("a detected Codex account should replace the separate browser sign-in row")
+	}
+	if _, found := view.AccessByRole(ui.RoleMenuButton, localized("Connection Actions")+" Codex"); !found {
+		t.Fatal("the detected account should retain a menu for signing in with a different account")
 	}
 	if openAI.Bounds.Y != gemini.Bounds.Y || openAI.Bounds.X >= gemini.Bounds.X {
 		t.Fatal("expected the API catalog to use a two-column grid")
@@ -406,6 +411,38 @@ func TestAIQuickSetupLayoutAndKeyVisibility(t *testing.T) {
 	}
 }
 
+func TestAISettingsOmitSavedCodexFromAddConnection(t *testing.T) {
+	prefs := defaultPreferences()
+	prefs.AIConnections = []aiConnection{{ID: "saved", Name: "Codex", Protocol: aiCodex, Account: "alex@example.com", Model: "vision"}}
+	prefs.ActiveAIConnection = "saved"
+	a := snipTick{prefs: prefs, permission: true, settingsPage: settingsAI}
+	a.ai.setCodexAccount("alex@example.com")
+	view := ui.NewTester(a.settingsView, settingsWindowWidth, settingsWindowHeight())
+	if err := view.Click(localized("Add Another Connection")); err != nil {
+		t.Fatal(err)
+	}
+	if view.HasText(localized("Add Connection · Existing Subscription")) {
+		t.Fatal("adding a connection should omit the subscription group when Codex is already saved")
+	}
+	if _, found := view.AccessByRole(ui.RoleButton, localized("OpenAI")); !found {
+		t.Fatal("the API key catalog should remain available")
+	}
+	if err := view.Click(localized("Collapse")); err != nil {
+		t.Fatal(err)
+	}
+	if err := view.Click(localized("Add Another Connection")); err != nil {
+		t.Fatal(err)
+	}
+	a.ai.setCodexAccount("work@example.com")
+	view.Frame()
+	if _, found := view.AccessByRole(ui.RoleButton, localized("Use This Login")+" Codex "+maskedAIAccount("work@example.com")); !found {
+		t.Fatal("a different detected Codex account should still be available to add")
+	}
+	if _, found := view.AccessByRole(ui.RoleButton, localized("Sign In…")); found {
+		t.Fatal("a different local account should not cause a separate browser sign-in row")
+	}
+}
+
 func TestAISettingsCancelsPendingCodexSignIn(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -422,8 +459,8 @@ func TestAISettingsCancelsPendingCodexSignIn(t *testing.T) {
 	if ctx.Err() != context.Canceled || a.ai.codexJob != nil {
 		t.Fatal("cancel left the browser sign-in running")
 	}
-	if _, found := view.AccessByRole(ui.RoleButton, localized("Sign In…")); !found {
-		t.Fatal("after cancellation, sign-in should be available again")
+	if _, found := view.AccessByRole(ui.RoleButton, localized("Use This Login")+" Codex "+maskedAIAccount("alex@example.com")); !found {
+		t.Fatal("after cancellation, the original local login should be available again")
 	}
 	a.finishCodexAccountJob(job, "other@example.com", nil)
 	if len(a.ai.detected) != 1 || a.ai.detected[0].account != "alex@example.com" || len(a.prefs.AIConnections) != 0 {
@@ -437,12 +474,12 @@ func TestAISettingsDistinguishesDetectionAndSignInTimeout(t *testing.T) {
 		prefs: defaultPreferences(), permission: true, settingsPage: settingsAI,
 		ai: aiSettings{codexJob: detection},
 	}
-	a.ai.setCodexAccount("alex@example.com")
 	view := ui.NewTester(a.settingsView, settingsWindowWidth, settingsWindowHeight())
 	if _, found := view.AccessByRole(ui.RoleButton, localized("Sign In…")); !found {
-		t.Fatal("local detection should leave browser sign-in available")
+		t.Fatal("browser sign-in should be available while no local login is known")
 	}
 
+	a.ai.setCodexAccount("alex@example.com")
 	signIn := &codexAccountJob{signIn: true}
 	a.ai.codexJob = signIn
 	a.finishCodexAccountJob(signIn, "", context.DeadlineExceeded)
@@ -453,8 +490,8 @@ func TestAISettingsDistinguishesDetectionAndSignInTimeout(t *testing.T) {
 	if _, found := view.Find(localized("Codex sign-in timed out. Try again.")); !found {
 		t.Fatal("sign-in expiry should explain what happened")
 	}
-	if _, found := view.AccessByRole(ui.RoleButton, localized("Sign In…")); !found {
-		t.Fatal("sign-in should be available to retry after a timeout")
+	if _, found := view.AccessByRole(ui.RoleMenuButton, localized("Connection Actions")+" Codex"); !found {
+		t.Fatal("the local login should still offer alternate sign-in after a timeout")
 	}
 }
 
