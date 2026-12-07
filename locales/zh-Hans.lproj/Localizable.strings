@@ -51,7 +51,10 @@
 "Follow System" = "跟随系统";
 "Green" = "绿色";
 "Drag to select an area · Space to switch modes · Esc to cancel" = "拖动选择区域 · 空格切换模式 · Esc 取消";
-"Include at least one modifier: ⌘, ⌥, or ⌃." = "请同时按住 ⌘、⌥ 或 ⌃ 中的至少一个键。";
+"Use a modifier with another key, or press ⇧, ⌃, ⌥, or ⌘ twice." = "请使用修饰键搭配其他按键，或连按两次 ⇧、⌃、⌥、⌘ 中的任意一个。";
+"Allow Input Monitoring in System Settings → Privacy & Security, then record this shortcut again." = "请在「系统设置 → 隐私与安全性 → 输入监控」中授权，再重新录入此快捷键。";
+"Your previous shortcut still works." = "原快捷键仍可使用。";
+"Allow Input Monitoring in System Settings → Privacy & Security, then reopen SnipTick to use this shortcut." = "请在「系统设置 → 隐私与安全性 → 输入监控」中授权，再重新打开 SnipTick 以使用此快捷键。";
 "Installing…" = "安装中…";
 "Language" = "语言";
 "Later" = "稍后";
@@ -73,7 +76,7 @@
 "Pin" = "固定";
 "Pinned" = "已固定";
 "Pin Screenshot Preview" = "固定这张截图预览";
-"Press a shortcut…" = "请按下组合键…";
+"Press a shortcut…" = "请按下快捷键…";
 "Preparing Screenshot…" = "正在准备截图…";
 "Quit SnipTick" = "退出 SnipTick";
 "Quit SnipTick Dev" = "退出 SnipTick Dev";

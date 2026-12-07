@@ -9,7 +9,35 @@ package main
 */
 import "C"
 
-import "unsafe"
+import (
+	"time"
+	"unsafe"
+)
+
+type modifierTapEvent struct {
+	elapsed     time.Duration
+	key         uint16
+	flags       uint64
+	interrupted bool
+}
+
+func testModifierTapEvents(events []modifierTapEvent) []uint32 {
+	native := make([]C.SNPModifierTapTestEvent, len(events))
+	for i, event := range events {
+		native[i].timestamp = C.uint64_t(event.elapsed.Nanoseconds())
+		native[i].key = C.ushort(event.key)
+		native[i].flags = C.uint64_t(event.flags)
+		native[i].interrupted = C.bool(event.interrupted)
+	}
+	C.SNPTestModifierTapEvents(unsafe.SliceData(native), C.size_t(len(native)))
+	var matches []uint32
+	for _, event := range native {
+		if event.matchedModifier != 0 {
+			matches = append(matches, uint32(event.matchedModifier))
+		}
+	}
+	return matches
+}
 
 func testCopyPNG(kind, width, height int) []byte {
 	var n C.size_t

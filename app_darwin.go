@@ -211,10 +211,19 @@ func (a *snipTick) beginCapture(fromShortcut bool, mode C.SNPSelectionMode) {
 }
 
 func (a *snipTick) installShortcut(next shortcut) bool {
-	status := C.SNPRegisterShortcut(C.uint(next.Key), C.uint(next.Modifiers))
+	status := C.SNPRegisterShortcut(C.uint(next.Key), C.uint(next.Modifiers), C.bool(next.DoubleTap))
 	if status != 0 {
 		log.Printf("register shortcut %s: OSStatus %d", next, int(status))
-		if a.registered {
+		if next.DoubleTap && !bool(C.SNPHasShortcutInputAccess()) {
+			if next == a.prefs.Shortcut {
+				a.shortcutError = localized("Allow Input Monitoring in System Settings → Privacy & Security, then reopen SnipTick to use this shortcut.")
+			} else {
+				a.shortcutError = localized("Allow Input Monitoring in System Settings → Privacy & Security, then record this shortcut again.")
+				if a.registered && !a.prefs.Shortcut.DoubleTap {
+					a.shortcutError += " " + localized("Your previous shortcut still works.")
+				}
+			}
+		} else if a.registered {
 			a.shortcutError = fmt.Sprintf(localized("Couldn’t register %s. Your previous shortcut still works."), next.displayLabel())
 		} else {
 			a.shortcutError = fmt.Sprintf(localized("Couldn’t register %s. Choose a different shortcut."), next.displayLabel())
@@ -237,6 +246,9 @@ func (a *snipTick) savePreferences() {
 }
 
 func (a *snipTick) setShortcut(next shortcut) {
+	if next.DoubleTap && !bool(C.SNPHasShortcutInputAccess()) {
+		C.SNPRequestShortcutInputAccess()
+	}
 	if !a.installShortcut(next) {
 		return
 	}
@@ -304,10 +316,12 @@ func SNPShortcutRestoreFailed(status C.int) {
 }
 
 //export SNPShortcutRecorded
-func SNPShortcutRecorded(key, modifiers C.uint, label *C.char) {
+func SNPShortcutRecorded(key, modifiers C.uint, doubleTap C.bool, label *C.char) {
 	app.recording = false
-	next := shortcut{Key: uint32(key), Modifiers: uint32(modifiers), Label: C.GoString(label)}
-	if label == nil {
+	next := shortcut{Key: uint32(key), Modifiers: uint32(modifiers), DoubleTap: bool(doubleTap)}
+	if label != nil {
+		next.Label = C.GoString(label)
+	} else if !next.DoubleTap {
 		next.Label = app.prefs.Shortcut.Label
 	}
 	app.setShortcut(next)
@@ -322,7 +336,7 @@ func SNPShortcutRecordCancelled() {
 
 //export SNPShortcutRecordInvalid
 func SNPShortcutRecordInvalid() {
-	app.status = localized("Include at least one modifier: ⌘, ⌥, or ⌃.")
+	app.status = localized("Use a modifier with another key, or press ⇧, ⌃, ⌥, or ⌘ twice.")
 	app.settings.Invalidate()
 }
 

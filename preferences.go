@@ -19,6 +19,7 @@ type shortcut struct {
 	Key       uint32 `json:"key"`
 	Modifiers uint32 `json:"modifiers"`
 	Label     string `json:"label"`
+	DoubleTap bool   `json:"double_tap,omitempty"`
 }
 
 const productionBundleID = "dev.sniptick.mac"
@@ -45,8 +46,13 @@ func defaultScreenshotShortcut() shortcut {
 
 func (s shortcut) valid() bool {
 	const known = modCommand | modShift | modOption | modControl
-	return s.Key <= 127 && s.Modifiers & ^uint32(known) == 0 &&
-		s.Modifiers&(modCommand|modOption|modControl) != 0 && s.Label != ""
+	if s.Modifiers == 0 || s.Modifiers & ^uint32(known) != 0 {
+		return false
+	}
+	if s.DoubleTap {
+		return s.Modifiers&(s.Modifiers-1) == 0 && s.Key == 0 && s.Label == ""
+	}
+	return s.Key <= 127 && s.Label != ""
 }
 
 func (s shortcut) String() string {
@@ -62,6 +68,9 @@ func (s shortcut) String() string {
 	}
 	if s.Modifiers&modCommand != 0 {
 		keys += "⌘"
+	}
+	if s.DoubleTap {
+		return keys + " " + keys
 	}
 	return keys + s.Label
 }

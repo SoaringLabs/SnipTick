@@ -109,3 +109,44 @@ func TestPreferencesKeepShortcutFromOldResultModes(t *testing.T) {
 		t.Fatal("legacy preferences should use the default capture sound setting")
 	}
 }
+
+func TestPreferencesRoundTripScreenshotShortcutKinds(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		value shortcut
+		label string
+	}{
+		{"shift combo", shortcut{Key: 0, Modifiers: modShift, Label: "A"}, "⇧A"},
+		{"double shift", shortcut{Modifiers: modShift, DoubleTap: true}, "⇧ ⇧"},
+		{"double control", shortcut{Modifiers: modControl, DoubleTap: true}, "⌃ ⌃"},
+		{"double option", shortcut{Modifiers: modOption, DoubleTap: true}, "⌥ ⌥"},
+		{"double command", shortcut{Modifiers: modCommand, DoubleTap: true}, "⌘ ⌘"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "preferences.json")
+			want := defaultPreferences()
+			want.Shortcut = tc.value
+			if err := savePreferences(path, want); err != nil {
+				t.Fatal(err)
+			}
+			got, err := loadPreferences(path)
+			if err != nil || got != want || got.Shortcut.String() != tc.label {
+				t.Fatalf("loadPreferences = %+v, %v; want %+v with label %q", got, err, want, tc.label)
+			}
+		})
+	}
+}
+
+func TestDoubleTapRequiresOneModifier(t *testing.T) {
+	for _, invalid := range []shortcut{
+		{DoubleTap: true},
+		{Modifiers: modShift | modOption, DoubleTap: true},
+		{Modifiers: modOption, Key: 1, DoubleTap: true},
+		{Modifiers: modOption, Label: "A", DoubleTap: true},
+		{Modifiers: 1 << 30, DoubleTap: true},
+	} {
+		if invalid.valid() {
+			t.Errorf("accepted invalid double tap %+v", invalid)
+		}
+	}
+}

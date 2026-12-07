@@ -26,7 +26,9 @@ int SNPHasCaptureAccess(void);
 void SNPRequestCaptureAccess(void);
 void SNPOpenCaptureSettings(void);
 void SNPBeginSelection(bool fromShortcut, SNPSelectionMode mode, uintptr_t settingsHandle);
-int SNPRegisterShortcut(unsigned key, unsigned modifiers);
+int SNPRegisterShortcut(unsigned key, unsigned modifiers, bool doubleTap);
+bool SNPHasShortcutInputAccess(void);
+void SNPRequestShortcutInputAccess(void);
 void SNPRecordShortcut(uintptr_t window);
 void SNPStopRecording(void);
 int SNPPreviewHeightLimit(unsigned displayID, int maximum);
@@ -42,6 +44,15 @@ void SNPShareScreenshot(const char *path, uintptr_t handle, double x, double y, 
 void SNPPlayCaptureSound(void);
 
 #ifdef SNP_ENABLE_TEST_SUPPORT
+typedef struct {
+    uint64_t timestamp;
+    uint64_t flags;
+    unsigned short key;
+    bool interrupted;
+    unsigned matchedModifier;
+} SNPModifierTapTestEvent;
+void SNPTestModifierTapEvents(SNPModifierTapTestEvent *events, size_t count);
+
 typedef struct {
     double left, top, right, bottom;
     double strokeFraction;
