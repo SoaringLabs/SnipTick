@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -307,4 +308,51 @@ func TestAISettingsSidebarAndConnectionForm(t *testing.T) {
 		t.Fatal("expected a user-facing label when the endpoint chooses its own model")
 	}
 
+}
+
+func TestAIQuickSetupLayoutAndKeyVisibility(t *testing.T) {
+	a := snipTick{
+		prefs: defaultPreferences(), permission: true, settingsPage: settingsAI,
+		ai: aiSettings{codexEmail: "alex@example.com", key: "fixture-key"},
+	}
+	view := ui.NewTester(a.settingsView, settingsWindowWidth, settingsWindowHeight())
+	bounds := func(role ui.Role, title string) ui.AccessInfo {
+		t.Helper()
+		item, found := view.AccessByRole(role, localized(title))
+		if !found || item.Bounds.W == 0 || item.Bounds.H == 0 {
+			t.Fatalf("expected visible %s, got %+v", title, item.Bounds)
+		}
+		return item
+	}
+	local := bounds(ui.RoleButton, "Use This Login")
+	signIn := bounds(ui.RoleButton, "Sign In…")
+	preset := bounds(ui.RolePopUpButton, "API Preset")
+	key := bounds(ui.RoleTextField, "API Key")
+	connect := bounds(ui.RoleButton, "Connect")
+	if local.Bounds.Y >= signIn.Bounds.Y || signIn.Bounds.Y >= preset.Bounds.Y || preset.Bounds.Y >= key.Bounds.Y {
+		t.Fatal("expected separate quick connect, subscription and API key sections in order")
+	}
+	if preset.Bounds.X != key.Bounds.X || key.Bounds.H != preset.Bounds.H ||
+		preset.Bounds.X+preset.Bounds.W != connect.Bounds.X+connect.Bounds.W {
+		t.Fatalf("API form controls are misaligned: preset=%+v key=%+v connect=%+v", preset.Bounds, key.Bounds, connect.Bounds)
+	}
+	if !key.Password {
+		t.Fatal("the API key should start masked")
+	}
+	if err := view.Click(localized("Show API Key")); err != nil {
+		t.Fatal(err)
+	}
+	if bounds(ui.RoleTextField, "API Key").Password {
+		t.Fatal("the visibility button should reveal the draft key")
+	}
+	if err := view.Click(localized("Screenshot")); err != nil {
+		t.Fatal(err)
+	}
+	if err := view.Click(localized("AI Connections")); err != nil {
+		t.Fatal(err)
+	}
+	view.Advance(200 * time.Millisecond)
+	if !bounds(ui.RoleTextField, "API Key").Password || a.ai.key != "fixture-key" {
+		t.Fatal("switching pages should preserve the draft and mask it again")
+	}
 }

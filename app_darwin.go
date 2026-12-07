@@ -125,7 +125,10 @@ func (a *snipTick) ready() {
 		}
 		a.settings.Invalidate()
 	})
-	a.settings.OnBlur(a.stopRecording)
+	a.settings.OnBlur(func() {
+		a.stopRecording()
+		a.maskSettingsAPIKey()
+	})
 	a.settings.OnClose(func(event *mygo.CloseEvent) {
 		if !a.quitting {
 			event.PreventDefault()
@@ -195,7 +198,15 @@ func (a *snipTick) showSettings() {
 
 func (a *snipTick) hideSettings() {
 	a.stopRecording()
+	a.maskSettingsAPIKey()
 	a.settings.Hide()
+}
+
+func (a *snipTick) maskSettingsAPIKey() {
+	if a.ai.keyVisible {
+		a.ai.keyVisible = false
+		a.settings.Invalidate()
+	}
 }
 
 func (a *snipTick) beginCapture(fromShortcut bool, mode C.SNPSelectionMode) {

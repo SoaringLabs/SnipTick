@@ -23,6 +23,7 @@ type aiJob struct {
 type aiSettings struct {
 	adding                bool
 	preset, endpoint, key string
+	keyVisible            bool
 	editID                string
 	manualID, manualModel string
 	issues                map[string]error
@@ -31,6 +32,20 @@ type aiSettings struct {
 	codexEmail            string
 	codexError            error
 	notice                string
+}
+
+var (
+	aiIconShowKey = ui.MustParseSVG([]byte(
+		`<svg viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg"><path d="M1.5 8S3.8 4 8 4s6.5 4 6.5 4-2.3 4-6.5 4S1.5 8 1.5 8Z" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="8" cy="8" r="1.7" fill="currentColor"/></svg>`,
+	))
+	aiIconHideKey = ui.MustParseSVG([]byte(
+		`<svg viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg"><path d="M3 3l10 10M5 4.7A7 7 0 0 1 8 4c4.2 0 6.5 4 6.5 4a11 11 0 0 1-2 2.2M10 11.7a7 7 0 0 1-2 .3C3.8 12 1.5 8 1.5 8a10 10 0 0 1 2-2.2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+	))
+)
+
+func (a *aiSettings) clearKey() {
+	a.key = ""
+	a.keyVisible = false
 }
 
 func (a *snipTick) cancelAIJobs() {
@@ -42,7 +57,7 @@ func (a *snipTick) cancelAIJobs() {
 	}
 	a.ai.jobs = nil
 	a.ai.codexJob = nil
-	a.ai.key = ""
+	a.ai.clearKey()
 }
 
 func (a *snipTick) findCodexAccount() {
@@ -160,7 +175,7 @@ func (a *snipTick) addAIConnection(conn aiConnection, key string) {
 			}
 		}
 	}
-	a.ai.key = ""
+	a.ai.clearKey()
 	a.ai.editID = ""
 	a.ai.adding = false
 	a.startAIProbe(conn)
@@ -304,7 +319,7 @@ func (a *snipTick) removeAIConnection(conn aiConnection) {
 	a.forgetAIJob(conn.ID)
 	if a.ai.editID == conn.ID {
 		a.ai.editID = ""
-		a.ai.key = ""
+		a.ai.clearKey()
 		a.ai.adding = false
 	}
 	if conn.Protocol != aiCodex {
@@ -323,7 +338,7 @@ func (a *snipTick) editAIKey(conn aiConnection) {
 		}
 	}
 	a.ai.endpoint = conn.Endpoint
-	a.ai.key = ""
+	a.ai.clearKey()
 	a.ai.editID = conn.ID
 	a.ai.adding = true
 }
@@ -356,6 +371,21 @@ func (a *snipTick) connectionStatus(conn aiConnection) string {
 		return "Needs verification"
 	}
 	return "Ready"
+}
+
+func (a *snipTick) aiStatusColor(t *ui.Theme) ui.Color {
+	conn, ok := a.aiConnection(a.prefs.ActiveAIConnection)
+	if !ok {
+		return t.TextMuted
+	}
+	switch a.connectionStatus(conn) {
+	case "Ready":
+		return t.Success
+	case "Choosing a model…":
+		return t.Accent
+	default:
+		return t.Warning
+	}
 }
 
 // currentAIAnalyzer snapshots the user-selected connection on the main thread.
@@ -393,7 +423,7 @@ func (a *snipTick) aiSettingsView(c *ui.Context) {
 			ui.Button(c, localized(label)).OnClick(func() {
 				a.ai.adding = !a.ai.adding
 				a.ai.editID = ""
-				a.ai.key = ""
+				a.ai.clearKey()
 				a.ai.notice = ""
 				if a.ai.adding {
 					a.findCodexAccount()
@@ -413,30 +443,80 @@ func (a *snipTick) aiSettingsView(c *ui.Context) {
 }
 
 func (a *snipTick) aiSubscriptionView(c *ui.Context) {
-	settingsGroup(c, localized("Existing Subscription"), func() {
-		switch {
-		case a.ai.codexEmail != "":
-			settingsRow(c, localized("Codex · Subscription"), func(string) {
-				ui.Button(c, localized("Use This Login")).OnClick(a.connectCodex)
+	t := c.Theme()
+	if a.ai.codexEmail != "" {
+		aiSettingsGroup(c.Key("local"), "Quick Connect · Signed-in client detected", "Subscription", true, func() {
+			ui.Row(c).MinHeight(settingsRowHeight).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, localized("Signed-in Client")).FontSize(13).FontWeight(500).Wrap()
+				ui.Text(c, a.ai.codexEmail).Grow(1).MinWidth(0).FontSize(11.5).TextColor(t.TextMuted).
+					SingleLine().TruncateMiddle()
+				aiPrimaryButton(c, "Use This Login").OnClick(a.connectCodex)
 			})
-			ui.Text(c, a.ai.codexEmail).FontSize(11).TextColor(c.Theme().TextMuted).Padding(0, 0, 8).Wrap()
-		case a.ai.codexJob != nil:
-			settingsRow(c, localized("Codex · Subscription"), func(string) {
-				ui.Text(c, localized("Connecting…")).FontSize(11).TextColor(c.Theme().TextMuted)
-			})
-		case errors.Is(a.ai.codexError, errAICodexMissing):
-			settingsRow(c, localized("Codex · Subscription"), func(string) {
+		})
+	}
+	aiSettingsGroup(c.Key("subscription"), "Existing Subscription", "Subscription", false, func() {
+		settingsRow(c, localized("Official Account Authorization"), func(string) {
+			switch {
+			case a.ai.codexJob != nil:
+				ui.Text(c, localized("Connecting…")).FontSize(11).TextColor(t.TextMuted)
+			case errors.Is(a.ai.codexError, errAICodexMissing):
 				ui.Link(c, localized("Get Codex ↗"), "").OnClick(func() {
 					if err := mygo.Shell.OpenExternal("https://developers.openai.com/codex/cli"); err != nil {
 						a.ai.notice = "Couldn’t open the Codex setup page."
 					}
 				})
-			})
-		default:
-			settingsRow(c, localized("Codex · Subscription"), func(string) {
-				ui.Button(c, localized("Sign In…")).OnClick(func() { a.runCodexDiscovery(true) })
-			})
+			default:
+				var button ui.Element
+				if a.ai.codexEmail == "" {
+					button = aiPrimaryButton(c, "Sign In…")
+				} else {
+					button = ui.Button(c, localized("Sign In…")).Height(26).Radius(6).Padding(0, 10).FontSize(12)
+				}
+				button.OnClick(func() { a.runCodexDiscovery(true) })
+			}
+		})
+	})
+}
+
+func aiSettingsGroup(c *ui.Context, title, billing string, highlighted bool, content func()) {
+	t := c.Theme()
+	badgeColor := t.TextMuted
+	if billing == "Subscription" {
+		badgeColor = t.Accent
+	}
+	surface, border := t.Surface, settingsHairline(c)
+	if highlighted {
+		surface = surface.Mix(t.Accent, 0.08)
+		border = t.Accent.Alpha(0.55)
+		if c.Preferences().HighContrast {
+			border = t.Accent
 		}
+	}
+	group := ui.Column(c).Gap(5)
+	if !c.Preferences().ReduceMotion {
+		group.Transition(ui.ElementTransition{Duration: 160 * time.Millisecond, Position: true, Enter: &ui.Motion{Y: 3, Opacity: 0}})
+	}
+	group.Children(func() {
+		ui.Row(c).MinHeight(18).Padding(0, 10).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, localized(title)).Grow(1).FontSize(11).FontWeight(600).TextColor(t.TextMuted).Wrap()
+			ui.Row(c).MinHeight(18).Padding(1, 6).Radius(6).Shrink(0).AlignItems(ui.Center).
+				Background(t.Background.Mix(badgeColor, 0.11)).Children(func() {
+				ui.Text(c, localized(billing)).FontSize(10.5).FontWeight(600).TextColor(badgeColor).SingleLine()
+			})
+		})
+		ui.Column(c).Padding(0, 12).Radius(10).Background(surface).Border(1, border).Children(content)
+	})
+}
+
+func aiPrimaryButton(c *ui.Context, label string) ui.Element {
+	return ui.PrimaryButton(c, localized(label)).Height(26).Padding(0, 10).Radius(6).FontSize(12).FontWeight(600)
+}
+
+func aiFormRow(c *ui.Context, label string, controls func(string)) {
+	label = localized(label)
+	ui.Row(c).MinHeight(40).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, label).Width(74).Shrink(0).FontSize(12.5).FontWeight(500).Wrap()
+		controls(label)
 	})
 }
 
@@ -449,20 +529,33 @@ func (a *snipTick) aiAPIKeyView(c *ui.Context) {
 		a.ai.preset = names[0]
 	}
 	preset := aiPresetForForm(a.ai.preset)
-	settingsGroup(c, localized("API Key · Provider Billing"), func() {
-		settingsRow(c, localized("Provider"), func(label string) {
-			ui.Select(c, &a.ai.preset, names).Label(label).Width(168)
+	aiSettingsGroup(c.Key("api"), "Bring Your Own API Key", "Provider Billing", false, func() {
+		aiFormRow(c.Key("preset"), "API Preset", func(label string) {
+			ui.Select(c, &a.ai.preset, names).Label(label).Grow(1).MinWidth(0).Height(26).Padding(0, 10).Radius(6).FontSize(12)
 		})
 		if preset.endpoint == "" {
 			ui.Divider(c).Background(settingsHairline(c))
-			settingsRow(c, localized("API Address"), func(label string) {
-				ui.TextInput(c, &a.ai.endpoint).Label(label).Width(190).Placeholder("https://…/v1")
+			aiFormRow(c.Key("endpoint"), "API Address", func(label string) {
+				ui.TextInput(c, &a.ai.endpoint).Label(label).Grow(1).MinWidth(0).Height(26).Padding(0, 8).
+					Radius(6).Placeholder("https://…/v1").OnSubmit(a.connectAIKey)
 			})
 		}
 		ui.Divider(c).Background(settingsHairline(c))
-		settingsRow(c, localized("API Key"), func(label string) {
-			ui.TextInput(c, &a.ai.key).Label(label).Password().Width(140)
-			ui.Button(c, localized("Connect")).OnClick(a.connectAIKey)
+		aiFormRow(c.Key("key"), "API Key", func(label string) {
+			ui.Row(c).Grow(1).MinWidth(0).Gap(4).AlignItems(ui.Center).Children(func() {
+				field := ui.TextInput(c, &a.ai.key).Label(label).Grow(1).MinWidth(0).Height(26).Padding(0, 8).
+					Radius(6).OnSubmit(a.connectAIKey)
+				icon, toggleLabel := aiIconHideKey, localized("Hide API Key")
+				if !a.ai.keyVisible {
+					field.Password()
+					icon, toggleLabel = aiIconShowKey, localized("Show API Key")
+				}
+				ui.Button(c, "").Size(26, 26).Padding(0).Radius(6).Label(toggleLabel).Tooltip(toggleLabel).
+					OnClick(func() { a.ai.keyVisible = !a.ai.keyVisible }).Children(func() {
+					ui.Icon(c, icon).Size(13, 13).TextColor(c.Theme().Text)
+				})
+				aiPrimaryButton(c, "Connect").OnClick(a.connectAIKey)
+			})
 		})
 	})
 }
