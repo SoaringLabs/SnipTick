@@ -1,6 +1,37 @@
 # Third-party licenses
 
-The Apple silicon build of SnipTick includes the Go standard library and code from the following Go modules.
+The Apple silicon build of SnipTick includes the Go standard library, code from the following Go modules, and provider icons.
+
+## Lobe Icons
+
+The Codex, OpenAI, Gemini, Anthropic, and DeepSeek SVGs in
+`assets/provider-logos` come from
+[`@lobehub/icons-static-svg` v1.102.0](https://www.npmjs.com/package/@lobehub/icons-static-svg/v/1.102.0).
+Provider marks belong to their respective owners and identify the corresponding services.
+
+```text
+MIT License
+
+Copyright (c) 2023 LobeHub
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 ## Go standard library
 

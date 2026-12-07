@@ -31,7 +31,7 @@ type detectedAISubscription struct {
 	protocol aiProtocol
 	name     string
 	account  string
-	mark     string
+	logo     string
 }
 
 type aiSettings struct {
@@ -74,7 +74,7 @@ func (a *aiSettings) closeForm() {
 func (a *aiSettings) setCodexAccount(email string) {
 	a.detected = slices.DeleteFunc(a.detected, func(item detectedAISubscription) bool { return item.protocol == aiCodex })
 	if email != "" {
-		a.detected = append(a.detected, detectedAISubscription{protocol: aiCodex, name: "Codex", account: email, mark: "CX"})
+		a.detected = append(a.detected, detectedAISubscription{protocol: aiCodex, name: "Codex", account: email, logo: "codex"})
 	}
 }
 
@@ -630,7 +630,7 @@ func (a *snipTick) aiSubscriptionView(c *ui.Context, detected []detectedAISubscr
 		}
 		for _, sub := range detected {
 			ui.Row(c.Key(sub)).MinHeight(48).Gap(8).AlignItems(ui.Center).Children(func() {
-				aiMonogram(c, sub.mark, t.Accent)
+				aiProviderIcon(c, sub.logo)
 				ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
 					ui.Row(c).MinWidth(0).Gap(5).AlignItems(ui.Center).Children(func() {
 						ui.Text(c, sub.name).FontSize(13).FontWeight(600).SingleLine().Shrink(1)
@@ -647,7 +647,7 @@ func (a *snipTick) aiSubscriptionView(c *ui.Context, detected []detectedAISubscr
 
 		missingCodex := errors.Is(a.ai.codexError, errAICodexMissing)
 		ui.Row(c).MinHeight(48).Gap(8).AlignItems(ui.Center).Children(func() {
-			aiMonogram(c, "CX", t.Accent)
+			aiProviderIcon(c, "codex")
 			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
 				ui.Text(c, "Codex").FontSize(13).FontWeight(500).SingleLine()
 				ui.Text(c, localized("Sign in through the local Codex client")).FontSize(11).
@@ -735,13 +735,6 @@ func aiBadge(c *ui.Context, text string, color ui.Color) {
 	})
 }
 
-func aiMonogram(c *ui.Context, mark string, color ui.Color) {
-	ui.Row(c).Size(22, 22).Shrink(0).Radius(6).Center().AccessHidden(true).
-		Background(c.Theme().Surface.Mix(color, 0.12)).Children(func() {
-		ui.Text(c, mark).FontSize(10).FontWeight(700).TextColor(color).SingleLine()
-	})
-}
-
 func aiButton(c *ui.Context, label string) ui.Element {
 	return ui.Button(c, localized(label)).MinHeight(24).Padding(0, 8).Radius(6).FontSize(11)
 }
@@ -820,7 +813,7 @@ func (a *snipTick) aiPresetTile(c *ui.Context, preset aiPreset) {
 	}
 	tile.Background(surface).Border(1, border).
 		Transition(ui.ElementTransition{Duration: 120 * time.Millisecond, Colors: true}).Children(func() {
-		aiMonogram(c, preset.mark, t.TextMuted)
+		aiProviderIcon(c, preset.logo)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
 			ui.Text(c, localized(preset.name)).FontSize(12).FontWeight(600).SingleLine()
 			ui.Text(c, subtitle).FontSize(10.5).TextColor(t.TextMuted).SingleLine()
@@ -916,6 +909,7 @@ func (a *snipTick) aiConnectionRow(c *ui.Context, conn aiConnection) {
 
 	ui.Column(c).Padding(8, 0).Gap(4).Children(func() {
 		ui.Row(c).MinHeight(24).Gap(6).AlignItems(ui.Center).Children(func() {
+			aiProviderIcon(c, aiConnectionLogo(conn))
 			ui.Text(c, localized(conn.Name)).Grow(1).MinWidth(0).FontWeight(600).FontSize(13).
 				SingleLine().Tooltip(localized(conn.Name))
 			aiBadge(c, localized(billing), color)

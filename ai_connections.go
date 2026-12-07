@@ -37,16 +37,16 @@ const (
 )
 
 type aiPreset struct {
-	name, endpoint, mark string
+	name, endpoint, logo string
 	protocol             aiProtocol
 }
 
 var aiPresets = []aiPreset{
-	{"OpenAI", "https://api.openai.com/v1", "OA", aiResponses},
-	{"Google Gemini", "https://generativelanguage.googleapis.com/v1beta", "GM", aiGemini},
-	{"Anthropic", "https://api.anthropic.com/v1", "AN", aiMessages},
-	{"DeepSeek", "https://api.deepseek.com", "DS", aiCompletions},
-	{"Custom API", "", "+/", aiCompletions},
+	{"OpenAI", "https://api.openai.com/v1", "openai", aiResponses},
+	{"Google Gemini", "https://generativelanguage.googleapis.com/v1beta", "gemini", aiGemini},
+	{"Anthropic", "https://api.anthropic.com/v1", "anthropic", aiMessages},
+	{"DeepSeek", "https://api.deepseek.com", "deepseek", aiCompletions},
+	{"Custom API", "", "", aiCompletions},
 }
 
 type aiCheckIssue string
