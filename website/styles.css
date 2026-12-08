@@ -159,7 +159,7 @@ h1, h2, p, dl, dt, dd, ul, pre, figure { margin: 0; }
 /* Asymmetric Swiss Poster Hero */
 .hero {
   display: grid;
-  grid-template-columns: 1.38fr 0.62fr;
+  grid-template-columns: minmax(0, 1.32fr) minmax(296px, 0.68fr);
   border-bottom: 1px solid var(--rule);
 }
 .hero-main {
@@ -256,6 +256,141 @@ h1 {
   margin-top: 10px;
   font-size: 11px;
   color: var(--subtle);
+}
+.brew-install {
+  position: relative;
+  margin-top: 16px;
+  min-width: 0;
+}
+.brew-box {
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid var(--rule);
+  background: var(--surface);
+  transition: border-color 140ms ease;
+}
+.brew-install[data-state="copied"] .brew-box {
+  border-color: var(--accent);
+}
+.brew-install[data-state="error"] .brew-box {
+  border-color: #dc2626;
+}
+.brew-head {
+  display: flex;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 8px;
+  border-bottom: 1px solid var(--rule-soft);
+  background: var(--surface-alt);
+}
+.brew-label {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  padding: 6px 0 6px 11px;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: 0.04em;
+  color: var(--subtle);
+  overflow-wrap: break-word;
+}
+.brew-copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  gap: 5px;
+  min-height: 32px;
+  padding: 6px 11px;
+  border: 0;
+  border-left: 1px solid var(--rule-soft);
+  background: var(--surface);
+  color: var(--ink);
+  font: 600 11.5px/1.2 var(--font);
+  white-space: nowrap;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+.brew-copy[hidden] {
+  display: none;
+}
+.brew-copy:hover {
+  background: var(--stage);
+  color: var(--accent);
+}
+.brew-copy:active {
+  background: var(--rule-soft);
+}
+.brew-copy:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.brew-copy[data-state="copied"] {
+  background: var(--accent);
+  border-left-color: var(--accent);
+  color: #ffffff;
+}
+.brew-copy[data-state="error"] {
+  background: #fef2f2;
+  border-left-color: #fecaca;
+  color: #b91c1c;
+}
+.brew-icon {
+  display: block;
+  flex: none;
+}
+.brew-icon-check {
+  display: none;
+}
+.brew-copy[data-state="copied"] .brew-icon-copy {
+  display: none;
+}
+.brew-copy[data-state="copied"] .brew-icon-check {
+  display: block;
+}
+.brew-code {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: 7px;
+  padding: 10px 11px;
+  background: var(--surface);
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--ink);
+}
+.brew-prompt {
+  color: var(--subtle);
+  user-select: none;
+}
+.brew-code code {
+  min-width: 0;
+  font-family: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: normal;
+  user-select: text;
+}
+.brew-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.brew-install[data-state="error"] .brew-status {
+  position: static;
+  width: auto;
+  height: auto;
+  margin-top: 6px;
+  overflow: visible;
+  clip-path: none;
+  white-space: normal;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: #b91c1c;
 }
 
 /* Workbench */
@@ -929,6 +1064,7 @@ button.seg-btn:hover { background: #e3e7f3; }
   .nav-language-label { overflow: hidden; text-overflow: ellipsis; }
   .language-options { inset-block-start: calc(100% - 2px); inset-inline-end: 10px; max-height: min(65vh, 420px); }
   .language-options a { padding-block: 9px; }
+  .brew-copy { min-height: 36px; }
 }
 @media (max-width: 380px) {
   .nav-cell { padding-inline: 7px; }
