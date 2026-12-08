@@ -7,93 +7,195 @@ let height = Int(arguments[3])!
 let appX = CGFloat(Int(arguments[4])!)
 let applicationsX = CGFloat(Int(arguments[5])!)
 let iconY = CGFloat(Int(arguments[6])!)
-let photoURL = URL(fileURLWithPath: arguments[7])
-guard let photo = NSImage(contentsOf: photoURL) else {
-    throw CocoaError(.fileReadCorruptFile, userInfo: [NSURLErrorKey: photoURL])
-}
+let scale = Int(arguments[7])!
 
-func color(_ rgb: UInt32) -> NSColor {
+let w = CGFloat(width)
+let h = CGFloat(height)
+
+func srgb(_ hex: UInt32, alpha: CGFloat = 1.0) -> NSColor {
     NSColor(
-        srgbRed: CGFloat(rgb >> 16) / 255,
-        green: CGFloat((rgb >> 8) & 255) / 255,
-        blue: CGFloat(rgb & 255) / 255,
-        alpha: 1
+        srgbRed: CGFloat((hex >> 16) & 0xFF) / 255.0,
+        green: CGFloat((hex >> 8) & 0xFF) / 255.0,
+        blue: CGFloat(hex & 0xFF) / 255.0,
+        alpha: alpha
     )
 }
 
-func drawText(_ value: String, top: CGFloat, font: NSFont, color: NSColor, leading: CGFloat? = nil) {
+func flipY(_ topY: CGFloat) -> CGFloat {
+    h - topY
+}
+
+func drawCenteredText(_ value: String, top: CGFloat, font: NSFont, color: NSColor, kern: CGFloat) {
     let text = NSAttributedString(string: value, attributes: [
         .font: font,
         .foregroundColor: color,
+        .kern: kern,
     ])
     let size = text.size()
-    let x = leading ?? (CGFloat(width) - size.width) / 2
-    text.draw(at: CGPoint(x: x, y: CGFloat(height) - top - size.height))
+    text.draw(at: CGPoint(x: (w - size.width) / 2, y: h - top - size.height))
 }
 
-func drawCaptureHeader(in frame: CGRect, accent: NSColor) {
-    let scale = max(frame.width / photo.size.width, frame.height / photo.size.height)
-    let size = CGSize(width: photo.size.width * scale, height: photo.size.height * scale)
-    let photoBounds = CGRect(
-        x: frame.midX - size.width / 2, y: frame.midY - size.height / 2,
-        width: size.width, height: size.height
+func drawOpticalSpark(at center: CGPoint, radius: CGFloat, color: NSColor) {
+    let path = NSBezierPath()
+    let r = radius
+    path.move(to: CGPoint(x: center.x, y: center.y + r))
+    path.curve(
+        to: CGPoint(x: center.x + r, y: center.y),
+        controlPoint1: CGPoint(x: center.x, y: center.y + r * 0.14),
+        controlPoint2: CGPoint(x: center.x + r * 0.14, y: center.y)
     )
-    NSGraphicsContext.saveGraphicsState()
-    NSBezierPath(rect: frame).addClip()
-    NSGraphicsContext.current?.imageInterpolation = .high
-    photo.draw(in: photoBounds)
-    NSGraphicsContext.restoreGraphicsState()
-
-    let selection = CGRect(x: 259, y: frame.maxY - 122, width: 257, height: 109)
-    let mask = NSBezierPath(rect: frame)
-    mask.appendRect(selection)
-    mask.windingRule = .evenOdd
-    color(0x1A264A).withAlphaComponent(0.48).setFill()
-    mask.fill()
-
-    let outline = NSBezierPath(rect: selection)
-    accent.setStroke()
-    outline.lineWidth = 1.5
-    outline.stroke()
-    let innerOutline = NSBezierPath(rect: selection.insetBy(dx: 1, dy: 1))
-    NSColor.white.withAlphaComponent(0.8).setStroke()
-    innerOutline.lineWidth = 0.65
-    innerOutline.stroke()
-
-    let crosshair = NSBezierPath()
-    let center = CGPoint(x: selection.maxX, y: selection.minY)
-    crosshair.move(to: CGPoint(x: center.x - 8, y: center.y))
-    crosshair.line(to: CGPoint(x: center.x + 8, y: center.y))
-    crosshair.move(to: CGPoint(x: center.x, y: center.y - 8))
-    crosshair.line(to: CGPoint(x: center.x, y: center.y + 8))
-    crosshair.lineCapStyle = .round
-    color(0x20202A).setStroke()
-    crosshair.lineWidth = 3.6
-    crosshair.stroke()
-    NSColor.white.setStroke()
-    crosshair.lineWidth = 1.9
-    crosshair.stroke()
+    path.curve(
+        to: CGPoint(x: center.x, y: center.y - r),
+        controlPoint1: CGPoint(x: center.x + r * 0.14, y: center.y),
+        controlPoint2: CGPoint(x: center.x, y: center.y - r * 0.14)
+    )
+    path.curve(
+        to: CGPoint(x: center.x - r, y: center.y),
+        controlPoint1: CGPoint(x: center.x, y: center.y - r * 0.14),
+        controlPoint2: CGPoint(x: center.x - r * 0.14, y: center.y)
+    )
+    path.curve(
+        to: CGPoint(x: center.x, y: center.y + r),
+        controlPoint1: CGPoint(x: center.x - r * 0.14, y: center.y),
+        controlPoint2: CGPoint(x: center.x, y: center.y + r * 0.14)
+    )
+    path.close()
+    color.setFill()
+    path.fill()
 }
 
-func drawDragArrow(at center: CGPoint, tint: NSColor) {
-    let arrow = NSBezierPath()
-    arrow.move(to: CGPoint(x: center.x - 20, y: center.y))
-    arrow.line(to: CGPoint(x: center.x + 20, y: center.y))
-    arrow.move(to: CGPoint(x: center.x + 11, y: center.y + 9))
-    arrow.line(to: CGPoint(x: center.x + 20, y: center.y))
-    arrow.line(to: CGPoint(x: center.x + 11, y: center.y - 9))
-    tint.setStroke()
-    arrow.lineWidth = 2.8
-    arrow.lineCapStyle = .round
-    arrow.lineJoinStyle = .round
-    arrow.stroke()
+func drawMiniViewfinderMark(center: CGPoint, size: CGFloat) {
+    let half = size / 2.0
+    let arm: CGFloat = size * 0.34
+    let r: CGFloat = 2.6
+
+    let tl = NSBezierPath()
+    tl.move(to: CGPoint(x: center.x - half, y: center.y + half - arm))
+    tl.line(to: CGPoint(x: center.x - half, y: center.y + half - r))
+    tl.curve(
+        to: CGPoint(x: center.x - half + r, y: center.y + half),
+        controlPoint1: CGPoint(x: center.x - half, y: center.y + half),
+        controlPoint2: CGPoint(x: center.x - half, y: center.y + half)
+    )
+    tl.line(to: CGPoint(x: center.x - half + arm, y: center.y + half))
+
+    let br = NSBezierPath()
+    br.move(to: CGPoint(x: center.x + half - arm, y: center.y - half))
+    br.line(to: CGPoint(x: center.x + half - r, y: center.y - half))
+    br.curve(
+        to: CGPoint(x: center.x + half, y: center.y - half + r),
+        controlPoint1: CGPoint(x: center.x + half, y: center.y - half),
+        controlPoint2: CGPoint(x: center.x + half, y: center.y - half)
+    )
+    br.line(to: CGPoint(x: center.x + half, y: center.y - half + arm))
+
+    for p in [tl, br] {
+        srgb(0x5145CD).setStroke()
+        p.lineWidth = 1.65
+        p.lineCapStyle = .round
+        p.lineJoinStyle = .round
+        p.stroke()
+    }
+
+    drawOpticalSpark(at: center, radius: size * 0.25, color: srgb(0x5145CD))
+}
+
+func drawBrandLockup(topY: CGFloat) {
+    let titleFont = NSFont.systemFont(ofSize: 18.5, weight: .semibold)
+    let attrs: [NSAttributedString.Key: Any] = [
+        .font: titleFont,
+        .foregroundColor: srgb(0x16161B),
+        .kern: -0.35,
+    ]
+    let title = NSAttributedString(string: "SnipTick", attributes: attrs)
+    let titleSize = title.size()
+
+    let markSize: CGFloat = 14.0
+    let gap: CGFloat = 8.0
+    let totalW = markSize + gap + titleSize.width
+    let startX = (w - totalW) / 2.0
+
+    let textY = h - topY - titleSize.height
+    let markCenter = CGPoint(x: startX + markSize / 2.0, y: textY + titleSize.height * 0.48)
+
+    drawMiniViewfinderMark(center: markCenter, size: markSize)
+    title.draw(at: CGPoint(x: startX + markSize + gap, y: textY))
+}
+
+func drawViewfinderCorners(in rect: CGRect) {
+    let radius: CGFloat = 16
+    let arm: CGFloat = 17
+    let corners: [(x: CGFloat, y: CGFloat, inwardX: CGFloat, inwardY: CGFloat)] = [
+        (rect.minX, rect.maxY, 1, -1),
+        (rect.maxX, rect.maxY, -1, -1),
+        (rect.minX, rect.minY, 1, 1),
+        (rect.maxX, rect.minY, -1, 1),
+    ]
+
+    srgb(0x5145CD, alpha: 0.50).setStroke()
+    for (x, y, inwardX, inwardY) in corners {
+        let corner = CGPoint(x: x, y: y)
+        let path = NSBezierPath()
+        path.move(to: CGPoint(x: x, y: y + inwardY * arm))
+        path.line(to: CGPoint(x: x, y: y + inwardY * radius))
+        path.curve(
+            to: CGPoint(x: x + inwardX * radius, y: y),
+            controlPoint1: corner,
+            controlPoint2: corner
+        )
+        path.line(to: CGPoint(x: x + inwardX * arm, y: y))
+        path.lineWidth = 2
+        path.lineCapStyle = .round
+        path.lineJoinStyle = .round
+        path.stroke()
+    }
+}
+
+func drawPrecisionDragArrow(centerX: CGFloat, centerYTopDown: CGFloat) {
+    let cx = centerX - 1.5
+    let cy = flipY(centerYTopDown)
+
+    let segments: [(x1: CGFloat, x2: CGFloat, alpha: CGFloat)] = [
+        (cx - 36.0, cx - 31.5, 0.24),
+        (cx - 25.5, cx - 18.5, 0.50),
+    ]
+    for seg in segments {
+        let p = NSBezierPath()
+        p.move(to: CGPoint(x: seg.x1, y: cy))
+        p.line(to: CGPoint(x: seg.x2, y: cy))
+        srgb(0x5145CD, alpha: seg.alpha).setStroke()
+        p.lineWidth = 2.8
+        p.lineCapStyle = .round
+        p.stroke()
+    }
+
+    let shaftStart = cx - 11.5
+    let tipX = cx + 36.5
+    let shaftRect = CGRect(x: shaftStart, y: cy - 1.45, width: (tipX - 1.5) - shaftStart, height: 2.9)
+    let shaftPath = NSBezierPath(roundedRect: shaftRect, xRadius: 1.45, yRadius: 1.45)
+    if let grad = NSGradient(colors: [srgb(0x6D63EE), srgb(0x5145CD)]) {
+        grad.draw(in: shaftPath, angle: 0)
+    } else {
+        srgb(0x5145CD).setFill()
+        shaftPath.fill()
+    }
+
+    let head = NSBezierPath()
+    head.move(to: CGPoint(x: tipX - 11.5, y: cy + 10.5))
+    head.line(to: CGPoint(x: tipX, y: cy))
+    head.line(to: CGPoint(x: tipX - 11.5, y: cy - 10.5))
+    srgb(0x5145CD).setStroke()
+    head.lineWidth = 3.0
+    head.lineCapStyle = .round
+    head.lineJoinStyle = .round
+    head.stroke()
 }
 
 func render() -> NSBitmapImageRep {
     let bitmap = NSBitmapImageRep(
         bitmapDataPlanes: nil,
-        pixelsWide: width,
-        pixelsHigh: height,
+        pixelsWide: width * scale,
+        pixelsHigh: height * scale,
         bitsPerSample: 8,
         samplesPerPixel: 4,
         hasAlpha: true,
@@ -102,40 +204,75 @@ func render() -> NSBitmapImageRep {
         bytesPerRow: 0,
         bitsPerPixel: 0
     )!
-    let graphics = NSGraphicsContext(bitmapImageRep: bitmap)!
+
+    bitmap.size = NSSize(width: w, height: h)
+
+    let context = NSGraphicsContext(bitmapImageRep: bitmap)!
     NSGraphicsContext.saveGraphicsState()
-    NSGraphicsContext.current = graphics
+    NSGraphicsContext.current = context
+    context.shouldAntialias = true
+    context.imageInterpolation = .high
 
-    let bounds = CGRect(x: 0, y: 0, width: width, height: height)
-    let accent = color(0x5145CD)
-    color(0xFBF7F2).setFill()
-    bounds.fill()
-    let header = CGRect(x: 0, y: bounds.height - 134, width: bounds.width, height: 134)
-    drawCaptureHeader(in: header, accent: accent)
+    let bounds = CGRect(x: 0, y: 0, width: w, height: h)
 
-    drawText("SnipTick", top: 25, font: .systemFont(ofSize: 32, weight: .bold), color: .white, leading: 39)
-    drawText(
-        "Quick Mac screenshots", top: 64, font: .systemFont(ofSize: 14, weight: .semibold),
-        color: .white, leading: 39
-    )
-    drawText(
-        "轻量 Mac 截图工具", top: 84, font: .systemFont(ofSize: 13, weight: .medium),
-        color: color(0xEDF1FA), leading: 39
-    )
+    if let bgGrad = NSGradient(colors: [srgb(0xF9FAFD), srgb(0xF3F4FA)]) {
+        bgGrad.draw(in: bounds, angle: -90)
+    } else {
+        srgb(0xF7F8FC).setFill()
+        bounds.fill()
+    }
 
-    drawText(
-        "Drag SnipTick to Applications", top: 144, font: .systemFont(ofSize: 15, weight: .semibold),
-        color: color(0x23232B)
+    drawBrandLockup(topY: 28)
+
+    // Keep the icons and Finder labels inside the same viewfinder.
+    let stage = CGRect(
+        x: appX - 90,
+        y: h - iconY - 88,
+        width: applicationsX - appX + 180,
+        height: 154
     )
-    drawText(
-        "将 SnipTick 拖到「应用程序」", top: 163, font: .systemFont(ofSize: 13, weight: .medium),
-        color: color(0x575762)
+    let stagePath = NSBezierPath(roundedRect: stage, xRadius: 16, yRadius: 16)
+
+    NSGraphicsContext.saveGraphicsState()
+    let stageShadow = NSShadow()
+    stageShadow.shadowOffset = NSSize(width: 0, height: -5)
+    stageShadow.shadowBlurRadius = 18
+    stageShadow.shadowColor = srgb(0x1E1B4B, alpha: 0.055)
+    stageShadow.set()
+    srgb(0xFFFFFF).setFill()
+    stagePath.fill()
+    NSGraphicsContext.restoreGraphicsState()
+
+    srgb(0xE2E5F0).setStroke()
+    stagePath.lineWidth = 1.0
+    stagePath.stroke()
+
+    drawViewfinderCorners(in: stage)
+
+    drawPrecisionDragArrow(centerX: (appX + applicationsX) / 2.0, centerYTopDown: iconY)
+
+    drawCenteredText(
+        "Drag SnipTick to Applications",
+        top: 256,
+        font: NSFont.systemFont(ofSize: 14.5, weight: .semibold),
+        color: srgb(0x16161B),
+        kern: -0.15
     )
-    drawDragArrow(at: CGPoint(x: (appX + applicationsX) / 2, y: bounds.height - iconY), tint: accent)
+    drawCenteredText(
+        "将 SnipTick 拖到「应用程序」",
+        top: 278,
+        font: NSFont.systemFont(ofSize: 12.5, weight: .regular),
+        color: srgb(0x606373),
+        kern: 0.1
+    )
 
     NSGraphicsContext.restoreGraphicsState()
     return bitmap
 }
 
-// Finder treats the pixel dimensions of the background as window points.
-try render().representation(using: .png, properties: [:])!.write(to: destination)
+// dmgbuild combines the two PNGs into a TIFF with one shared point size.
+guard let png = render().representation(using: .png, properties: [:]) else {
+    fputs("Failed to encode PNG\n", stderr)
+    exit(1)
+}
+try png.write(to: destination)
