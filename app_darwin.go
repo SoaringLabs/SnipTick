@@ -45,12 +45,16 @@ type snipTick struct {
 	permission         bool
 	capturing          bool
 	recording          bool
+	recordingFeedback  shortcutRecordingFeedback
 	registered         bool
 	quitting           bool
 	status             string
 	shortcutError      string
 	previews           previewStack
 	language           string
+	settingsPage       settingsPage
+	settingsPageFocus  bool
+	ai                 aiSettings
 
 	loginItemStatus  int
 	loginItemEnabled bool
@@ -104,7 +108,7 @@ func (a *snipTick) ready() {
 
 	a.settings = mygo.NewWindow(mygo.WindowOptions{
 		Title: localized(appDisplayName() + " Settings"), Width: settingsWindowWidth, Height: settingsWindowHeight(), UseContentSize: true,
-		MinWidth: 400, MinHeight: 260,
+		MinWidth: 480, MinHeight: 280,
 		TitleBarStyle: mygo.TitleBarHidden,
 		Hidden:        true, DisableMinimize: true, DisableMaximize: true,
 		DisableFullScreen: true, Content: ui.View(a.settingsView),
@@ -118,9 +122,15 @@ func (a *snipTick) ready() {
 	a.settings.OnFocus(func() {
 		a.permission = C.SNPHasCaptureAccess() != 0
 		a.refreshLoginItem()
+		if a.settingsPage == settingsAI && len(a.ai.detected) == 0 {
+			a.findCodexAccount()
+		}
 		a.settings.Invalidate()
 	})
-	a.settings.OnBlur(a.stopRecording)
+	a.settings.OnBlur(func() {
+		a.stopRecording()
+		a.maskSettingsAPIKey()
+	})
 	a.settings.OnClose(func(event *mygo.CloseEvent) {
 		if !a.quitting {
 			event.PreventDefault()
@@ -154,12 +164,17 @@ func (a *snipTick) ready() {
 		log.Fatal(err)
 	}
 
-	if !a.installShortcut(a.prefs.Shortcut) {
+	a.installShortcut(a.prefs.Shortcut)
+	if pending := a.prefs.PendingShortcut; pending != nil {
+		a.setShortcut(*pending)
+	}
+	if !a.registered {
 		a.showSettings()
 	}
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 		a.quitting = true
 		a.stopRecording()
+		a.cancelAIJobs()
 		a.previews.stopTimer()
 	})
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) { a.tray.Destroy() })
@@ -180,13 +195,27 @@ func (a *snipTick) ready() {
 func (a *snipTick) showSettings() {
 	a.permission = C.SNPHasCaptureAccess() != 0
 	a.refreshLoginItem()
+	if a.settingsPage == settingsAI {
+		a.findCodexAccount()
+	}
 	a.settings.Invalidate()
 	a.settings.Show()
 }
 
 func (a *snipTick) hideSettings() {
 	a.stopRecording()
+	a.cancelCodexAuthorization()
+	a.ai.closeForm()
+	a.ai.manualID, a.ai.manualModel = "", ""
+	a.ai.adding = false
 	a.settings.Hide()
+}
+
+func (a *snipTick) maskSettingsAPIKey() {
+	if a.ai.keyVisible {
+		a.ai.keyVisible = false
+		a.settings.Invalidate()
+	}
 }
 
 func (a *snipTick) beginCapture(fromShortcut bool, mode C.SNPSelectionMode) {
@@ -196,6 +225,7 @@ func (a *snipTick) beginCapture(fromShortcut bool, mode C.SNPSelectionMode) {
 	if !a.permission {
 		a.permission = C.SNPHasCaptureAccess() != 0
 		if !a.permission {
+			a.settingsPage = settingsSystem
 			a.showSettings()
 			return
 		}
@@ -211,7 +241,7 @@ func (a *snipTick) beginCapture(fromShortcut bool, mode C.SNPSelectionMode) {
 }
 
 func (a *snipTick) installShortcut(next shortcut) bool {
-	status := C.SNPRegisterShortcut(C.uint(next.Key), C.uint(next.Modifiers))
+	status := C.SNPRegisterShortcut(C.uint(next.Key), C.uint(next.Modifiers), C.bool(next.DoubleTap))
 	if status != 0 {
 		log.Printf("register shortcut %s: OSStatus %d", next, int(status))
 		if a.registered {
@@ -241,12 +271,14 @@ func (a *snipTick) setShortcut(next shortcut) {
 		return
 	}
 	a.prefs.Shortcut = next
+	a.prefs.PendingShortcut = nil
 	a.status = ""
 	a.savePreferences()
 }
 
 func (a *snipTick) beginRecording() {
 	a.recording = true
+	a.recordingFeedback = shortcutRecordingFeedback{}
 	a.shortcutError = ""
 	a.status = ""
 	C.SNPRecordShortcut(C.uintptr_t(a.settings.NativeHandle()))
@@ -304,10 +336,12 @@ func SNPShortcutRestoreFailed(status C.int) {
 }
 
 //export SNPShortcutRecorded
-func SNPShortcutRecorded(key, modifiers C.uint, label *C.char) {
+func SNPShortcutRecorded(key, modifiers C.uint, doubleTap C.bool, label *C.char) {
 	app.recording = false
-	next := shortcut{Key: uint32(key), Modifiers: uint32(modifiers), Label: C.GoString(label)}
-	if label == nil {
+	next := shortcut{Key: uint32(key), Modifiers: uint32(modifiers), DoubleTap: bool(doubleTap)}
+	if label != nil {
+		next.Label = C.GoString(label)
+	} else if !next.DoubleTap {
 		next.Label = app.prefs.Shortcut.Label
 	}
 	app.setShortcut(next)
@@ -315,14 +349,25 @@ func SNPShortcutRecorded(key, modifiers C.uint, label *C.char) {
 
 //export SNPShortcutRecordCancelled
 func SNPShortcutRecordCancelled() {
-	app.recording = false
-	app.status = ""
+	app.stopRecording()
+}
+
+//export SNPShortcutRecordingChanged
+func SNPShortcutRecordingChanged(held, pending C.uint) {
+	if !app.recording {
+		return
+	}
+	app.recordingFeedback = shortcutRecordingFeedback{
+		held:         uint32(held),
+		pending:      uint32(pending),
+		pendingUntil: time.Now().Add(C.SNP_MODIFIER_TAP_INTERVAL_MS * time.Millisecond),
+	}
 	app.settings.Invalidate()
 }
 
 //export SNPShortcutRecordInvalid
 func SNPShortcutRecordInvalid() {
-	app.status = localized("Include at least one modifier: ⌘, ⌥, or ⌃.")
+	app.recordingFeedback.invalid = true
 	app.settings.Invalidate()
 }
 
