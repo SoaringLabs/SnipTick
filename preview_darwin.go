@@ -33,22 +33,22 @@ const (
 	previewStageMaxHeight   = 180
 	previewPlaceholderStage = 148
 	previewToolbarHeight    = 40
-	previewActionHeight     = 26
+	previewActionHeight     = dsCompactControlHeight
 	previewCopyWidth        = 70
 	previewSaveWidth        = 62
 	previewThumbWidth       = previewCardWidth - 2*previewStagePadding
 	previewThumbHeight      = previewStageMaxHeight - 2*previewStagePadding
 
 	previewLifetime            = 20 * time.Second
-	previewCopyFeedback        = 1400 * time.Millisecond
-	previewCopyFade            = 250 * time.Millisecond
+	previewCopyFeedback        = dsDurHoldCopy
+	previewCopyFade            = dsDurFadeCopy
 	previewSaveFeedback        = 3 * time.Second
-	previewInitialCopyFeedback = 1800 * time.Millisecond
+	previewInitialCopyFeedback = dsDurHoldAutoCopy
 	previewInitialCopyFade     = 300 * time.Millisecond
 	previewCopyFailurePulse    = 200 * time.Millisecond
 	previewSlide               = 28
-	previewEnter               = 230 * time.Millisecond
-	previewExit                = 180 * time.Millisecond
+	previewEnter               = dsDurPanelEnter
+	previewExit                = dsDurPanelExit
 	previewSwipeExit           = 210 * time.Millisecond
 	previewSwipeDismissDist    = 84
 	previewSwipeDismissProject = 115
@@ -546,7 +546,7 @@ func (p *previewItem) drawCountdown(painter *ui.Painter, bounds ui.Rect, track, 
 	now := painter.Now()
 	if !p.pausedAt.IsZero() {
 		now = p.pausedAt
-		accent = accent.Alpha(0.75)
+		accent = accent.Alpha(0.55)
 	} else if !p.leaveAt.IsZero() {
 		now = p.leaveAt
 	}
@@ -708,7 +708,7 @@ func (a *snipTick) previewCard(c *ui.Context, item *previewItem, p previewPalett
 		Width(previewCardWidth).
 		Height(stageHeight+1+previewToolbarHeight).
 		Shrink(0).
-		Radius(14).
+		Radius(dsRadiusLG).
 		LinearGradient(ui.LinearGradient{Angle: 180, From: p.cardTop, To: p.cardBottom}).
 		InsetShadow(0, 1, 0, 0, p.cardHighlight)
 
