@@ -54,25 +54,6 @@ h1, h2, p, dl, dt, dd, ul, pre, figure { margin: 0; }
   overflow-x: clip;
 }
 
-/* Precision Swiss Ruler */
-.ruler {
-  height: 22px;
-  padding-inline: 16px;
-  border-bottom: 1px solid var(--rule-soft);
-  background-color: #fbfbf9;
-  background-image:
-    repeating-linear-gradient(to right, rgba(17, 17, 17, 0.22) 0 1px, transparent 1px 64px),
-    repeating-linear-gradient(to right, rgba(17, 17, 17, 0.09) 0 1px, transparent 1px 16px);
-  background-size: 100% 100%, 100% 45%;
-  background-position: bottom, bottom;
-  background-repeat: no-repeat;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font: 500 10px/1 var(--mono);
-  color: #a1a1aa;
-}
-
 /* 4-Column Hairline Header */
 .grid-nav {
   display: grid;
@@ -180,7 +161,7 @@ h1, h2, p, dl, dt, dd, ul, pre, figure { margin: 0; }
 .github-stars {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   padding-left: 7px;
   margin-left: 1px;
   border-left: 1px solid var(--rule);
@@ -190,6 +171,10 @@ h1, h2, p, dl, dt, dd, ul, pre, figure { margin: 0; }
   font: 600 11px/1 var(--mono);
   font-variant-numeric: tabular-nums;
 }
+.github-star-icon {
+  color: var(--accent);
+  font: 700 16px/1 var(--font);
+}
 
 /* Asymmetric Swiss Poster Hero */
 .hero {
@@ -198,6 +183,9 @@ h1, h2, p, dl, dt, dd, ul, pre, figure { margin: 0; }
   border-bottom: 1px solid var(--rule);
 }
 .hero-main {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
   min-width: 0;
   padding: clamp(32px, 5vw, 56px) clamp(20px, 4vw, 44px);
   border-right: 1px solid var(--rule);
@@ -753,6 +741,7 @@ button.snp-btn-confirm:hover {
   color: var(--muted);
 }
 .redaction-target {
+  position: relative;
   justify-self: start;
   max-width: 100%;
   min-height: 36px;
@@ -763,11 +752,16 @@ button.snp-btn-confirm:hover {
   color: var(--ink);
   overflow-wrap: anywhere;
 }
-.redaction-target[aria-pressed="true"] {
+.redaction-mask {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  clip-path: inset(0 100% 0 0);
   background: repeating-conic-gradient(#b2aaca 0% 25%, #7a7192 0% 50%, #d4cde2 0% 75%, #958ba9 0% 100%) 0 0 / 18px 18px;
 }
-[data-redaction-style="solid"] .redaction-target[aria-pressed="true"] { background: var(--ink); }
-.redaction-target[aria-pressed="true"] .redaction-value { visibility: hidden; }
+.redaction-target[aria-pressed="true"] .redaction-mask { clip-path: inset(0 0% 0 0); }
+[data-redaction-style="solid"] .redaction-mask { background: var(--ink); }
 .redaction-style-btn {
   min-height: 32px;
   padding: 3px 10px;
@@ -1113,7 +1107,7 @@ button.seg-btn:hover { background: #e3e7f3; }
   .grid-nav { grid-template-columns: 1fr max-content; }
   .nav-meta { display: none; }
   .hero { grid-template-columns: 1fr; }
-  .hero-main { border-right: 0; border-bottom: 1px solid var(--rule); }
+  .hero-main { display: block; border-right: 0; border-bottom: 1px solid var(--rule); }
   .spec-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .spec-card:nth-child(even) { border-right: 0; }
   .spec-card:not(:last-child) { border-bottom: 1px solid var(--rule); }
