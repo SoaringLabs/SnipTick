@@ -193,15 +193,75 @@ func (b aiCodexBackend) open(ctx context.Context) (*aiCodexRPC, error) {
 	if err != nil {
 		return nil, err
 	}
-	email, err := r.account()
-	if err != nil || !strings.EqualFold(email, b.email) {
+	if err := b.checkAccount(r); err != nil {
 		r.close()
-		if err != nil {
-			return nil, err
-		}
-		return nil, errAIAuth
+		return nil, err
 	}
 	return r, nil
+}
+
+func (b aiCodexBackend) checkAccount(r *aiCodexRPC) error {
+	email, err := r.account()
+	if err != nil {
+		return err
+	}
+	if !strings.EqualFold(email, b.email) {
+		return errAIAuth
+	}
+	return nil
+}
+
+type aiCodexPreparation struct {
+	backend aiCodexBackend
+	ctx     context.Context
+	cancel  context.CancelFunc
+	opened  <-chan aiCodexPreparedConnection
+}
+
+type aiCodexPreparedConnection struct {
+	rpc *aiCodexRPC
+	err error
+}
+
+// prepare overlaps the first account lookup with screenshot selection. The
+// opened process belongs to one capture and receives no image during preparation.
+func (b aiCodexBackend) prepare() *aiCodexPreparation {
+	ctx, cancel := context.WithCancel(context.Background())
+	opened := make(chan aiCodexPreparedConnection)
+	go func() {
+		rpc, err := b.open(ctx)
+		select {
+		case opened <- aiCodexPreparedConnection{rpc: rpc, err: err}:
+		case <-ctx.Done():
+			if rpc != nil {
+				rpc.close()
+			}
+		}
+	}()
+	return &aiCodexPreparation{backend: b, ctx: ctx, cancel: cancel, opened: opened}
+}
+
+func (p *aiCodexPreparation) detect(ctx context.Context, m aiModel, png []byte) (aiDetection, aiUsage, error) {
+	defer p.cancel()
+	stop := context.AfterFunc(ctx, p.cancel)
+	defer stop()
+	select {
+	case <-p.ctx.Done():
+		return aiDetection{}, aiUsage{}, p.ctx.Err()
+	case result := <-p.opened:
+		if result.err != nil {
+			return aiDetection{}, aiUsage{}, result.err
+		}
+		defer result.rpc.close()
+		if err := ctx.Err(); err != nil {
+			return aiDetection{}, aiUsage{}, err
+		}
+		// Recheck on the warm process just before it gets screenshot data.
+		if err := p.backend.checkAccount(result.rpc); err != nil {
+			return aiDetection{}, aiUsage{}, err
+		}
+		return result.rpc.detect(m, png)
+	}
 }
 
 func (b aiCodexBackend) models(ctx context.Context) ([]aiModel, error) {
@@ -246,6 +306,10 @@ func (b aiCodexBackend) detect(ctx context.Context, m aiModel, png []byte) (aiDe
 		return aiDetection{}, aiUsage{}, err
 	}
 	defer r.close()
+	return r.detect(m, png)
+}
+
+func (r *aiCodexRPC) detect(m aiModel, png []byte) (aiDetection, aiUsage, error) {
 	path := filepath.Join(r.dir, "input.png")
 	if err := os.WriteFile(path, png, 0600); err != nil {
 		return aiDetection{}, aiUsage{}, errAIConnect
@@ -262,9 +326,9 @@ func (b aiCodexBackend) detect(ctx context.Context, m aiModel, png []byte) (aiDe
 	if started.Thread.ID == "" {
 		return aiDetection{}, aiUsage{}, errAIConnect
 	}
-	params := map[string]any{"threadId": started.Thread.ID, "approvalPolicy": "never", "outputSchema": aiSchema,
+	params := map[string]any{"threadId": started.Thread.ID, "approvalPolicy": "never", "outputSchema": aiCompactSchema,
 		"sandboxPolicy": map[string]any{"type": "readOnly", "networkAccess": false},
-		"input":         []any{map[string]string{"type": "text", "text": aiPrompt}, map[string]string{"type": "localImage", "path": path}}}
+		"input":         []any{map[string]string{"type": "text", "text": aiCompactPrompt}, map[string]string{"type": "localImage", "path": path}}}
 	if m.Effort != "" {
 		params["effort"] = m.Effort
 	} else {
@@ -290,7 +354,7 @@ func (b aiCodexBackend) detect(ctx context.Context, m aiModel, png []byte) (aiDe
 			if json.Unmarshal(e.Params, &completed) != nil || completed.Turn.Status != "completed" {
 				return aiDetection{}, aiUsage{}, errAIConnect
 			}
-			result, err := parseAIDetection(output)
+			result, err := parseAICompactDetection(output)
 			return result, aiUsage{}, err
 		}
 	}

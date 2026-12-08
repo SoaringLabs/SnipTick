@@ -1,9 +1,12 @@
 #import "selection_markup.h"
+#import "redaction.h"
+#include "_cgo_export.h"
 
 #import <AppKit/AppKit.h>
 #import <Carbon/Carbon.h>
 #import <QuartzCore/QuartzCore.h>
 #include <math.h>
+#include <stdlib.h>
 
 static const uint32_t SNPMarkupAccentLightRGB = 0x5145CD;
 static const uint32_t SNPMarkupAccentDarkRGB = 0xA5B4FC;
@@ -417,6 +420,7 @@ typedef NS_ENUM(NSInteger, SNPMarkupTool) {
     SNPMarkupToolNone = 0,
     SNPMarkupToolRectangle,
     SNPMarkupToolCircle,
+    SNPMarkupToolRedact,
 };
 
 typedef struct {
@@ -428,6 +432,7 @@ static NSString *SNPMarkupStyleKey(SNPMarkupTool tool) {
     switch (tool) {
         case SNPMarkupToolRectangle: return @"SnipTickRectangleMarkupStyle";
         case SNPMarkupToolCircle: return @"SnipTickCircleMarkupStyle";
+        case SNPMarkupToolRedact: return nil;
         case SNPMarkupToolNone: return nil;
     }
     return nil;
@@ -451,6 +456,13 @@ static SNPMarkupStyle SNPMarkupSavedStyle(SNPMarkupTool tool) {
     return style;
 }
 
+static NSString *const SNPMarkupRedactionStyleKey = @"SnipTickRedactionStyle";
+
+static SNPRedactionStyle SNPMarkupSavedRedactionStyle(void) {
+    NSNumber *saved = [NSUserDefaults.standardUserDefaults objectForKey:SNPMarkupRedactionStyleKey];
+    return [saved isEqual:@(SNPRedactionStyleSolid)] ? SNPRedactionStyleSolid : SNPRedactionStyleMosaic;
+}
+
 typedef NS_ENUM(NSInteger, SNPMarkupButtonRole) {
     SNPMarkupButtonRoleNeutral,
     SNPMarkupButtonRoleToggleAccent,
@@ -465,6 +477,7 @@ typedef NS_ENUM(NSInteger, SNPMarkupButtonRole) {
 
 @interface SNPMarkupIconButton : NSButton
 @property (nonatomic) SNPMarkupButtonRole buttonRole;
+@property (nonatomic) CGFloat buttonSideLength;
 @property (nonatomic) BOOL accentSelected;
 @property (nonatomic) BOOL pendingEmphasis;
 @property (nonatomic, readonly) BOOL isHovered;
@@ -502,6 +515,7 @@ typedef NS_ENUM(NSInteger, SNPMarkupButtonRole) {
 - (instancetype)initWithFrame:(NSRect)frame {
     self = [super initWithFrame:frame];
     if (!self) return nil;
+    _buttonSideLength = SNPMarkupButtonSize;
     self.bordered = NO;
     self.title = @"";
     self.imagePosition = NSImageOnly;
@@ -526,13 +540,30 @@ typedef NS_ENUM(NSInteger, SNPMarkupButtonRole) {
 }
 
 - (NSSize)intrinsicContentSize {
-    return NSMakeSize(SNPMarkupButtonSize, SNPMarkupButtonSize);
+    return NSMakeSize(_buttonSideLength, _buttonSideLength);
+}
+
+- (void)setButtonSideLength:(CGFloat)buttonSideLength {
+    if (fabs(_buttonSideLength - buttonSideLength) < 0.001) return;
+    _buttonSideLength = buttonSideLength;
+    [self invalidateIntrinsicContentSize];
 }
 
 - (void)setEnabled:(BOOL)enabled {
     [super setEnabled:enabled];
     if (!enabled) _hovered = NO;
     [self refreshAppearance];
+}
+
+- (void)setHidden:(BOOL)hidden {
+    [super setHidden:hidden];
+    if (hidden) {
+        if (self.onHoverChange) self.onHoverChange(self, NO);
+        if (_hovered) {
+            _hovered = NO;
+            [self refreshAppearance];
+        }
+    }
 }
 
 - (void)setButtonRole:(SNPMarkupButtonRole)buttonRole {
@@ -606,13 +637,18 @@ typedef NS_ENUM(NSInteger, SNPMarkupButtonRole) {
     return self.bounds;
 }
 
-- (void)refreshAppearance {
-    NSAppearance *appearance = self.effectiveAppearance;
+static void SNPMarkupResolveControlVisuals(NSAppearance *appearance,
+                                           SNPMarkupButtonRole role,
+                                           BOOL selected,
+                                           BOOL enabled,
+                                           BOOL hovered,
+                                           BOOL pressed,
+                                           NSColor * __autoreleasing *outFill,
+                                           NSColor * __autoreleasing *outBorder,
+                                           CGFloat *outBorderWidth,
+                                           NSColor * __autoreleasing *outInk) {
     BOOL dark = SNPMarkupIsDarkAppearance(appearance);
     BOOL highContrast = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast;
-    BOOL enabled = self.enabled;
-    BOOL pressed = enabled && (self.isHighlighted || _pendingEmphasis);
-    BOOL hovered = enabled && _hovered;
 
     NSColor *fill = nil;
     NSColor *border = nil;
@@ -621,7 +657,7 @@ typedef NS_ENUM(NSInteger, SNPMarkupButtonRole) {
 
     if (!enabled) {
         ink = dark ? [NSColor colorWithWhite:1.0 alpha:0.26] : [NSColor colorWithWhite:0.0 alpha:0.25];
-    } else if (_buttonRole == SNPMarkupButtonRolePrimaryAccent) {
+    } else if (role == SNPMarkupButtonRolePrimaryAccent) {
         if (pressed) {
             fill = SNPMarkupAccentColor(appearance, dark ? 0.34 : 0.26);
             border = SNPMarkupAccentColor(appearance, highContrast ? 0.65 : (dark ? 0.42 : 0.36));
@@ -635,7 +671,7 @@ typedef NS_ENUM(NSInteger, SNPMarkupButtonRole) {
             border = SNPMarkupAccentColor(appearance, highContrast ? 0.50 : (dark ? 0.26 : 0.22));
             ink = SNPMarkupAccentColor(appearance, 1.0);
         }
-    } else if (_buttonRole == SNPMarkupButtonRoleToggleAccent && _accentSelected) {
+    } else if (role == SNPMarkupButtonRoleToggleAccent && selected) {
         if (pressed) {
             fill = SNPMarkupAccentColor(appearance, dark ? 0.34 : 0.26);
             border = SNPMarkupAccentColor(appearance, highContrast ? 0.65 : (dark ? 0.42 : 0.36));
@@ -663,6 +699,32 @@ typedef NS_ENUM(NSInteger, SNPMarkupButtonRole) {
             border = dark ? [NSColor colorWithWhite:1.0 alpha:0.35] : [NSColor colorWithWhite:0.0 alpha:0.30];
         }
     }
+
+    if (outFill) *outFill = fill;
+    if (outBorder) *outBorder = border;
+    if (outBorderWidth) *outBorderWidth = borderWidth;
+    if (outInk) *outInk = ink;
+}
+
+- (void)refreshAppearance {
+    BOOL enabled = self.enabled;
+    BOOL pressed = enabled && (self.isHighlighted || _pendingEmphasis);
+    BOOL hovered = enabled && _hovered;
+
+    NSColor *fill = nil;
+    NSColor *border = nil;
+    CGFloat borderWidth = 1.0;
+    NSColor *ink = nil;
+    SNPMarkupResolveControlVisuals(self.effectiveAppearance,
+                                   _buttonRole,
+                                   _accentSelected,
+                                   enabled,
+                                   hovered,
+                                   pressed,
+                                   &fill,
+                                   &border,
+                                   &borderWidth,
+                                   &ink);
 
     _pillFillColor = fill;
     _pillBorderColor = border;
@@ -1196,6 +1258,8 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
 }
 @end
 
+static const CGFloat SNPMarkupTooltipHorizontalInset = 8.0;
+
 @interface SNPMarkupTooltipView : SNPMarkupFloatingSurfaceView
 - (NSSize)setText:(NSString *)text;
 @end
@@ -1219,35 +1283,50 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
 
 - (NSSize)setText:(NSString *)text {
     _label.stringValue = text;
-    NSSize size = _label.intrinsicContentSize;
-    return NSMakeSize(ceil(size.width) + 18, 26);
+    // The cell's drawing size includes horizontal space that intrinsicContentSize can omit.
+    CGFloat width = ceil(_label.cell.cellSize.width) + 2 * SNPMarkupTooltipHorizontalInset;
+    return NSMakeSize(width, 26);
 }
 
 - (void)layout {
     [super layout];
     NSRect bounds = self.surfaceView.bounds;
     CGFloat height = _label.intrinsicContentSize.height;
-    _label.frame = NSMakeRect(8, floor((NSHeight(bounds) - height) / 2), MAX(0, NSWidth(bounds) - 16), height);
+    CGFloat inset = SNPMarkupTooltipHorizontalInset;
+    _label.frame = NSMakeRect(inset, floor((NSHeight(bounds) - height) / 2), MAX(0, NSWidth(bounds) - 2 * inset), height);
 }
 
 - (NSView *)hitTest:(NSPoint)point { return nil; }
 @end
 
+typedef NS_ENUM(NSInteger, SNPRedactionStatusTone) {
+    SNPRedactionStatusToneNeutral,
+    SNPRedactionStatusToneScanning,
+    SNPRedactionStatusToneWarning,
+};
+
+static NSString *const SNPRedactionDotPulseKey = @"redactionDotPulse";
+
 @interface SNPMarkupToolbarView : SNPMarkupFloatingSurfaceView
 @property (nonatomic, readonly) SNPMarkupIconButton *rectangleButton;
 @property (nonatomic, readonly) SNPMarkupIconButton *circleButton;
+@property (nonatomic, readonly) SNPMarkupIconButton *redactButton;
 @property (nonatomic, readonly) SNPMarkupIconButton *undoButton;
 @property (nonatomic, readonly) SNPMarkupIconButton *recognizeTextButton;
 @property (nonatomic, readonly) SNPMarkupIconButton *cancelButton;
 @property (nonatomic, readonly) SNPMarkupIconButton *confirmButton;
 @property (nonatomic, copy) void (^onHoverChange)(SNPMarkupIconButton *button, BOOL hovering);
 - (void)updateForActiveTool:(SNPMarkupTool)activeTool hasMarkup:(BOOL)hasMarkup;
+- (void)setRedactionStatusText:(NSString *)text tone:(SNPRedactionStatusTone)tone;
 - (void)setPendingAction:(SNPMarkupAction)action;
 @end
 
 @implementation SNPMarkupToolbarView {
     NSStackView *_stack;
     NSView *_separator;
+    CALayer *_redactStatusDot;
+    NSString *_redactStatusText;
+    SNPRedactionStatusTone _redactStatusTone;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -1275,6 +1354,17 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
                                             buttonType:NSButtonTypePushOnPushOff
                                                   role:SNPMarkupButtonRoleToggleAccent];
     _circleButton.accessibilityLabel = SNPMarkupLocalized(@"Circle");
+
+    _redactButton = [self makeIconButtonWithSymbolName:@"eye.slash"
+                                          symbolConfig:toolConfig
+                                            buttonType:NSButtonTypePushOnPushOff
+                                                  role:SNPMarkupButtonRoleToggleAccent];
+    _redactButton.accessibilityLabel = SNPMarkupLocalized(@"Redact");
+    _redactButton.wantsLayer = YES;
+    _redactStatusDot = [CALayer layer];
+    _redactStatusDot.cornerRadius = 2.5;
+    _redactStatusDot.hidden = YES;
+    [_redactButton.layer addSublayer:_redactStatusDot];
 
     _undoButton = [self makeIconButtonWithSymbolName:@"arrow.uturn.backward"
                                          symbolConfig:toolConfig
@@ -1307,7 +1397,7 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
     _confirmButton.accessibilityLabel = SNPMarkupLocalized(@"Copy");
 
     _stack = [NSStackView stackViewWithViews:@[
-        _rectangleButton, _circleButton, _undoButton, _separator, _recognizeTextButton, _cancelButton, _confirmButton,
+        _rectangleButton, _circleButton, _redactButton, _undoButton, _separator, _recognizeTextButton, _cancelButton, _confirmButton,
     ]];
     _stack.translatesAutoresizingMaskIntoConstraints = NO;
     _stack.orientation = NSUserInterfaceLayoutOrientationHorizontal;
@@ -1339,7 +1429,7 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
     [button setButtonType:buttonType];
     button.buttonRole = role;
 
-    NSImage *symbol = [NSImage imageWithSystemSymbolName:symbolName accessibilityDescription:nil];
+    NSImage *symbol = symbolName.length ? [NSImage imageWithSystemSymbolName:symbolName accessibilityDescription:nil] : nil;
     if (symbol) {
         NSImage *configured = [symbol imageWithSymbolConfiguration:symbolConfig] ?: symbol;
         configured.template = YES;
@@ -1374,6 +1464,11 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
     _circleButton.accentSelected = circleActive;
     _circleButton.hint = SNPMarkupLocalized(circleActive ? @"Stop Drawing Circle" : @"Draw Circle");
 
+    BOOL redactActive = (activeTool == SNPMarkupToolRedact);
+    _redactButton.state = redactActive ? NSControlStateValueOn : NSControlStateValueOff;
+    _redactButton.accentSelected = redactActive;
+    [self updateRedactionHint];
+
     // Keep the Undo button in its fixed slot.
     _undoButton.enabled = hasMarkup;
     [self refreshAppearance];
@@ -1384,6 +1479,49 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
     _confirmButton.pendingEmphasis = action == SNPMarkupActionCopyImage;
 }
 
+- (void)setRedactionStatusText:(NSString *)text tone:(SNPRedactionStatusTone)tone {
+    _redactStatusText = [text copy];
+    _redactStatusTone = tone;
+    [self updateRedactionHint];
+    [self refreshRedactionDotForAppearance:self.effectiveAppearance];
+}
+
+- (void)updateRedactionHint {
+    NSString *label = SNPMarkupLocalized(_redactButton.accentSelected ? @"Stop Redacting" : @"Redact");
+    _redactButton.hint = _redactStatusText.length
+        ? [NSString stringWithFormat:@"%@ · %@", label, _redactStatusText]
+        : label;
+}
+
+- (void)refreshRedactionDotForAppearance:(NSAppearance *)appearance {
+    BOOL scanning = _redactStatusTone == SNPRedactionStatusToneScanning;
+    BOOL warning = _redactStatusTone == SNPRedactionStatusToneWarning;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _redactStatusDot.frame = CGRectMake(SNPMarkupButtonSize - 8.0,
+                                        _redactButton.layer.geometryFlipped ? 3.0 : SNPMarkupButtonSize - 8.0,
+                                        5.0, 5.0);
+    _redactStatusDot.hidden = !scanning && !warning;
+    _redactStatusDot.backgroundColor = scanning
+        ? SNPMarkupAccentColor(appearance, 1.0).CGColor
+        : SNPMarkupColorFromRGB(SNPMarkupIsDarkAppearance(appearance) ? 0xFBBF24 : 0xB45309, 1.0).CGColor;
+    [CATransaction commit];
+
+    if (scanning && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+        if (![_redactStatusDot animationForKey:SNPRedactionDotPulseKey]) {
+            CABasicAnimation *pulse = [CABasicAnimation animationWithKeyPath:@"opacity"];
+            pulse.fromValue = @1.0;
+            pulse.toValue = @0.38;
+            pulse.duration = 0.65;
+            pulse.autoreverses = YES;
+            pulse.repeatCount = HUGE_VALF;
+            [_redactStatusDot addAnimation:pulse forKey:SNPRedactionDotPulseKey];
+        }
+    } else {
+        [_redactStatusDot removeAnimationForKey:SNPRedactionDotPulseKey];
+    }
+}
+
 - (void)refreshAppearance {
     NSAppearance *appearance = self.effectiveAppearance;
     [appearance performAsCurrentDrawingAppearance:^{
@@ -1391,6 +1529,8 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
         _separator.layer.backgroundColor = [self separatorColorForAppearance:appearance].CGColor;
         [_rectangleButton refreshAppearance];
         [_circleButton refreshAppearance];
+        [_redactButton refreshAppearance];
+        [self refreshRedactionDotForAppearance:appearance];
         [_undoButton refreshAppearance];
         [_recognizeTextButton refreshAppearance];
         [_cancelButton refreshAppearance];
@@ -1574,15 +1714,450 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
 }
 @end
 
+static NSImage *SNPMarkupMosaicGlyphImage(void) {
+    NSImage *image = [NSImage imageWithSize:NSMakeSize(14.0, 14.0)
+                                    flipped:YES
+                             drawingHandler:^BOOL(NSRect dstRect) {
+        (void)dstRect;
+        const CGFloat origin = 1.0;
+        const CGFloat side = 12.0;
+        const CGFloat cell = side / 3.0;
+        NSRect outerRect = NSMakeRect(origin, origin, side, side);
+        NSBezierPath *clipPath = [NSBezierPath bezierPathWithRoundedRect:outerRect
+                                                                 xRadius:2.4
+                                                                 yRadius:2.4];
+
+        [NSGraphicsContext saveGraphicsState];
+        [clipPath addClip];
+        [[[NSColor blackColor] colorWithAlphaComponent:0.92] setFill];
+        for (int row = 0; row < 3; row++) {
+            for (int col = 0; col < 3; col++) {
+                if ((row + col) % 2 == 0) {
+                    NSRect cellRect = NSMakeRect(origin + col * cell, origin + row * cell, cell, cell);
+                    NSRectFillUsingOperation(cellRect, NSCompositingOperationSourceOver);
+                }
+            }
+        }
+        [NSGraphicsContext restoreGraphicsState];
+
+        NSBezierPath *border = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(outerRect, 0.55, 0.55)
+                                                               xRadius:1.9
+                                                               yRadius:1.9];
+        border.lineWidth = 1.1;
+        [[NSColor blackColor] setStroke];
+        [border stroke];
+        return YES;
+    }];
+    image.template = YES;
+    return image;
+}
+
+static NSImage *SNPMarkupSolidGlyphImage(void) {
+    NSImage *image = [NSImage imageWithSize:NSMakeSize(14.0, 14.0)
+                                    flipped:YES
+                             drawingHandler:^BOOL(NSRect dstRect) {
+        (void)dstRect;
+        NSRect rect = NSMakeRect(1.0, 1.0, 12.0, 12.0);
+        NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:rect
+                                                             xRadius:2.4
+                                                             yRadius:2.4];
+        [[NSColor blackColor] setFill];
+        [path fill];
+        return YES;
+    }];
+    image.template = YES;
+    return image;
+}
+
+static NSBezierPath *SNPMarkupSparklePath(CGPoint center, CGFloat radius) {
+    CGFloat near = radius * 0.14;
+    CGFloat mid = radius * 0.36;
+    NSBezierPath *path = [NSBezierPath bezierPath];
+    [path moveToPoint:NSMakePoint(center.x, center.y - radius)];
+    [path curveToPoint:NSMakePoint(center.x + radius, center.y)
+         controlPoint1:NSMakePoint(center.x + near, center.y - mid)
+         controlPoint2:NSMakePoint(center.x + mid, center.y - near)];
+    [path curveToPoint:NSMakePoint(center.x, center.y + radius)
+         controlPoint1:NSMakePoint(center.x + mid, center.y + near)
+         controlPoint2:NSMakePoint(center.x + near, center.y + mid)];
+    [path curveToPoint:NSMakePoint(center.x - radius, center.y)
+         controlPoint1:NSMakePoint(center.x - near, center.y + mid)
+         controlPoint2:NSMakePoint(center.x - mid, center.y + near)];
+    [path curveToPoint:NSMakePoint(center.x, center.y - radius)
+         controlPoint1:NSMakePoint(center.x - mid, center.y - near)
+         controlPoint2:NSMakePoint(center.x - near, center.y - mid)];
+    [path closePath];
+    return path;
+}
+
+static NSImage *SNPMarkupClearAutoGlyphImage(void) {
+    NSImage *image = [NSImage imageWithSize:NSMakeSize(14.0, 14.0)
+                                    flipped:YES
+                             drawingHandler:^BOOL(NSRect dstRect) {
+        (void)dstRect;
+        [[NSColor blackColor] setFill];
+        [SNPMarkupSparklePath(CGPointMake(6.2, 7.6), 5.3) fill];
+        [SNPMarkupSparklePath(CGPointMake(11.0, 3.0), 2.3) fill];
+
+        // Clear a narrow gap behind the diagonal slash to match macOS SF Symbol *.slash glyphs.
+        [NSGraphicsContext saveGraphicsState];
+        CGContextRef ctx = NSGraphicsContext.currentContext.CGContext;
+        if (ctx) {
+            CGContextSetBlendMode(ctx, kCGBlendModeClear);
+        }
+        NSBezierPath *cutout = [NSBezierPath bezierPath];
+        cutout.lineWidth = 2.65;
+        cutout.lineCapStyle = NSLineCapStyleRound;
+        [cutout moveToPoint:NSMakePoint(1.2, 1.2)];
+        [cutout lineToPoint:NSMakePoint(12.8, 12.8)];
+        [[NSColor blackColor] setStroke];
+        [cutout stroke];
+        [NSGraphicsContext restoreGraphicsState];
+
+        NSBezierPath *slash = [NSBezierPath bezierPath];
+        slash.lineWidth = 1.25;
+        slash.lineCapStyle = NSLineCapStyleRound;
+        [slash moveToPoint:NSMakePoint(1.8, 1.8)];
+        [slash lineToPoint:NSMakePoint(12.2, 12.2)];
+        [[NSColor blackColor] setStroke];
+        [slash stroke];
+        return YES;
+    }];
+    image.template = YES;
+    return image;
+}
+
+@interface SNPMarkupRedactionStripView : SNPMarkupFloatingSurfaceView
+@property (nonatomic) SNPRedactionStyle selectedStyle;
+@property (nonatomic, copy) void (^onSelectStyle)(SNPRedactionStyle style);
+@property (nonatomic, copy) void (^onToggleAuto)(void);
+@property (nonatomic, copy) void (^onRemoveSelected)(void);
+@property (nonatomic, copy) void (^onHoverChange)(SNPMarkupIconButton *button, BOOL hovering);
+- (void)updateWithAutoCount:(NSUInteger)autoCount
+                autoCleared:(BOOL)autoCleared
+                hasSelected:(BOOL)hasSelected;
+- (NSArray<NSView *> *)focusableControls;
+@end
+
+@implementation SNPMarkupRedactionStripView {
+    NSStackView *_stack;
+    NSView *_separator;
+    SNPMarkupIconButton *_mosaicButton;
+    SNPMarkupIconButton *_solidButton;
+    SNPMarkupIconButton *_removeButton;
+    SNPMarkupIconButton *_toggleAutoButton;
+    NSImage *_clearAutoImage;
+    NSImage *_restoreAutoImage;
+}
+
+- (instancetype)initWithFrame:(NSRect)frame {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+    [self setAccessibilityElement:NO];
+    [self setAccessibilityRole:NSAccessibilityGroupRole];
+    [self setAccessibilityLabel:SNPMarkupLocalized(@"Redaction Options")];
+
+    _selectedStyle = SNPRedactionStyleMosaic;
+
+    NSString *mosaicTitle = SNPMarkupLocalized(@"Mosaic");
+    _mosaicButton = [self makeStripIconButtonWithImage:SNPMarkupMosaicGlyphImage()
+                                            buttonType:NSButtonTypePushOnPushOff
+                                                  role:SNPMarkupButtonRoleToggleAccent
+                                                action:@selector(handleMosaic:)];
+    _mosaicButton.accessibilityLabel = mosaicTitle;
+    _mosaicButton.hint = mosaicTitle;
+
+    NSString *solidTitle = SNPMarkupLocalized(@"Solid");
+    _solidButton = [self makeStripIconButtonWithImage:SNPMarkupSolidGlyphImage()
+                                           buttonType:NSButtonTypePushOnPushOff
+                                                 role:SNPMarkupButtonRoleToggleAccent
+                                               action:@selector(handleSolid:)];
+    _solidButton.accessibilityLabel = solidTitle;
+    _solidButton.hint = solidTitle;
+
+    _separator = [self makeSeparatorViewWithHeight:14.0];
+
+    NSImageSymbolConfiguration *stripActionConfig =
+        [NSImageSymbolConfiguration configurationWithPointSize:12.0 weight:NSFontWeightMedium];
+    NSImage *removeSymbol = [NSImage imageWithSystemSymbolName:@"trash" accessibilityDescription:nil];
+    NSImage *removeImage = removeSymbol ? ([removeSymbol imageWithSymbolConfiguration:stripActionConfig] ?: removeSymbol) : nil;
+    removeImage.template = YES;
+
+    NSString *removeLabel = SNPMarkupLocalized(@"Remove Selected Redaction");
+    _removeButton = [self makeStripIconButtonWithImage:removeImage
+                                            buttonType:NSButtonTypeMomentaryPushIn
+                                                  role:SNPMarkupButtonRoleNeutral
+                                                action:@selector(handleRemoveSelected:)];
+    _removeButton.accessibilityLabel = removeLabel;
+    _removeButton.hint = removeLabel;
+    _removeButton.hidden = YES;
+
+    _clearAutoImage = SNPMarkupClearAutoGlyphImage();
+    NSImage *restoreSymbol = [NSImage imageWithSystemSymbolName:@"sparkles" accessibilityDescription:nil];
+    _restoreAutoImage = [restoreSymbol imageWithSymbolConfiguration:stripActionConfig] ?: restoreSymbol;
+    _toggleAutoButton = [self makeStripIconButtonWithImage:_clearAutoImage
+                                               buttonType:NSButtonTypeMomentaryPushIn
+                                                     role:SNPMarkupButtonRoleNeutral
+                                                   action:@selector(handleToggleAuto:)];
+    [self updateAutoButtonWithCount:0 cleared:NO];
+
+    _stack = [NSStackView stackViewWithViews:@[
+        _mosaicButton, _solidButton, _separator, _removeButton, _toggleAutoButton,
+    ]];
+    _stack.translatesAutoresizingMaskIntoConstraints = NO;
+    _stack.orientation = NSUserInterfaceLayoutOrientationHorizontal;
+    _stack.alignment = NSLayoutAttributeCenterY;
+    _stack.spacing = 2.0;
+    _stack.detachesHiddenViews = YES;
+    _stack.edgeInsets = NSEdgeInsetsMake(4.0, SNPMarkupToolbarEdgeInsetX, 4.0, SNPMarkupToolbarEdgeInsetX);
+    [_stack setCustomSpacing:5.0 afterView:_solidButton];
+    [_stack setCustomSpacing:5.0 afterView:_separator];
+    [self.surfaceView addSubview:_stack];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [_stack.leadingAnchor constraintEqualToAnchor:self.surfaceView.leadingAnchor],
+        [_stack.trailingAnchor constraintEqualToAnchor:self.surfaceView.trailingAnchor],
+        [_stack.topAnchor constraintEqualToAnchor:self.surfaceView.topAnchor],
+        [_stack.bottomAnchor constraintEqualToAnchor:self.surfaceView.bottomAnchor],
+    ]];
+
+    [self syncStyleSelection];
+    [self refreshAppearance];
+    return self;
+}
+
+- (SNPMarkupIconButton *)makeStripIconButtonWithImage:(NSImage *)image
+                                           buttonType:(NSButtonType)buttonType
+                                                 role:(SNPMarkupButtonRole)role
+                                               action:(SEL)action {
+    SNPMarkupIconButton *button = [[SNPMarkupIconButton alloc] initWithFrame:NSZeroRect];
+    button.translatesAutoresizingMaskIntoConstraints = NO;
+    button.buttonSideLength = SNPMarkupSwatchSize;
+    [button setButtonType:buttonType];
+    button.buttonRole = role;
+    button.image = image;
+    button.target = self;
+    button.action = action;
+
+    [NSLayoutConstraint activateConstraints:@[
+        [button.widthAnchor constraintEqualToConstant:SNPMarkupSwatchSize],
+        [button.heightAnchor constraintEqualToConstant:SNPMarkupSwatchSize],
+    ]];
+
+    __weak typeof(self) weakSelf = self;
+    button.onRightClick = ^{
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (strongSelf && strongSelf.onRightClick) strongSelf.onRightClick();
+    };
+    button.onHoverChange = ^(SNPMarkupIconButton *hoveredButton, BOOL hovering) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (strongSelf && strongSelf.onHoverChange) strongSelf.onHoverChange(hoveredButton, hovering);
+    };
+    return button;
+}
+
+- (void)syncStyleSelection {
+    BOOL mosaic = (_selectedStyle == SNPRedactionStyleMosaic);
+    _mosaicButton.state = mosaic ? NSControlStateValueOn : NSControlStateValueOff;
+    _mosaicButton.accentSelected = mosaic;
+
+    BOOL solid = (_selectedStyle == SNPRedactionStyleSolid);
+    _solidButton.state = solid ? NSControlStateValueOn : NSControlStateValueOff;
+    _solidButton.accentSelected = solid;
+}
+
+- (void)setSelectedStyle:(SNPRedactionStyle)selectedStyle {
+    _selectedStyle = selectedStyle;
+    [self syncStyleSelection];
+}
+
+- (void)updateWithAutoCount:(NSUInteger)autoCount
+                autoCleared:(BOOL)autoCleared
+                hasSelected:(BOOL)hasSelected {
+    _removeButton.hidden = !hasSelected;
+    [self updateAutoButtonWithCount:autoCount cleared:autoCleared];
+    [self refreshAppearance];
+}
+
+- (void)updateAutoButtonWithCount:(NSUInteger)autoCount cleared:(BOOL)cleared {
+    NSImage *image = cleared ? (_restoreAutoImage ?: _clearAutoImage) : _clearAutoImage;
+    if (_toggleAutoButton.image != image) _toggleAutoButton.image = image;
+    NSString *label = SNPMarkupLocalized(cleared ? @"Restore Automatic Redactions" : @"Clear Automatic Redactions");
+    _toggleAutoButton.accessibilityLabel = label;
+    _toggleAutoButton.hint = label;
+    if (!cleared) _toggleAutoButton.accessibilityHelp = SNPMarkupLocalized(@"Keep manual redactions only");
+    _toggleAutoButton.enabled = cleared || autoCount > 0;
+}
+
+- (NSArray<NSView *> *)focusableControls {
+    NSMutableArray<NSView *> *controls = [NSMutableArray arrayWithObjects:_mosaicButton, _solidButton, nil];
+    if (!_removeButton.hidden) {
+        [controls addObject:_removeButton];
+    }
+    if (_toggleAutoButton.enabled) {
+        [controls addObject:_toggleAutoButton];
+    }
+    return controls;
+}
+
+- (void)handleMosaic:(id)sender {
+    (void)sender;
+    _selectedStyle = SNPRedactionStyleMosaic;
+    [self syncStyleSelection];
+    if (self.onSelectStyle) self.onSelectStyle(SNPRedactionStyleMosaic);
+}
+
+- (void)handleSolid:(id)sender {
+    (void)sender;
+    _selectedStyle = SNPRedactionStyleSolid;
+    [self syncStyleSelection];
+    if (self.onSelectStyle) self.onSelectStyle(SNPRedactionStyleSolid);
+}
+
+- (void)handleToggleAuto:(id)sender {
+    (void)sender;
+    if (self.onToggleAuto) self.onToggleAuto();
+}
+
+- (void)handleRemoveSelected:(id)sender {
+    (void)sender;
+    if (self.onRemoveSelected) self.onRemoveSelected();
+}
+
+- (void)refreshAppearance {
+    NSAppearance *appearance = self.effectiveAppearance;
+    [appearance performAsCurrentDrawingAppearance:^{
+        [self refreshSurfaceAppearance];
+        _separator.layer.backgroundColor = [self separatorColorForAppearance:appearance].CGColor;
+        [_mosaicButton refreshAppearance];
+        [_solidButton refreshAppearance];
+        [_removeButton refreshAppearance];
+        [_toggleAutoButton refreshAppearance];
+    }];
+}
+@end
+
+static const CFTimeInterval SNPRedactionWipeDuration = 0.18;
+static const CFTimeInterval SNPRedactionFadeDuration = 0.10;
+static const CGFloat SNPRedactionHandleHitRadius = 6.5;
+static const NSUInteger SNPMarkupMaxUndoEntries = 100;
+
+typedef NS_ENUM(NSInteger, SNPRedactionDragMode) {
+    SNPRedactionDragNone = 0,
+    SNPRedactionDragDraw,
+    SNPRedactionDragMove,
+    SNPRedactionDragResize,
+};
+
+typedef NS_OPTIONS(NSUInteger, SNPRedactionResizeEdges) {
+    SNPRedactionResizeNone   = 0,
+    SNPRedactionResizeLeft   = 1 << 0,
+    SNPRedactionResizeRight  = 1 << 1,
+    SNPRedactionResizeTop    = 1 << 2,
+    SNPRedactionResizeBottom = 1 << 3,
+};
+
+@interface SNPCanvasRedactionItem : NSObject <NSCopying>
+@property (nonatomic) uint64_t itemID;
+@property (nonatomic) CGRect bounds; // Normalized top-left [0, 1].
+@property (nonatomic) SNPRedactionStyle style;
+@property (nonatomic) SNPRedactionOrigin origin;
+@property (nonatomic) CFTimeInterval wipeStartTime;
+@property (nonatomic) CGFloat wipeStartProgress;
+@property (nonatomic) BOOL wipeFadeOnly;
+@property (nonatomic) CGImageRef cachedMosaicTile;
+- (CGFloat)wipeProgressAtTime:(CFTimeInterval)now clearing:(BOOL)clearing;
+- (void)invalidateMosaicCache;
+@end
+
+@implementation SNPCanvasRedactionItem
+
+- (void)dealloc {
+    if (_cachedMosaicTile) {
+        CGImageRelease(_cachedMosaicTile);
+        _cachedMosaicTile = NULL;
+    }
+}
+
+- (void)setBounds:(CGRect)bounds {
+    if (CGRectEqualToRect(_bounds, bounds)) return;
+    _bounds = bounds;
+    [self invalidateMosaicCache];
+}
+
+- (void)setCachedMosaicTile:(CGImageRef)cachedMosaicTile {
+    if (_cachedMosaicTile == cachedMosaicTile) return;
+    if (_cachedMosaicTile) CGImageRelease(_cachedMosaicTile);
+    _cachedMosaicTile = cachedMosaicTile ? CGImageRetain(cachedMosaicTile) : NULL;
+}
+
+- (void)invalidateMosaicCache {
+    if (_cachedMosaicTile) {
+        CGImageRelease(_cachedMosaicTile);
+        _cachedMosaicTile = NULL;
+    }
+}
+
+- (CGFloat)wipeProgressAtTime:(CFTimeInterval)now clearing:(BOOL)clearing {
+    if (_wipeStartTime <= 0.0) return clearing ? 0.0 : 1.0;
+
+    CFTimeInterval duration = _wipeFadeOnly ? SNPRedactionFadeDuration : SNPRedactionWipeDuration;
+    CGFloat t = (CGFloat)MAX(0.0, MIN(1.0, (now - _wipeStartTime) / duration));
+    if (clearing) return _wipeStartProgress * (1.0 - t * t * t);
+
+    CGFloat progress = _wipeFadeOnly ? t : 1.0 - pow(1.0 - t, 3.0);
+    return _wipeStartProgress + (1.0 - _wipeStartProgress) * progress;
+}
+
+- (id)copyWithZone:(NSZone *)zone {
+    SNPCanvasRedactionItem *copy = [[SNPCanvasRedactionItem allocWithZone:zone] init];
+    copy->_itemID = _itemID;
+    copy->_bounds = _bounds;
+    copy->_style = _style;
+    copy->_origin = _origin;
+    copy->_wipeStartTime = 0.0;
+    copy->_wipeFadeOnly = NO;
+    copy->_cachedMosaicTile = NULL;
+    return copy;
+}
+
+@end
+
+@interface SNPMarkupUndoSnapshot : NSObject
+@property (nonatomic, copy) NSArray<SNPMarkupOutline *> *outlines;
+@property (nonatomic, copy) NSArray<SNPCanvasRedactionItem *> *redactions;
+@property (nonatomic, copy) NSArray<NSValue *> *suppressedZones;
+@property (nonatomic, copy) NSArray<SNPCanvasRedactionItem *> *clearedAutoRedactions;
+@property (nonatomic) uint64_t selectedRedactionID;
+@property (nonatomic) BOOL isAutoBatch;
+@property (nonatomic, copy) NSArray<NSValue *> *autoBatchRects;
+@end
+
+@implementation SNPMarkupUndoSnapshot
+@end
+
 @interface SNPMarkupCanvasView : NSView
 @property (nonatomic) CGRect imageRect;
 @property (nonatomic) SNPMarkupTool activeTool;
 @property (nonatomic) CGFloat strokeWidth;
 @property (nonatomic) uint32_t strokeColorRGB;
+@property (nonatomic) SNPRedactionStyle redactionStyle;
 @property (nonatomic, readonly) BOOL hasCommittedMarkup;
+@property (nonatomic, readonly) BOOL hasSelectedRedaction;
+@property (nonatomic, readonly) NSUInteger autoRedactionCount;
+@property (nonatomic, readonly) NSUInteger manualRedactionCount;
+@property (nonatomic, readonly) BOOL autoRedactionsCleared;
+@property (nonatomic, readonly) BOOL hasDeferredAutoRedactions;
 @property (nonatomic, weak) SNPMarkupController *controller;
+- (void)setSourceImage:(CGImageRef)image;
 - (void)undoLastMarkup;
+- (void)applyRedactionStyleChoice:(SNPRedactionStyle)style;
+- (void)toggleAutoRedactions;
+- (void)deleteSelectedRedaction;
+- (NSUInteger)applyAutoRedactions:(NSArray<NSValue *> *)normalizedRects fromSource:(SNPRedactionScanSource)source;
+- (void)stopWipeAnimation;
 - (NSArray<SNPMarkupOutline *> *)outlinesForConfirmation;
+- (NSArray<SNPRedactionMark *> *)redactionsForConfirmation;
 @end
 
 @interface SNPMarkupDimView : NSView
@@ -1609,7 +2184,12 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
 - (void)cancel;
 - (void)focusPrimaryPanel;
 - (void)markupStateDidChange;
+- (void)redactionSelectionDidChange;
 - (BOOL)handleKeyEvent:(NSEvent *)event;
+- (void)receiveRedactionResultsForSession:(uint64_t)sessionID
+                                   source:(SNPRedactionScanSource)source
+                                    rects:(NSArray<NSValue *> *)rects
+                                   failed:(BOOL)failed;
 @end
 
 @implementation SNPMarkupCanvasView {
@@ -1621,6 +2201,24 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
     CGPoint _dragCurrent;
     NSMutableArray<SNPMarkupOutline *> *_outlines;
     BOOL _stylesLastMarkup;
+
+    CGImageRef _sourceImage;
+    NSMutableArray<SNPCanvasRedactionItem *> *_redactions;
+    NSMutableArray<NSValue *> *_suppressedZones;
+    NSMutableArray<NSValue *> *_undoneAutoZones;
+    NSMutableArray<dispatch_block_t> *_deferredAutoBatches;
+    NSMutableArray<SNPMarkupUndoSnapshot *> *_undoStack;
+    NSArray<SNPCanvasRedactionItem *> *_clearedAutoRedactions;
+    NSArray<SNPCanvasRedactionItem *> *_clearingAutoRedactions; // Preview only, until the reverse wipe ends.
+    uint64_t _nextRedactionID;
+    uint64_t _selectedRedactionID;
+    SNPRedactionDragMode _redactionDragMode;
+    SNPRedactionResizeEdges _resizeEdges;
+    CGRect _dragOriginalBounds;
+    SNPRedactionOrigin _dragOriginalOrigin;
+    CGPoint _dragStartPoint;
+    BOOL _dragModified;
+    NSTimer *_wipeTimer;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -1628,7 +2226,13 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
     if (!self) return nil;
     _strokeWidth = SNPMarkupDefaultStrokeWidth;
     _strokeColorRGB = SNPMarkupDefaultColorRGB;
+    _redactionStyle = SNPMarkupSavedRedactionStyle();
     _outlines = [NSMutableArray array];
+    _redactions = [NSMutableArray array];
+    _suppressedZones = [NSMutableArray array];
+    _undoneAutoZones = [NSMutableArray array];
+    _deferredAutoBatches = [NSMutableArray array];
+    _undoStack = [NSMutableArray array];
     _draftShape = SNPMarkupShapeRectangle;
     [self setAccessibilityElement:YES];
     [self setAccessibilityRole:NSAccessibilityGroupRole];
@@ -1636,11 +2240,42 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
     return self;
 }
 
+- (void)dealloc {
+    [_wipeTimer invalidate];
+    _wipeTimer = nil;
+    if (_sourceImage) {
+        CGImageRelease(_sourceImage);
+        _sourceImage = NULL;
+    }
+}
+
+- (void)setSourceImage:(CGImageRef)image {
+    if (_sourceImage == image) return;
+    CGImageRef retained = image ? CGImageRetain(image) : NULL;
+    if (_sourceImage) CGImageRelease(_sourceImage);
+    _sourceImage = retained;
+    for (SNPCanvasRedactionItem *item in _redactions) {
+        [item invalidateMosaicCache];
+    }
+    for (SNPCanvasRedactionItem *item in _clearingAutoRedactions) {
+        [item invalidateMosaicCache];
+    }
+    self.needsDisplay = YES;
+}
+
+- (void)stopWipeAnimation {
+    [_wipeTimer invalidate];
+    _wipeTimer = nil;
+    _clearingAutoRedactions = nil;
+}
+
 - (void)updateAccessibilityLabel {
     if (_activeTool == SNPMarkupToolCircle) {
         [self setAccessibilityLabel:SNPMarkupLocalized(@"Draw Circle on Screenshot")];
     } else if (_activeTool == SNPMarkupToolRectangle) {
         [self setAccessibilityLabel:SNPMarkupLocalized(@"Draw Rectangle on Screenshot")];
+    } else if (_activeTool == SNPMarkupToolRedact) {
+        [self setAccessibilityLabel:SNPMarkupLocalized(@"Redact Screenshot")];
     } else {
         [self setAccessibilityLabel:SNPMarkupLocalized(@"Screenshot Markup")];
     }
@@ -1666,7 +2301,57 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
 - (BOOL)isOpaque { return NO; }
 - (BOOL)acceptsFirstResponder { return YES; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
-- (BOOL)hasCommittedMarkup { return _outlines.count > 0; }
+- (BOOL)hasCommittedMarkup { return _undoStack.count > 0 || _outlines.count > 0 || _redactions.count > 0; }
+- (BOOL)hasSelectedRedaction { return [self selectedRedactionItem] != nil; }
+- (BOOL)autoRedactionsCleared { return _clearedAutoRedactions.count > 0; }
+- (BOOL)hasDeferredAutoRedactions { return _deferredAutoBatches.count > 0; }
+
+- (NSUInteger)autoRedactionCount {
+    NSUInteger count = 0;
+    for (SNPCanvasRedactionItem *item in _redactions) {
+        if (item.origin != SNPRedactionOriginManual) count++;
+    }
+    return count;
+}
+
+- (NSUInteger)manualRedactionCount {
+    NSUInteger count = 0;
+    for (SNPCanvasRedactionItem *item in _redactions) {
+        if (item.origin == SNPRedactionOriginManual) count++;
+    }
+    return count;
+}
+
+- (SNPCanvasRedactionItem *)selectedRedactionItem {
+    if (_selectedRedactionID == 0) return nil;
+    for (SNPCanvasRedactionItem *item in _redactions) {
+        if (item.itemID == _selectedRedactionID) return item;
+    }
+    return nil;
+}
+
+- (NSArray<SNPCanvasRedactionItem *> *)copyRedactionsArray {
+    NSMutableArray<SNPCanvasRedactionItem *> *copies = [NSMutableArray arrayWithCapacity:_redactions.count];
+    for (SNPCanvasRedactionItem *item in _redactions) {
+        [copies addObject:[item copy]];
+    }
+    return copies;
+}
+
+- (void)pushUndoSnapshotWithIsAutoBatch:(BOOL)isAutoBatch autoBatchRects:(NSArray<NSValue *> *)batchRects {
+    SNPMarkupUndoSnapshot *snap = [[SNPMarkupUndoSnapshot alloc] init];
+    snap.outlines = [_outlines copy];
+    snap.redactions = [self copyRedactionsArray];
+    snap.suppressedZones = [_suppressedZones copy];
+    snap.clearedAutoRedactions = _clearedAutoRedactions;
+    snap.selectedRedactionID = _selectedRedactionID;
+    snap.isAutoBatch = isAutoBatch;
+    snap.autoBatchRects = [batchRects copy];
+    [_undoStack addObject:snap];
+    if (_undoStack.count > SNPMarkupMaxUndoEntries) {
+        [_undoStack removeObjectAtIndex:0];
+    }
+}
 
 - (void)restyleLastMarkup {
     // Style controls can still adjust the outline just drawn with the active tool.
@@ -1705,26 +2390,321 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
     if (_activeTool == activeTool) return;
     _activeTool = activeTool;
     _stylesLastMarkup = NO;
-    if (_dragging) {
-        _dragging = NO;
-        _hasDraft = NO;
-        _draftConstrained = NO;
+    if (_dragging || _redactionDragMode != SNPRedactionDragNone) {
+        [self cancelActiveDrag];
+    }
+    if (activeTool != SNPMarkupToolRedact && _selectedRedactionID != 0) {
+        _selectedRedactionID = 0;
         self.needsDisplay = YES;
     }
     [self updateAccessibilityLabel];
     [self.window invalidateCursorRectsForView:self];
 }
 
+- (void)cancelActiveDrag {
+    if (_redactionDragMode == SNPRedactionDragMove || _redactionDragMode == SNPRedactionDragResize) {
+        SNPCanvasRedactionItem *item = [self selectedRedactionItem];
+        if (item) {
+            item.bounds = _dragOriginalBounds;
+        }
+    }
+    _dragging = NO;
+    _hasDraft = NO;
+    _draftConstrained = NO;
+    _redactionDragMode = SNPRedactionDragNone;
+    _resizeEdges = SNPRedactionResizeNone;
+    _dragModified = NO;
+    self.needsDisplay = YES;
+    [self applyDeferredAutoRedactions];
+}
+
 - (void)undoLastMarkup {
-    if (_dragging) {
-        _dragging = NO;
-        _hasDraft = NO;
-        _draftConstrained = NO;
-    } else if (_outlines.count) {
+    if (_dragging || _redactionDragMode != SNPRedactionDragNone) {
+        [self cancelActiveDrag];
+        return;
+    }
+    if (_undoStack.count > 0) {
+        SNPMarkupUndoSnapshot *snap = _undoStack.lastObject;
+        [_undoStack removeLastObject];
+        [_outlines setArray:snap.outlines ?: @[]];
+        [_redactions setArray:snap.redactions ?: @[]];
+        [_suppressedZones setArray:snap.suppressedZones ?: @[]];
+        // Keep rejected scan batches for the whole capture, even after older edits are undone.
+        if (snap.isAutoBatch && snap.autoBatchRects.count > 0) {
+            [_undoneAutoZones addObjectsFromArray:snap.autoBatchRects];
+        }
+        _clearedAutoRedactions = snap.clearedAutoRedactions;
+        _selectedRedactionID = _activeTool == SNPMarkupToolRedact ? snap.selectedRedactionID : 0;
+        if (![self selectedRedactionItem]) {
+            _selectedRedactionID = 0;
+        }
+        _stylesLastMarkup = NO;
+        [self stopWipeAnimation];
+        self.needsDisplay = YES;
+        [self.window invalidateCursorRectsForView:self];
+        return;
+    }
+    if (_outlines.count > 0) {
         [_outlines removeLastObject];
         _stylesLastMarkup = NO;
+        self.needsDisplay = YES;
     }
+}
+
+- (void)applyRedactionStyleChoice:(SNPRedactionStyle)style {
+    _redactionStyle = style;
+    [NSUserDefaults.standardUserDefaults setObject:@(style) forKey:SNPMarkupRedactionStyleKey];
+    SNPCanvasRedactionItem *selected = [self selectedRedactionItem];
+    if (selected) {
+        if (selected.style != style) {
+            [self pushUndoSnapshotWithIsAutoBatch:NO autoBatchRects:nil];
+            selected.style = style;
+            [selected invalidateMosaicCache];
+            _stylesLastMarkup = NO;
+            self.needsDisplay = YES;
+            [self.controller markupStateDidChange];
+        }
+        return;
+    }
+    BOOL anyChanged = NO;
+    for (SNPCanvasRedactionItem *item in _redactions) {
+        if (item.style != style) {
+            anyChanged = YES;
+            break;
+        }
+    }
+    if (anyChanged) {
+        [self pushUndoSnapshotWithIsAutoBatch:NO autoBatchRects:nil];
+        for (SNPCanvasRedactionItem *item in _redactions) {
+            item.style = style;
+            [item invalidateMosaicCache];
+        }
+        _stylesLastMarkup = NO;
+        self.needsDisplay = YES;
+        [self.controller markupStateDidChange];
+    }
+}
+
+- (void)toggleAutoRedactions {
+    BOOL restoring = self.autoRedactionsCleared;
+    if (!restoring && self.autoRedactionCount == 0) return;
+
+    BOOL animate = !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+    CFTimeInterval now = CACurrentMediaTime();
+    [self pushUndoSnapshotWithIsAutoBatch:NO autoBatchRects:nil];
+    if (restoring) {
+        // Undo snapshots share the cleared items. Restore editable copies beneath manual marks.
+        NSArray<SNPCanvasRedactionItem *> *restored =
+            [[NSArray alloc] initWithArray:_clearedAutoRedactions copyItems:YES];
+        if (animate) {
+            for (NSUInteger i = 0; i < restored.count; i++) {
+                SNPCanvasRedactionItem *item = restored[i];
+                SNPCanvasRedactionItem *clearing = _clearingAutoRedactions[i];
+                item.wipeStartProgress = [clearing wipeProgressAtTime:now clearing:YES];
+                item.wipeStartTime = now;
+            }
+        }
+        NSIndexSet *indexes = [NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, restored.count)];
+        [_redactions insertObjects:restored atIndexes:indexes];
+        _clearedAutoRedactions = nil;
+        _clearingAutoRedactions = nil;
+    } else {
+        NSMutableArray<SNPCanvasRedactionItem *> *cleared = [NSMutableArray array];
+        NSMutableArray<SNPCanvasRedactionItem *> *preview = animate ? [NSMutableArray array] : nil;
+        NSMutableArray<SNPCanvasRedactionItem *> *kept = [NSMutableArray array];
+        for (SNPCanvasRedactionItem *item in _redactions) {
+            if (item.origin == SNPRedactionOriginManual) {
+                [kept addObject:item];
+            } else {
+                [cleared addObject:[item copy]];
+                if (animate) {
+                    item.wipeStartProgress = [item wipeProgressAtTime:now clearing:NO];
+                    item.wipeStartTime = now;
+                    item.wipeFadeOnly = NO;
+                    [preview addObject:item];
+                }
+                if (item.itemID == _selectedRedactionID) _selectedRedactionID = 0;
+            }
+        }
+        [_redactions setArray:kept];
+        _clearedAutoRedactions = [cleared copy];
+        _clearingAutoRedactions = [preview copy];
+    }
+    if (animate) [self ensureWipeTimer];
+    else [self stopWipeAnimation];
+    _stylesLastMarkup = NO;
     self.needsDisplay = YES;
+    [self.window invalidateCursorRectsForView:self];
+    [self.controller markupStateDidChange];
+}
+
+- (void)deleteSelectedRedaction {
+    SNPCanvasRedactionItem *selected = [self selectedRedactionItem];
+    if (!selected) return;
+
+    [self pushUndoSnapshotWithIsAutoBatch:NO autoBatchRects:nil];
+    [_suppressedZones addObject:[NSValue valueWithRect:selected.bounds]];
+    [_redactions removeObject:selected];
+    _selectedRedactionID = 0;
+    _stylesLastMarkup = NO;
+    self.needsDisplay = YES;
+    [self.window invalidateCursorRectsForView:self];
+    [self.controller markupStateDidChange];
+}
+
+- (NSUInteger)applyAutoRedactions:(NSArray<NSValue *> *)normalizedRects fromSource:(SNPRedactionScanSource)source {
+    if (normalizedRects.count == 0 || self.autoRedactionsCleared) return 0;
+
+    if (_redactionDragMode == SNPRedactionDragMove || _redactionDragMode == SNPRedactionDragResize) {
+        // Filter and snapshot against committed geometry after the pointer is released.
+        __weak typeof(self) weakSelf = self;
+        [_deferredAutoBatches addObject:^{
+            [weakSelf applyAutoRedactions:normalizedRects fromSource:source];
+        }];
+        return 0;
+    }
+
+    SNPRedactionOrigin origin = (source == SNPRedactionScanSourceCloud)
+        ? SNPRedactionOriginCloud
+        : SNPRedactionOriginLocal;
+
+    SNPRedactionRect *incoming = malloc(sizeof(SNPRedactionRect) * normalizedRects.count);
+    if (!incoming) return 0;
+    size_t inCount = 0;
+    for (NSValue *val in normalizedRects) {
+        CGRect r = val.rectValue;
+        if (r.size.width <= 0.0 || r.size.height <= 0.0) continue;
+        incoming[inCount++] = (SNPRedactionRect){
+            .left = CGRectGetMinX(r),
+            .top = CGRectGetMinY(r),
+            .right = CGRectGetMaxX(r),
+            .bottom = CGRectGetMaxY(r),
+            .origin = (int)origin,
+        };
+    }
+    if (inCount == 0) {
+        free(incoming);
+        return 0;
+    }
+
+    size_t existCount = _redactions.count;
+    SNPRedactionRect *existing = existCount ? malloc(sizeof(SNPRedactionRect) * existCount) : NULL;
+    for (size_t i = 0; i < existCount && existing; i++) {
+        SNPCanvasRedactionItem *item = _redactions[i];
+        existing[i] = (SNPRedactionRect){
+            .left = CGRectGetMinX(item.bounds),
+            .top = CGRectGetMinY(item.bounds),
+            .right = CGRectGetMaxX(item.bounds),
+            .bottom = CGRectGetMaxY(item.bounds),
+            .origin = (int)item.origin,
+        };
+    }
+
+    NSArray<NSValue *> *suppressedZones = [_suppressedZones arrayByAddingObjectsFromArray:_undoneAutoZones];
+    size_t supCount = suppressedZones.count;
+    SNPRedactionRect *suppressed = supCount ? malloc(sizeof(SNPRedactionRect) * supCount) : NULL;
+    for (size_t i = 0; i < supCount && suppressed; i++) {
+        CGRect r = suppressedZones[i].rectValue;
+        suppressed[i] = (SNPRedactionRect){
+            .left = CGRectGetMinX(r),
+            .top = CGRectGetMinY(r),
+            .right = CGRectGetMaxX(r),
+            .bottom = CGRectGetMaxY(r),
+            .origin = (int)SNPRedactionOriginManual,
+        };
+    }
+
+    size_t outCount = 0;
+    SNPRedactionRect *filtered = SNPFilterRedactionRects(
+        incoming, inCount,
+        existing, existCount,
+        suppressed, supCount,
+        false,
+        &outCount
+    );
+    free(incoming);
+    free(existing);
+    free(suppressed);
+
+    if (!filtered || outCount == 0) {
+        free(filtered);
+        return 0;
+    }
+
+    NSMutableArray<NSValue *> *batchRects = [NSMutableArray arrayWithCapacity:outCount];
+    for (size_t i = 0; i < outCount; i++) {
+        CGRect bounds = CGRectMake(filtered[i].left,
+                                   filtered[i].top,
+                                   filtered[i].right - filtered[i].left,
+                                   filtered[i].bottom - filtered[i].top);
+        [batchRects addObject:[NSValue valueWithRect:bounds]];
+    }
+    free(filtered);
+
+    [self pushUndoSnapshotWithIsAutoBatch:YES autoBatchRects:batchRects];
+    BOOL reduceMotion = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+    CFTimeInterval now = CACurrentMediaTime();
+    NSUInteger insertionIndex = 0;
+    for (SNPCanvasRedactionItem *item in _redactions) {
+        if (item.origin == SNPRedactionOriginManual) break;
+        insertionIndex++;
+    }
+    for (NSValue *val in batchRects) {
+        SNPCanvasRedactionItem *item = [[SNPCanvasRedactionItem alloc] init];
+        item.itemID = ++_nextRedactionID;
+        item.bounds = val.rectValue;
+        item.style = _redactionStyle;
+        item.origin = origin;
+        item.wipeStartTime = now;
+        item.wipeFadeOnly = reduceMotion;
+        [_redactions insertObject:item atIndex:insertionIndex++];
+    }
+
+    _stylesLastMarkup = NO;
+    [self ensureWipeTimer];
+    self.needsDisplay = YES;
+    [self.window invalidateCursorRectsForView:self];
+    [self.controller markupStateDidChange];
+    return batchRects.count;
+}
+
+- (void)applyDeferredAutoRedactions {
+    NSArray<dispatch_block_t> *batches = [_deferredAutoBatches copy];
+    [_deferredAutoBatches removeAllObjects];
+    for (dispatch_block_t batch in batches) batch();
+    if (batches.count) [self.controller redactionSelectionDidChange];
+}
+
+- (void)ensureWipeTimer {
+    if (_wipeTimer) return;
+    __weak typeof(self) weakSelf = self;
+    _wipeTimer = [NSTimer scheduledTimerWithTimeInterval:(1.0 / 60.0) repeats:YES block:^(NSTimer *timer) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) {
+            [timer invalidate];
+            return;
+        }
+        CFTimeInterval now = CACurrentMediaTime();
+        if (strongSelf->_clearingAutoRedactions.count &&
+            now - strongSelf->_clearingAutoRedactions.firstObject.wipeStartTime >= SNPRedactionWipeDuration) {
+            strongSelf->_clearingAutoRedactions = nil;
+        }
+        BOOL anyActive = strongSelf->_clearingAutoRedactions.count > 0;
+        for (SNPCanvasRedactionItem *item in strongSelf->_redactions) {
+            if (item.wipeStartTime > 0.0) {
+                CFTimeInterval dur = item.wipeFadeOnly ? SNPRedactionFadeDuration : SNPRedactionWipeDuration;
+                if (now - item.wipeStartTime >= dur) {
+                    item.wipeStartTime = 0.0;
+                } else {
+                    anyActive = YES;
+                }
+            }
+        }
+        strongSelf.needsDisplay = YES;
+        if (!anyActive) {
+            [strongSelf stopWipeAnimation];
+        }
+    }];
 }
 
 - (void)resetCursorRects {
@@ -1732,6 +2712,14 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
     [self addCursorRect:self.bounds cursor:NSCursor.arrowCursor];
     if (_activeTool != SNPMarkupToolNone && !CGRectIsEmpty(_imageRect)) {
         [self addCursorRect:_imageRect cursor:NSCursor.crosshairCursor];
+        if (_activeTool == SNPMarkupToolRedact) {
+            for (SNPCanvasRedactionItem *item in _redactions) {
+                CGRect vr = [self viewRectFromNormalized:item.bounds];
+                if (!CGRectIsEmpty(vr)) {
+                    [self addCursorRect:vr cursor:NSCursor.openHandCursor];
+                }
+            }
+        }
     }
 }
 
@@ -1788,9 +2776,74 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
                                               shape:_draftShape];
 }
 
+- (SNPRedactionMark *)draftRedactionMark {
+    CGRect draft = [self currentDraftViewRect];
+    if (![self viewRectMeetsMinSize:draft]) return nil;
+    CGRect bounds = [self normalizeViewRect:draft];
+    if (CGRectIsEmpty(bounds)) return nil;
+    return [[SNPRedactionMark alloc] initWithBounds:bounds
+                                              style:_redactionStyle
+                                             origin:SNPRedactionOriginManual];
+}
+
 - (NSArray<SNPMarkupOutline *> *)outlinesForConfirmation {
-    SNPMarkupOutline *draft = (_dragging && _hasDraft) ? [self draftOutline] : nil;
+    SNPMarkupOutline *draft = (_dragging && _hasDraft && _activeTool != SNPMarkupToolRedact) ? [self draftOutline] : nil;
     return draft ? [_outlines arrayByAddingObject:draft] : [_outlines copy];
+}
+
+// Always returns the full effective redaction bounds (ignoring wipe animation progress)
+// so confirming mid-wipe includes the complete mask.
+- (NSArray<SNPRedactionMark *> *)redactionsForConfirmation {
+    NSMutableArray<SNPRedactionMark *> *marks = [NSMutableArray arrayWithCapacity:_redactions.count + 1];
+    for (SNPCanvasRedactionItem *item in _redactions) {
+        [marks addObject:[[SNPRedactionMark alloc] initWithBounds:item.bounds
+                                                            style:item.style
+                                                           origin:item.origin]];
+    }
+    if (_redactionDragMode == SNPRedactionDragDraw && _hasDraft) {
+        SNPRedactionMark *draft = [self draftRedactionMark];
+        if (draft) [marks addObject:draft];
+    }
+    return marks;
+}
+
+- (SNPRedactionResizeEdges)hitTestResizeHandleForRect:(CGRect)vr atPoint:(CGPoint)point {
+    CGFloat minX = CGRectGetMinX(vr), midX = CGRectGetMidX(vr), maxX = CGRectGetMaxX(vr);
+    CGFloat minY = CGRectGetMinY(vr), midY = CGRectGetMidY(vr), maxY = CGRectGetMaxY(vr);
+    struct {
+        CGPoint center;
+        SNPRedactionResizeEdges edges;
+    } handles[8] = {
+        { CGPointMake(minX, minY), SNPRedactionResizeLeft | SNPRedactionResizeTop },
+        { CGPointMake(maxX, minY), SNPRedactionResizeRight | SNPRedactionResizeTop },
+        { CGPointMake(minX, maxY), SNPRedactionResizeLeft | SNPRedactionResizeBottom },
+        { CGPointMake(maxX, maxY), SNPRedactionResizeRight | SNPRedactionResizeBottom },
+        { CGPointMake(midX, minY), SNPRedactionResizeTop },
+        { CGPointMake(midX, maxY), SNPRedactionResizeBottom },
+        { CGPointMake(minX, midY), SNPRedactionResizeLeft },
+        { CGPointMake(maxX, midY), SNPRedactionResizeRight },
+    };
+    CGFloat bestDist = SNPRedactionHandleHitRadius;
+    SNPRedactionResizeEdges best = SNPRedactionResizeNone;
+    for (int i = 0; i < 8; i++) {
+        CGFloat d = hypot(point.x - handles[i].center.x, point.y - handles[i].center.y);
+        if (d <= bestDist) {
+            bestDist = d;
+            best = handles[i].edges;
+        }
+    }
+    return best;
+}
+
+- (SNPCanvasRedactionItem *)hitTestRedactionAtPoint:(CGPoint)point {
+    for (NSInteger i = (NSInteger)_redactions.count - 1; i >= 0; i--) {
+        SNPCanvasRedactionItem *item = _redactions[(NSUInteger)i];
+        CGRect vr = [self viewRectFromNormalized:item.bounds];
+        if (CGRectContainsPoint(vr, point)) {
+            return item;
+        }
+    }
+    return nil;
 }
 
 static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat strokeWidth, uint32_t rgb, SNPMarkupShape shape) {
@@ -1826,16 +2879,76 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
     CGContextRef context = NSGraphicsContext.currentContext.CGContext;
     if (!context) return;
 
+    BOOL dark = SNPMarkupIsDarkAppearance(self.effectiveAppearance);
+    CFTimeInterval now = CACurrentMediaTime();
+
     CGContextSaveGState(context);
     CGContextClipToRect(context, _imageRect);
+
+    // 1. Regular outlines first.
     for (SNPMarkupOutline *outline in _outlines) {
         SNPMarkupDrawOutline(context, [self viewRectFromNormalized:outline.bounds],
                              outline.strokeWidth, outline.rgb, outline.shape);
     }
-    if (_dragging && _hasDraft) {
+    if (_dragging && _hasDraft && _activeTool != SNPMarkupToolRedact) {
         SNPMarkupDrawOutline(context, [self currentDraftViewRect], _strokeWidth, _strokeColorRGB, _draftShape);
     }
+
+    // 2. Redactions drawn atop regular annotation pixels.
+    for (SNPCanvasRedactionItem *item in _clearingAutoRedactions) {
+        [self drawRedaction:item context:context time:now clearing:YES dark:dark];
+    }
+    for (SNPCanvasRedactionItem *item in _redactions) {
+        [self drawRedaction:item context:context time:now clearing:NO dark:dark];
+    }
+
+    if (_redactionDragMode == SNPRedactionDragDraw && _hasDraft) {
+        CGRect draftVR = [self currentDraftViewRect];
+        if (!CGRectIsEmpty(draftVR)) {
+            CGImageRef draftTile = NULL;
+            if (_redactionStyle == SNPRedactionStyleMosaic && _sourceImage) {
+                CGRect norm = [self normalizeViewRect:draftVR];
+                if (!CGRectIsEmpty(norm)) {
+                    draftTile = SNPCopyMosaicTileForNormalizedRect(_sourceImage, norm);
+                }
+            }
+            SNPDrawRedactionPreview(context,
+                                    draftTile,
+                                    draftVR,
+                                    _redactionStyle,
+                                    SNPRedactionOriginManual,
+                                    1.0,
+                                    NO,
+                                    NO,
+                                    dark);
+            if (draftTile) CGImageRelease(draftTile);
+        }
+    }
+
     CGContextRestoreGState(context);
+}
+
+- (void)drawRedaction:(SNPCanvasRedactionItem *)item
+             context:(CGContextRef)context
+                time:(CFTimeInterval)now
+            clearing:(BOOL)clearing
+                dark:(BOOL)dark {
+    CGRect rect = [self viewRectFromNormalized:SNPRedactionPixelAlignedBounds(_sourceImage, item.bounds)];
+    if (CGRectIsEmpty(rect)) return;
+
+    CGFloat progress = [item wipeProgressAtTime:now clearing:clearing];
+    if (progress <= 0.0) return;
+    if (item.style == SNPRedactionStyleMosaic && !item.cachedMosaicTile && _sourceImage) {
+        CGImageRef tile = SNPCopyMosaicTileForNormalizedRect(_sourceImage, item.bounds);
+        if (tile) {
+            item.cachedMosaicTile = tile;
+            CGImageRelease(tile);
+        }
+    }
+
+    BOOL selected = !clearing && _activeTool == SNPMarkupToolRedact && item.itemID == _selectedRedactionID;
+    SNPDrawRedactionPreview(context, item.cachedMosaicTile, rect, item.style, item.origin,
+                            progress, item.wipeFadeOnly, selected, dark);
 }
 
 - (void)mouseDown:(NSEvent *)event {
@@ -1843,6 +2956,65 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
     [self.window makeFirstResponder:self];
     if (_activeTool == SNPMarkupToolNone) return;
     CGPoint point = [self convertPoint:event.locationInWindow fromView:nil];
+
+    if (_activeTool == SNPMarkupToolRedact) {
+        // 1. Check resize handles of currently selected redaction first (handles extend slightly past edges).
+        SNPCanvasRedactionItem *selected = [self selectedRedactionItem];
+        if (selected) {
+            CGRect selVR = [self viewRectFromNormalized:selected.bounds];
+            SNPRedactionResizeEdges edges = [self hitTestResizeHandleForRect:selVR atPoint:point];
+            if (edges != SNPRedactionResizeNone) {
+                _redactionDragMode = SNPRedactionDragResize;
+                _resizeEdges = edges;
+                _dragOriginalBounds = selected.bounds;
+                _dragOriginalOrigin = selected.origin;
+                _dragStartPoint = [self clampPointToImage:point];
+                _dragModified = NO;
+                return;
+            }
+        }
+
+        if (!CGRectContainsPoint(_imageRect, point)) {
+            if (_selectedRedactionID != 0) {
+                _selectedRedactionID = 0;
+                self.needsDisplay = YES;
+                [self.controller redactionSelectionDidChange];
+            }
+            return;
+        }
+
+        // 2. Check existing redaction regions (select & move).
+        SNPCanvasRedactionItem *hit = [self hitTestRedactionAtPoint:point];
+        if (hit) {
+            BOOL selectionChanged = (_selectedRedactionID != hit.itemID);
+            _selectedRedactionID = hit.itemID;
+            _redactionDragMode = SNPRedactionDragMove;
+            _dragOriginalBounds = hit.bounds;
+            _dragOriginalOrigin = hit.origin;
+            _dragStartPoint = [self clampPointToImage:point];
+            _dragModified = NO;
+            self.needsDisplay = YES;
+            if (selectionChanged) {
+                [self.controller redactionSelectionDidChange];
+            }
+            return;
+        }
+
+        // 3. Empty canvas area -> deselect and immediately start manual redaction drag.
+        if (_selectedRedactionID != 0) {
+            _selectedRedactionID = 0;
+            [self.controller redactionSelectionDidChange];
+        }
+        _redactionDragMode = SNPRedactionDragDraw;
+        _hasDraft = NO;
+        _draftShape = SNPMarkupShapeRectangle;
+        _draftConstrained = NO;
+        _dragAnchor = [self clampPointToImage:point];
+        _dragCurrent = _dragAnchor;
+        self.needsDisplay = YES;
+        return;
+    }
+
     if (!CGRectContainsPoint(_imageRect, point)) return;
     _dragging = YES;
     _hasDraft = NO;
@@ -1853,6 +3025,62 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
 }
 
 - (void)mouseDragged:(NSEvent *)event {
+    if (_redactionDragMode != SNPRedactionDragNone) {
+        CGPoint point = [self clampPointToImage:[self convertPoint:event.locationInWindow fromView:nil]];
+        if (_redactionDragMode == SNPRedactionDragDraw) {
+            _dragCurrent = point;
+            CGRect draft = [self currentDraftViewRect];
+            _hasDraft = CGRectGetWidth(draft) > 0.0 || CGRectGetHeight(draft) > 0.0;
+            self.needsDisplay = YES;
+            return;
+        }
+
+        SNPCanvasRedactionItem *item = [self selectedRedactionItem];
+        if (!item || CGRectIsEmpty(_imageRect)) return;
+        CGFloat iw = CGRectGetWidth(_imageRect);
+        CGFloat ih = CGRectGetHeight(_imageRect);
+        if (!(iw > 0.0) || !(ih > 0.0)) return;
+
+        CGFloat dxPt = point.x - _dragStartPoint.x;
+        CGFloat dyPt = point.y - _dragStartPoint.y;
+        if (!_dragModified && hypot(dxPt, dyPt) < 1.5) return;
+        _dragModified = YES;
+
+        CGFloat dx = dxPt / iw;
+        CGFloat dy = dyPt / ih;
+        CGRect orig = _dragOriginalBounds;
+
+        if (_redactionDragMode == SNPRedactionDragMove) {
+            CGFloat nx = MAX(0.0, MIN(1.0 - orig.size.width, orig.origin.x + dx));
+            CGFloat ny = MAX(0.0, MIN(1.0 - orig.size.height, orig.origin.y + dy));
+            item.bounds = CGRectMake(nx, ny, orig.size.width, orig.size.height);
+            item.wipeStartTime = 0.0;
+        } else if (_redactionDragMode == SNPRedactionDragResize) {
+            CGFloat minW = MIN(0.5, MAX(SNPMarkupMinDragPoints / iw, 0.004));
+            CGFloat minH = MIN(0.5, MAX(SNPMarkupMinDragPoints / ih, 0.004));
+            CGFloat left = CGRectGetMinX(orig);
+            CGFloat right = CGRectGetMaxX(orig);
+            CGFloat top = CGRectGetMinY(orig);
+            CGFloat bottom = CGRectGetMaxY(orig);
+            if (_resizeEdges & SNPRedactionResizeLeft) {
+                left = MAX(0.0, MIN(right - minW, left + dx));
+            }
+            if (_resizeEdges & SNPRedactionResizeRight) {
+                right = MIN(1.0, MAX(left + minW, right + dx));
+            }
+            if (_resizeEdges & SNPRedactionResizeTop) {
+                top = MAX(0.0, MIN(bottom - minH, top + dy));
+            }
+            if (_resizeEdges & SNPRedactionResizeBottom) {
+                bottom = MIN(1.0, MAX(top + minH, bottom + dy));
+            }
+            item.bounds = CGRectMake(left, top, right - left, bottom - top);
+            item.wipeStartTime = 0.0;
+        }
+        self.needsDisplay = YES;
+        return;
+    }
+
     if (!_dragging) return;
     CGPoint point = [self convertPoint:event.locationInWindow fromView:nil];
     _dragCurrent = [self clampPointToImage:point];
@@ -1876,12 +3104,68 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
 }
 
 - (void)mouseUp:(NSEvent *)event {
+    if (_redactionDragMode != SNPRedactionDragNone) {
+        SNPRedactionDragMode mode = _redactionDragMode;
+        if (mode == SNPRedactionDragDraw) {
+            CGPoint point = [self clampPointToImage:[self convertPoint:event.locationInWindow fromView:nil]];
+            _dragCurrent = point;
+            SNPRedactionMark *draft = [self draftRedactionMark];
+            _redactionDragMode = SNPRedactionDragNone;
+            _hasDraft = NO;
+            if (draft) {
+                [self pushUndoSnapshotWithIsAutoBatch:NO autoBatchRects:nil];
+                SNPCanvasRedactionItem *item = [[SNPCanvasRedactionItem alloc] init];
+                item.itemID = ++_nextRedactionID;
+                item.bounds = draft.bounds;
+                item.style = _redactionStyle;
+                item.origin = SNPRedactionOriginManual;
+                item.wipeStartTime = 0.0; // Manual masks apply immediately.
+                [_redactions addObject:item];
+                _stylesLastMarkup = NO;
+                self.needsDisplay = YES;
+                [self.window invalidateCursorRectsForView:self];
+                [self.controller markupStateDidChange];
+            } else {
+                self.needsDisplay = YES;
+            }
+            return;
+        }
+
+        BOOL modified = _dragModified;
+        SNPCanvasRedactionItem *item = [self selectedRedactionItem];
+        CGRect finalBounds = item ? item.bounds : CGRectZero;
+        _redactionDragMode = SNPRedactionDragNone;
+        _resizeEdges = SNPRedactionResizeNone;
+        _dragModified = NO;
+
+        if (modified && item && !CGRectEqualToRect(finalBounds, _dragOriginalBounds)) {
+            // Snapshot pre-drag state before committing the edited manual region.
+            item.bounds = _dragOriginalBounds;
+            item.origin = _dragOriginalOrigin;
+            [self pushUndoSnapshotWithIsAutoBatch:NO autoBatchRects:nil];
+
+            item.bounds = finalBounds;
+            // A late suggestion must neither restore the old bounds nor cover the user's edit.
+            [_suppressedZones addObject:[NSValue valueWithRect:_dragOriginalBounds]];
+            item.origin = SNPRedactionOriginManual;
+            [_redactions removeObjectIdenticalTo:item];
+            [_redactions addObject:item];
+            _stylesLastMarkup = NO;
+            self.needsDisplay = YES;
+            [self.window invalidateCursorRectsForView:self];
+            [self.controller markupStateDidChange];
+        }
+        [self applyDeferredAutoRedactions];
+        return;
+    }
+
     if (!_dragging) return;
     CGPoint point = [self convertPoint:event.locationInWindow fromView:nil];
     _dragCurrent = [self clampPointToImage:point];
     _draftConstrained = (event.modifierFlags & NSEventModifierFlagShift) != 0;
     SNPMarkupOutline *outline = [self draftOutline];
     if (outline) {
+        [self pushUndoSnapshotWithIsAutoBatch:NO autoBatchRects:nil];
         [_outlines addObject:outline];
         _stylesLastMarkup = YES;
     }
@@ -1939,6 +3223,7 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
 @end
 
 static SNPMarkupController *activeMarkupController;
+static uint64_t nextRedactionSessionID = 0;
 
 static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     if (!panel) return nil;
@@ -1965,6 +3250,7 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     BOOL _finished;
     SNPMarkupAction _pendingAction;
     NSArray<SNPMarkupOutline *> *_pendingOutlines;
+    NSArray<SNPRedactionMark *> *_pendingRedactions;
 
     SNPMarkupSavedPanel *_savedSelectionPanel;
     NSMutableArray<SNPMarkupSavedPanel *> *_savedOtherPanels;
@@ -1972,12 +3258,21 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     SNPMarkupCanvasView *_canvasView;
     SNPMarkupToolbarView *_toolbarView;
     SNPMarkupStyleStripView *_styleStripView;
+    SNPMarkupRedactionStripView *_redactionStripView;
     SNPMarkupTooltipView *_tooltipView;
     __weak SNPMarkupIconButton *_tooltipButton;
     NSTimer *_tooltipDelay;
     CGRect _imageRect;
     id _keyMonitor;
     id _accessibilityObserver;
+
+    uint64_t _redactionSessionID;
+    BOOL _redactionRequested;
+    BOOL _redactionStarted;
+    BOOL _localScanning;
+    BOOL _cloudScanning;
+    BOOL _localFailed;
+    BOOL _cloudFailed;
 }
 
 - (instancetype)initWithSelectionPanel:(NSPanel *)selectionPanel
@@ -1995,6 +3290,10 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
 }
 
 - (void)dealloc {
+    if (_redactionSessionID != 0) {
+        SNPCancelRedactionScan(_redactionSessionID);
+        _redactionSessionID = 0;
+    }
     [_tooltipDelay invalidate];
     if (_keyMonitor) {
         [NSEvent removeMonitor:_keyMonitor];
@@ -2074,6 +3373,8 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     _toolbarView.rectangleButton.action = @selector(toggleRectangleTool:);
     _toolbarView.circleButton.target = self;
     _toolbarView.circleButton.action = @selector(toggleCircleTool:);
+    _toolbarView.redactButton.target = self;
+    _toolbarView.redactButton.action = @selector(toggleRedactTool:);
     _toolbarView.undoButton.target = self;
     _toolbarView.undoButton.action = @selector(undoMarkupAction:);
     _toolbarView.recognizeTextButton.target = self;
@@ -2096,16 +3397,49 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
         if (!strongSelf || strongSelf->_finished) return;
         strongSelf->_canvasView.strokeWidth = width;
         [strongSelf saveActiveToolStyle];
-        [strongSelf refreshPendingOutlines];
+        [strongSelf refreshPendingPayload];
     };
     _styleStripView.onSelectColorRGB = ^(uint32_t rgb) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf || strongSelf->_finished) return;
         strongSelf->_canvasView.strokeColorRGB = rgb;
         [strongSelf saveActiveToolStyle];
-        [strongSelf refreshPendingOutlines];
+        [strongSelf refreshPendingPayload];
     };
     [rootView addSubview:_styleStripView];
+
+    _redactionStripView = [[SNPMarkupRedactionStripView alloc] initWithFrame:NSZeroRect];
+    _redactionStripView.hidden = YES;
+    _redactionStripView.onRightClick = ^{
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        [strongSelf cancel];
+    };
+    _redactionStripView.onHoverChange = ^(SNPMarkupIconButton *button, BOOL hovering) {
+        [weakSelf trackTooltipForButton:button hovering:hovering];
+    };
+    _redactionStripView.onSelectStyle = ^(SNPRedactionStyle style) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf || strongSelf->_finished) return;
+        [strongSelf->_canvasView applyRedactionStyleChoice:style];
+        [strongSelf refreshPendingPayload];
+    };
+    _redactionStripView.onToggleAuto = ^{
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf || strongSelf->_finished) return;
+        [strongSelf->_canvasView toggleAutoRedactions];
+    };
+    _redactionStripView.onRemoveSelected = ^{
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf || strongSelf->_finished) return;
+        BOOL stripWasFocused = [strongSelf->_selectionPanel.firstResponder isKindOfClass:[NSView class]] &&
+                               [(NSView *)strongSelf->_selectionPanel.firstResponder isDescendantOf:strongSelf->_redactionStripView];
+        [strongSelf->_canvasView deleteSelectedRedaction];
+        [strongSelf refreshPendingPayload];
+        if (stripWasFocused) {
+            [strongSelf->_selectionPanel makeFirstResponder:strongSelf->_canvasView];
+        }
+    };
+    [rootView addSubview:_redactionStripView];
 
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
@@ -2119,6 +3453,7 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
                                 scale:scale];
     [_toolbarView refreshAppearance];
     [_styleStripView refreshAppearance];
+    [_redactionStripView refreshAppearance];
     [self layoutToolbarAndKeyLoop];
 
     for (SNPMarkupSavedPanel *saved in _savedOtherPanels) {
@@ -2153,6 +3488,7 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
         [strongSelf->_backdropView refreshAppearance];
         [strongSelf->_toolbarView refreshAppearance];
         [strongSelf->_styleStripView refreshAppearance];
+        [strongSelf->_redactionStripView refreshAppearance];
         [strongSelf->_tooltipView refreshAppearance];
     }];
 
@@ -2171,6 +3507,36 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     [NSCursor.arrowCursor set];
 }
 
+- (void)startRedactionScanIfNeeded {
+    if (_finished || _redactionStarted || !_redactionRequested || !_image) return;
+    _redactionStarted = YES;
+    _redactionSessionID = ++nextRedactionSessionID;
+    _localScanning = YES;
+    _localFailed = NO;
+    _cloudFailed = NO;
+    BOOL cloudStarted = SNPStartRedactionScan(_redactionSessionID, (uintptr_t)_image) ? YES : NO;
+    _cloudScanning = cloudStarted;
+    [self refreshRedactionStrip];
+}
+
+- (void)receiveRedactionResultsForSession:(uint64_t)sessionID
+                                   source:(SNPRedactionScanSource)source
+                                    rects:(NSArray<NSValue *> *)rects
+                                   failed:(BOOL)failed {
+    if (_finished || sessionID == 0 || sessionID != _redactionSessionID) return;
+    if (source == SNPRedactionScanSourceLocal) {
+        _localScanning = NO;
+        if (failed) _localFailed = YES;
+    } else {
+        _cloudScanning = NO;
+        if (failed) _cloudFailed = YES;
+    }
+    if (!failed && rects.count > 0) {
+        [_canvasView applyAutoRedactions:rects fromSource:source];
+    }
+    [self refreshRedactionStrip];
+}
+
 - (void)setImage:(CGImageRef)image {
     if (_finished || !image || CGImageGetWidth(image) == 0 || CGImageGetHeight(image) == 0) {
         return;
@@ -2180,7 +3546,9 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     _image = retained;
 
     if (_pendingAction != SNPMarkupActionCancel) {
-        [self finishWithAction:_pendingAction outlines:_pendingOutlines ?: @[]];
+        [self finishWithAction:_pendingAction
+                      outlines:_pendingOutlines ?: @[]
+                    redactions:_pendingRedactions ?: @[]];
         return;
     }
 
@@ -2195,6 +3563,7 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
         _imageRect = nextImageRect;
         _canvasView.imageRect = _imageRect;
     }
+    [_canvasView setSourceImage:_image];
     [_backdropView configureWithImage:_image
                     imageRectInParent:_imageRect
                            parentView:_canvasView
@@ -2203,17 +3572,31 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
         [self layoutToolbarAndKeyLoop];
     }
     [CATransaction commit];
+
+    if (_redactionRequested && !_redactionStarted) {
+        [self startRedactionScanIfNeeded];
+    }
 }
 
 - (SNPMarkupIconButton *)activeToolButton {
     if (_canvasView.activeTool == SNPMarkupToolCircle) return _toolbarView.circleButton;
     if (_canvasView.activeTool == SNPMarkupToolRectangle) return _toolbarView.rectangleButton;
+    if (_canvasView.activeTool == SNPMarkupToolRedact) return _toolbarView.redactButton;
+    return nil;
+}
+
+- (SNPMarkupFloatingSurfaceView *)activeSecondaryStrip {
+    if (_canvasView.activeTool == SNPMarkupToolRedact) return _redactionStripView;
+    if (_canvasView.activeTool == SNPMarkupToolRectangle || _canvasView.activeTool == SNPMarkupToolCircle) {
+        return _styleStripView;
+    }
     return nil;
 }
 
 - (void)updateKeyLoop {
     NSMutableArray<NSView *> *loop = [NSMutableArray array];
     BOOL styleVisible = (_styleStripView && !_styleStripView.hidden);
+    BOOL redactVisible = (_redactionStripView && !_redactionStripView.hidden);
     [loop addObject:_canvasView];
     [loop addObject:_toolbarView.rectangleButton];
     if (styleVisible && _canvasView.activeTool == SNPMarkupToolRectangle) {
@@ -2222,6 +3605,10 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     [loop addObject:_toolbarView.circleButton];
     if (styleVisible && _canvasView.activeTool == SNPMarkupToolCircle) {
         [loop addObjectsFromArray:[_styleStripView focusableControls]];
+    }
+    [loop addObject:_toolbarView.redactButton];
+    if (redactVisible && _canvasView.activeTool == SNPMarkupToolRedact) {
+        [loop addObjectsFromArray:[_redactionStripView focusableControls]];
     }
     if (_canvasView.hasCommittedMarkup) {
         [loop addObject:_toolbarView.undoButton];
@@ -2252,12 +3639,21 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     *outScreenBounds = CGRectMake(0.0, 0.0, CGRectGetWidth(pf), CGRectGetHeight(pf));
 }
 
-- (void)layoutStyleStripWithScreenBounds:(CGRect)screenBounds visibleFlipped:(CGRect)visibleFlipped {
-    if (!_styleStripView) return;
-    [_styleStripView layoutSubtreeIfNeeded];
-    NSSize size = _styleStripView.fittingSize;
+- (void)layoutSecondaryStrip:(SNPMarkupFloatingSurfaceView *)strip
+                screenBounds:(CGRect)screenBounds
+              visibleFlipped:(CGRect)visibleFlipped {
+    if (!strip) return;
+    [strip layoutSubtreeIfNeeded];
+    NSSize size = strip.fittingSize;
     size.width = ceil(MAX(1.0, size.width));
     size.height = ceil(MAX(1.0, size.height));
+    CGFloat screenWidth = CGRectGetWidth(screenBounds);
+    CGFloat maxWidth = screenWidth - 2.0 * SNPMarkupScreenMargin;
+    if (maxWidth > 1.0 && size.width > maxWidth) {
+        size.width = floor(maxWidth);
+    } else if (screenWidth > 1.0 && size.width > screenWidth) {
+        size.width = floor(screenWidth);
+    }
 
     CGRect anchorFrame = CGRectZero;
     SNPMarkupIconButton *anchorButton = [self activeToolButton];
@@ -2268,9 +3664,9 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
 
     CGPoint origin = SNPMarkupComputeStyleStripOrigin(screenBounds, visibleFlipped, _imageRect,
                                                       _toolbarView.frame, anchorFrame, size);
-    _styleStripView.frame = NSMakeRect(origin.x, origin.y, size.width, size.height);
-    [_styleStripView layoutSubtreeIfNeeded];
-    [_selectionPanel invalidateCursorRectsForView:_styleStripView];
+    strip.frame = NSMakeRect(origin.x, origin.y, size.width, size.height);
+    [strip layoutSubtreeIfNeeded];
+    [_selectionPanel invalidateCursorRectsForView:strip];
 }
 
 - (void)layoutToolbarAndKeyLoop {
@@ -2286,10 +3682,83 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     _toolbarView.frame = NSMakeRect(origin.x, origin.y, size.width, size.height);
     [_toolbarView layoutSubtreeIfNeeded];
 
-    [self layoutStyleStripWithScreenBounds:screenBounds visibleFlipped:visibleFlipped];
+    [self layoutSecondaryStrip:_styleStripView screenBounds:screenBounds visibleFlipped:visibleFlipped];
+    [self layoutSecondaryStrip:_redactionStripView screenBounds:screenBounds visibleFlipped:visibleFlipped];
     [self updateKeyLoop];
     [_selectionPanel invalidateCursorRectsForView:_canvasView];
     [_selectionPanel invalidateCursorRectsForView:_toolbarView];
+}
+
+- (void)refreshRedactionStrip {
+    if (_finished || !_redactionStripView) return;
+    NSUInteger autoCount = _canvasView.autoRedactionCount;
+    NSUInteger manualCount = _canvasView.manualRedactionCount;
+    BOOL hasSelected = _canvasView.hasSelectedRedaction;
+    BOOL autoCleared = _canvasView.autoRedactionsCleared;
+    BOOL scanning = _localScanning || _cloudScanning || _canvasView.hasDeferredAutoRedactions ||
+                    (_redactionRequested && !_redactionStarted);
+
+    NSString *statusText = nil;
+    SNPRedactionStatusTone tone = SNPRedactionStatusToneNeutral;
+
+    if (autoCleared) {
+        statusText = SNPMarkupLocalized(@"Auto cleared");
+    } else if (scanning) {
+        tone = SNPRedactionStatusToneScanning;
+        if (autoCount > 0) {
+            statusText = [NSString stringWithFormat:SNPMarkupLocalized(@"Auto %d · Scanning…"), (int)autoCount];
+        } else {
+            statusText = SNPMarkupLocalized(@"Scanning…");
+        }
+    } else if (_cloudFailed) {
+        tone = SNPRedactionStatusToneWarning;
+        if (autoCount > 0) {
+            statusText = [NSString stringWithFormat:SNPMarkupLocalized(@"Auto %d · Cloud unavailable"), (int)autoCount];
+        } else {
+            statusText = SNPMarkupLocalized(@"Cloud unavailable");
+        }
+    } else if (_localFailed) {
+        tone = SNPRedactionStatusToneWarning;
+        statusText = SNPMarkupLocalized(@"Detection unavailable");
+    } else if (autoCount > 0 && manualCount > 0) {
+        statusText = [NSString stringWithFormat:SNPMarkupLocalized(@"Auto %d · Manual %d"), (int)autoCount, (int)manualCount];
+    } else if (autoCount > 0) {
+        statusText = [NSString stringWithFormat:SNPMarkupLocalized(@"Auto %d"), (int)autoCount];
+    } else if (manualCount > 0) {
+        statusText = [NSString stringWithFormat:SNPMarkupLocalized(@"Manual %d"), (int)manualCount];
+    } else if (_redactionStarted) {
+        statusText = SNPMarkupLocalized(@"No redactions suggested");
+    }
+
+    SNPMarkupIconButton *redactButton = _toolbarView.redactButton;
+    NSString *previousHint = redactButton.hint;
+    [_toolbarView setRedactionStatusText:statusText tone:tone];
+    if (_tooltipButton == redactButton && _tooltipView && !_tooltipView.hidden &&
+        ![previousHint isEqualToString:redactButton.hint]) {
+        [self showTooltipText:redactButton.hint forButton:redactButton];
+    }
+
+    SNPCanvasRedactionItem *selected = [_canvasView selectedRedactionItem];
+    _redactionStripView.selectedStyle = selected ? selected.style : _canvasView.redactionStyle;
+    [_redactionStripView updateWithAutoCount:autoCount autoCleared:autoCleared hasSelected:hasSelected];
+
+    if (!_redactionStripView.hidden) {
+        CGRect screenBounds = CGRectZero;
+        CGRect visibleFlipped = CGRectZero;
+        [self computeScreenBounds:&screenBounds visibleFlipped:&visibleFlipped];
+        [self layoutSecondaryStrip:_redactionStripView screenBounds:screenBounds visibleFlipped:visibleFlipped];
+        [self updateKeyLoop];
+        if (_tooltipButton && [_tooltipButton isDescendantOf:_redactionStripView]) {
+            if (_tooltipButton.hidden || !_tooltipButton.window) {
+                [self hideTooltip];
+            } else if (_tooltipView && !_tooltipView.hidden) {
+                NSPoint point = [_tooltipButton.window convertPointFromScreen:NSEvent.mouseLocation];
+                if (!NSPointInRect([_tooltipButton convertPoint:point fromView:nil], _tooltipButton.bounds)) {
+                    [self hideTooltip];
+                }
+            }
+        }
+    }
 }
 
 - (void)focusPrimaryPanel {
@@ -2306,12 +3775,12 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     } forKey:key];
 }
 
-- (void)animateStyleStripOpening {
-    if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) return;
+- (void)animateSecondaryStripOpening:(SNPMarkupFloatingSurfaceView *)stripView {
+    if (!stripView || NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) return;
 
     CGRect toolbar = _toolbarView.frame;
-    CGRect strip = _styleStripView.frame;
-    CALayer *layer = _styleStripView.layer;
+    CGRect strip = stripView.frame;
+    CALayer *layer = stripView.layer;
     const CGFloat travel = 4.0;
     CGPoint offset = CGPointZero;
     if (CGRectGetMinY(strip) >= CGRectGetMaxY(toolbar)) {
@@ -2340,6 +3809,7 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
 - (void)showTooltipText:(NSString *)text forButton:(SNPMarkupIconButton *)button {
     NSView *root = _toolbarView.superview;
     if (_finished || !root || !text.length) return;
+    BOOL opening = !_tooltipView || _tooltipView.hidden;
     if (!_tooltipView) {
         _tooltipView = [[SNPMarkupTooltipView alloc] initWithFrame:NSZeroRect];
         [root addSubview:_tooltipView];
@@ -2352,7 +3822,12 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     size.width = MIN(size.width, NSWidth(visible));
     NSRect anchor = [root convertRect:button.bounds fromView:button];
     const CGFloat gap = 8.0;
-    BOOL above = NSMinY(anchor) - gap - size.height >= NSMinY(visible);
+    BOOL preferBelow = _redactionStripView &&
+                       [button isDescendantOf:_redactionStripView] &&
+                       CGRectGetMinY(_redactionStripView.frame) >= CGRectGetMaxY(_toolbarView.frame) - 1.0;
+    BOOL canPlaceAbove = NSMinY(anchor) - gap - size.height >= NSMinY(visible);
+    BOOL canPlaceBelow = NSMaxY(anchor) + gap + size.height <= NSMaxY(visible);
+    BOOL above = preferBelow ? (!canPlaceBelow && canPlaceAbove) : canPlaceAbove;
     CGFloat left = MAX(NSMinX(visible), MIN(NSMidX(anchor) - size.width / 2, NSMaxX(visible) - size.width));
     CGFloat top = above ? NSMinY(anchor) - gap - size.height : NSMaxY(anchor) + gap;
     top = MAX(NSMinY(visible), MIN(top, NSMaxY(visible) - size.height));
@@ -2360,10 +3835,12 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     _tooltipView.hidden = NO;
     [_tooltipView refreshAppearance];
     [_tooltipView layoutSubtreeIfNeeded];
-    CALayer *layer = _tooltipView.layer;
-    CGFloat travel = above ? 4.0 : -4.0;
-    if (!layer.superlayer.geometryFlipped) travel = -travel;
-    SNPMarkupAnimateOpening(layer, CGPointMake(0, travel), SNPMarkupTooltipOpeningKey);
+    if (opening) {
+        CALayer *layer = _tooltipView.layer;
+        CGFloat travel = above ? 4.0 : -4.0;
+        if (!layer.superlayer.geometryFlipped) travel = -travel;
+        SNPMarkupAnimateOpening(layer, CGPointMake(0, travel), SNPMarkupTooltipOpeningKey);
+    }
 }
 
 - (void)trackTooltipForButton:(SNPMarkupIconButton *)button hovering:(BOOL)hovering {
@@ -2391,43 +3868,64 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     SNPMarkupTool previousTool = _canvasView.activeTool;
     if (previousTool == nextTool) return;
 
-    BOOL nextActive = (nextTool != SNPMarkupToolNone);
+    BOOL nextIsShape = (nextTool == SNPMarkupToolRectangle || nextTool == SNPMarkupToolCircle);
+    BOOL nextIsRedact = (nextTool == SNPMarkupToolRedact);
+    BOOL prevHadStrip = (previousTool != SNPMarkupToolNone);
+
+    BOOL focusInStrip = NO;
+    if (nextTool == SNPMarkupToolNone && [_selectionPanel.firstResponder isKindOfClass:[NSView class]]) {
+        NSView *fr = (NSView *)_selectionPanel.firstResponder;
+        focusInStrip = (_styleStripView && [fr isDescendantOf:_styleStripView]) ||
+                       (_redactionStripView && [fr isDescendantOf:_redactionStripView]);
+    }
+
     _canvasView.activeTool = nextTool;
-    [self refreshPendingOutlines];
+    [self refreshPendingPayload];
     [_toolbarView updateForActiveTool:nextTool
                             hasMarkup:_canvasView.hasCommittedMarkup];
     [_styleStripView updateForActiveTool:nextTool];
 
-    BOOL focusInStyleStrip = NO;
-    if (!nextActive && _styleStripView && [_selectionPanel.firstResponder isKindOfClass:[NSView class]]) {
-        focusInStyleStrip = [(NSView *)_selectionPanel.firstResponder isDescendantOf:_styleStripView];
-    }
-
     [_styleStripView.layer removeAnimationForKey:SNPMarkupStyleStripOpeningKey];
-    _styleStripView.hidden = !nextActive;
-    if (nextActive) {
+    [_redactionStripView.layer removeAnimationForKey:SNPMarkupStyleStripOpeningKey];
+    if (!nextIsRedact && _tooltipButton && [_tooltipButton isDescendantOf:_redactionStripView]) {
+        [self hideTooltip];
+    }
+    _styleStripView.hidden = !nextIsShape;
+    _redactionStripView.hidden = !nextIsRedact;
+
+    CGRect screenBounds = CGRectZero;
+    CGRect visibleFlipped = CGRectZero;
+    [self computeScreenBounds:&screenBounds visibleFlipped:&visibleFlipped];
+
+    if (nextIsShape) {
         // Changing tools clears the canvas's restyle target before we load the saved style.
         SNPMarkupStyle style = SNPMarkupSavedStyle(nextTool);
         _canvasView.strokeWidth = style.strokeWidth;
         _canvasView.strokeColorRGB = style.rgb;
         _styleStripView.selectedStrokeWidth = style.strokeWidth;
         _styleStripView.selectedColorRGB = style.rgb;
-        CGRect screenBounds = CGRectZero;
-        CGRect visibleFlipped = CGRectZero;
-        [self computeScreenBounds:&screenBounds visibleFlipped:&visibleFlipped];
-        [self layoutStyleStripWithScreenBounds:screenBounds visibleFlipped:visibleFlipped];
+        [self layoutSecondaryStrip:_styleStripView screenBounds:screenBounds visibleFlipped:visibleFlipped];
         [_styleStripView refreshAppearance];
-        if (previousTool == SNPMarkupToolNone) [self animateStyleStripOpening];
-    } else if (focusInStyleStrip) {
-        NSView *fallbackButton = (previousTool == SNPMarkupToolCircle)
-            ? _toolbarView.circleButton
-            : _toolbarView.rectangleButton;
+        if (!prevHadStrip) [self animateSecondaryStripOpening:_styleStripView];
+    } else if (nextIsRedact) {
+        if (!_redactionRequested) {
+            _redactionRequested = YES;
+            [self startRedactionScanIfNeeded];
+        }
+        [self refreshRedactionStrip];
+        [self layoutSecondaryStrip:_redactionStripView screenBounds:screenBounds visibleFlipped:visibleFlipped];
+        if (!prevHadStrip) [self animateSecondaryStripOpening:_redactionStripView];
+    } else if (focusInStrip) {
+        NSView *fallbackButton = _toolbarView.rectangleButton;
+        if (previousTool == SNPMarkupToolCircle) fallbackButton = _toolbarView.circleButton;
+        else if (previousTool == SNPMarkupToolRedact) fallbackButton = _toolbarView.redactButton;
         [_selectionPanel makeFirstResponder:fallbackButton];
     }
 
     [self updateKeyLoop];
     [_selectionPanel invalidateCursorRectsForView:_canvasView];
     [_selectionPanel invalidateCursorRectsForView:_styleStripView];
+    [_selectionPanel invalidateCursorRectsForView:_redactionStripView];
 }
 
 - (void)toggleRectangleTool:(id)sender {
@@ -2445,6 +3943,15 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     SNPMarkupTool nextTool = (_canvasView.activeTool == SNPMarkupToolCircle)
         ? SNPMarkupToolNone
         : SNPMarkupToolCircle;
+    [self setActiveTool:nextTool];
+}
+
+- (void)toggleRedactTool:(id)sender {
+    (void)sender;
+    if (_finished) return;
+    SNPMarkupTool nextTool = (_canvasView.activeTool == SNPMarkupToolRedact)
+        ? SNPMarkupToolNone
+        : SNPMarkupToolRedact;
     [self setActiveTool:nextTool];
 }
 
@@ -2471,17 +3978,28 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
 
 - (void)recognizeTextAction:(id)sender {
     (void)sender;
-    [self commitAction:SNPMarkupActionRecognizeText outlines:@[]];
+    [self commitAction:SNPMarkupActionRecognizeText
+              outlines:[_canvasView outlinesForConfirmation]
+            redactions:[_canvasView redactionsForConfirmation]];
 }
 
-- (void)refreshPendingOutlines {
-    if (_pendingOutlines) _pendingOutlines = [_canvasView outlinesForConfirmation];
+- (void)refreshPendingPayload {
+    if (_pendingAction == SNPMarkupActionCopyImage || _pendingAction == SNPMarkupActionRecognizeText) {
+        _pendingOutlines = [_canvasView outlinesForConfirmation];
+        _pendingRedactions = [_canvasView redactionsForConfirmation];
+    }
+}
+
+- (void)redactionSelectionDidChange {
+    if (_finished) return;
+    [self refreshRedactionStrip];
 }
 
 - (void)markupStateDidChange {
     if (_finished) return;
-    [self refreshPendingOutlines];
+    [self refreshPendingPayload];
     [_toolbarView updateForActiveTool:_canvasView.activeTool hasMarkup:_canvasView.hasCommittedMarkup];
+    [self refreshRedactionStrip];
     [self updateKeyLoop];
 }
 
@@ -2490,6 +4008,15 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     if (event.keyCode == kVK_Escape) {
         [self cancel];
         return YES;
+    }
+    if ((event.keyCode == kVK_Delete || event.keyCode == kVK_ForwardDelete) &&
+        _canvasView.activeTool == SNPMarkupToolRedact && _canvasView.hasSelectedRedaction) {
+        NSEventModifierFlags blocked = event.modifierFlags &
+            (NSEventModifierFlagCommand | NSEventModifierFlagOption | NSEventModifierFlagControl);
+        if (blocked == 0) {
+            [_canvasView deleteSelectedRedaction];
+            return YES;
+        }
     }
     if (SNPMarkupIsCommandKey(event, @"z", kVK_ANSI_Z)) {
         [self undoMarkupAction:nil];
@@ -2502,7 +4029,20 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     return NO;
 }
 
+- (void)cancelRedactionSession {
+    if (_redactionSessionID != 0) {
+        uint64_t sid = _redactionSessionID;
+        _redactionSessionID = 0;
+        SNPCancelRedactionScan(sid);
+    }
+    _localScanning = NO;
+    _cloudScanning = NO;
+}
+
 - (void)disposeOverlay {
+    [self cancelRedactionSession];
+    [_canvasView stopWipeAnimation];
+    [_canvasView setSourceImage:NULL];
     [self hideTooltip];
     _tooltipView = nil;
     if (_keyMonitor) {
@@ -2547,14 +4087,18 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     _canvasView = nil;
     _toolbarView = nil;
     _styleStripView = nil;
+    _redactionStripView = nil;
     [CATransaction flush];
     [NSCursor.arrowCursor set];
 }
 
-- (void)finishWithAction:(SNPMarkupAction)action outlines:(NSArray<SNPMarkupOutline *> *)outlines {
+- (void)finishWithAction:(SNPMarkupAction)action
+                outlines:(NSArray<SNPMarkupOutline *> *)outlines
+              redactions:(NSArray<SNPRedactionMark *> *)redactions {
     if (_finished) return;
     _finished = YES;
     _pendingOutlines = nil;
+    _pendingRedactions = nil;
 
     CGFloat imageShortSide = MIN(CGRectGetWidth(_imageRect), CGRectGetHeight(_imageRect));
     SNPMarkupCompletion completion = _completion;
@@ -2565,32 +4109,50 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     }
 
     if (completion) {
-        completion(action, outlines, imageShortSide);
+        completion(action, outlines ?: @[], redactions ?: @[], imageShortSide);
     }
 }
 
 - (void)confirm {
-    [self commitAction:SNPMarkupActionCopyImage outlines:[_canvasView outlinesForConfirmation]];
+    [self commitAction:SNPMarkupActionCopyImage
+              outlines:[_canvasView outlinesForConfirmation]
+            redactions:[_canvasView redactionsForConfirmation]];
 }
 
-- (void)commitAction:(SNPMarkupAction)action outlines:(NSArray<SNPMarkupOutline *> *)outlines {
+- (void)commitAction:(SNPMarkupAction)action
+            outlines:(NSArray<SNPMarkupOutline *> *)outlines
+          redactions:(NSArray<SNPRedactionMark *> *)redactions {
     if (_finished) return;
     if (!_image) {
         _pendingAction = action;
-        _pendingOutlines = action == SNPMarkupActionCopyImage ? outlines : nil;
+        _pendingOutlines = outlines;
+        _pendingRedactions = redactions;
         [_toolbarView setPendingAction:action];
         if (action == SNPMarkupActionRecognizeText) {
             [self showTooltipText:SNPMarkupLocalized(@"Preparing Screenshot…") forButton:_toolbarView.recognizeTextButton];
         }
         return;
     }
-    [self finishWithAction:action outlines:outlines];
+    [self finishWithAction:action outlines:outlines redactions:redactions];
 }
 
 - (void)cancel {
-    [self finishWithAction:SNPMarkupActionCancel outlines:@[]];
+    [self finishWithAction:SNPMarkupActionCancel outlines:@[] redactions:@[]];
 }
 @end
+
+void SNPReceiveRedactionResultsOnMain(uint64_t sessionID,
+                                      SNPRedactionScanSource source,
+                                      NSArray<NSValue *> *normalizedRects,
+                                      BOOL failed) {
+    if (!NSThread.isMainThread) return;
+    SNPMarkupController *controller = activeMarkupController;
+    if (!controller) return;
+    [controller receiveRedactionResultsForSession:sessionID
+                                           source:source
+                                            rects:normalizedRects ?: @[]
+                                           failed:failed];
+}
 
 BOOL SNPShowMarkupEditor(NSPanel *selectionPanel, NSArray<NSPanel *> *otherPanels, CGRect selectionFrame, SNPMarkupCompletion completion) {
     if (!NSThread.isMainThread) return NO;

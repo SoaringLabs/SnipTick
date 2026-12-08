@@ -6,6 +6,7 @@ package main
 #cgo CFLAGS: -DSNP_ENABLE_TEST_SUPPORT=1
 #include <stdlib.h>
 #include "native.h"
+#include "redaction.h"
 */
 import "C"
 
@@ -129,4 +130,104 @@ func testMarkedPNGWithOutlines(source []byte, outlines ...markupTestOutline) []b
 	}
 	defer C.free(data)
 	return C.GoBytes(data, size)
+}
+
+type redactionTestStyle int
+
+const (
+	redactionTestStyleMosaic redactionTestStyle = 0
+	redactionTestStyleSolid  redactionTestStyle = 1
+)
+
+type redactionTestMark struct {
+	bounds normalizedRect
+	style  redactionTestStyle
+}
+
+func testComposedPNG(source []byte, outlines []markupTestOutline, redactions []redactionTestMark) []byte {
+	if len(source) == 0 {
+		return nil
+	}
+	var cOutlines *C.SNPMarkupTestOutline
+	if len(outlines) > 0 {
+		marks := make([]C.SNPMarkupTestOutline, len(outlines))
+		for i, outline := range outlines {
+			bounds := outline.bounds
+			if bounds.empty() {
+				return nil
+			}
+			marks[i] = C.SNPMarkupTestOutline{
+				left: C.double(bounds.left), top: C.double(bounds.top),
+				right: C.double(bounds.right), bottom: C.double(bounds.bottom),
+				strokeFraction: C.double(outline.strokeFraction), rgb: C.uint32_t(outline.rgb), shape: C.int(outline.shape),
+			}
+		}
+		cOutlines = unsafe.SliceData(marks)
+	}
+	var cRedactions *C.SNPRedactionTestMark
+	if len(redactions) > 0 {
+		rmarks := make([]C.SNPRedactionTestMark, len(redactions))
+		for i, rm := range redactions {
+			rmarks[i] = C.SNPRedactionTestMark{
+				left: C.double(rm.bounds.Left), top: C.double(rm.bounds.Top),
+				right: C.double(rm.bounds.Right), bottom: C.double(rm.bounds.Bottom),
+				style: C.int(rm.style),
+			}
+		}
+		cRedactions = unsafe.SliceData(rmarks)
+	}
+	var size C.int
+	data := C.SNPCopyComposedPNG(
+		unsafe.Pointer(unsafe.SliceData(source)), C.size_t(len(source)),
+		cOutlines, C.size_t(len(outlines)),
+		cRedactions, C.size_t(len(redactions)),
+		&size,
+	)
+	if data == nil {
+		return nil
+	}
+	defer C.free(data)
+	return C.GoBytes(data, size)
+}
+
+func testLocalRedactionRectsFromPNG(source []byte) ([]normalizedRect, bool) {
+	if len(source) == 0 {
+		return nil, false
+	}
+	var count C.size_t
+	var failed C.bool
+	ptr := C.SNPCopyLocalRedactionRectsFromPNG(unsafe.Pointer(unsafe.SliceData(source)), C.size_t(len(source)), &count, &failed)
+	if ptr != nil {
+		defer C.free(ptr)
+	}
+	if bool(failed) {
+		return nil, false
+	}
+	if ptr == nil || count == 0 {
+		return nil, true
+	}
+	raw := unsafe.Slice((*C.SNPRedactionRect)(ptr), int(count))
+	out := make([]normalizedRect, len(raw))
+	for i, r := range raw {
+		out[i] = normalizedRect{
+			Left:   float64(r.left),
+			Top:    float64(r.top),
+			Right:  float64(r.right),
+			Bottom: float64(r.bottom),
+		}
+	}
+	return out, true
+}
+
+func testCloudPNGFromPNG(source []byte) []byte {
+	if len(source) == 0 {
+		return nil
+	}
+	var size C.size_t
+	ptr := C.SNPCopyTestCloudPNGFromPNG(unsafe.Pointer(unsafe.SliceData(source)), C.size_t(len(source)), &size)
+	if ptr == nil || size == 0 {
+		return nil
+	}
+	defer C.free(ptr)
+	return C.GoBytes(ptr, C.int(size))
 }

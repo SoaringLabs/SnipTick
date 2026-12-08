@@ -6,7 +6,7 @@
 #include "screenshot_text.h"
 #include "_cgo_export.h"
 
-static NSString *RecognizeScreenshotText(VNImageRequestHandler *handler) {
+VNRecognizeTextRequest *SNPCreateBilingualTextRecognitionRequest(void) {
     VNRecognizeTextRequest *request = [[VNRecognizeTextRequest alloc] init];
     // Prefer the revision that can recognize the bilingual fixture without
     // waiting for the newer Chinese model to compile on first use.
@@ -37,6 +37,11 @@ static NSString *RecognizeScreenshotText(VNImageRequestHandler *handler) {
         request.usesCPUOnly = YES;
 #pragma clang diagnostic pop
     }
+    return request;
+}
+
+static NSString *RecognizeScreenshotText(VNImageRequestHandler *handler) {
+    VNRecognizeTextRequest *request = SNPCreateBilingualTextRecognitionRequest();
 
     NSError *error = nil;
     if (![handler performRequests:@[request] error:&error]) {

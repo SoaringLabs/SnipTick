@@ -563,3 +563,35 @@ func TestAIConnectionCancellationDiscardsLateResult(t *testing.T) {
 		t.Fatal("canceling must retain the connection as unverified and ignore a late result")
 	}
 }
+
+func TestScreenshotSettingsShowsAIRedactionToggleAndDisclosure(t *testing.T) {
+	a := snipTick{
+		prefs:      defaultPreferences(),
+		prefsPath:  filepath.Join(t.TempDir(), "preferences.json"),
+		permission: true,
+		registered: true,
+	}
+	view := ui.NewTester(a.settingsView, settingsWindowWidth, settingsWindowHeight())
+	toggle, found := view.AccessByRole(ui.RoleSwitch, localized("AI Auto-Redaction"))
+	if !found || toggle.Offscreen || toggle.Disabled {
+		t.Fatalf("expected visible enabled AI Auto-Redaction switch, got found=%v info=%+v", found, toggle)
+	}
+	if !a.prefs.AIRedaction {
+		t.Fatal("AI Auto-Redaction should default on")
+	}
+	disclosure := localized("When using Redact, sends the current selection to your configured AI to find additional sensitive areas. Local detection still runs when off or without a verified AI connection.")
+	if !view.HasText(disclosure) {
+		t.Fatalf("expected AI Auto-Redaction disclosure text %q in Screenshot settings", disclosure)
+	}
+	view.ClickAt(toggle.Bounds.X+toggle.Bounds.W/2, toggle.Bounds.Y+toggle.Bounds.H/2)
+	if a.prefs.AIRedaction {
+		t.Fatal("clicking AI Auto-Redaction switch should turn it off")
+	}
+	saved, err := loadPreferences(a.prefsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.AIRedaction {
+		t.Fatal("turning AI Auto-Redaction off should persist explicit false")
+	}
+}
