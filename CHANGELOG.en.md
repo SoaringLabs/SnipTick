@@ -4,6 +4,14 @@
 
 In the GitHub release description, put the current version's notes under the level-two headings `## English` and `## 简体中文`. SnipTick reads the section that matches its interface language. Use level-three or deeper headings inside each section.
 
+## v0.4.0 (Build 6) · 2026-12-08
+
+- **Screenshot redaction.** Add mosaic or solid masks before capture, or use on-device text recognition to find common sensitive details. If AI Auto-Redaction is enabled and an AI connection is verified, using the redaction tool also sends the current selection to that service for additional suggestions.
+- **Double-tap shortcuts.** Set a double tap of a modifier key to start a capture. Existing key combinations still work.
+- Set a default folder for PNGs, with the option to choose a different location when saving.
+- Resize the redesigned Settings window, configure AI connections, and let SnipTick select an image-capable model. The Settings window can now be captured too.
+- The Universal installer works on Apple silicon and Intel Macs. Open the redesigned DMG and drag SnipTick into Applications.
+
 ## v0.3.1 (Build 5) · 2026-12-06
 
 - SnipTick checks for updates once at launch. You can also check manually in Settings.
