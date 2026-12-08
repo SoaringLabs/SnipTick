@@ -14,6 +14,22 @@ import (
 	"unsafe"
 )
 
+type windowCatalogTestWindow struct {
+	id         uint32
+	layer      int
+	ownProcess bool
+}
+
+func testFrontWindow(windows []windowCatalogTestWindow, settingsID uint32) uint32 {
+	native := make([]C.SNPWindowCatalogTestWindow, len(windows))
+	for i, window := range windows {
+		native[i].windowID = C.uint32_t(window.id)
+		native[i].layer = C.int(window.layer)
+		native[i].ownProcess = C.bool(window.ownProcess)
+	}
+	return uint32(C.SNPTestFrontWindow(unsafe.SliceData(native), C.size_t(len(native)), C.uint32_t(settingsID)))
+}
+
 type modifierTapEvent struct {
 	elapsed     time.Duration
 	key         uint16
