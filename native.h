@@ -44,6 +44,13 @@ void SNPPlayCaptureSound(void);
 
 #ifdef SNP_ENABLE_TEST_SUPPORT
 typedef struct {
+    uint32_t windowID;
+    int layer;
+    bool ownProcess;
+} SNPWindowCatalogTestWindow;
+uint32_t SNPTestFrontWindow(const SNPWindowCatalogTestWindow *windows, size_t count, uint32_t settingsID);
+
+typedef struct {
     uint64_t timestamp;
     uint64_t flags;
     unsigned short key;
