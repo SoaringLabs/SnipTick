@@ -42,7 +42,7 @@ def verify_image(image: Path, mount: Path) -> None:
         verify_app(mount / APP_NAME)
         if (mount / "Applications").readlink() != Path("/Applications"):
             raise ValueError("Applications shortcut does not point to /Applications.")
-        if not all((mount / name).is_file() for name in (".DS_Store", ".background.png")):
+        if not all((mount / name).is_file() for name in (".DS_Store", ".background.tiff")):
             raise ValueError("The Finder layout or background is missing.")
     finally:
         subprocess.run([hdiutil, "detach", "-quiet", mount], check=True)
@@ -76,23 +76,25 @@ def main() -> None:
     output.parent.mkdir(exist_ok=True)
     width, height = 600, 324
     window_height = height + 60  # Space for the Finder title and status bars.
-    app_x, applications_x, icon_y = 190, 410, 222
+    app_x, applications_x, icon_y = 186, 414, 148
     with TemporaryDirectory(prefix=".build-dmg-", dir=output.parent) as temporary:
         work = Path(temporary)
         image = work / output.name
         background = work / "background.png"
-        subprocess.run(
-            ["/usr/bin/swift", ROOT / "scripts/dmg-background.swift", background,
-             str(width), str(height), str(app_x), str(applications_x), str(icon_y),
-             ROOT / "assets/dmg-install-arch.jpg"],
-            check=True,
-        )
+        # dmgbuild bundles the base PNG and its @2x sibling into a HiDPI TIFF.
+        for scale, name in ((1, "background.png"), (2, "background@2x.png")):
+            subprocess.run(
+                ["/usr/bin/swift", ROOT / "scripts/dmg-background.swift", work / name,
+                 str(width), str(height), str(app_x), str(applications_x), str(icon_y), str(scale)],
+                check=True,
+            )
         build_dmg(str(image), "SnipTick", settings={
             "format": "UDZO",
             "files": [(str(app), APP_NAME)],
             "symlinks": {"Applications": "/Applications"},
             "background": str(background),
-            "window_rect": ((140, 140), (width, window_height)),
+            # Finder measures Y from the bottom. Use an inset without forcing an edge clamp.
+            "window_rect": ((480, 480), (width, window_height)),
             "icon_locations": {APP_NAME: (app_x, icon_y), "Applications": (applications_x, icon_y)},
             "icon_size": 86,
             "text_size": 13,
