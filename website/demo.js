@@ -21,12 +21,17 @@ const markupRect = document.getElementById('markup-rect');
 const swatchBtns = [...document.querySelectorAll('.swatch-btn')];
 const widthBtns = [...document.querySelectorAll('.width-btn')];
 
-// Panel 03: Preview elements
+// Panel 03: Redaction elements
+const redactionDemo = document.getElementById('redaction-demo');
+const maskStyles = [...redactionDemo.querySelectorAll('[data-mask-style]')];
+const maskTargets = [...redactionDemo.querySelectorAll('.redaction-target')];
+
+// Panel 04: Preview elements
 const floatCard = document.getElementById('float-card');
 const pinBtn = document.getElementById('pin-btn');
 const previewCopyBtn = document.getElementById('preview-copy-btn');
 
-// Panel 04: OCR elements
+// Panel 05: OCR elements
 const ocrCopyBtn = document.getElementById('ocr-copy-btn');
 
 const defaultSel = { x: 0.11, y: 0.22, w: 0.79, h: 0.57 };
@@ -66,6 +71,9 @@ function setStep(next) {
   } else if (next === 'markup') {
     statusEl.textContent = copy.markupHint;
     shortcutEl.textContent = copy.shortcutMarkup;
+  } else if (next === 'redact') {
+    statusEl.textContent = copy.redactHint;
+    shortcutEl.textContent = '';
   } else if (next === 'preview') {
     const pinned = floatCard.dataset.pinned === 'true';
     statusEl.textContent = pinned ? copy.previewPinnedHint : copy.previewHint;
@@ -189,7 +197,22 @@ for (const wb of widthBtns) {
   });
 }
 
-// Panel 03: Pin & Copy feedback
+// Panel 03: Mask style and visibility
+for (const style of maskStyles) {
+  style.addEventListener('click', () => {
+    redactionDemo.dataset.redactionStyle = style.dataset.maskStyle;
+    for (const button of maskStyles) {
+      button.setAttribute('aria-pressed', String(button === style));
+    }
+  });
+}
+for (const target of maskTargets) {
+  target.addEventListener('click', () => {
+    target.setAttribute('aria-pressed', String(target.getAttribute('aria-pressed') !== 'true'));
+  });
+}
+
+// Panel 04: Pin & Copy feedback
 pinBtn.addEventListener('click', () => {
   const nextPinned = floatCard.dataset.pinned !== 'true';
   floatCard.dataset.pinned = String(nextPinned);
@@ -202,7 +225,7 @@ previewCopyBtn.addEventListener('click', () => {
   setTimeout(() => { previewCopyBtn.textContent = copy.previewCopy; }, 1400);
 });
 
-// Panel 04: Copy All feedback
+// Panel 05: Copy All feedback
 ocrCopyBtn.addEventListener('click', () => {
   ocrCopyBtn.textContent = copy.copiedAll;
   statusEl.textContent = copy.ocrCopiedHint;

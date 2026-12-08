@@ -705,7 +705,50 @@ button.snp-btn-confirm:hover {
   outline-offset: 2px;
 }
 
-/* PANEL 03: Contextual Floating Preview */
+/* PANEL 03: Redaction */
+.redaction-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 16px;
+}
+.redaction-field {
+  display: grid;
+  gap: 7px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.redaction-target {
+  justify-self: start;
+  max-width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  background: var(--surface-alt);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.redaction-target[aria-pressed="true"] {
+  background: repeating-conic-gradient(#b2aaca 0% 25%, #7a7192 0% 50%, #d4cde2 0% 75%, #958ba9 0% 100%) 0 0 / 18px 18px;
+}
+[data-redaction-style="solid"] .redaction-target[aria-pressed="true"] { background: var(--ink); }
+.redaction-target[aria-pressed="true"] .redaction-value { visibility: hidden; }
+.redaction-style-btn {
+  min-height: 32px;
+  padding: 3px 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  font-size: 12px;
+  color: var(--ink);
+}
+.redaction-style-btn[aria-pressed="true"] {
+  background: rgba(81, 69, 205, 0.14);
+  border-color: rgba(81, 69, 205, 0.26);
+  color: var(--accent);
+}
+
+/* PANEL 04: Contextual Floating Preview */
 .preview-scene {
   max-width: 680px;
   margin-inline: auto;
@@ -805,7 +848,7 @@ button.snp-btn-confirm:hover {
 button.seg-btn:hover { background: #e3e7f3; }
 .seg-static { cursor: default; }
 
-/* PANEL 04: Authentic Split-Pane Local OCR */
+/* PANEL 05: Authentic Split-Pane Local OCR */
 .ocr-window {
   max-width: 680px;
   margin-inline: auto;
