@@ -5,6 +5,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <zlib.h>
+#include <dlfcn.h>
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
@@ -720,6 +721,7 @@ static SNPWindowCatalog *ReadWindowCatalog(NSArray<NSDictionary *> *menus, CGFlo
 }
 
 static void PrefetchShareableContent(void) {
+    if (!@available(macOS 14.0, *)) return;
     if (!selecting || activePrefetch || !CGPreflightScreenCaptureAccess()) return;
     SNPShareablePrefetch *prefetch = [[SNPShareablePrefetch alloc] init];
     prefetch.waiters = [NSMutableArray array];
@@ -1684,8 +1686,72 @@ static NSError *DisplayCaptureError(NSString *message) {
                            userInfo:@{NSLocalizedDescriptionKey: message}];
 }
 
-static void CaptureDisplayRegion(NSScreen *screen, CGRect region, BOOL preserveMenus,
+static CGImageRef CreateVenturaCapture(CGRect bounds, CFArrayRef windowIDs, CGWindowImageOption options) CF_RETURNS_RETAINED {
+    // This Quartz API is available on Ventura. Recent SDKs mark it obsolete,
+    // so resolve it at runtime on the legacy capture path only.
+    typedef CGImageRef (*CaptureFunction)(CGRect, CFArrayRef, CGWindowImageOption);
+    CaptureFunction capture = (CaptureFunction)dlsym(RTLD_DEFAULT, "CGWindowListCreateImageFromArray");
+    return capture && CFArrayGetCount(windowIDs) > 0 ? capture(bounds, windowIDs, options) : NULL;
+}
+
+static void CaptureVenturaRegion(CGDirectDisplayID displayID, CGRect region, BOOL preserveMenus,
+                                 CGWindowID visibleSettings,
                                  void (^completion)(CGImageRef, NSError *)) {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
+        CGRect display = CGDisplayBounds(displayID);
+        CGRect displayLocalBounds = CGRectMake(0, 0, CGRectGetWidth(display), CGRectGetHeight(display));
+        CGRect captureRegion = CGRectIntersection(CGRectIntegral(region), displayLocalBounds);
+        if (!CGDisplayIsOnline(displayID) || CGRectIsEmpty(captureRegion)) {
+            completion(NULL, DisplayCaptureError(SNPLocalized(@"The selected display disconnected or the selection is empty.")));
+            return;
+        }
+
+        NSArray<NSDictionary *> *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(
+            kCGWindowListOptionOnScreenOnly, kCGNullWindowID));
+        // Quartz expects raw window IDs, in front-to-back order.
+        CFMutableArrayRef windowIDs = CFArrayCreateMutable(kCFAllocatorDefault, 0, NULL);
+        pid_t pid = getpid();
+        for (NSDictionary *window in windows) {
+            CGWindowID windowID = [window[(id)kCGWindowNumber] unsignedIntValue];
+            if (windowID == kCGNullWindowID) continue;
+            if (!preserveMenus && [window[(id)kCGWindowOwnerPID] intValue] == pid && windowID != visibleSettings) continue;
+            CFArrayAppendValue(windowIDs, (const void *)(uintptr_t)windowID);
+        }
+        CGRect bounds = CGRectOffset(captureRegion, CGRectGetMinX(display), CGRectGetMinY(display));
+        CGImageRef image = CreateVenturaCapture(bounds, windowIDs, kCGWindowImageBestResolution);
+        CFRelease(windowIDs);
+        if (image && !CGRectEqualToRect(captureRegion, region)) {
+            CGRect localRegion = CGRectOffset(region, -CGRectGetMinX(captureRegion), -CGRectGetMinY(captureRegion));
+            CGAffineTransform toPixels = CGAffineTransformMakeScale(CGImageGetWidth(image) / CGRectGetWidth(captureRegion),
+                                                                   CGImageGetHeight(image) / CGRectGetHeight(captureRegion));
+            CGImageRef cropped = CGImageCreateWithImageInRect(image, CGRectIntegral(CGRectApplyAffineTransform(localRegion, toPixels)));
+            CGImageRelease(image);
+            image = cropped;
+        }
+        completion(image, image ? nil : DisplayCaptureError(SNPLocalized(@"The system didn’t return a screenshot.")));
+        if (image) CGImageRelease(image);
+    });
+}
+
+static void CaptureVenturaWindow(CGWindowID windowID, SNPMarkupCapture *capture) {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
+        CFArrayRef windowIDs = CGWindowListCreate(kCGWindowListOptionIncludingWindow, windowID);
+        CGImageRef image = windowIDs ? CreateVenturaCapture(CGRectNull, windowIDs,
+            kCGWindowImageBoundsIgnoreFraming | kCGWindowImageBestResolution) : NULL;
+        if (windowIDs) CFRelease(windowIDs);
+        // Quartz can return an empty placeholder if the window closed during capture.
+        BOOL hasWindow = image && CGImageGetWidth(image) > 1 && CGImageGetHeight(image) > 1;
+        SupplyMarkupCapture(capture, hasWindow ? image : NULL,
+                            hasWindow ? nil : SNPLocalized(@"The selected window closed or couldn’t be captured."));
+        if (image) CGImageRelease(image);
+    });
+}
+
+static void CaptureSonomaDisplayRegion(NSScreen *screen, CGRect region, BOOL preserveMenus,
+                                       void (^completion)(CGImageRef, NSError *)) API_AVAILABLE(macos(14.0));
+
+static void CaptureSonomaDisplayRegion(NSScreen *screen, CGRect region, BOOL preserveMenus,
+                                       void (^completion)(CGImageRef, NSError *)) {
     CGDirectDisplayID displayID = DisplayID(screen).unsignedIntValue;
     if (preserveMenus) {
         if (@available(macOS 15.2, *)) {
@@ -1746,7 +1812,7 @@ static void CaptureDisplayRegion(NSScreen *screen, CGRect region, BOOL preserveM
         }
         SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:display
                                                      excludingApplications:excluded exceptingWindows:exceptions];
-        filter.includeMenuBar = YES;
+        if (@available(macOS 14.2, *)) filter.includeMenuBar = YES;
         CGFloat scale = filter.pointPixelScale;
         if (scale <= 0) {
             completion(NULL, DisplayCaptureError(SNPLocalized(@"Couldn’t read the display’s pixel scale.")));
@@ -1797,6 +1863,15 @@ static void CaptureDisplayRegion(NSScreen *screen, CGRect region, BOOL preserveM
         config.colorSpaceName = kCGColorSpaceSRGB;
         [SCScreenshotManager captureImageWithFilter:filter configuration:config completionHandler:finish];
     }];
+}
+
+static void CaptureDisplayRegion(NSScreen *screen, CGRect region, BOOL preserveMenus,
+                                 void (^completion)(CGImageRef, NSError *)) {
+    if (@available(macOS 14.0, *)) {
+        CaptureSonomaDisplayRegion(screen, region, preserveMenus, completion);
+    } else {
+        CaptureVenturaRegion(DisplayID(screen).unsignedIntValue, region, preserveMenus, settingsWindowID, completion);
+    }
 }
 
 static void FreezeMenuDisplays(SNPSelectionMode mode, uintptr_t settingsHandle,
@@ -1896,6 +1971,9 @@ static void FinishRegionSelection(NSScreen *screen, CGRect region) {
 }
 
 static void CaptureWindowFromContent(CGWindowID windowID, SNPMarkupCapture *capture,
+                                     SCShareableContent *content, NSError *error, BOOL allowRetry) API_AVAILABLE(macos(14.0));
+
+static void CaptureWindowFromContent(CGWindowID windowID, SNPMarkupCapture *capture,
                                      SCShareableContent *content, NSError *error, BOOL allowRetry) {
     if (activeMarkupCapture != capture) return;
     if (!error && content) {
@@ -1941,7 +2019,10 @@ static void CaptureWindowFromContent(CGWindowID windowID, SNPMarkupCapture *capt
                         error.localizedDescription ?: SNPLocalized(@"The selected window closed or couldn’t be captured."));
 }
 
-static void CaptureWindow(CGWindowID windowID, SNPMarkupCapture *capture, SNPShareablePrefetch *prefetch) {
+static void CaptureSonomaWindow(CGWindowID windowID, SNPMarkupCapture *capture,
+                                SNPShareablePrefetch *prefetch) API_AVAILABLE(macos(14.0));
+
+static void CaptureSonomaWindow(CGWindowID windowID, SNPMarkupCapture *capture, SNPShareablePrefetch *prefetch) {
     if (prefetch) {
         if (prefetch.done) {
             CaptureWindowFromContent(windowID, capture, prefetch.content, prefetch.error, YES);
@@ -1958,6 +2039,14 @@ static void CaptureWindow(CGWindowID windowID, SNPMarkupCapture *capture, SNPSha
             CaptureWindowFromContent(windowID, capture, content, error, NO);
         });
     }];
+}
+
+static void CaptureWindow(CGWindowID windowID, SNPMarkupCapture *capture, SNPShareablePrefetch *prefetch) {
+    if (@available(macOS 14.0, *)) {
+        CaptureSonomaWindow(windowID, capture, prefetch);
+    } else {
+        CaptureVenturaWindow(windowID, capture);
+    }
 }
 
 static EventHotKeyRef shortcut;

@@ -74,8 +74,9 @@ if [[ -n "$build_commit" ]]; then
     plutil -insert SnipTickBuildCommit -string "$build_commit" "$plist"
     ldflags="$ldflags -X main.buildCommit=$build_commit"
 fi
-export MACOSX_DEPLOYMENT_TARGET=14.2
-export CGO_CFLAGS="${CGO_CFLAGS:--O2 -g} -mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET"
+export MACOSX_DEPLOYMENT_TARGET
+MACOSX_DEPLOYMENT_TARGET=$(/usr/libexec/PlistBuddy -c 'Print LSMinimumSystemVersion' "$plist")
+export CGO_CFLAGS="${CGO_CFLAGS:--O2 -g} -mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET -Werror=unguarded-availability"
 export CGO_LDFLAGS="${CGO_LDFLAGS:--O2 -g} -mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET"
 build_binary() {
     GOOS=darwin GOARCH="$1" CGO_ENABLED=1 go build -trimpath \
