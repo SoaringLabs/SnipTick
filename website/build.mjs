@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { locales } from './copy.mjs';
 
@@ -92,11 +93,25 @@ function structuredData({ locale, copy }, canonical, isHome) {
   return scriptJson({ '@context': 'https://schema.org', '@graph': graph });
 }
 
+async function buildVersionedAsset(path) {
+  const contents = await readFile(file(path));
+  const hash = createHash('sha256').update(contents).digest('hex').slice(0, 12);
+  const [name, extension] = path.split('.');
+  const versionedPath = `${name}.${hash}.${extension}`;
+  // Keep the original URL available for pages already open from prior deployments.
+  await Promise.all([path, versionedPath].map((filename) => writeFile(file(`dist/${filename}`), contents)));
+  return `/${versionedPath}`;
+}
+
 const analyticsScript = postHogScript(process.env);
 await mkdir(file('dist/'), { recursive: true });
-await Promise.all(['assets', 'styles.css', 'demo.js', 'homebrew.js', 'header.js', 'analytics.js'].map((path) => (
-  cp(file(path), file(`dist/${path}`), { recursive: true })
-)));
+const [stylesheetPath, demoPath] = await Promise.all([
+  buildVersionedAsset('styles.css'),
+  buildVersionedAsset('demo.js'),
+  ...['assets', 'homebrew.js', 'header.js', 'analytics.js'].map((path) => (
+    cp(file(path), file(`dist/${path}`), { recursive: true })
+  )),
+]);
 
 for (const { template, isHome, pages } of routeGroups) {
   const alternates = [...pages.map(({ locale, path }) => [locale.hreflang, path]), ['x-default', pages[0].path]];
@@ -119,6 +134,7 @@ for (const { template, isHome, pages } of routeGroups) {
       shareUrl: site + '/assets/share-' + locale.shareImage + '.jpg',
       releaseUrl,
       homebrewCommand,
+      stylesheetPath,
     };
     const languageOptions = [...pages].sort((a, b) => a.locale.order - b.locale.order).map(({ locale: option, path: optionPath }) => {
       const current = optionPath === path ? ' aria-current="page"' : '';
@@ -137,7 +153,7 @@ for (const { template, isHome, pages } of routeGroups) {
       guideCurrent: isHome ? '' : ' aria-current="page"',
       analyticsScript,
       pageScripts: isHome
-        ? `<script id="demo-copy" type="application/json">${scriptJson(locale.demo)}</script>\n<script src="/demo.js" defer></script>\n<script src="/homebrew.js" defer></script>`
+        ? `<script id="demo-copy" type="application/json">${scriptJson(locale.demo)}</script>\n<script src="${demoPath}" defer></script>\n<script src="/homebrew.js" defer></script>`
         : '',
     });
 
