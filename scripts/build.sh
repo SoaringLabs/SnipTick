@@ -77,9 +77,22 @@ fi
 export MACOSX_DEPLOYMENT_TARGET=14.2
 export CGO_CFLAGS="${CGO_CFLAGS:--O2 -g} -mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET"
 export CGO_LDFLAGS="${CGO_LDFLAGS:--O2 -g} -mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET"
-CGO_ENABLED=1 go build -trimpath \
-    -tags mygo_noinspector,sniptick_release -ldflags "$ldflags" \
-    -o "$app/Contents/MacOS/SnipTick" .
+build_binary() {
+    GOOS=darwin GOARCH="$1" CGO_ENABLED=1 go build -trimpath \
+        -tags mygo_noinspector,sniptick_release -ldflags "$ldflags" \
+        -o "$2" .
+}
+
+executable="$app/Contents/MacOS/SnipTick"
+if [[ "${1-dev}" == prod ]]; then
+    build_binary arm64 "$staging/arm64"
+    build_binary amd64 "$staging/amd64"
+    xcrun lipo -create "$staging/arm64" "$staging/amd64" -output "$executable"
+    xcrun lipo "$executable" -verify_arch arm64
+    xcrun lipo "$executable" -verify_arch x86_64
+else
+    build_binary "$(go env GOARCH)" "$executable"
+fi
 codesign --force --sign "$sign_identity" "${sign_options[@]}" --identifier "$bundle_id" "$app"
 codesign --verify --strict -R="$requirement" "$app"
 

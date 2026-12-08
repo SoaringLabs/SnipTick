@@ -184,13 +184,38 @@ func verifyUpdateBundle(ctx context.Context, bundle, tag string) error {
 	if actual != expected {
 		return errors.New("update bundle version does not match its release")
 	}
-	file, err := macho.Open(filepath.Join(bundle, "Contents", "MacOS", "SnipTick"))
+	executable := filepath.Join(bundle, "Contents", "MacOS", "SnipTick")
+	switch runtime.GOARCH {
+	case "arm64":
+		return verifyUpdateArchitecture(executable, macho.CpuArm64)
+	case "amd64":
+		return verifyUpdateArchitecture(executable, macho.CpuAmd64)
+	default:
+		return errors.New("unsupported update architecture")
+	}
+}
+
+func verifyUpdateArchitecture(executable string, expected macho.Cpu) error {
+	universal, err := macho.OpenFat(executable)
+	if err == nil {
+		defer universal.Close()
+		for _, arch := range universal.Arches {
+			if arch.Cpu == expected && arch.File.Cpu == expected {
+				return nil
+			}
+		}
+		return errors.New("update bundle is missing the current architecture")
+	}
+	if !errors.Is(err, macho.ErrNotFat) {
+		return err
+	}
+
+	file, err := macho.Open(executable)
 	if err != nil {
 		return err
 	}
 	defer file.Close()
-	if (runtime.GOARCH == "arm64" && file.Cpu != macho.CpuArm64) ||
-		(runtime.GOARCH == "amd64" && file.Cpu != macho.CpuAmd64) {
+	if file.Cpu != expected {
 		return errors.New("update bundle is for a different architecture")
 	}
 	return nil
