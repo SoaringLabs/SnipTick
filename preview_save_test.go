@@ -18,6 +18,45 @@ func TestScreenshotFilename(t *testing.T) {
 	}
 }
 
+func TestScreenshotSaveFolder(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	downloads := filepath.Join(home, "Downloads")
+	custom := filepath.Join(home, "截图 Archives")
+	for _, dir := range []string{downloads, custom} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	file := filepath.Join(home, "a-file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name       string
+		configured string
+		want       string
+	}{
+		{"existing folder", custom, custom},
+		{"default", "", downloads},
+		{"missing folder", filepath.Join(home, "missing"), downloads},
+		{"path is a file", file, downloads},
+		{"relative path", ".", downloads},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := screenshotSaveFolder(tc.configured); got != tc.want {
+				t.Fatalf("save folder = %q, want %q", got, tc.want)
+			}
+		})
+	}
+	if err := os.Remove(downloads); err != nil {
+		t.Fatal(err)
+	}
+	if got := screenshotSaveFolder(""); got != home {
+		t.Fatalf("save folder without Downloads = %q, want %q", got, home)
+	}
+}
+
 func TestSaveScreenshotPreservesOriginalPNG(t *testing.T) {
 	data := testCopyPNG(0, 83, 61)
 	path := filepath.Join(t.TempDir(), "截图.png")

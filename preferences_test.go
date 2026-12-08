@@ -67,6 +67,7 @@ func TestPreferencesRoundTrip(t *testing.T) {
 
 	want.Shortcut = shortcut{Key: 0x16, Modifiers: modControl | modOption, Label: "6"}
 	want.CaptureSound = false
+	want.ScreenshotSaveFolder = filepath.Join(t.TempDir(), "截图 Archives")
 	want.ActiveAIConnection = "test"
 	want.AIConnections = []aiConnection{{ID: "test", Name: "Service", Protocol: aiCompletions, Endpoint: "https://example.test/v1", Model: "vision-mini"}}
 	if err := savePreferences(path, want); err != nil {
@@ -110,6 +111,9 @@ func TestPreferencesKeepShortcutFromOldResultModes(t *testing.T) {
 	}
 	if !got.CaptureSound {
 		t.Fatal("legacy preferences should use the default capture sound setting")
+	}
+	if got.ScreenshotSaveFolder != "" {
+		t.Fatalf("legacy preferences should use the default save folder, got %q", got.ScreenshotSaveFolder)
 	}
 }
 

@@ -15,6 +15,65 @@ func screenshotFilename(capturedAt time.Time) string {
 	return capturedAt.Format("SnipTick 2006-01-02 15.04.05") + ".png"
 }
 
+func isScreenshotSaveFolder(path string) bool {
+	if !filepath.IsAbs(path) {
+		return false
+	}
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}
+
+func screenshotSaveFolder(configured string) string {
+	if isScreenshotSaveFolder(configured) {
+		return configured
+	}
+	home, _ := os.UserHomeDir()
+	if downloads := filepath.Join(home, "Downloads"); isScreenshotSaveFolder(downloads) {
+		return downloads
+	}
+	return home
+}
+
+func (a *snipTick) chooseScreenshotSaveFolder() {
+	if a.choosingSaveFolder {
+		return
+	}
+	a.choosingSaveFolder = true
+	a.settings.Invalidate()
+	configured := a.prefs.ScreenshotSaveFolder
+	options := mygo.OpenDialogOptions{
+		Parent:            a.settings,
+		Title:             localized("Default Save Folder"),
+		ButtonLabel:       localized("Choose"),
+		Directory:         true,
+		CreateDirectories: true,
+	}
+	go func() {
+		options.DefaultPath = screenshotSaveFolder(configured)
+		paths, err := mygo.Dialog.Open(options)
+		mygo.RunOnMain(func() {
+			a.choosingSaveFolder = false
+			if a.quitting {
+				return
+			}
+			if err != nil {
+				log.Printf("choose screenshot save folder: %v", err)
+				a.status = localized("Couldn’t choose a save folder. Try again.")
+			} else if len(paths) > 0 {
+				a.setScreenshotSaveFolder(paths[0])
+				return
+			}
+			a.settings.Invalidate()
+		})
+	}()
+}
+
+func (a *snipTick) setScreenshotSaveFolder(folder string) {
+	a.prefs.ScreenshotSaveFolder = folder
+	a.status = ""
+	a.savePreferences()
+}
+
 func (s *previewStack) save(a *snipTick, item *previewItem) {
 	if s.saving != nil || a.capturing || !item.leaveAt.IsZero() || len(item.png) == 0 {
 		return
@@ -25,19 +84,15 @@ func (s *previewStack) save(a *snipTick, item *previewItem) {
 	s.schedule(a, now)
 	a.preview.Invalidate()
 
-	home, _ := os.UserHomeDir()
-	directory := filepath.Join(home, "Downloads")
-	if info, err := os.Stat(directory); err != nil || !info.IsDir() {
-		directory = home
-	}
+	configured := a.prefs.ScreenshotSaveFolder
 	options := mygo.SaveDialogOptions{
 		Title:             localized("Save Screenshot as PNG"),
-		DefaultPath:       filepath.Join(directory, screenshotFilename(item.created)),
 		ButtonLabel:       localized("Save"),
 		Filters:           []mygo.FileFilter{{Extensions: []string{"png"}}},
 		CreateDirectories: true,
 	}
 	go func() {
+		options.DefaultPath = filepath.Join(screenshotSaveFolder(configured), screenshotFilename(item.created))
 		path, err := mygo.Dialog.Save(options)
 		if err == nil && path != "" {
 			err = writeScreenshotPNG(path, item.png)
