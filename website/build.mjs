@@ -115,6 +115,7 @@ for (const { template, isHome, pages } of routeGroups) {
       currentLanguageName: locale.lang === 'pt-BR' ? 'Português' : locale.languageName,
       homePath: locale.path,
       guidePath: locale.path + 'guide/',
+      redactHeading: locale.guide.redactHeading,
       shareUrl: site + '/assets/share-' + locale.shareImage + '.jpg',
       releaseUrl,
       homebrewCommand,

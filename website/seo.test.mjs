@@ -146,6 +146,8 @@ test('the guide and its navigation work from static HTML, with the demo confined
     const home = await htmlFor(route.path);
     const guide = await htmlFor(route.guide);
     assert.ok(home.includes(`href="${route.guide}"`), route.path);
+    const hero = home.match(/<div class="hero-main">([\s\S]+?)<\/div>\s*<aside class="hero-rail">/)[1];
+    assert.ok(hero.includes(`href="${route.guide}#redact"`), route.path);
     assert.ok(home.includes('<script src="/demo.js" defer></script>'), route.path);
     assert.ok(guide.includes(`href="${route.path}#workbench"`), route.guide);
     assert.ok(guide.includes(`href="${release}"`), route.guide);
