@@ -23,8 +23,8 @@ const widthBtns = [...document.querySelectorAll('.width-btn')];
 
 // Panel 03: Redaction elements
 const redactionDemo = document.getElementById('redaction-demo');
-const maskStyles = [...redactionDemo.querySelectorAll('[data-mask-style]')];
-const maskTargets = [...redactionDemo.querySelectorAll('.redaction-target')];
+const maskStyles = redactionDemo?.querySelectorAll('[data-mask-style]') ?? [];
+const maskTargets = redactionDemo?.querySelectorAll('.redaction-target') ?? [];
 
 // Panel 04: Preview elements
 const floatCard = document.getElementById('float-card');

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { access, cp, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -63,6 +64,9 @@ test('every published page has a canonical URL and reciprocal alternatives for t
     const canonical = site + route.path;
     const title = html.match(/<title>([^<]+)<\/title>/)[1];
     const description = html.match(/<meta name="description" content="([^"]+)">/)[1];
+    const stylesheet = html.match(/<link rel="stylesheet" href="(\/styles\.([a-f0-9]{12})\.css)">/);
+    assert.ok(stylesheet, route.path);
+    assert.equal(createHash('sha256').update(await readFile(join(output, stylesheet[1]))).digest('hex').slice(0, 12), stylesheet[2]);
     const isGuide = route.path === route.guide;
     const alternatives = routes.filter(({ path, guide }) => (path === guide) === isGuide);
     assert.ok(html.includes(`<html lang="${route.lang}">`), route.path);
@@ -148,10 +152,12 @@ test('the guide and its navigation work from static HTML, with the demo confined
     assert.ok(home.includes(`href="${route.guide}"`), route.path);
     const hero = home.match(/<div class="hero-main">([\s\S]+?)<\/div>\s*<aside class="hero-rail">/)[1];
     assert.ok(hero.includes(`href="${route.guide}#redact"`), route.path);
-    assert.ok(home.includes('<script src="/demo.js" defer></script>'), route.path);
+    const demo = home.match(/<script src="(\/demo\.([a-f0-9]{12})\.js)" defer><\/script>/);
+    assert.ok(demo, route.path);
+    assert.equal(createHash('sha256').update(await readFile(join(output, demo[1]))).digest('hex').slice(0, 12), demo[2]);
     assert.ok(guide.includes(`href="${route.path}#workbench"`), route.guide);
     assert.ok(guide.includes(`href="${release}"`), route.guide);
-    assert.doesNotMatch(guide, /\/demo\.js|\/homebrew\.js|id="demo-copy"|id="brew-command"/);
+    assert.doesNotMatch(guide, /\/demo(?:\.[a-f0-9]{12})?\.js|\/homebrew\.js|id="demo-copy"|id="brew-command"/);
     for (const id of ['install', 'capture', 'redact', 'save', 'ocr', 'shortcut']) {
       assert.ok(guide.includes(`href="#${id}"`) && guide.includes(`id="${id}"`), route.guide);
     }
