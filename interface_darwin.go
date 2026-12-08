@@ -42,19 +42,6 @@ func settingsLanguageLabel(tag string) string {
 	return settingsLanguageLabels()[slices.Index(settingsLanguageTags[:], matched)]
 }
 
-func applySnipTickTheme(c *ui.Context) *ui.Theme {
-	accent := uint32(C.SNP_ACCENT_LIGHT)
-	if c.Theme().Dark {
-		accent = C.SNP_ACCENT_DARK
-	}
-	t := c.Theme().WithAccent(ui.RGB(uint8(accent>>16), uint8(accent>>8), uint8(accent)))
-	if c.Preferences().HighContrast {
-		t.Focus = t.Accent
-	}
-	c.SetTheme(t)
-	return t
-}
-
 type settingsPage int
 
 const (
@@ -80,19 +67,8 @@ func (a *snipTick) selectSettingsPage(page settingsPage) {
 }
 
 func (a *snipTick) settingsView(c *ui.Context) {
-	t := applySnipTickTheme(c)
-	titleColor := ui.Hex("#25252a")
-	if t.Dark {
-		t.Background = ui.Hex("#1c1c20")
-		t.Surface = ui.Hex("#28282e")
-		t.TextMuted = ui.Hex("#9898a2")
-	} else {
-		titleColor = ui.Hex("#ececef")
-		t.Background = ui.Hex("#f5f5f7")
-		t.Surface = ui.RGB(255, 255, 255)
-		t.TextMuted = ui.Hex("#6e6e73")
-	}
-	c.SetTheme(t)
+	applySnipTickTheme(c)
+	p := snipTickPalette(c)
 	c.OnShortcut(ui.Cmd, ui.KeyW, a.hideSettings)
 	bar := c.TitleBar()
 	titleHeight := max(bar.Height, settingsTitleBarHeight)
@@ -100,9 +76,10 @@ func (a *snipTick) settingsView(c *ui.Context) {
 
 	ui.Column(c).Fill().Children(func() {
 		ui.Row(c).Height(titleHeight).Shrink(0).Padding(0, titleInset).
-			AlignItems(ui.Center).Justify(ui.Center).Background(titleColor).
-			BorderWidth(0, 0, 1).BorderColor(settingsHairline(c)).DragWindow().Children(func() {
-			ui.Text(c, localized(appDisplayName()+" Settings")).FontSize(13).FontWeight(600).SingleLine()
+			AlignItems(ui.Center).Justify(ui.Center).Background(p.bgChrome).
+			BorderWidth(0, 0, 1).BorderColor(p.hairline).DragWindow().Children(func() {
+			ui.Text(c, localized(appDisplayName()+" Settings")).FontSize(dsTypeLabel).FontWeight(600).
+				TextColor(p.textPrimary).SingleLine()
 		})
 		a.settingsBody(c)
 	})
@@ -110,23 +87,21 @@ func (a *snipTick) settingsView(c *ui.Context) {
 
 func (a *snipTick) settingsBody(c *ui.Context) {
 	t := c.Theme()
+	p := snipTickPalette(c)
 	ui.Row(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
-		sidebar := ui.Hex("#ebebf0")
-		if t.Dark {
-			sidebar = ui.Hex("#222227")
-		}
+		sidebar := p.bgChrome
 		ui.Column(c).Width(settingsSidebarWidth).Shrink(0).Padding(14, 10).Gap(2).Background(sidebar).
-			BorderWidth(0, 1, 0, 0).BorderColor(settingsHairline(c)).
+			BorderWidth(0, 1, 0, 0).BorderColor(p.hairline).
 			Role(ui.RoleTabList).Label(localized("Settings Sections")).FocusGroup(ui.Vertical).Children(func() {
 			sections := []string{"Screenshot", "AI Connections", "System"}
 			for page, label := range sections {
-				p := settingsPage(page)
-				selected := a.settingsPage == p
+				pSection := settingsPage(page)
+				selected := a.settingsPage == pSection
 				tab := ui.ButtonBase(c.Key(label)).Role(ui.RoleTab).Label(localized(label)).AccessSelected(selected).
-					FillWidth().MinHeight(30).Padding(4, 8).Gap(7).Radius(7).
+					FillWidth().MinHeight(30).Padding(4, 8).Gap(7).Radius(dsRadiusSM).
 					Justify(ui.Start).AlignItems(ui.Center).
-					Transition(ui.ElementTransition{Duration: 140 * time.Millisecond, Colors: true}).
-					OnClick(func() { a.selectSettingsPage(p) }).
+					Transition(dsColorTransition(dsDurFast)).
+					OnClick(func() { a.selectSettingsPage(pSection) }).
 					OnShortcut(0, ui.KeyUp, func() {
 						a.settingsPageFocus = true
 						a.selectSettingsPage(settingsPage((page + len(sections) - 1) % len(sections)))
@@ -139,16 +114,16 @@ func (a *snipTick) settingsBody(c *ui.Context) {
 					tab.Focus()
 					a.settingsPageFocus = false
 				}
-				fg, bg, weight := t.Text, sidebar, 500
+				fg, bg, weight := p.textPrimary, sidebar, 500
 				switch {
 				case selected:
-					fg, bg, weight = t.Accent, sidebar.Mix(t.Accent, 0.10), 600
+					fg, bg, weight = p.accent, p.accentSoft, 600
 				case tab.Hovered():
-					bg = sidebar.Mix(t.Text, 0.045)
+					bg = p.surfaceMeta
 				}
 				tab.Background(bg).Children(func() {
-					ui.Text(c, localized(label)).Grow(1).MinWidth(0).FontSize(13).FontWeight(weight).TextColor(fg).Wrap()
-					if p == settingsAI {
+					ui.Text(c, localized(label)).Grow(1).MinWidth(0).FontSize(dsTypeLabel).FontWeight(weight).TextColor(fg).Wrap()
+					if pSection == settingsAI {
 						dot := a.aiStatusColor(t)
 						if dot == t.Accent && !c.Preferences().ReduceMotion {
 							elapsed := c.Now().UnixMilli() % 1200
@@ -156,14 +131,14 @@ func (a *snipTick) settingsBody(c *ui.Context) {
 							c.After(60 * time.Millisecond)
 						}
 						ui.Box(c).Size(6, 6).Shrink(0).Radius(3).Background(dot).
-							Transition(ui.ElementTransition{Duration: 140 * time.Millisecond, Colors: true})
+							Transition(dsColorTransition(dsDurFast))
 					}
 				})
 			}
 		})
 		pane := ui.Scroll(c.Key(a.settingsPage)).Grow(1).MinWidth(0).Role(ui.RoleTabPanel)
 		if !c.Preferences().ReduceMotion {
-			pane.Transition(ui.ElementTransition{Duration: 160 * time.Millisecond, Enter: &ui.Motion{X: 4, Opacity: 0.25}})
+			pane.Transition(dsTabPaneTransition(false))
 		}
 		pane.Children(func() {
 			ui.Column(c).AlignSelf(ui.Stretch).Shrink(0).Padding(16, settingsContentInset).Gap(10).Children(func() {
@@ -176,7 +151,7 @@ func (a *snipTick) settingsBody(c *ui.Context) {
 					a.screenshotSettingsView(c)
 				}
 				if a.status != "" && a.settingsPage != settingsAI {
-					ui.Text(c, a.status).FontSize(12).TextColor(t.Danger).Wrap()
+					ui.Text(c, a.status).FontSize(12).TextColor(p.danger).Wrap()
 				}
 			})
 		})
@@ -197,7 +172,6 @@ func (a *snipTick) screenshotSettingsView(c *ui.Context) {
 }
 
 func (a *snipTick) systemSettingsView(c *ui.Context) {
-	t := c.Theme()
 	if !a.permission {
 		a.capturePermissionNotice(c)
 	}
@@ -209,52 +183,44 @@ func (a *snipTick) systemSettingsView(c *ui.Context) {
 			ui.Divider(c).Background(settingsHairline(c))
 		}
 		settingsRow(c, localized("Screen Recording Permission"), func(string) {
-			label, color := localized("Not Authorized"), t.Warning
+			label, tone := localized("Not Authorized"), dsToneWarning
 			if a.permission {
-				label, color = localized("Allowed"), t.Success
+				label, tone = localized("Allowed"), dsToneSuccess
 			}
-			ui.Row(c).Gap(5).AlignItems(ui.Center).Padding(3, 8).Radius(10).
-				Background(t.Surface.Mix(color, 0.12)).Children(func() {
-				ui.Box(c).Size(5, 5).Radius(3).Background(color)
-				ui.Text(c, label).FontSize(11).TextColor(color.Mix(t.Text, 0.52))
-			})
+			dsStatusPill(c, label, tone, false, true, false)
 		})
 	})
 	settingsGroup(c, localized("Application"), func() { a.settingsFooter(c) })
 }
 
 func settingsGroup(c *ui.Context, label string, content func()) {
-	t := c.Theme()
-	ui.Column(c).Gap(5).Children(func() {
-		ui.Text(c, label).Padding(0, 10).FontSize(11).FontWeight(600).TextColor(t.TextMuted)
-		ui.Column(c).Padding(0, 12).Radius(10).Background(t.Surface).Border(1, settingsHairline(c)).Children(content)
+	p := snipTickPalette(c)
+	ui.Column(c).Gap(6).Children(func() {
+		ui.Text(c, label).Padding(0, 10).FontSize(dsTypeSection).FontWeight(600).TextColor(p.textTertiary)
+		ui.Column(c).Padding(0, 14).Radius(dsRadiusMD).Background(p.surfaceCard).Border(1, p.hairline).Children(content)
 	})
 }
 
 func settingsHairline(c *ui.Context) ui.Color {
-	t := c.Theme()
-	if c.Preferences().HighContrast {
-		return t.Border
-	}
-	if t.Dark {
-		return ui.RGBA(255, 255, 255, 0.075)
-	}
-	return ui.RGBA(0, 0, 0, 0.07)
+	return snipTickPalette(c).hairline
 }
 
 func settingsRow(c *ui.Context, label string, controls func(string)) {
-	ui.Row(c).MinHeight(settingsRowHeight).Gap(6).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, label).Grow(1).FontSize(13).FontWeight(500).Wrap()
+	p := snipTickPalette(c)
+	ui.Row(c).MinHeight(settingsRowHeight).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, label).Grow(1).MinWidth(0).FontSize(dsTypeLabel).FontWeight(500).TextColor(p.textPrimary).Wrap()
 		controls(label)
 	})
 }
 
 func (a *snipTick) shortcutSettingsRow(c *ui.Context) {
-	t := c.Theme()
+	p := snipTickPalette(c)
 	ui.Column(c).Children(func() {
 		selected := a.prefs.selectedShortcut()
 		settingsRow(c, localized("Screenshot Shortcut"), func(string) {
-			button := ui.Button(c, selected.displayLabel()).MinWidth(96).Height(26).Padding(0, 10).
+			button := ui.Button(c, selected.displayLabel()).MinWidth(96).Height(dsControlHeight).
+				Padding(0, 10).Radius(dsRadiusSM).FontSize(dsTypeControl).FontWeight(500).
+				Shrink(0).Transition(dsColorTransition(dsDurMicro)).
 				Label(localized("Record Screenshot Shortcut")).OnClick(func() {
 				if a.recording {
 					a.stopRecording()
@@ -263,21 +229,22 @@ func (a *snipTick) shortcutSettingsRow(c *ui.Context) {
 				}
 			})
 			if a.recording {
-				button.BorderColor(t.Accent).TextColor(t.Accent).FocusRing(true)
-				a.shortcutRecorderPopover(c, button)
+				button.BorderColor(p.accent).TextColor(p.accent).FocusRing(true)
 			}
+			a.shortcutRecorderPopover(c, button)
 			defaultKey := defaultScreenshotShortcut()
 			resetLabel := localized("Reset to Default")
-			ui.Button(c, "").Size(26, 26).Padding(0).Label(resetLabel).Tooltip(resetLabel).
+			ui.Button(c, "").Size(dsControlHeight, dsControlHeight).Padding(0).Radius(dsRadiusSM).Shrink(0).
+				Transition(dsColorTransition(dsDurMicro)).Label(resetLabel).Tooltip(resetLabel).
 				Disabled(!a.recording && a.registered && selected == defaultKey).OnClick(func() {
 				a.stopRecording()
 				a.setShortcut(defaultKey)
 			}).Children(func() {
-				ui.Icon(c, iconResetShortcut).Size(13, 13).TextColor(t.Text)
+				ui.Icon(c, iconResetShortcut).Size(13, 13).TextColor(p.textPrimary)
 			})
 		})
 		if a.shortcutError != "" {
-			ui.Text(c, a.shortcutError).Padding(0, 0, 7).FontSize(12).TextColor(t.Danger).Wrap()
+			ui.Text(c, a.shortcutError).Padding(0, 0, 8).FontSize(dsTypeCaption).TextColor(p.danger).Wrap()
 		}
 	})
 }
@@ -290,7 +257,7 @@ type shortcutRecordingFeedback struct {
 }
 
 func (a *snipTick) shortcutRecorderPopover(c *ui.Context, button ui.Element) {
-	t := c.Theme()
+	p := snipTickPalette(c)
 	feedback := a.recordingFeedback
 	if remaining := time.Until(feedback.pendingUntil); feedback.pending != 0 && remaining > 0 {
 		c.After(remaining)
@@ -298,14 +265,14 @@ func (a *snipTick) shortcutRecorderPopover(c *ui.Context, button ui.Element) {
 		feedback.pending = 0
 	}
 
-	prompt, promptColor := localized("Press a shortcut…"), t.Text
+	prompt, promptColor := localized("Press a shortcut…"), p.textPrimary
 	chord, key, tap := "⌘", "S", "⌃"
 	switch {
 	case feedback.invalid:
-		prompt, promptColor = localized("Try another shortcut"), t.Danger
+		prompt, promptColor = localized("Try another shortcut"), p.danger
 	case feedback.pending != 0:
 		tap = modifierSymbols(feedback.pending)
-		prompt, promptColor = fmt.Sprintf(localized("Press %s again"), tap), t.Accent
+		prompt, promptColor = fmt.Sprintf(localized("Press %s again"), tap), p.accent
 	case feedback.held != 0:
 		chord, key = modifierSymbols(feedback.held), localized("Key")
 	}
@@ -314,13 +281,16 @@ func (a *snipTick) shortcutRecorderPopover(c *ui.Context, button ui.Element) {
 	// down the native recorder when the user presses outside the popover.
 	open := a.recording
 	if ui.PopoverBase(c, button, &open, func(panel ui.Element) {
-		panel.AttachTo(button, ui.AnchorBottomEnd, ui.AnchorTopEnd).MarginTop(6).
-			Width(250).Padding(9).Gap(7).Radius(11).Background(t.Surface).
-			Border(1, t.Border).Shadow(0, 5, 18, 0, ui.RGBA(0, 0, 0, 0.2))
+		panel.AttachTo(button, ui.AnchorBottomEnd, ui.AnchorTopEnd).AttachedOrigin().AttachEdgeMargin(8).
+			MarginTop(6).Width(258).Padding(10).Gap(8).Radius(dsRadiusPopover).
+			Background(p.surfacePopover).Border(1, p.hairlineStrong).
+			Shadow(0, 1, 2, 0, p.shadowContact).
+			Shadow(0, 10, 26, -6, p.shadowPopover).
+			Transition(dsPopoverTransition(c.Preferences().ReduceMotion))
 		ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-			ui.Box(c).Size(5, 5).Radius(3).Background(t.Accent)
-			ui.Text(c, prompt).Grow(1).FontSize(12).FontWeight(600).TextColor(promptColor)
-			ui.Button(c, "Esc").Height(22).Padding(0, 5).FontSize(11).
+			ui.Box(c).Size(6, 6).Shrink(0).Radius(3).Background(p.accent).AccessHidden(true)
+			ui.Text(c, prompt).Grow(1).MinWidth(0).FontSize(12).FontWeight(600).TextColor(promptColor).SingleLine()
+			ui.Button(c, "Esc").Height(22).Padding(0, 6).Radius(dsRadiusXS).FontSize(10.5).Shrink(0).
 				Label(localized("Cancel")).OnClick(a.stopRecording)
 		})
 		ui.Row(c).Gap(6).Children(func() {
@@ -328,11 +298,11 @@ func (a *snipTick) shortcutRecorderPopover(c *ui.Context, button ui.Element) {
 			shortcutExample(c, localized("Double-Tap Modifier"), tap, "→", tap, feedback.pending != 0)
 		})
 		ui.Row(c).Padding(2, 2, 0).Gap(7).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, localized("Modifiers")).Grow(1).FontSize(10).TextColor(t.TextMuted)
+			ui.Text(c, localized("Modifiers")).Grow(1).FontSize(10.5).TextColor(p.textTertiary)
 			for _, modifier := range [...]uint32{modShift, modControl, modOption, modCommand} {
-				color := t.TextMuted
+				color := p.textTertiary
 				if (feedback.held|feedback.pending)&modifier != 0 {
-					color = t.Accent
+					color = p.accent
 				}
 				ui.Text(c, modifierSymbols(modifier)).FontSize(12).TextColor(color)
 			}
@@ -343,35 +313,39 @@ func (a *snipTick) shortcutRecorderPopover(c *ui.Context, button ui.Element) {
 }
 
 func shortcutExample(c *ui.Context, label, first, separator, second string, active bool) {
-	t := c.Theme()
-	background, ink := t.Surface.Mix(t.Text, 0.05), t.Text
+	p := snipTickPalette(c)
+	background, border, ink := p.surfaceRecessed, ui.Transparent, p.textPrimary
 	if active {
-		background, ink = t.Surface.Mix(t.Accent, 0.1), t.Accent
+		background, border, ink = p.accentSoft, p.accentBorder, p.accent
 	}
-	ui.Column(c).Grow(1).Basis(0).Padding(6, 4).Gap(3).AlignItems(ui.Center).
-		Radius(6).Background(background).Children(func() {
+	ui.Column(c).Grow(1).Basis(0).MinWidth(0).Padding(7, 6).Gap(4).AlignItems(ui.Center).
+		Radius(dsRadiusSM).Background(background).Border(1, border).
+		Transition(dsColorTransition(dsDurMicro)).Children(func() {
 		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-			shortcutKeycap(c, first, ink)
-			ui.Text(c, separator).FontSize(11).TextColor(t.TextMuted)
-			shortcutKeycap(c, second, ink)
+			shortcutKeycap(c, first, ink, active)
+			ui.Text(c, separator).FontSize(11).TextColor(p.textTertiary)
+			shortcutKeycap(c, second, ink, active)
 		})
-		ui.Text(c, label).FontSize(11).TextColor(t.TextMuted).SingleLine()
+		ui.Text(c, label).FontSize(10.5).TextColor(p.textSecondary).SingleLine()
 	})
 }
 
-func shortcutKeycap(c *ui.Context, key string, color ui.Color) {
-	t := c.Theme()
-	ui.Box(c).MinWidth(21).Height(21).Padding(0, 4).Center().Radius(4).
-		Background(t.Surface).Border(1, t.Border).Children(func() {
-		ui.Text(c, key).FontSize(12).FontWeight(600).TextColor(color).SingleLine()
+func shortcutKeycap(c *ui.Context, key string, color ui.Color, active bool) {
+	p := snipTickPalette(c)
+	border := p.borderControl
+	if active {
+		border = p.accentBorder
+	}
+	ui.Box(c).MinWidth(22).Height(22).Padding(0, 5).Center().Radius(dsRadiusXS).
+		Background(p.surfaceCard).Border(1, border).Children(func() {
+		ui.Text(c, key).FontSize(11.5).FontWeight(600).TextColor(color).SingleLine()
 	})
 }
 
 func (a *snipTick) languageSettingsRow(c *ui.Context) {
 	settingsRow(c, localized("Language"), func(label string) {
 		choices := settingsLanguageLabels()
-		if ui.Select(c, &a.language, choices[:]).Label(label).MinWidth(118).
-			Height(26).Padding(0, 10).FontSize(12).Changed() {
+		if dsSelect(c, &a.language, choices[:], label).Changed() {
 			tag := settingsLanguageTags[slices.Index(choices[:], a.language)]
 			a.settings.Update(func() {
 				mygo.App.SetLocale(tag)
@@ -382,64 +356,80 @@ func (a *snipTick) languageSettingsRow(c *ui.Context) {
 }
 
 func (a *snipTick) capturePermissionNotice(c *ui.Context) {
-	t := c.Theme()
-	ui.Column(c).Gap(7).Padding(11, 12).Radius(10).
-		Background(t.Background.Mix(t.Warning, 0.12)).Border(1, t.Background.Mix(t.Warning, 0.35)).
+	p := snipTickPalette(c)
+	ui.Column(c).Gap(7).Padding(11, 13).Radius(dsRadiusMD).
+		Background(p.warningSoft).Border(1, p.warningBorder).
 		Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, iconAlert).Size(13, 13).TextColor(t.Warning.Mix(t.Text, 0.40))
-				ui.Text(c, localized("Screen Recording Permission")).FontSize(13).Bold()
+				ui.Icon(c, iconAlert).Size(13, 13).TextColor(p.warning)
+				ui.Text(c, localized("Screen Recording Permission")).FontSize(dsTypeLabel).FontWeight(600).TextColor(p.textPrimary)
 			})
 			ui.Text(c, fmt.Sprintf(localized("Allow %s to record your screen in System Settings. Reopen the app if prompted."), appDisplayName())).
-				FontSize(12).TextColor(t.TextMuted).Wrap()
+				FontSize(12).TextColor(p.textSecondary).Wrap()
 			ui.Row(c).Gap(8).Children(func() {
-				ui.PrimaryButton(c, localized("Request Permission")).OnClick(func() { C.SNPRequestCaptureAccess() })
-				ui.Button(c, localized("Open System Settings")).OnClick(func() { C.SNPOpenCaptureSettings() })
+				dsPrimaryButton(c, localized("Request Permission")).OnClick(func() { C.SNPRequestCaptureAccess() })
+				dsButton(c, localized("Open System Settings")).OnClick(func() { C.SNPOpenCaptureSettings() })
 			})
 		})
 }
 
 func (a *snipTick) settingsFooter(c *ui.Context) {
-	t := c.Theme()
-	ui.Column(c).Gap(5).Padding(0, 4).Children(func() {
-		ui.Row(c).Gap(7).MinHeight(26).AlignItems(ui.Center).Children(func() {
-			if logo := appLogoBitmap(); logo != nil {
-				ui.Image(c, logo).Size(22, 22).Fit(ui.Contain).Label(localized("SnipTick Logo"))
-			}
-			version := localized("Unknown Version")
-			if display := formatDisplayVersion(a.version, buildCommit); display != "" {
-				version = fmt.Sprintf("%s %s", appDisplayName(), display)
-			}
-			ui.Text(c, version).Grow(1).FontSize(12).TextColor(t.TextMuted).Wrap()
-			ui.Link(c, localized("Website ↗"), "").FontSize(12).Label(localized("Visit the SnipTick website")).OnClick(func() {
-				url := snipTickWebsiteURL
-				if mygo.App.Locale() == "zh-Hans" {
-					url += "zh-CN/"
+	p := snipTickPalette(c)
+	dev := isDevelopmentBuild()
+	ui.Column(c).Padding(12, 0).Gap(4).Children(func() {
+		ui.Row(c).MinHeight(dsAppRowMinHeight - 24).GapX(12).GapY(8).AlignItems(ui.Center).Wrap().Children(func() {
+			ui.Row(c).Grow(1).MinWidth(160).Gap(12).AlignItems(ui.Center).Children(func() {
+				if logo := appLogoBitmap(); logo != nil {
+					ui.Image(c, logo).Size(32, 32).Shrink(0).Fit(ui.Contain).Label(localized("SnipTick Logo"))
 				}
-				message := localized("Couldn’t open the website. Try again.")
-				if err := mygo.Shell.OpenExternal(url); err != nil {
-					a.status = message
-				} else if a.status == message {
-					a.status = ""
-				}
-				a.settings.Invalidate()
+				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+					ui.Row(c).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, "SnipTick").FontSize(dsTypeLabel).FontWeight(600).TextColor(p.textPrimary).SingleLine()
+						if dev {
+							dsMetaTag(c, "Dev", true)
+						}
+					})
+					version := localized("Unknown Version")
+					if display := formatDisplayVersion(a.version, buildCommit); display != "" {
+						version = fmt.Sprintf(localized("Version %s"), display)
+					}
+					ui.Text(c, version).Font(dsFontMono).FontSize(dsTypeMeta).FontFeatures("tnum").
+						TextColor(p.textSecondary).SingleLine().TruncateMiddle().Tooltip(version)
+				})
 			})
-			checkLabel := localized("Check for Updates")
-			if a.checking {
-				checkLabel = localized("Checking…")
-				// Show the pending state even when a fast reply coalesces with the click frame.
-				c.After(100 * time.Millisecond)
-			}
-			dev := isDevelopmentBuild()
-			button := ui.Button(c, checkLabel).Height(26).Padding(0, 10).FontSize(12).
-				Disabled(dev || a.checking || a.installingUpdate || a.version == "").
-				OnClick(func() { a.checkForUpdate(true) })
-			if dev {
-				button.Tooltip(localized("Rebuild SnipTick Dev to update it."))
-			}
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
+				dsLinkButton(c, localized("Website ↗"), localized("Visit the SnipTick website")).OnClick(func() {
+					url := snipTickWebsiteURL
+					if mygo.App.Locale() == "zh-Hans" {
+						url += "zh-CN/"
+					}
+					message := localized("Couldn’t open the website. Try again.")
+					if err := mygo.Shell.OpenExternal(url); err != nil {
+						a.status = message
+					} else if a.status == message {
+						a.status = ""
+					}
+					a.settings.Invalidate()
+				})
+				checkLabel := localized("Check for Updates")
+				if a.checking {
+					checkLabel = localized("Checking…")
+					// Show the pending state even when a fast reply coalesces with the click frame.
+					c.After(100 * time.Millisecond)
+				}
+				button := dsButton(c, checkLabel).
+					Disabled(dev || a.checking || a.installingUpdate || a.version == "").
+					OnClick(func() { a.checkForUpdate(true) })
+				if dev {
+					button.Tooltip(localized("Rebuild SnipTick Dev to update it."))
+				}
+			})
 		})
 		if a.updateText != "" {
-			ui.Text(c, a.updateText).FontSize(12).TextColor(t.TextMuted).Wrap()
+			ui.Text(c, a.updateText).Padding(0, 0, 0, 44).FontSize(dsTypeCaption).TextColor(p.textSecondary).Wrap()
+		} else if dev {
+			ui.Text(c, localized("Rebuild SnipTick Dev to update it.")).Padding(0, 0, 0, 44).
+				FontSize(dsTypeCaption).TextColor(p.textTertiary).Wrap()
 		}
 	})
 }

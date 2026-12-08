@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"image/color"
 	"image/png"
 	"math"
@@ -199,12 +200,18 @@ func TestSettingsPermissionAndShortcutFeedback(t *testing.T) {
 			if math.Abs(float64(website.Bounds.Y+website.Bounds.H/2-footerCenter)) > 1 {
 				t.Error("expected the website link centered vertically with the footer icon")
 			}
-			version := appDisplayName() + " " + formatDisplayVersion(a.version, buildCommit)
-			for _, text := range []string{version, localized("Check for Updates")} {
-				box, found := view.Find(text)
-				if !found || math.Abs(float64(box.Y+box.H/2-footerCenter)) > 1 {
-					t.Errorf("expected %q centered vertically with the footer icon", text)
-				}
+			checkBtn, found := view.Find(localized("Check for Updates"))
+			if !found || math.Abs(float64(checkBtn.Y+checkBtn.H/2-footerCenter)) > 1 {
+				t.Errorf("expected %q centered vertically with the footer icon", localized("Check for Updates"))
+			}
+			nameBox, foundName := view.Find("SnipTick")
+			versionText := fmt.Sprintf(localized("Version %s"), formatDisplayVersion(a.version, buildCommit))
+			verBox, foundVer := view.Find(versionText)
+			if !foundName || !foundVer || verBox.Y <= nameBox.Y {
+				t.Errorf("expected two-line app identity (SnipTick above %q), got name=%v ver=%v", versionText, nameBox, verBox)
+			}
+			if _, devBadge := view.Find("Dev"); devBadge != isDevelopmentBuild() {
+				t.Errorf("unexpected Dev channel badge visibility: got %v, want %v", devBadge, isDevelopmentBuild())
 			}
 
 			permission, _ := view.Find(localized("Screen Recording Permission"))
@@ -269,7 +276,7 @@ func TestSettingsLightSurfaces(t *testing.T) {
 		want color.RGBA
 	}{
 		{"title bar", 120, 12, color.RGBA{0xec, 0xec, 0xef, 0xff}},
-		{"sidebar background", 8, y, color.RGBA{0xeb, 0xeb, 0xf0, 0xff}},
+		{"sidebar background", 8, y, color.RGBA{0xec, 0xec, 0xef, 0xff}},
 		{"window background", settingsSidebarWidth + 4, y, color.RGBA{0xf5, 0xf5, 0xf7, 0xff}},
 		{"settings group", settingsSidebarWidth + settingsContentInset + 10, y, color.RGBA{0xff, 0xff, 0xff, 0xff}},
 	} {
@@ -325,11 +332,14 @@ func TestAISettingsSidebarAndConnectionForm(t *testing.T) {
 	if _, found := view.Find(localized("Current")); !found {
 		t.Fatal("expected the selected connection to be marked")
 	}
-	if _, found := view.Find(localized("Ready") + " ·"); !found {
-		t.Fatal("expected the saved model and billing source to be ready")
+	if _, found := view.Find(localized("Current Model")); !found {
+		t.Fatal("expected the pinned current card to show structured model specs")
 	}
 	if _, found := view.Find("vision-mini"); !found {
 		t.Fatal("expected the selected model ID to be visible without hovering")
+	}
+	if _, found := view.Find(localized("Provider Billing")); !found {
+		t.Fatal("expected the pinned current card to show billing metadata")
 	}
 	menu, found := view.AccessByRole(ui.RoleMenuButton, localized("Connection Actions")+" OpenAI")
 	if !found || menu.Bounds.W > 46 {
