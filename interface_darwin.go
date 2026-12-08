@@ -176,6 +176,23 @@ func (a *snipTick) screenshotSettingsView(c *ui.Context) {
 		ui.Divider(c).Background(settingsHairline(c))
 		a.screenshotSaveFolderSettingsRow(c)
 	})
+	settingsGroup(c, localized("Redaction"), func() {
+		a.aiRedactionSettingsRow(c)
+	})
+}
+
+func (a *snipTick) aiRedactionSettingsRow(c *ui.Context) {
+	p := snipTickPalette(c)
+	ui.Column(c).Children(func() {
+		settingsRow(c, localized("AI Auto-Redaction"), func(label string) {
+			if ui.Switch(c, &a.prefs.AIRedaction).Label(label).Changed() {
+				a.status = ""
+				a.savePreferences()
+			}
+		})
+		ui.Text(c, localized("When using Redact, sends the current selection to your configured AI to find additional sensitive areas. Local detection still runs when off or without a verified AI connection.")).
+			Padding(0, 0, 10).FontSize(dsTypeCaption).TextColor(p.textSecondary).Wrap()
+	})
 }
 
 func (a *snipTick) screenshotSaveFolderSettingsRow(c *ui.Context) {

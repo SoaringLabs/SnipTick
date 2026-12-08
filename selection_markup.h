@@ -2,6 +2,7 @@
 
 #import <AppKit/AppKit.h>
 #include <stdint.h>
+#import "redaction.h"
 
 typedef NS_ENUM(NSInteger, SNPMarkupShape) {
     SNPMarkupShapeRectangle = 0,
@@ -25,7 +26,10 @@ typedef NS_ENUM(NSInteger, SNPMarkupAction) {
     SNPMarkupActionRecognizeText,
 };
 
-typedef void (^SNPMarkupCompletion)(SNPMarkupAction action, NSArray<SNPMarkupOutline *> *outlines, CGFloat imageShortSide);
+typedef void (^SNPMarkupCompletion)(SNPMarkupAction action,
+                                    NSArray<SNPMarkupOutline *> *outlines,
+                                    NSArray<SNPRedactionMark *> *redactions,
+                                    CGFloat imageShortSide);
 
 BOOL SNPShowMarkupEditor(NSPanel *selectionPanel, NSArray<NSPanel *> *otherPanels, CGRect selectionFrame, SNPMarkupCompletion completion);
 void SNPSetMarkupImage(CGImageRef image);

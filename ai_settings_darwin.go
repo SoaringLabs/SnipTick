@@ -576,19 +576,49 @@ func (a *aiSettings) browserAuthPending() bool {
 	return a.codexJob != nil && a.codexJob.signIn
 }
 
+func (a *snipTick) readyAIConnection() (aiConnection, bool) {
+	conn, ok := a.aiConnection(a.prefs.ActiveAIConnection)
+	return conn, ok && conn.verified() && a.ai.jobs[conn.ID] == nil
+}
+
+func (a *snipTick) prepareRedactionAI() {
+	a.cancelRedactionAIPreparation()
+	if a.prefs.AIRedaction {
+		if conn, ok := a.readyAIConnection(); ok && conn.Protocol == aiCodex {
+			a.redactionCodex = (aiCodexBackend{email: conn.Account}).prepare()
+		}
+	}
+}
+
+func (a *snipTick) cancelRedactionAIPreparation() {
+	if a.redactionCodex != nil {
+		a.redactionCodex.cancel()
+		a.redactionCodex = nil
+	}
+}
+
 // currentAIAnalyzer snapshots the user-selected connection on the main thread.
 // The returned function performs a single request and can run off the UI thread.
 func (a *snipTick) currentAIAnalyzer() (func(context.Context, []byte) (aiDetection, error), bool) {
-	conn, ok := a.aiConnection(a.prefs.ActiveAIConnection)
-	if !ok || !conn.verified() || a.ai.jobs[conn.ID] != nil {
+	conn, ok := a.readyAIConnection()
+	if !ok {
 		return nil, false
 	}
+	prepared := a.redactionCodex
+	model := aiModel{ID: conn.Model, Effort: conn.Effort}
 	return func(ctx context.Context, png []byte) (aiDetection, error) {
+		// Bound both HTTP and the Codex app-server from the time analysis starts.
+		ctx, cancel := context.WithTimeout(ctx, aiRequestTimeout)
+		defer cancel()
+		if prepared != nil && conn.Protocol == aiCodex && prepared.backend.email == conn.Account {
+			detection, _, err := prepared.detect(ctx, model, png)
+			return detection, err
+		}
 		backend, err := aiBackendFor(conn)
 		if err != nil {
 			return aiDetection{}, err
 		}
-		detection, _, err := backend.detect(ctx, aiModel{ID: conn.Model, Effort: conn.Effort}, png)
+		detection, _, err := backend.detect(ctx, model, png)
 		return detection, err
 	}, true
 }

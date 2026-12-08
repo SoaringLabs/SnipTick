@@ -56,6 +56,7 @@ type snipTick struct {
 	settingsPageFocus  bool
 	choosingSaveFolder bool
 	ai                 aiSettings
+	redactionCodex     *aiCodexPreparation
 
 	loginItemStatus  int
 	loginItemEnabled bool
@@ -176,6 +177,8 @@ func (a *snipTick) ready() {
 		a.quitting = true
 		a.stopRecording()
 		a.cancelAIJobs()
+		cancelAllRedactionScans()
+		a.cancelRedactionAIPreparation()
 		a.previews.stopTimer()
 	})
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) { a.tray.Destroy() })
@@ -232,6 +235,8 @@ func (a *snipTick) beginCapture(fromShortcut bool, mode C.SNPSelectionMode) {
 		}
 	}
 	a.stopRecording()
+	cancelAllRedactionScans()
+	a.prepareRedactionAI()
 	a.capturing = true
 	C.SNPHideLargePreview()
 	if len(a.previews.items) > 0 {
@@ -264,7 +269,9 @@ func (a *snipTick) savePreferences() {
 		log.Printf("save preferences: %v", err)
 		a.status = localized("Settings took effect but couldn’t be saved.")
 	}
-	a.settings.Invalidate()
+	if a.settings != nil {
+		a.settings.Invalidate()
+	}
 }
 
 func (a *snipTick) setShortcut(next shortcut) {
@@ -375,16 +382,19 @@ func SNPShortcutRecordInvalid() {
 //export SNPSelectionCancelled
 func SNPSelectionCancelled() {
 	app.capturing = false
+	app.cancelRedactionAIPreparation()
 	app.previews.syncWindow(&app)
 }
 
 //export SNPSelectionCompletedForText
 func SNPSelectionCompletedForText() {
 	app.capturing = false
+	app.cancelRedactionAIPreparation()
 }
 
 //export SNPSelectionFinished
 func SNPSelectionFinished(png unsafe.Pointer, pngSize C.int, thumb unsafe.Pointer, thumbW, thumbH, width, height C.int, display C.uint, clipboard C.SNPClipboardResult, message *C.char) {
+	app.cancelRedactionAIPreparation()
 	var pngBytes []byte
 	if png != nil && pngSize > 0 {
 		pngBytes = C.GoBytes(png, pngSize)

@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "native.h"
+#include "redaction.h"
 #include "screenshot_text.h"
 #include "selection_markup.h"
 #include "_cgo_export.h"
@@ -1370,8 +1371,11 @@ static BOOL DrawMarkupOutline(CGContextRef context, CGColorSpaceRef sRGB, CGSize
     return YES;
 }
 
-static CGImageRef CopyImageWithMarkup(CGImageRef original, NSArray<SNPMarkupOutline *> *outlines, CGFloat imageShortSide) {
-    if (!isfinite(imageShortSide) || imageShortSide <= 0) return NULL;
+static CGImageRef CopyImageWithMarkupAndRedactions(CGImageRef original,
+                                                   NSArray<SNPMarkupOutline *> *outlines,
+                                                   NSArray<SNPRedactionMark *> *redactions,
+                                                   CGFloat imageShortSide) {
+    if (outlines.count > 0 && (!isfinite(imageShortSide) || imageShortSide <= 0)) return NULL;
     size_t width = CGImageGetWidth(original);
     size_t height = CGImageGetHeight(original);
     CGColorSpaceRef sRGB = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
@@ -1391,13 +1395,21 @@ static CGImageRef CopyImageWithMarkup(CGImageRef original, NSArray<SNPMarkupOutl
     CGContextSetBlendMode(context, kCGBlendModeNormal);
 
     CGSize imageSize = CGSizeMake(width, height);
-    CGFloat pixelsPerPoint = MIN(width, height) / imageShortSide;
-    for (SNPMarkupOutline *outline in outlines) {
-        if (!DrawMarkupOutline(context, sRGB, imageSize, pixelsPerPoint, outline)) {
-            CGContextRelease(context);
-            CGColorSpaceRelease(sRGB);
-            return NULL;
+    if (outlines.count > 0) {
+        CGFloat pixelsPerPoint = MIN(width, height) / imageShortSide;
+        for (SNPMarkupOutline *outline in outlines) {
+            if (!DrawMarkupOutline(context, sRGB, imageSize, pixelsPerPoint, outline)) {
+                CGContextRelease(context);
+                CGColorSpaceRelease(sRGB);
+                return NULL;
+            }
         }
+    }
+
+    if (redactions.count > 0 && !SNPDrawRedactionMarks(context, original, sRGB, imageSize, redactions)) {
+        CGContextRelease(context);
+        CGColorSpaceRelease(sRGB);
+        return NULL;
     }
 
     CGImageRef marked = CGBitmapContextCreateImage(context);
@@ -1407,7 +1419,10 @@ static CGImageRef CopyImageWithMarkup(CGImageRef original, NSArray<SNPMarkupOutl
 }
 
 #ifdef SNP_ENABLE_TEST_SUPPORT
-void *SNPCopyMarkedPNG(const void *bytes, size_t len, const SNPMarkupTestOutline *outlines, size_t count, int *outLen) {
+void *SNPCopyComposedPNG(const void *bytes, size_t len,
+                         const SNPMarkupTestOutline *outlines, size_t outlineCount,
+                         const SNPRedactionTestMark *redactions, size_t redactionCount,
+                         int *outLen) {
     *outLen = 0;
     @autoreleasepool {
         NSData *sourceData = [NSData dataWithBytesNoCopy:(void *)bytes length:len freeWhenDone:NO];
@@ -1417,8 +1432,8 @@ void *SNPCopyMarkedPNG(const void *bytes, size_t len, const SNPMarkupTestOutline
         CFRelease(source);
         if (!original) return NULL;
 
-        NSMutableArray<SNPMarkupOutline *> *marks = [NSMutableArray arrayWithCapacity:count];
-        for (size_t i = 0; i < count; i++) {
+        NSMutableArray<SNPMarkupOutline *> *marks = [NSMutableArray arrayWithCapacity:outlineCount];
+        for (size_t i = 0; i < outlineCount; i++) {
             SNPMarkupTestOutline mark = outlines[i];
             [marks addObject:[[SNPMarkupOutline alloc]
                 initWithBounds:CGRectMake(mark.left, mark.top, mark.right-mark.left, mark.bottom-mark.top)
@@ -1426,17 +1441,71 @@ void *SNPCopyMarkedPNG(const void *bytes, size_t len, const SNPMarkupTestOutline
                            rgb:mark.rgb
                          shape:mark.shape]];
         }
-        CGImageRef marked = CopyImageWithMarkup(original, marks, 1);
+        NSMutableArray<SNPRedactionMark *> *redactionMarks = [NSMutableArray arrayWithCapacity:redactionCount];
+        for (size_t i = 0; i < redactionCount; i++) {
+            SNPRedactionTestMark rm = redactions[i];
+            [redactionMarks addObject:[[SNPRedactionMark alloc]
+                initWithBounds:CGRectMake(rm.left, rm.top, rm.right - rm.left, rm.bottom - rm.top)
+                         style:(SNPRedactionStyle)rm.style
+                        origin:SNPRedactionOriginManual]];
+        }
+        CGImageRef composed = CopyImageWithMarkupAndRedactions(original, marks, redactionMarks, 1);
         CGImageRelease(original);
-        if (!marked) return NULL;
-        NSData *png = PNGData(marked);
-        CGImageRelease(marked);
+        if (!composed) return NULL;
+        NSData *png = PNGData(composed);
+        CGImageRelease(composed);
         if (!png.length || png.length > INT_MAX) return NULL;
         void *result = malloc(png.length);
         if (!result) return NULL;
         memcpy(result, png.bytes, png.length);
         *outLen = (int)png.length;
         return result;
+    }
+}
+
+void *SNPCopyMarkedPNG(const void *bytes, size_t len, const SNPMarkupTestOutline *outlines, size_t count, int *outLen) {
+    return SNPCopyComposedPNG(bytes, len, outlines, count, NULL, 0, outLen);
+}
+
+void *SNPCopyLocalRedactionRectsFromPNG(const void *bytes, size_t len, size_t *outCount, bool *outFailed) {
+    if (outCount) *outCount = 0;
+    if (outFailed) *outFailed = false;
+    if (!bytes || len == 0) {
+        if (outFailed) *outFailed = true;
+        return NULL;
+    }
+    @autoreleasepool {
+        NSData *sourceData = [NSData dataWithBytesNoCopy:(void *)bytes length:len freeWhenDone:NO];
+        CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)sourceData, NULL);
+        if (!source) {
+            if (outFailed) *outFailed = true;
+            return NULL;
+        }
+        CGImageRef img = CGImageSourceCreateImageAtIndex(source, 0, NULL);
+        CFRelease(source);
+        if (!img) {
+            if (outFailed) *outFailed = true;
+            return NULL;
+        }
+        SNPRedactionRect *rects = SNPCopyLocalRedactionRects((uintptr_t)img, outCount, outFailed);
+        CGImageRelease(img);
+        return rects;
+    }
+}
+
+void *SNPCopyTestCloudPNGFromPNG(const void *bytes, size_t len, size_t *outLen) {
+    if (outLen) *outLen = 0;
+    if (!bytes || len == 0) return NULL;
+    @autoreleasepool {
+        NSData *sourceData = [NSData dataWithBytesNoCopy:(void *)bytes length:len freeWhenDone:NO];
+        CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)sourceData, NULL);
+        if (!source) return NULL;
+        CGImageRef img = CGImageSourceCreateImageAtIndex(source, 0, NULL);
+        CFRelease(source);
+        if (!img) return NULL;
+        void *png = SNPCopyCloudRedactionPNG((uintptr_t)img, outLen);
+        CGImageRelease(img);
+        return png;
     }
 }
 #endif
@@ -1604,15 +1673,18 @@ static void ReturnCapture(NSData *png, NSData *thumbnail, int thumbW, int thumbH
     });
 }
 
-static void EncodeCapture(CGImageRef image, NSArray<SNPMarkupOutline *> *outlines,
-                          CGFloat imageShortSide, CGDirectDisplayID displayID) {
+static void EncodeCapture(CGImageRef image,
+                          NSArray<SNPMarkupOutline *> *outlines,
+                          NSArray<SNPRedactionMark *> *redactions,
+                          CGFloat imageShortSide,
+                          CGDirectDisplayID displayID) {
     NSInteger clipboardChangeCount = NSPasteboard.generalPasteboard.changeCount;
     CGImageRetain(image);
     dispatch_queue_t queue = dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0);
     dispatch_async(queue, ^{
         CGImageRef output = image;
-        if (outlines.count) {
-            output = CopyImageWithMarkup(image, outlines, imageShortSide);
+        if (outlines.count || redactions.count) {
+            output = CopyImageWithMarkupAndRedactions(image, outlines, redactions, imageShortSide);
             CGImageRelease(image);
             if (!output) {
                 ReturnCapture(nil, nil, 0, 0, 0, 0, displayID, 0, SNPLocalized(@"Couldn’t create a PNG screenshot."));
@@ -1658,19 +1730,42 @@ static SNPMarkupCapture *BeginMarkupCapture(NSScreen *screen, CGRect selectionFr
         if (candidate != panel) [otherPanels addObject:candidate];
     }
     // Swap the contents of the visible panels synchronously. The capture source is supplied separately.
-    if (!SNPShowMarkupEditor(panel, otherPanels, selectionFrame, ^(SNPMarkupAction action, NSArray<SNPMarkupOutline *> *outlines, CGFloat imageShortSide) {
+    if (!SNPShowMarkupEditor(panel, otherPanels, selectionFrame, ^(SNPMarkupAction action,
+                                                                   NSArray<SNPMarkupOutline *> *outlines,
+                                                                   NSArray<SNPRedactionMark *> *redactions,
+                                                                   CGFloat imageShortSide) {
         if (activeMarkupCapture != capture) return;
         activeMarkupCapture = nil;
         if (action == SNPMarkupActionRecognizeText && capture.image) {
-            // AppKit is still handling the mouse event on the selection panel.
-            // Let it finish moving focus before presenting the text window.
-            dispatch_async(dispatch_get_main_queue(), ^{
-                capturing = NO;
-                SNPSelectionCompletedForText();
-                SNPShowScreenshotTextWindow((__bridge CGImageRef)capture.image, screen);
-            });
+            if (outlines.count > 0 || redactions.count > 0) {
+                CGImageRef sourceImage = (__bridge CGImageRef)capture.image;
+                CGImageRetain(sourceImage);
+                dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
+                    CGImageRef flattened = CopyImageWithMarkupAndRedactions(sourceImage, outlines, redactions, imageShortSide);
+                    CGImageRelease(sourceImage);
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        if (!flattened) {
+                            ReturnCapture(nil, nil, 0, 0, 0, 0, capture.displayID, 0,
+                                          SNPLocalized(@"Couldn’t create a PNG screenshot."));
+                            return;
+                        }
+                        capturing = NO;
+                        SNPSelectionCompletedForText();
+                        SNPShowScreenshotTextWindow(flattened, screen);
+                        CGImageRelease(flattened);
+                    });
+                });
+            } else {
+                // AppKit is still handling the mouse event on the selection panel.
+                // Let it finish moving focus before presenting the text window.
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    capturing = NO;
+                    SNPSelectionCompletedForText();
+                    SNPShowScreenshotTextWindow((__bridge CGImageRef)capture.image, screen);
+                });
+            }
         } else if (action == SNPMarkupActionCopyImage && capture.image) {
-            EncodeCapture((__bridge CGImageRef)capture.image, outlines, imageShortSide, capture.displayID);
+            EncodeCapture((__bridge CGImageRef)capture.image, outlines, redactions, imageShortSide, capture.displayID);
         } else if (capture.error) {
             ReturnCapture(nil, nil, 0, 0, 0, 0, capture.displayID, 0, capture.error);
         } else {

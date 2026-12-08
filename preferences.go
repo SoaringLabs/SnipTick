@@ -84,6 +84,7 @@ type preferences struct {
 	Shortcut             shortcut       `json:"shortcut"`
 	PendingShortcut      *shortcut      `json:"pending_shortcut,omitempty"`
 	CaptureSound         bool           `json:"capture_sound"`
+	AIRedaction          bool           `json:"ai_redaction"`
 	ScreenshotSaveFolder string         `json:"screenshot_save_folder,omitempty"`
 	AIConnections        []aiConnection `json:"ai_connections,omitempty"`
 	ActiveAIConnection   string         `json:"active_ai_connection,omitempty"`
@@ -98,7 +99,7 @@ func (p preferences) selectedShortcut() shortcut {
 }
 
 func defaultPreferences() preferences {
-	return preferences{Shortcut: defaultScreenshotShortcut(), CaptureSound: true}
+	return preferences{Shortcut: defaultScreenshotShortcut(), CaptureSound: true, AIRedaction: true}
 }
 
 func preferencesPath() (string, error) {

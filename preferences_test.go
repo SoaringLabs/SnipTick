@@ -112,6 +112,9 @@ func TestPreferencesKeepShortcutFromOldResultModes(t *testing.T) {
 	if !got.CaptureSound {
 		t.Fatal("legacy preferences should use the default capture sound setting")
 	}
+	if !got.AIRedaction {
+		t.Fatal("legacy preferences missing ai_redaction should default to enabled")
+	}
 	if got.ScreenshotSaveFolder != "" {
 		t.Fatalf("legacy preferences should use the default save folder, got %q", got.ScreenshotSaveFolder)
 	}
@@ -188,4 +191,58 @@ func TestInvalidPendingShortcutPreservesActiveShortcut(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("loadPreferences = %+v, %v; want %+v", got, err, want)
 	}
+}
+
+func TestAIRedactionPreferenceMigrationAndExplicitFalsePersistence(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "preferences.json")
+	if err := os.WriteFile(path, []byte(`{"shortcut":{"key":21,"modifiers":2560,"label":"4"},"capture_sound":true}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := loadPreferences(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !loaded.AIRedaction {
+		t.Fatal("existing stored preferences without ai_redaction should default to true")
+	}
+
+	loaded.AIRedaction = false
+	if err := savePreferences(path, loaded); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(raw) == "" || !containsSubstring(string(raw), `"ai_redaction":false`) {
+		t.Fatalf("expected explicit false persisted in JSON, got %s", string(raw))
+	}
+	reloaded, err := loadPreferences(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.AIRedaction {
+		t.Fatal("explicit false ai_redaction must remain false across reload")
+	}
+
+	reloaded.AIRedaction = true
+	if err := savePreferences(path, reloaded); err != nil {
+		t.Fatal(err)
+	}
+	reloadedTrue, err := loadPreferences(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reloadedTrue.AIRedaction {
+		t.Fatal("explicit true ai_redaction must remain true across reload")
+	}
+}
+
+func containsSubstring(s, sub string) bool {
+	for i := 0; i+len(sub) <= len(s); i++ {
+		if s[i:i+len(sub)] == sub {
+			return true
+		}
+	}
+	return false
 }

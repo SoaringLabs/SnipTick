@@ -255,3 +255,30 @@
 "Specify Model…" = "指定模型…";
 "Replace API Key or Address" = "更换 Key / 地址";
 "Remove" = "移除";
+
+/* Redaction */
+"Redaction" = "隐私打码";
+"AI Auto-Redaction" = "AI 自动打码";
+"When using Redact, sends the current selection to your configured AI to find additional sensitive areas. Local detection still runs when off or without a verified AI connection." = "使用打码时，会将当前截图选区发送到已配置的 AI 以补充识别敏感信息。关闭或未配置已验证的 AI 连接时，仅在本地识别。";
+"Redact" = "打码";
+"Stop Redacting" = "退出打码";
+"Redact Screenshot" = "在截图上打码";
+"Redaction Options" = "打码选项";
+"Redaction Style" = "遮挡样式";
+"Mosaic" = "马赛克";
+"Solid" = "纯色";
+"Clear Auto" = "撤回自动";
+"Clear Automatic Redactions" = "清除自动打码";
+"Restore Automatic Redactions" = "恢复自动打码";
+"Keep manual redactions only" = "仅保留手动打码";
+"Remove Selected Redaction" = "移除所选打码";
+"Scanning…" = "识别中…";
+"Auto %d" = "自动 %d";
+"Auto %d · Scanning…" = "自动 %d · 识别中…";
+"Auto %d · Cloud unavailable" = "自动 %d · 云端不可用";
+"Cloud unavailable" = "云端不可用";
+"Detection unavailable" = "自动识别不可用";
+"No redactions suggested" = "没有打码建议";
+"Manual %d" = "手动 %d";
+"Auto %d · Manual %d" = "自动 %d · 手动 %d";
+"Auto cleared" = "已撤回自动";

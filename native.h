@@ -66,7 +66,17 @@ typedef struct {
     uint32_t rgb;
     int shape;
 } SNPMarkupTestOutline;
+typedef struct {
+    double left, top, right, bottom;
+    int style;
+} SNPRedactionTestMark;
 void *SNPCopyMarkedPNG(const void *bytes, size_t len, const SNPMarkupTestOutline *outlines, size_t count, int *outLen);
+void *SNPCopyComposedPNG(const void *bytes, size_t len,
+                         const SNPMarkupTestOutline *outlines, size_t outlineCount,
+                         const SNPRedactionTestMark *redactions, size_t redactionCount,
+                         int *outLen);
+void *SNPCopyLocalRedactionRectsFromPNG(const void *bytes, size_t len, size_t *outCount, bool *outFailed);
+void *SNPCopyTestCloudPNGFromPNG(const void *bytes, size_t len, size_t *outLen);
 void *SNPCopyTestPNG(int kind, int width, int height, size_t *outLen);
 void *SNPCopyTestThumbnailRGBA(int width, int height, int *outWidth, int *outHeight, size_t *outLen);
 int SNPVerifyImageIODecodesPNG(const void *bytes, size_t len, int wantWidth, int wantHeight);
