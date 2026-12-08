@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/egoist/mygo/ui"
 )
 
 func TestScreenshotFilename(t *testing.T) {
@@ -54,6 +56,31 @@ func TestScreenshotSaveFolder(t *testing.T) {
 	}
 	if got := screenshotSaveFolder(""); got != home {
 		t.Fatalf("save folder without Downloads = %q, want %q", got, home)
+	}
+}
+
+func TestScreenshotSaveFolderSettingsControl(t *testing.T) {
+	a := snipTick{prefs: defaultPreferences()}
+	view := ui.NewTester(a.settingsView, settingsWindowWidth, settingsWindowHeight())
+	if _, found := view.AccessByRole(ui.RoleButton, localized("Choose Folder…")); !found {
+		t.Fatal("expected a direct Choose Folder button with no folder configured")
+	}
+
+	const folderName = "截图 Archives"
+	a.prefs.ScreenshotSaveFolder = filepath.Join(t.TempDir(), folderName)
+	view.Frame()
+	trigger, found := view.AccessByRole(ui.RoleMenuButton, folderName)
+	if !found || trigger.Bounds.H != dsControlHeight {
+		t.Fatalf("expected a %vpt folder menu button, found=%v bounds=%+v", dsControlHeight, found, trigger.Bounds)
+	}
+	if err := view.Click(folderName); err != nil {
+		t.Fatal(err)
+	}
+	view.Advance(dsDurSelectOpen)
+	for _, action := range []string{localized("Change Folder…"), localized("Reset to Default")} {
+		if _, found := view.AccessByRole(ui.RoleMenuItem, action); !found {
+			t.Fatalf("expected %q as an accessible action in the save folder menu", action)
+		}
 	}
 }
 

@@ -9,6 +9,7 @@ import "C"
 
 import (
 	"fmt"
+	"path/filepath"
 	"slices"
 	"time"
 
@@ -29,8 +30,12 @@ const (
 
 var settingsLanguageTags = [...]string{"", "zh-Hans", "en"}
 
-var iconReset = ui.MustParseSVG([]byte(
+var iconResetShortcut = ui.MustParseSVG([]byte(
 	`<svg viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg"><path d="M3.2 6.2A5.2 5.2 0 1 1 4.1 11.4M3.2 2.8v3.4h3.4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+))
+
+var iconSaveFolder = ui.MustParseSVG([]byte(
+	`<svg viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg"><path d="M2.5 3.8h4l1.4 1.5h5.6a1 1 0 0 1 1 1v5.6a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1V4.8a1 1 0 0 1 1-1Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>`,
 ))
 
 func settingsLanguageLabels() [3]string {
@@ -176,22 +181,21 @@ func (a *snipTick) screenshotSettingsView(c *ui.Context) {
 func (a *snipTick) screenshotSaveFolderSettingsRow(c *ui.Context) {
 	p := snipTickPalette(c)
 	folder := a.prefs.ScreenshotSaveFolder
-	ui.Column(c).Padding(0, 0, 9, 0).Children(func() {
-		settingsRow(c, localized("Default Save Folder"), func(string) {
-			dsButton(c, localized("Choose Folder…")).Disabled(a.choosingSaveFolder).
-				OnClick(a.chooseScreenshotSaveFolder)
-			resetLabel := localized("Reset to Default")
-			ui.Button(c, "").Size(dsControlHeight, dsControlHeight).Padding(0).Radius(dsRadiusSM).Shrink(0).
-				Transition(dsColorTransition(dsDurMicro)).Label(localized("Reset Save Folder")).Tooltip(resetLabel).
-				Disabled(folder == "" || a.choosingSaveFolder).OnClick(func() { a.setScreenshotSaveFolder("") }).
-				Children(func() { ui.Icon(c, iconReset).Size(14, 14).AccessHidden(true) })
-		})
-		label := folder
-		if label == "" {
-			label = localized("Downloads")
+	settingsRow(c, localized("Default Save Folder"), func(string) {
+		if folder != "" {
+			dsActionMenu(c, filepath.Base(folder), folder, iconSaveFolder, a.choosingSaveFolder,
+				dsMenuAction{label: localized("Change Folder…"), run: a.chooseScreenshotSaveFolder},
+				dsMenuAction{label: localized("Reset to Default"), run: func() { a.setScreenshotSaveFolder("") }, separatorBefore: true},
+			)
+			return
 		}
-		ui.Text(c, label).MinWidth(0).FontSize(dsTypeCaption).TextColor(p.textSecondary).
-			SingleLine().TruncateMiddle().Tooltip(label)
+		label := localized("Choose Folder…")
+		dsButton(c, "").Gap(6).Label(label).Disabled(a.choosingSaveFolder).
+			OnClick(a.chooseScreenshotSaveFolder).Children(func() {
+			ui.Icon(c, iconSaveFolder).Size(14, 14).Shrink(0).TextColor(p.textSecondary).AccessHidden(true)
+			ui.Text(c, label).FontSize(dsTypeControl).FontWeight(500).
+				TextColor(p.textPrimary).SingleLine().AccessHidden(true)
+		})
 	})
 }
 
@@ -264,7 +268,7 @@ func (a *snipTick) shortcutSettingsRow(c *ui.Context) {
 				a.stopRecording()
 				a.setShortcut(defaultKey)
 			}).Children(func() {
-				ui.Icon(c, iconReset).Size(13, 13).TextColor(p.textPrimary)
+				ui.Icon(c, iconResetShortcut).Size(13, 13).TextColor(p.textPrimary)
 			})
 		})
 		if a.shortcutError != "" {

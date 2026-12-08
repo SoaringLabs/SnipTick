@@ -469,12 +469,8 @@ func dsProviderIcon(c *ui.Context, id string, boxSize, iconSize float32) ui.Elem
 	})
 }
 
-func dsSelect(c *ui.Context, selected *string, options []string, label string) ui.Element {
-	p := snipTickPalette(c)
-	reduceMotion := c.Preferences().ReduceMotion
-	sel := ui.SelectBase(c, selected)
-	trigger := sel.Trigger
-	trigger.Label(label).Height(dsControlHeight).MinWidth(132).Padding(0, 9, 0, 10).Gap(8).
+func dsSelectTrigger(trigger ui.Element, p dsPalette, open bool) ui.Element {
+	trigger.Height(dsControlHeight).MinWidth(132).Padding(0, 9, 0, 10).Gap(8).
 		Radius(dsRadiusSM).Shrink(0).Justify(ui.SpaceBetween).AlignItems(ui.Center).
 		Cursor(ui.CursorPointer).Transition(dsColorTransition(dsDurMicro))
 
@@ -485,39 +481,58 @@ func dsSelect(c *ui.Context, selected *string, options []string, label string) u
 	case trigger.Hovered():
 		bg = p.surfaceControlHover
 	}
-	if sel.Open() {
+	if open {
 		border = p.accent
 	}
+	return trigger.Background(bg).Border(1, border)
+}
+
+func dsSelectChevron(c *ui.Context, trigger ui.Element, p dsPalette, open bool) {
 	chevronDeg := float32(0)
-	if sel.Open() {
+	if open {
 		chevronDeg = 180
 	}
 	chevronDeg = trigger.AnimateTo("chevron", chevronDeg, ui.Animation{Duration: dsDurFast, Ease: dsEaseOut})
+	ui.Icon(c, dsIconChevron).Size(12, 12).Shrink(0).TextColor(p.textTertiary).
+		Rotate(chevronDeg).AccessHidden(true)
+}
 
-	trigger.Background(bg).Border(1, border).Children(func() {
+func dsSelectPanel(c *ui.Context, panel, trigger ui.Element, p dsPalette) {
+	panel.AttachTo(trigger, ui.AnchorBottomEnd, ui.AnchorTopEnd).AttachedOrigin().AttachEdgeMargin(8).
+		MarginTop(5).Padding(4).Radius(9).
+		Background(p.surfacePopover).Border(1, p.hairlineStrong).
+		Shadow(0, 1, 2, 0, p.shadowContact).
+		Shadow(0, 10, 26, -6, p.shadowPopover).
+		Transition(dsPopoverTransition(c.Preferences().ReduceMotion))
+}
+
+func dsSelectItem(item ui.Element, p dsPalette) ui.Color {
+	item.Padding(6, 8).Gap(10).Radius(6).
+		AlignItems(ui.Center).Justify(ui.SpaceBetween).Cursor(ui.CursorPointer)
+	if item.Highlighted() {
+		item.Background(p.accentSoft)
+		return p.accent
+	}
+	return p.textPrimary
+}
+
+func dsSelect(c *ui.Context, selected *string, options []string, label string) ui.Element {
+	p := snipTickPalette(c)
+	sel := ui.SelectBase(c, selected)
+	trigger := dsSelectTrigger(sel.Trigger.Label(label), p, sel.Open())
+	trigger.Children(func() {
 		ui.Text(c, *selected).Grow(1).MinWidth(0).FontSize(dsTypeControl).FontWeight(500).
 			TextColor(p.textPrimary).SingleLine()
-		ui.Icon(c, dsIconChevron).Size(12, 12).Shrink(0).TextColor(p.textTertiary).
-			Rotate(chevronDeg).AccessHidden(true)
+		dsSelectChevron(c, trigger, p, sel.Open())
 	})
 
 	sel.Popup(func(panel ui.Element) {
-		panel.AttachTo(trigger, ui.AnchorBottomEnd, ui.AnchorTopEnd).AttachedOrigin().AttachEdgeMargin(8).
-			MarginTop(5).Padding(4).Radius(9).
-			Background(p.surfacePopover).Border(1, p.hairlineStrong).
-			Shadow(0, 1, 2, 0, p.shadowContact).
-			Shadow(0, 10, 26, -6, p.shadowPopover).
-			Transition(dsPopoverTransition(reduceMotion))
+		dsSelectPanel(c, panel, trigger, p)
 		for _, opt := range options {
-			item := sel.Item(opt).Padding(6, 8).Gap(10).Radius(6).
-				AlignItems(ui.Center).Justify(ui.SpaceBetween).Cursor(ui.CursorPointer)
-			fg, weight := p.textPrimary, 450
+			item := sel.Item(opt)
+			fg, weight := dsSelectItem(item, p), 450
 			if opt == *selected {
 				weight = 600
-			}
-			if item.Highlighted() {
-				item.Background(p.accentSoft)
-				fg = p.accent
 			}
 			item.Children(func() {
 				ui.Text(c, opt).FontSize(dsTypeControl).FontWeight(weight).TextColor(fg).SingleLine()
@@ -530,4 +545,45 @@ func dsSelect(c *ui.Context, selected *string, options []string, label string) u
 		}
 	})
 	return trigger
+}
+
+type dsMenuAction struct {
+	label           string
+	run             func()
+	separatorBefore bool
+}
+
+func dsActionMenu(c *ui.Context, label, tooltip string, icon *ui.SVG, disabled bool, actions ...dsMenuAction) {
+	p := snipTickPalette(c)
+	group := ui.Row(c).MaxWidth(192).MinWidth(0).Shrink(1)
+	open := ui.Local(group, "open", func() bool { return false })
+	group.Children(func() {
+		menu := ui.MenuBase(c, open)
+		trigger := dsSelectTrigger(menu.Trigger.Label(label).Tooltip(tooltip).Disabled(disabled), p, menu.Open()).
+			MinWidth(0).Shrink(1)
+		trigger.Children(func() {
+			ui.Icon(c, icon).Size(14, 14).Shrink(0).TextColor(p.textSecondary).AccessHidden(true)
+			ui.Text(c, label).Grow(1).MinWidth(0).FontSize(dsTypeControl).FontWeight(500).
+				TextColor(p.textPrimary).SingleLine().TruncateMiddle().AccessHidden(true)
+			dsSelectChevron(c, trigger, p, menu.Open())
+		})
+		menu.Popup(func(panel ui.Element) {
+			panel.Label(label)
+			dsSelectPanel(c, panel, trigger, p)
+			for _, action := range actions {
+				if action.separatorBefore {
+					ui.Divider(c).Background(p.hairline)
+				}
+				item := menu.Item().Label(action.label)
+				fg := dsSelectItem(item, p)
+				item.Children(func() {
+					ui.Text(c, action.label).FontSize(dsTypeControl).FontWeight(450).
+						TextColor(fg).SingleLine().AccessHidden(true)
+				})
+				if item.Clicked() {
+					action.run()
+				}
+			}
+		})
+	})
 }

@@ -8,6 +8,7 @@
 "Blue" = "蓝色";
 "Cancel" = "取消";
 "Cancel Screenshot" = "取消截图";
+"Change Folder…" = "更换文件夹…";
 "Check for Updates" = "检查更新";
 "Checking…" = "正在检查…";
 "Choose" = "选取";
@@ -47,7 +48,6 @@
 "Double-Tap Modifier" = "双击修饰键";
 "Dismiss Screenshot Preview" = "移除这张截图预览";
 "Downloading update… %d%%" = "正在下载更新… %d%%";
-"Downloads" = "下载";
 "Draw Circle" = "绘制圆形";
 "Draw Circle on Screenshot" = "在截图上绘制圆形";
 "Draw Rectangle" = "绘制矩形";
@@ -100,7 +100,6 @@
 "Request Permission" = "请求授权";
 "Retry" = "重试";
 "Reset to Default" = "恢复默认";
-"Reset Save Folder" = "恢复默认保存位置";
 "Save" = "保存";
 "Saved" = "已保存";
 "Save Failed" = "保存失败";
