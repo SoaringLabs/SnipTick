@@ -20,15 +20,22 @@ static NSString *RecognizeScreenshotText(VNImageRequestHandler *handler) {
     request.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
     request.recognitionLanguages = @[@"zh-Hans", @"en-US"];
 
-    NSDictionary<VNComputeStage, NSArray<id<MLComputeDeviceProtocol>> *> *devices =
-        [request supportedComputeStageDevicesAndReturnError:nil];
-    for (VNComputeStage stage in devices) {
-        for (id<MLComputeDeviceProtocol> device in devices[stage]) {
-            if ([device isKindOfClass:MLCPUComputeDevice.class]) {
-                [request setComputeDevice:device forComputeStage:stage];
-                break;
+    if (@available(macOS 14.0, *)) {
+        NSDictionary<VNComputeStage, NSArray<id<MLComputeDeviceProtocol>> *> *devices =
+            [request supportedComputeStageDevicesAndReturnError:nil];
+        for (VNComputeStage stage in devices) {
+            for (id<MLComputeDeviceProtocol> device in devices[stage]) {
+                if ([device isKindOfClass:MLCPUComputeDevice.class]) {
+                    [request setComputeDevice:device forComputeStage:stage];
+                    break;
+                }
             }
         }
+    } else {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        request.usesCPUOnly = YES;
+#pragma clang diagnostic pop
     }
 
     NSError *error = nil;
