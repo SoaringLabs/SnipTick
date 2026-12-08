@@ -9,6 +9,7 @@ import "C"
 
 import (
 	"fmt"
+	"path/filepath"
 	"slices"
 	"time"
 
@@ -31,6 +32,10 @@ var settingsLanguageTags = [...]string{"", "zh-Hans", "en"}
 
 var iconResetShortcut = ui.MustParseSVG([]byte(
 	`<svg viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg"><path d="M3.2 6.2A5.2 5.2 0 1 1 4.1 11.4M3.2 2.8v3.4h3.4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+))
+
+var iconSaveFolder = ui.MustParseSVG([]byte(
+	`<svg viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg"><path d="M2.5 3.8h4l1.4 1.5h5.6a1 1 0 0 1 1 1v5.6a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1V4.8a1 1 0 0 1 1-1Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>`,
 ))
 
 func settingsLanguageLabels() [3]string {
@@ -167,6 +172,29 @@ func (a *snipTick) screenshotSettingsView(c *ui.Context) {
 				a.status = ""
 				a.savePreferences()
 			}
+		})
+		ui.Divider(c).Background(settingsHairline(c))
+		a.screenshotSaveFolderSettingsRow(c)
+	})
+}
+
+func (a *snipTick) screenshotSaveFolderSettingsRow(c *ui.Context) {
+	p := snipTickPalette(c)
+	folder := a.prefs.ScreenshotSaveFolder
+	settingsRow(c, localized("Default Save Folder"), func(string) {
+		if folder != "" {
+			dsActionMenu(c, filepath.Base(folder), folder, iconSaveFolder, a.choosingSaveFolder,
+				dsMenuAction{label: localized("Change Folder…"), run: a.chooseScreenshotSaveFolder},
+				dsMenuAction{label: localized("Reset to Default"), run: func() { a.setScreenshotSaveFolder("") }, separatorBefore: true},
+			)
+			return
+		}
+		label := localized("Choose Folder…")
+		dsButton(c, "").Gap(6).Label(label).Disabled(a.choosingSaveFolder).
+			OnClick(a.chooseScreenshotSaveFolder).Children(func() {
+			ui.Icon(c, iconSaveFolder).Size(14, 14).Shrink(0).TextColor(p.textSecondary).AccessHidden(true)
+			ui.Text(c, label).FontSize(dsTypeControl).FontWeight(500).
+				TextColor(p.textPrimary).SingleLine().AccessHidden(true)
 		})
 	})
 }

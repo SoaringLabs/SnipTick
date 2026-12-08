@@ -8,8 +8,11 @@
 "Blue" = "蓝色";
 "Cancel" = "取消";
 "Cancel Screenshot" = "取消截图";
+"Change Folder…" = "更换文件夹…";
 "Check for Updates" = "检查更新";
 "Checking…" = "正在检查…";
+"Choose" = "选取";
+"Choose Folder…" = "选择文件夹…";
 "Circle" = "圆形";
 "Circle Style" = "圆形样式";
 "Click a window · Drag to select an area · Esc to cancel" = "点击截取窗口 · 拖动截取区域 · Esc 取消";
@@ -27,6 +30,7 @@
 "Couldn’t Recognize Text" = "文字识别失败";
 "Couldn’t change the login item. Try again." = "无法更改登录时启动设置，请重试。";
 "Couldn’t check for updates. Check your connection and try again." = "检查更新失败，请检查网络后重试。";
+"Couldn’t choose a save folder. Try again." = "无法选择保存文件夹，请重试。";
 "Couldn’t create a PNG screenshot." = "无法生成 PNG 截图。";
 "Couldn’t open the release page. Try again." = "无法打开发布页，请重试。";
 "Couldn’t open the website. Try again." = "无法打开官网，请重试。";
@@ -40,6 +44,7 @@
 "Couldn’t register %s. Your previous shortcut still works." = "无法注册 %s，原快捷键仍可用。";
 "Couldn’t restore %s. Choose a different shortcut." = "无法重新注册 %s，请设置其他快捷键。";
 "Couldn’t take a screenshot. Try again." = "截图失败，请重试。";
+"Default Save Folder" = "默认保存位置";
 "Double-Tap Modifier" = "双击修饰键";
 "Dismiss Screenshot Preview" = "移除这张截图预览";
 "Downloading update… %d%%" = "正在下载更新… %d%%";

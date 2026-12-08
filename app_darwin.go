@@ -54,6 +54,7 @@ type snipTick struct {
 	language           string
 	settingsPage       settingsPage
 	settingsPageFocus  bool
+	choosingSaveFolder bool
 	ai                 aiSettings
 
 	loginItemStatus  int
