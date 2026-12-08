@@ -186,7 +186,10 @@ test('all localizations include demo feedback and accessible demo control names'
     assert.deepEqual(Object.keys(demo).sort(), Object.keys(englishDemo).sort(), lang);
     for (const [key, value] of Object.entries(demo)) assert.ok(value.trim(), `${lang}: ${key}`);
     assert.match(html, /data-step="redact"[^>]*aria-controls="redact-panel"/, lang);
-    assert.match(html, /data-jump="redact"[^>]*aria-label="[^"]+"/, lang);
+    for (const step of ['capture', 'markup']) {
+      const panel = html.split(`data-panel="${step}"`)[1].split('data-panel=')[0];
+      assert.match(panel, /<button[^>]*data-jump="redact"[^>]*aria-label="[^"]+"/, `${lang}: ${step}`);
+    }
     assert.match(html, /data-panel="redact" id="redact-panel"[^>]*hidden/, lang);
     assert.match(html, /data-mask-style="mosaic" aria-pressed="true"/, lang);
     assert.match(html, /data-mask-style="solid" aria-pressed="false"/, lang);
@@ -239,6 +242,71 @@ test('header shows the real star count and keeps the fallback for missing or inv
   assert.equal(menu.open, true);
   documentHandlers.get('click')({ target: {} });
   assert.equal(menu.open, false);
+});
+
+test('redaction wipes on first entry and reverses from the current position', async () => {
+  const html = await htmlFor('/');
+  const src = html.match(/<script src="(\/demo\.[a-f0-9]+\.js)" defer>/)[1];
+  const script = await readFile(join(output, src), 'utf8');
+  const makeControl = (dataset = {}) => ({
+    dataset, style: {}, handlers: {}, attributes: {},
+    addEventListener(type, handler) { this.handlers[type] = handler; },
+    setAttribute(key, value) { this.attributes[key] = value; },
+    getAttribute(key) { return this.attributes[key]; },
+  });
+  const redactTab = makeControl({ step: 'redact' });
+  const captureTab = makeControl({ step: 'capture' });
+  const transition = [];
+  let cancelled = 0;
+  let currentClip = 'inset(0 0% 0 0)';
+  const mask = {
+    animate: (frames, options) => transition.push({ frames, duration: options.duration }),
+    getAnimations: () => [{ cancel: () => { cancelled += 1; } }],
+  };
+  const target = makeControl();
+  target.querySelector = () => mask;
+  target.setAttribute('aria-pressed', 'true');
+  const demo = { querySelectorAll: (selector) => selector === '.redaction-target' ? [target] : [] };
+  const reducedMotion = { matches: false };
+  runInNewContext(script, {
+    document: {
+      getElementById(id) {
+        if (id === 'demo-copy') return { textContent: '{}' };
+        if (id === 'redaction-demo') return demo;
+        return makeControl();
+      },
+      querySelectorAll: (selector) => selector === '.wb-tab' ? [captureTab, redactTab] : [],
+    },
+    matchMedia: () => reducedMotion,
+    getComputedStyle: () => ({ clipPath: currentClip }),
+  });
+  const hidden = 'inset(0 100% 0 0)';
+  const shown = 'inset(0 0% 0 0)';
+
+  redactTab.handlers.click();
+  assert.equal(transition[0].frames[0].clipPath, hidden);
+  assert.equal(transition[0].frames[1].clipPath, shown);
+  assert.equal(transition[0].duration, 180);
+
+  target.handlers.click();
+  assert.equal(target.getAttribute('aria-pressed'), 'false');
+  assert.equal(transition[1].frames[0].clipPath, shown);
+  assert.equal(transition[1].frames[1].clipPath, hidden);
+
+  currentClip = 'inset(0 40% 0 0)';
+  target.handlers.click();
+  assert.equal(target.getAttribute('aria-pressed'), 'true');
+  assert.equal(transition[2].frames[0].clipPath, currentClip);
+  assert.equal(transition[2].frames[1].clipPath, shown);
+  assert.equal(cancelled, 3);
+
+  captureTab.handlers.click();
+  redactTab.handlers.click();
+  assert.equal(transition.length, 3);
+  reducedMotion.matches = true;
+  target.handlers.click();
+  assert.equal(target.getAttribute('aria-pressed'), 'false');
+  assert.equal(transition.length, 3);
 });
 
 test('the workbench copies the preview as PNG and OCR as text, with failure feedback', async () => {

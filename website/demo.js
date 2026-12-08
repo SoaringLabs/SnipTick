@@ -25,6 +25,9 @@ const widthBtns = [...document.querySelectorAll('.width-btn')];
 const redactionDemo = document.getElementById('redaction-demo');
 const maskStyles = redactionDemo?.querySelectorAll('[data-mask-style]') ?? [];
 const maskTargets = redactionDemo?.querySelectorAll('.redaction-target') ?? [];
+const hiddenMask = 'inset(0 100% 0 0)';
+const visibleMask = 'inset(0 0% 0 0)';
+let redactionEntered = false;
 
 // Panel 04: Preview elements
 const floatCard = document.getElementById('float-card');
@@ -74,6 +77,10 @@ function setStep(next) {
   } else if (next === 'redact') {
     statusEl.textContent = copy.redactHint;
     shortcutEl.textContent = '';
+    if (!redactionEntered) {
+      redactionEntered = true;
+      for (const target of maskTargets) setMask(target, true, hiddenMask);
+    }
   } else if (next === 'preview') {
     const pinned = floatCard.dataset.pinned === 'true';
     statusEl.textContent = pinned ? copy.previewPinnedHint : copy.previewHint;
@@ -197,7 +204,20 @@ for (const wb of widthBtns) {
   });
 }
 
-// Panel 03: Mask style and visibility
+// Panel 03: Match the native 180 ms wipe and reverse wipe.
+function setMask(target, covered, startClip) {
+  const mask = target.querySelector('.redaction-mask');
+  const from = startClip ?? getComputedStyle(mask).clipPath;
+  for (const animation of mask.getAnimations()) animation.cancel();
+  target.setAttribute('aria-pressed', String(covered));
+  if (reducedMotion.matches) return;
+
+  mask.animate([{ clipPath: from }, { clipPath: covered ? visibleMask : hiddenMask }], {
+    duration: 180,
+    easing: covered ? 'cubic-bezier(.333, 1, .667, 1)' : 'cubic-bezier(.333, 0, .667, 0)',
+  });
+}
+
 for (const style of maskStyles) {
   style.addEventListener('click', () => {
     redactionDemo.dataset.redactionStyle = style.dataset.maskStyle;
@@ -208,7 +228,7 @@ for (const style of maskStyles) {
 }
 for (const target of maskTargets) {
   target.addEventListener('click', () => {
-    target.setAttribute('aria-pressed', String(target.getAttribute('aria-pressed') !== 'true'));
+    setMask(target, target.getAttribute('aria-pressed') !== 'true');
   });
 }
 
