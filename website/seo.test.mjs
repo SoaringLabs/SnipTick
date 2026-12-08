@@ -117,6 +117,7 @@ test('structured data describes the free app and connects each localized guide',
     assert.equal(website.url, site + '/');
     assert.deepEqual(page.mainEntity, { '@id': appId });
     assert.equal(app['@id'], appId);
+    assert.equal(app.processorRequirements, 'Apple silicon or Intel');
     assert.equal(app.offers.price, 0);
     assert.equal(app.offers.url, release);
     assert.deepEqual(app.softwareHelp, { '@id': site + route.guide + '#page' });
@@ -149,7 +150,7 @@ test('the guide and its navigation work from static HTML, with the demo confined
     assert.ok(guide.includes(`href="${route.path}#workbench"`), route.guide);
     assert.ok(guide.includes(`href="${release}"`), route.guide);
     assert.doesNotMatch(guide, /\/demo\.js|\/homebrew\.js|id="demo-copy"|id="brew-command"/);
-    for (const id of ['install', 'capture', 'save', 'ocr']) {
+    for (const id of ['install', 'capture', 'redact', 'save', 'ocr', 'shortcut']) {
       assert.ok(guide.includes(`href="#${id}"`) && guide.includes(`id="${id}"`), route.guide);
     }
     const images = [...guide.matchAll(/<img src="(\/assets\/guide-[^"]+)".+?loading="lazy".+?alt="[^"]+"/g)];
