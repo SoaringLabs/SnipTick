@@ -79,7 +79,7 @@ function structuredData({ locale, copy }, canonical, isHome) {
         description: copy.description,
         applicationCategory: 'UtilitiesApplication',
         operatingSystem: 'macOS 14.2 or later',
-        processorRequirements: 'Apple silicon',
+        processorRequirements: 'Apple silicon or Intel',
         screenshot: site + '/assets/guide-capture.webp',
         sameAs: repository,
         softwareHelp: { '@id': site + locale.path + 'guide/#page' },
