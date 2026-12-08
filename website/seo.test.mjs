@@ -121,6 +121,7 @@ test('structured data describes the free app and connects each localized guide',
     assert.equal(website.url, site + '/');
     assert.deepEqual(page.mainEntity, { '@id': appId });
     assert.equal(app['@id'], appId);
+    assert.equal(app.operatingSystem, 'macOS 13.0 or later');
     assert.equal(app.processorRequirements, 'Apple silicon or Intel');
     assert.equal(app.offers.price, 0);
     assert.equal(app.offers.url, release);
@@ -151,7 +152,16 @@ test('the guide and its navigation work from static HTML, with the demo confined
     const guide = await htmlFor(route.guide);
     assert.ok(home.includes(`href="${route.guide}"`), route.path);
     const hero = home.match(/<div class="hero-main">([\s\S]+?)<\/div>\s*<aside class="hero-rail">/)[1];
-    assert.ok(hero.includes(`href="${route.guide}#redact"`), route.path);
+    assert.doesNotMatch(hero, /#redact/, route.path);
+    const features = home.match(/<section class="spec-grid"[^>]*>([\s\S]+?)<\/section>/)[1];
+    assert.deepEqual(
+      [...features.matchAll(/<h2><a href="#workbench" data-jump="([^"]+)">/g)].map(([, step]) => step),
+      ['capture', 'markup', 'redact', 'preview', 'ocr'],
+      route.path,
+    );
+    assert.ok(features.includes(`href="${route.guide}#redact"`), route.path);
+    assert.match(home, /class="nav-cell nav-meta mono">macOS 13\.0/, route.path);
+    assert.match(guide, /macOS 13\.0/, route.guide);
     const demo = home.match(/<script src="(\/demo\.([a-f0-9]{12})\.js)" defer><\/script>/);
     assert.ok(demo, route.path);
     assert.equal(createHash('sha256').update(await readFile(join(output, demo[1]))).digest('hex').slice(0, 12), demo[2]);
@@ -229,6 +239,87 @@ test('header shows the real star count and keeps the fallback for missing or inv
   assert.equal(menu.open, true);
   documentHandlers.get('click')({ target: {} });
   assert.equal(menu.open, false);
+});
+
+test('the workbench copies the preview as PNG and OCR as text, with failure feedback', async () => {
+  const html = await htmlFor('/');
+  const src = html.match(/<script src="(\/demo\.[a-f0-9]+\.js)" defer>/)[1];
+  const script = await readFile(join(output, src), 'utf8');
+  const copy = JSON.parse(html.match(/id="demo-copy" type="application\/json">([^<]+)<\/script>/)[1]);
+  assert.match(html, /<svg[^>]+id="preview-sample"/);
+  assert.match(html, /<pre[^>]+id="ocr-sample"/);
+
+  const text = 'Screenshot sample\n第二行';
+  const blob = new Blob(['preview'], { type: 'image/png' });
+  const elements = new Map();
+  const writes = [];
+  let deny = false;
+  const getElement = (id) => {
+    if (!elements.has(id)) {
+      elements.set(id, {
+        id,
+        textContent: '',
+        style: {},
+        dataset: {},
+        handlers: {},
+        addEventListener(event, handler) { this.handlers[event] = handler; },
+        querySelectorAll: () => [],
+      });
+    }
+    return elements.get(id);
+  };
+  getElement('demo-copy').textContent = JSON.stringify(copy);
+  getElement('ocr-sample').textContent = `  ${text}\n`;
+  getElement('preview-sample').viewBox = { baseVal: { width: 240, height: 78 } };
+  runInNewContext(script, {
+    document: {
+      getElementById: getElement,
+      querySelectorAll: () => [],
+      createElement(tag) {
+        assert.equal(tag, 'canvas');
+        return {
+          getContext: () => ({ fillRect() {}, drawImage() {} }),
+          toBlob(callback, type) {
+            assert.equal(type, 'image/png');
+            assert.equal(this.width, 720);
+            assert.equal(this.height, 234);
+            callback(blob);
+          },
+        };
+      },
+    },
+    navigator: {
+      clipboard: {
+        async write([item]) {
+          assert.equal(await item.data['image/png'], blob);
+          if (deny) throw new Error('Clipboard denied');
+          writes.push(blob);
+        },
+        async writeText(value) {
+          if (deny) throw new Error('Clipboard denied');
+          writes.push(value);
+        },
+      },
+    },
+    ClipboardItem: class { constructor(data) { this.data = data; } },
+    XMLSerializer: class { serializeToString() { return '<svg/>'; } },
+    Image: class { async decode() {} },
+    matchMedia: () => ({ matches: false }),
+    setTimeout: () => 1,
+    clearTimeout() {},
+  });
+  const buttons = [getElement('preview-copy-btn'), getElement('ocr-copy-btn')];
+  for (const button of buttons) {
+    await button.handlers.click();
+    assert.equal(button.textContent, copy.copied);
+  }
+  assert.deepEqual(writes, [blob, text]);
+  deny = true;
+  for (const button of buttons) {
+    await button.handlers.click();
+    assert.equal(button.textContent, copy.copyFailed);
+  }
+  assert.deepEqual(writes, [blob, text]);
 });
 
 test('PostHog tracks pageviews and download activations on every locale when configured', async (t) => {
@@ -352,7 +443,11 @@ test('every landing page renders the public Homebrew command with localized copy
     const brew = extractBrew(html, path);
     assert.equal(brew.command, homebrewCommand, lang);
     assert.equal(brew.copyText, brew.copyLabel, lang);
-    assert.equal(brew.describedBy, 'brew-install-label brew-command', lang);
+    assert.equal(brew.describedBy, 'brew-install-label brew-command brew-compatibility', lang);
+    const compatibility = html.match(/id="brew-compatibility">([^<]+)</)?.[1] ?? '';
+    for (const detail of ['macOS 14', 'macOS 13', 'DMG']) {
+      assert.ok(compatibility.includes(detail), `${lang}: ${detail}`);
+    }
     assert.ok(html.includes('<script src="/homebrew.js" defer></script>'), lang);
     assert.ok(html.includes('<p class="brew-status" id="brew-status" role="status" aria-live="polite"></p>'), lang);
     assert.ok(html.indexOf('data-posthog-download="hero"') < html.indexOf('id="brew-command"'), lang);

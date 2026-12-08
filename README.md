@@ -8,11 +8,11 @@
 
 **Fast, lightweight screenshots for Mac.**
 
-Press <kbd>⌥⇧4</kbd> to capture a region or window, highlight a detail, and paste at full resolution.
+Press <kbd>⌥⇧4</kbd> to capture a region or window. Mark up the image, redact sensitive details, pin a preview, or extract text. Press Return to copy the full-resolution image.
 
 [**Download for Mac**](https://github.com/SoaringLabs/SnipTick/releases/latest) · [Website](https://sniptick.soaring-labs.com/) · [Quick start](#quick-start) · [Changelog](CHANGELOG.en.md)
 
-<sub>macOS 14.2+ · Apple silicon and Intel · [MIT License](LICENSE)</sub>
+<sub>macOS 13.0+ · Apple silicon and Intel · [MIT License](LICENSE)</sub>
 
 </div>
 
@@ -22,7 +22,7 @@ Press <kbd>⌥⇧4</kbd> to capture a region or window, highlight a detail, and 
 
 ## Quick start
 
-1. **Install.** Download the Universal DMG from [GitHub Releases](https://github.com/SoaringLabs/SnipTick/releases/latest), open it, and drag `SnipTick.app` into Applications. You can also install with [Homebrew](https://github.com/SoaringLabs/homebrew-tap).
+1. **Install.** Download the Universal DMG from [GitHub Releases](https://github.com/SoaringLabs/SnipTick/releases/latest), open it, and drag `SnipTick.app` into Applications. Use the DMG on macOS 13 Ventura. On macOS 14 Sonoma or later, you can also install with [Homebrew](https://github.com/SoaringLabs/homebrew-tap).
 
    ```sh
    brew install --cask soaringlabs/tap/sniptick
@@ -32,9 +32,10 @@ Press <kbd>⌥⇧4</kbd> to capture a region or window, highlight a detail, and 
 2. **Select.** Press `⌥⇧4`, then drag over a region or click a highlighted window. You can also choose **Screenshot** from the menu bar.
 3. **Paste.** Press `Return` or click the checkmark to copy the full-resolution PNG. Use `⌘V` to paste it into a chat, document, or issue.
 
-## Markup, previews, and text recognition
+## Markup, redaction, previews, and text recognition
 
 - **Mark a detail.** Draw rectangles or ellipses before confirming. Each shape remembers its last stroke color and width.
+- **Hide sensitive details.** Choose **Redact** in the capture toolbar, select a mosaic or solid mask, and drag over the details you want to hide. On-device text recognition can suggest areas to cover. Review the masks, then press Return to copy the result. [How AI-assisted redaction handles your selection](https://sniptick.soaring-labs.com/guide/#redact)
 - **Work from the preview.** The preview appears on the display you captured. Copy the image again, save a full-resolution PNG, or drag the thumbnail into an app that accepts images. Hover to pause the timer, pin the card to keep it on screen, or click the thumbnail to zoom in.
 - **Copy text from an image.** Choose **Recognize Text** in the capture toolbar to review and edit the result beside the screenshot. Choose **Copy Text** in the preview menu to copy it directly. Recognition for English and Simplified Chinese runs on your Mac.
 

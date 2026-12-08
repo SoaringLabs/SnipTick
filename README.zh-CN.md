@@ -8,11 +8,11 @@
 
 **轻巧、顺手的 Mac 截图工具。**
 
-按 <kbd>⌥⇧4</kbd> 框选区域或点选窗口，顺手标注、悬浮对照或提取文字，回车即粘贴原图。
+按 <kbd>⌥⇧4</kbd> 框选区域或点选窗口，顺手标注、打码、悬浮对照或提取文字。按回车复制原图，到需要的地方粘贴。
 
 [**下载 Mac 版**](https://github.com/SoaringLabs/SnipTick/releases/latest) · [官网](https://sniptick.soaring-labs.com/zh-CN/) · [快速上手](#快速上手) · [更新记录](CHANGELOG.md)
 
-<sub>macOS 14.2+ · Apple 芯片和 Intel · [MIT 许可证](LICENSE)</sub>
+<sub>macOS 13.0+ · Apple 芯片和 Intel · [MIT 许可证](LICENSE)</sub>
 
 </div>
 
@@ -22,7 +22,7 @@
 
 ## 快速上手
 
-1. **安装。** 从 [GitHub Releases](https://github.com/SoaringLabs/SnipTick/releases/latest) 下载并打开通用版 DMG，把 `SnipTick.app` 拖进「应用程序」。也可以通过 [Homebrew](https://github.com/SoaringLabs/homebrew-tap) 安装。
+1. **安装。** 从 [GitHub Releases](https://github.com/SoaringLabs/SnipTick/releases/latest) 下载并打开通用版 DMG，把 `SnipTick.app` 拖进「应用程序」。macOS 13 Ventura 请使用 DMG，macOS 14 Sonoma 或更新版本也可以通过 [Homebrew](https://github.com/SoaringLabs/homebrew-tap) 安装。
 
    ```sh
    brew install --cask soaringlabs/tap/sniptick
@@ -32,9 +32,10 @@
 2. **选取。** 按 `⌥⇧4`，拖动框选区域，或点击高亮的窗口。也可以从菜单栏图标选择「截图」。
 3. **粘贴。** 按 `Return` 或点击勾选按钮，原尺寸 PNG 会复制到剪贴板。到聊天、文档或工单里按 `⌘V` 即可粘贴。
 
-## 标注、预览和文字识别
+## 标注、打码、预览和文字识别
 
 - **标出重点。** 确认前可用矩形或椭圆圈出细节，两种形状各自记住上次的描边颜色和粗细。
+- **遮住敏感信息。** 在截图工具栏选择「打码」，选用马赛克或纯色，拖动遮住需要隐藏的内容。本机文字识别也可以找出建议遮挡的区域。检查遮挡效果后，按回车复制结果。[了解 AI 打码如何处理截图](https://sniptick.soaring-labs.com/zh-CN/guide/#redact)
 - **从预览接着用。** 预览出现在截图所在的屏幕。可以再次复制、保存原尺寸 PNG，或把缩略图拖进支持图片拖放的应用。悬停会暂停倒计时，固定后可留着对照，点击缩略图可放大查看。
 - **复制图里的文字。** 从截图工具栏选择「识别文字」，对照原图编辑并复制结果。也可以在预览的更多菜单里直接复制文字。简体中文和英文识别均在 Mac 本机完成。
 
