@@ -10,6 +10,7 @@ import { runInNewContext } from 'node:vm';
 
 const site = 'https://sniptick.soaring-labs.com';
 const release = 'https://github.com/SoaringLabs/SnipTick/releases/latest';
+const homebrewCommand = 'brew install --cask soaringlabs/tap/sniptick';
 const languages = [
   ['zh-CN', 'zh-Hans', '简体中文', 'zh_CN'],
   ['zh-TW', 'zh-Hant', '繁體中文', 'zh_TW'],
@@ -147,7 +148,7 @@ test('the guide and its navigation work from static HTML, with the demo confined
     assert.ok(home.includes('<script src="/demo.js" defer></script>'), route.path);
     assert.ok(guide.includes(`href="${route.path}#workbench"`), route.guide);
     assert.ok(guide.includes(`href="${release}"`), route.guide);
-    assert.doesNotMatch(guide, /\/demo\.js|id="demo-copy"/);
+    assert.doesNotMatch(guide, /\/demo\.js|\/homebrew\.js|id="demo-copy"|id="brew-command"/);
     for (const id of ['install', 'capture', 'save', 'ocr']) {
       assert.ok(guide.includes(`href="#${id}"`) && guide.includes(`id="${id}"`), route.guide);
     }
@@ -305,4 +306,177 @@ test('PostHog stays off in unconfigured and preview builds and rejects private k
   assert.doesNotMatch(await readFile(join(directory, 'dist', 'index.html'), 'utf8'), /analytics\.js|phc_sniptick_test/);
   await assert.rejects(runBuild(directory, { ...config, POSTHOG_PROJECT_TOKEN: 'phx_private_test' }), /public PostHog project token/);
   await assert.rejects(runBuild(directory, { ...config, POSTHOG_HOST: 'http://us.i.posthog.com' }), /HTTPS ingestion origin/);
+});
+
+test('every landing page renders the public Homebrew command with localized copy controls', async () => {
+  await access(join(output, 'homebrew.js'));
+  const extractBrew = (html, routePath) => {
+    const label = html.match(/id="brew-install-label">([^<]+)</)?.[1];
+    const command = html.match(/<code id="brew-command">([^<]+)<\/code>/)?.[1];
+    const copyText = html.match(/class="brew-copy-label">([^<]+)</)?.[1];
+    const button = html.match(/<button\b[^>]*id="brew-copy-btn"[^>]*>/)?.[0];
+    assert.ok(label && command && copyText && button, routePath);
+    assert.match(button, /\bhidden\b/, routePath);
+    const attr = (name) => button.match(new RegExp(`${name}="([^"]+)"`))?.[1];
+    return {
+      label,
+      command,
+      copyText,
+      copyLabel: attr('data-copy-label'),
+      copiedLabel: attr('data-copied-label'),
+      failedLabel: attr('data-failed-label'),
+      copiedStatus: attr('data-copied-status'),
+      failedStatus: attr('data-failed-status'),
+      describedBy: attr('aria-describedby'),
+    };
+  };
+
+  const english = extractBrew(await htmlFor('/'), '/');
+  for (const { lang, home, path } of routes.filter(({ path, home }) => path === home)) {
+    const html = await htmlFor(path);
+    const brew = extractBrew(html, path);
+    assert.equal(brew.command, homebrewCommand, lang);
+    assert.equal(brew.copyText, brew.copyLabel, lang);
+    assert.equal(brew.describedBy, 'brew-install-label brew-command', lang);
+    assert.ok(html.includes('<script src="/homebrew.js" defer></script>'), lang);
+    assert.ok(html.includes('<p class="brew-status" id="brew-status" role="status" aria-live="polite"></p>'), lang);
+    assert.ok(html.indexOf('data-posthog-download="hero"') < html.indexOf('id="brew-command"'), lang);
+    for (const key of ['label', 'copyLabel', 'copiedLabel', 'failedLabel', 'copiedStatus', 'failedStatus']) {
+      assert.ok(brew[key]?.trim(), `${lang}: ${key}`);
+    }
+    if (lang === 'en') continue;
+    for (const key of ['label', 'copyLabel', 'copiedLabel', 'failedLabel', 'copiedStatus', 'failedStatus']) {
+      assert.notEqual(brew[key], english[key], `${lang}: ${key}`);
+    }
+  }
+});
+
+test('homebrew copy script handles clipboard success, fallback copy, and failure feedback', async () => {
+  const script = await readFile(join(output, 'homebrew.js'), 'utf8');
+
+  function mount({ clipboard, execCommandResult = false, withExecCommand = false }) {
+    const container = { dataset: { state: 'idle' } };
+    const labelEl = { textContent: 'Copy' };
+    const handlers = new Map();
+    const button = {
+      hidden: true,
+      dataset: {
+        state: 'idle',
+        copyLabel: 'Copy',
+        copiedLabel: 'Copied',
+        failedLabel: 'Copy failed',
+        copiedStatus: 'Copied the Homebrew install command.',
+        failedStatus: 'Could not copy automatically. Select the command and press ⌘C.',
+      },
+      focused: false,
+      focus() { this.focused = true; },
+      querySelector(selector) { return selector === '.brew-copy-label' ? labelEl : null; },
+      addEventListener(name, handler) { handlers.set(name, handler); },
+    };
+    const commandEl = { textContent: homebrewCommand };
+    const statusEl = { textContent: '' };
+    const selectedNodes = [];
+    const range = { selectNodeContents(node) { selectedNodes.push(node); } };
+    const addedRanges = [];
+    const selection = {
+      cleared: false,
+      removeAllRanges() { this.cleared = true; },
+      addRange(r) { addedRanges.push(r); },
+    };
+    const textareas = [];
+    const body = {
+      appended: [],
+      appendChild(node) { this.appended.push(node); },
+    };
+    const timers = [];
+    const document = {
+      body,
+      querySelector: (selector) => (selector === '[data-homebrew-install]' ? container : null),
+      getElementById: (id) => ({ 'brew-copy-btn': button, 'brew-command': commandEl, 'brew-status': statusEl })[id],
+      createRange: () => range,
+      createElement(tag) {
+        assert.equal(tag, 'textarea');
+        const node = {
+          value: '',
+          style: {},
+          attrs: {},
+          removed: false,
+          selected: false,
+          setAttribute(k, v) { this.attrs[k] = v; },
+          focus() { this.focused = true; },
+          select() { this.selected = true; },
+          remove() { this.removed = true; },
+        };
+        textareas.push(node);
+        return node;
+      },
+      ...(withExecCommand ? { execCommand: (cmd) => (cmd === 'copy' ? execCommandResult : false) } : {}),
+    };
+    runInNewContext(script, {
+      document,
+      navigator: clipboard ? { clipboard } : {},
+      window: { getSelection: () => selection },
+      setTimeout(fn, ms) {
+        const entry = { fn, ms, cleared: false };
+        timers.push(entry);
+        return entry;
+      },
+      clearTimeout(entry) {
+        if (entry) entry.cleared = true;
+      },
+    });
+    return { container, button, labelEl, statusEl, handlers, selectedNodes, addedRanges, selection, textareas, timers };
+  }
+
+  // 1. Async Clipboard API success + auto-reset
+  const copiedValues = [];
+  const ok = mount({
+    clipboard: { writeText: async (text) => { copiedValues.push(text); } },
+  });
+  assert.equal(ok.button.hidden, false);
+  await ok.handlers.get('click')();
+  assert.deepEqual(copiedValues, [homebrewCommand]);
+  assert.equal(ok.container.dataset.state, 'copied');
+  assert.equal(ok.button.dataset.state, 'copied');
+  assert.equal(ok.labelEl.textContent, 'Copied');
+  assert.equal(ok.statusEl.textContent, 'Copied the Homebrew install command.');
+  assert.equal(ok.timers.length, 1);
+  ok.timers[0].fn();
+  assert.equal(ok.container.dataset.state, 'idle');
+  assert.equal(ok.button.dataset.state, 'idle');
+  assert.equal(ok.labelEl.textContent, 'Copy');
+  assert.equal(ok.statusEl.textContent, '');
+
+  // 2. Clipboard failure -> visible/live error state + selects command text
+  const fail = mount({
+    clipboard: { writeText: async () => { throw new Error('permission denied'); } },
+    withExecCommand: true,
+    execCommandResult: false,
+  });
+  await fail.handlers.get('click')();
+  assert.equal(fail.container.dataset.state, 'error');
+  assert.equal(fail.button.dataset.state, 'error');
+  assert.equal(fail.labelEl.textContent, 'Copy failed');
+  assert.equal(fail.statusEl.textContent, 'Could not copy automatically. Select the command and press ⌘C.');
+  assert.equal(fail.selection.cleared, true);
+  assert.equal(fail.addedRanges.length, 1);
+  assert.equal(fail.selectedNodes.length, 1);
+  assert.equal(fail.textareas.length, 1);
+  assert.equal(fail.textareas[0].removed, true);
+
+  // 3. Fallback execCommand copy when navigator.clipboard is unavailable
+  const fallback = mount({
+    clipboard: null,
+    withExecCommand: true,
+    execCommandResult: true,
+  });
+  await fallback.handlers.get('click')();
+  assert.equal(fallback.container.dataset.state, 'copied');
+  assert.equal(fallback.button.dataset.state, 'copied');
+  assert.equal(fallback.labelEl.textContent, 'Copied');
+  assert.equal(fallback.textareas.length, 1);
+  assert.equal(fallback.textareas[0].value, homebrewCommand);
+  assert.equal(fallback.textareas[0].selected, true);
+  assert.equal(fallback.textareas[0].removed, true);
+  assert.equal(fallback.button.focused, true);
 });

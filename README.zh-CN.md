@@ -22,7 +22,13 @@
 
 ## 快速上手
 
-1. **安装。** 从 [GitHub Releases](https://github.com/SoaringLabs/SnipTick/releases/latest) 下载并打开通用版 DMG，把 `SnipTick.app` 拖进「应用程序」，再从那里打开。首次截图时按提示授予屏幕录制权限。
+1. **安装。** 从 [GitHub Releases](https://github.com/SoaringLabs/SnipTick/releases/latest) 下载并打开通用版 DMG，把 `SnipTick.app` 拖进「应用程序」。也可以通过 [Homebrew](https://github.com/SoaringLabs/homebrew-tap) 安装。
+
+   ```sh
+   brew install --cask soaringlabs/tap/sniptick
+   ```
+
+   从「应用程序」打开 SnipTick，首次截图时按提示授予屏幕录制权限。
 2. **选取。** 按 `⌥⇧4`，拖动框选区域，或点击高亮的窗口。也可以从菜单栏图标选择「截图」。
 3. **粘贴。** 按 `Return` 或点击勾选按钮，原尺寸 PNG 会复制到剪贴板。到聊天、文档或工单里按 `⌘V` 即可粘贴。
 
