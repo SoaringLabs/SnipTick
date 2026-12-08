@@ -79,7 +79,7 @@ function structuredData({ locale, copy }, canonical, isHome) {
         url: site + '/',
         description: copy.description,
         applicationCategory: 'UtilitiesApplication',
-        operatingSystem: 'macOS 14.2 or later',
+        operatingSystem: 'macOS 13.0 or later',
         processorRequirements: 'Apple silicon or Intel',
         screenshot: site + '/assets/guide-capture.webp',
         sameAs: repository,
@@ -130,7 +130,6 @@ for (const { template, isHome, pages } of routeGroups) {
       currentLanguageName: locale.lang === 'pt-BR' ? 'Português' : locale.languageName,
       homePath: locale.path,
       guidePath: locale.path + 'guide/',
-      redactHeading: locale.guide.redactHeading,
       shareUrl: site + '/assets/share-' + locale.shareImage + '.jpg',
       releaseUrl,
       homebrewCommand,
@@ -153,7 +152,11 @@ for (const { template, isHome, pages } of routeGroups) {
       guideCurrent: isHome ? '' : ' aria-current="page"',
       analyticsScript,
       pageScripts: isHome
-        ? `<script id="demo-copy" type="application/json">${scriptJson(locale.demo)}</script>\n<script src="${demoPath}" defer></script>\n<script src="/homebrew.js" defer></script>`
+        ? `<script id="demo-copy" type="application/json">${scriptJson({
+          ...locale.demo,
+          copied: locale.homebrewCopied,
+          copyFailed: locale.homebrewCopyFailed,
+        })}</script>\n<script src="${demoPath}" defer></script>\n<script src="/homebrew.js" defer></script>`
         : '',
     });
 

@@ -5,7 +5,6 @@
           <div class="hero-kicker mono">[[kicker]]</div>
           <h1 id="headline">[[headlineTop]]<br>[[headlineBottom]]</h1>
           <p class="hero-copy">[[heroBeforeKey]]<kbd class="kbd">⌥⇧4</kbd>[[heroAfterKey]]</p>
-          <a class="text-link guide-link" href="[[guidePath]]#redact">[[redactHeading]] <span aria-hidden="true">→</span></a>
         </div>
 
         <aside class="hero-rail">
@@ -35,7 +34,7 @@
                     data-failed-label="[[homebrewCopyFailed]]"
                     data-copied-status="[[homebrewCopiedStatus]]"
                     data-failed-status="[[homebrewCopyFailedStatus]]"
-                    aria-describedby="brew-install-label brew-command"
+                    aria-describedby="brew-install-label brew-command brew-compatibility"
                   >
                     <svg class="brew-icon brew-icon-copy" width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                       <rect x="5.25" y="5.25" width="8.5" height="8.5" rx="1.25" stroke="currentColor" stroke-width="1.35"/>
@@ -49,13 +48,14 @@
                 </div>
                 <pre class="brew-code mono"><span class="brew-prompt" aria-hidden="true">$</span><code id="brew-command">[[homebrewCommand]]</code></pre>
               </div>
+              <p class="cta-meta" id="brew-compatibility">[[homebrewCompatibility]]</p>
               <p class="brew-status" id="brew-status" role="status" aria-live="polite"></p>
             </div>
           </div>
         </aside>
       </section>
 
-      <!-- Interactive Decluttered Workbench (01 - 04) -->
+      <!-- Interactive workbench -->
       <section class="workbench" id="workbench" aria-label="[[workbenchLabel]]">
         <div class="wb-bar">
           <div class="wb-left">
@@ -269,7 +269,7 @@
                     <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M9.8 2.4L13.6 6.2L12.1 7.7L10.7 7.1L7.8 10L8.4 11.8L7.2 13L4.9 10.7L2.2 13.4L2.6 13.8L5.3 11.1L3 8.8L4.2 7.6L6 8.2L8.9 5.3L8.3 3.9L9.8 2.4Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/></svg>
                   </button>
                   <span class="close-ring" aria-hidden="true">×</span>
-                  <svg viewBox="0 0 240 78" class="float-svg" aria-hidden="true">
+                  <svg viewBox="0 0 240 78" width="240" height="78" class="float-svg" id="preview-sample" aria-hidden="true">
                     <path d="M6 62 L60 58 L112 56 L154 18 L194 52 L234 54" fill="none" stroke="#5145CD" stroke-width="2"/>
                     <rect x="138" y="8" width="90" height="24" rx="2" fill="none" stroke="#EB3741" stroke-width="2"/>
                   </svg>
@@ -302,7 +302,7 @@
                   </div>
                 </div>
                 <div class="ocr-right">
-                  <pre class="ocr-output">ZURICH PAVILION · 2026
+                  <pre class="ocr-output" id="ocr-sample">ZURICH PAVILION · 2026
 [[ocrCardTitle]]
 [[ocrCardLine1]]
 [[ocrCardLine2]]<span class="caret" aria-hidden="true"></span></pre>
@@ -321,7 +321,7 @@
         </div>
       </section>
 
-      <!-- 4-Column Engineering Spec Matrix (replaces hidden <details>) -->
+      <!-- Screenshot features -->
       <section class="spec-grid" aria-label="[[featuresLabel]]">
         <article class="spec-card">
           <span class="spec-tag mono">[[spec01Tag]]</span>
@@ -332,6 +332,12 @@
           <span class="spec-tag mono spec-tag-red">[[spec02Tag]]</span>
           <h2><a href="#workbench" data-jump="markup">[[spec02Title]]</a></h2>
           <p>[[spec02Body]]</p>
+        </article>
+        <article class="spec-card">
+          <span class="spec-tag mono">[[specRedactTag]]</span>
+          <h2><a href="#workbench" data-jump="redact">[[specRedactTitle]]</a></h2>
+          <p>[[specRedactBody]]</p>
+          <a class="text-link" href="[[guidePath]]#redact">[[specRedactGuide]] <span aria-hidden="true">→</span></a>
         </article>
         <article class="spec-card">
           <span class="spec-tag mono">[[spec03Tag]]</span>

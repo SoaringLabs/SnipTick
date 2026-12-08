@@ -106,7 +106,7 @@ function confirmCapture() {
   }
 }
 
-// Tab switching & jump shortcuts (from toolbar icons and 4-column spec cards)
+// Tab switching from toolbar icons and feature cards
 for (const tab of tabs) {
   tab.addEventListener('click', () => setStep(tab.dataset.step));
 }
@@ -220,17 +220,55 @@ pinBtn.addEventListener('click', () => {
   statusEl.textContent = nextPinned ? copy.previewPinnedHint : copy.previewHint;
 });
 
-previewCopyBtn.addEventListener('click', () => {
-  previewCopyBtn.textContent = copy.previewCopied;
-  setTimeout(() => { previewCopyBtn.textContent = copy.previewCopy; }, 1400);
-});
+async function previewPNG() {
+  const sample = document.getElementById('preview-sample');
+  const svg = new XMLSerializer().serializeToString(sample);
+  const image = new Image();
+  image.src = 'data:image/svg+xml,' + encodeURIComponent(svg);
+  await image.decode();
 
-// Panel 05: Copy All feedback
-ocrCopyBtn.addEventListener('click', () => {
-  ocrCopyBtn.textContent = copy.copiedAll;
-  statusEl.textContent = copy.ocrCopiedHint;
-  setTimeout(() => { ocrCopyBtn.textContent = copy.copyAll; }, 1600);
+  const { width, height } = sample.viewBox.baseVal;
+  const canvas = document.createElement('canvas');
+  canvas.width = width * 3;
+  canvas.height = height * 3;
+  const context = canvas.getContext('2d');
+  context.fillStyle = '#fff';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.drawImage(image, 0, 0, canvas.width, canvas.height);
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      if (blob) resolve(blob);
+      else reject(new Error('Could not render the preview'));
+    }, 'image/png');
+  });
+}
+
+function bindCopy(button, label, write) {
+  let timer;
+  button.addEventListener('click', async () => {
+    const step = activeStep;
+    clearTimeout(timer);
+    let feedback;
+    try {
+      await write();
+      feedback = copy.copied;
+    } catch {
+      feedback = copy.copyFailed;
+    }
+    button.textContent = feedback;
+    if (activeStep === step) statusEl.textContent = feedback;
+    clearTimeout(timer);
+    timer = setTimeout(() => { button.textContent = label; }, 1600);
+  });
+}
+
+bindCopy(previewCopyBtn, copy.previewCopy, () => {
+  // Keep the write inside the click gesture while the PNG is generated.
+  return navigator.clipboard.write([new ClipboardItem({ 'image/png': previewPNG() })]);
 });
+bindCopy(ocrCopyBtn, copy.copyAll, () => navigator.clipboard.writeText(
+  document.getElementById('ocr-sample').textContent.trim(),
+));
 
 // Initialize
 setStep('capture');
