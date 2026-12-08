@@ -169,9 +169,15 @@ test('all localizations include demo feedback and accessible demo control names'
     const demo = JSON.parse(html.match(/id="demo-copy" type="application\/json">([^<]+)<\/script>/)[1]);
     assert.deepEqual(Object.keys(demo).sort(), Object.keys(englishDemo).sort(), lang);
     for (const [key, value] of Object.entries(demo)) assert.ok(value.trim(), `${lang}: ${key}`);
+    assert.match(html, /data-step="redact"[^>]*aria-controls="redact-panel"/, lang);
+    assert.match(html, /data-jump="redact"[^>]*aria-label="[^"]+"/, lang);
+    assert.match(html, /data-panel="redact" id="redact-panel"[^>]*hidden/, lang);
+    assert.match(html, /data-mask-style="mosaic" aria-pressed="true"/, lang);
+    assert.match(html, /data-mask-style="solid" aria-pressed="false"/, lang);
     if (lang === 'en') continue;
     assert.notEqual(demo.captureHint, englishDemo.captureHint, lang);
     assert.notEqual(demo.ocrHint, englishDemo.ocrHint, lang);
+    assert.notEqual(demo.redactHint, englishDemo.redactHint, lang);
     assert.doesNotMatch(html, /aria-label="(?:Reset|Confirm|Stroke style|Pin preview)"/, lang);
   }
 });

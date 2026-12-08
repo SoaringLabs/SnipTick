@@ -69,6 +69,7 @@
           <div class="wb-tabs mono" role="tablist" aria-label="[[workbenchLabel]]">
             <button type="button" role="tab" class="wb-tab" data-step="capture" aria-selected="true">[[tabCapture]]</button>
             <button type="button" role="tab" class="wb-tab" data-step="markup" aria-selected="false">[[tabMarkup]]</button>
+            <button type="button" role="tab" class="wb-tab" data-step="redact" id="redact-tab" aria-controls="redact-panel" aria-selected="false">[[tabRedact]]</button>
             <button type="button" role="tab" class="wb-tab" data-step="preview" aria-selected="false">[[tabPreview]]</button>
             <button type="button" role="tab" class="wb-tab" data-step="ocr" aria-selected="false">[[tabOcr]]</button>
           </div>
@@ -135,6 +136,9 @@
                   </button>
                   <button type="button" class="snp-btn" data-jump="markup" title="[[tabMarkup]]" aria-label="[[tabMarkup]]">
                     <svg width="16" height="16" viewBox="0 0 18 18" fill="none"><circle cx="9" cy="9" r="6" stroke="currentColor" stroke-width="1.5"/></svg>
+                  </button>
+                  <button type="button" class="snp-btn" data-jump="redact" title="[[redactionTool]]" aria-label="[[redactionTool]]">
+                    <svg width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 2l14 14M3.7 5.9A11 11 0 0 0 1.5 9s2.7 4.7 7.5 4.7a7 7 0 0 0 3-.6M6.7 4.7A7.6 7.6 0 0 1 9 4.3c4.8 0 7.5 4.7 7.5 4.7a11 11 0 0 1-2.2 2.9M7 8a2.3 2.3 0 0 0 3 3M8.6 6.7a2.3 2.3 0 0 1 2.7 2.7"/></svg>
                   </button>
                   <span class="snp-btn snp-btn-disabled" aria-hidden="true">
                     <svg width="16" height="16" viewBox="0 0 18 18" fill="none"><path d="M6.2 7.2H11.1C13.03 7.2 14.6 8.77 14.6 10.7C14.6 12.63 13.03 14.2 11.1 14.2H7.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M8.1 4.8L5.6 7.2L8.1 9.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -221,7 +225,36 @@
             </div>
           </div>
 
-          <!-- PANEL 03: Contextual Floating Preview -->
+          <!-- PANEL 03: Redaction -->
+          <div class="wb-panel" data-panel="redact" id="redact-panel" role="tabpanel" aria-labelledby="redact-tab" hidden>
+            <div class="markup-stack" id="redaction-demo" data-redaction-style="mosaic">
+              <div class="markup-frame">
+                <div class="markup-head">
+                  <span class="markup-title">[[redactionSampleTitle]]</span>
+                </div>
+                <div class="markup-body redaction-fields">
+                  <div class="redaction-field">
+                    <span id="redaction-email-label">[[redactionEmail]]</span>
+                    <button type="button" class="redaction-target mono" aria-labelledby="redaction-email-label" aria-pressed="true">
+                      <span class="redaction-value">demo@example.com</span>
+                    </button>
+                  </div>
+                  <div class="redaction-field">
+                    <span id="redaction-order-label">[[redactionOrder]]</span>
+                    <button type="button" class="redaction-target mono" aria-labelledby="redaction-order-label" aria-pressed="true">
+                      <span class="redaction-value">ST-240816</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div class="snp-style-strip" role="group" aria-label="[[redactionStyleLabel]]">
+                <button type="button" class="redaction-style-btn" data-mask-style="mosaic" aria-pressed="true">[[mosaicLabel]]</button>
+                <button type="button" class="redaction-style-btn" data-mask-style="solid" aria-pressed="false">[[solidLabel]]</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- PANEL 04: Contextual Floating Preview -->
           <div class="wb-panel" data-panel="preview" hidden>
             <div class="preview-scene">
               <div class="issue-doc">
@@ -253,7 +286,7 @@
             </div>
           </div>
 
-          <!-- PANEL 04: Authentic Split-Pane Local OCR -->
+          <!-- PANEL 05: Authentic Split-Pane Local OCR -->
           <div class="wb-panel" data-panel="ocr" hidden>
             <div class="ocr-window">
               <div class="ocr-bar">
