@@ -418,6 +418,10 @@ test('PostHog tracks pageviews and download activations on every locale when con
       addEventListener(type, handler) { this.handlers.set(type, handler); },
     }));
     const events = [];
+    const startedAt = Date.parse('2026-12-09T09:00:00.123Z');
+    const sessionLimit = 24 * 60 * 60 * 1000;
+    const distinctId = '12345678-1234-4234-8234-123456789abc';
+    let now = startedAt;
     runInNewContext(script, {
       document: {
         currentScript: { dataset: { projectToken, captureUrl } },
@@ -431,7 +435,9 @@ test('PostHog tracks pageviews and download activations on every locale when con
           return links;
         },
       },
-      crypto: { randomUUID: () => 'test-page-id' },
+      crypto: { randomUUID: () => distinctId },
+      Date: class extends Date { static now() { return now; } },
+      URL,
       fetch(url, options) {
         assert.equal(url, captureUrl);
         assert.equal(options.method, 'POST');
@@ -444,12 +450,24 @@ test('PostHog tracks pageviews and download activations on every locale when con
       },
     });
 
+    function sessionIdFor(payload, startedAt) {
+      const sessionId = payload.properties.$session_id;
+      assert.match(sessionId ?? '', /^[\da-f]{8}-[\da-f]{4}-7[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/);
+      assert.equal(Number.parseInt(sessionId.slice(0, 13).replace('-', ''), 16), startedAt);
+      return sessionId;
+    }
+
+    const sessionId = sessionIdFor(events[0], startedAt);
     const expected = (event, properties = {}) => ({
       api_key: token,
       event,
-      distinct_id: 'test-page-id',
+      distinct_id: distinctId,
+      timestamp: new Date(now).toISOString(),
       properties: {
         $current_url: pageUrl,
+        $host: 'sniptick.soaring-labs.com',
+        $pathname: route.path,
+        $session_id: sessionId,
         $process_person_profile: false,
         $geoip_disable: true,
         language: route.lang,
@@ -457,6 +475,7 @@ test('PostHog tracks pageviews and download activations on every locale when con
       },
     });
     assert.deepEqual(events, [expected('$pageview')]);
+    now = startedAt + 5_000;
     for (const link of links) {
       link.handlers.get('click')({ type: 'click', button: 0 });
       link.handlers.get('auxclick')({ type: 'auxclick', button: 1 });
@@ -467,6 +486,15 @@ test('PostHog tracks pageviews and download activations on every locale when con
       expected('download_clicked', { placement }),
       expected('download_clicked', { placement }),
     ]));
+
+    now = startedAt + sessionLimit;
+    links[0].handlers.get('click')({ type: 'click', button: 0 });
+    const nextSessionId = sessionIdFor(events.at(-1), now);
+    assert.notEqual(nextSessionId, sessionId);
+    assert.deepEqual(events.at(-1), expected('download_clicked', {
+      placement: placements[0],
+      $session_id: nextSessionId,
+    }));
   }
 });
 
