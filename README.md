@@ -22,7 +22,13 @@ Press <kbd>⌥⇧4</kbd> to capture a region or window, highlight a detail, and 
 
 ## Quick start
 
-1. **Install.** Download and open the Universal DMG from [GitHub Releases](https://github.com/SoaringLabs/SnipTick/releases/latest). Drag `SnipTick.app` into Applications, then open it from there. Grant Screen Recording access when prompted on your first capture.
+1. **Install.** Download the Universal DMG from [GitHub Releases](https://github.com/SoaringLabs/SnipTick/releases/latest), open it, and drag `SnipTick.app` into Applications. You can also install with [Homebrew](https://github.com/SoaringLabs/homebrew-tap).
+
+   ```sh
+   brew install --cask soaringlabs/tap/sniptick
+   ```
+
+   Open SnipTick from Applications and grant Screen Recording access when prompted on your first capture.
 2. **Select.** Press `⌥⇧4`, then drag over a region or click a highlighted window. You can also choose **Screenshot** from the menu bar.
 3. **Paste.** Press `Return` or click the checkmark to copy the full-resolution PNG. Use `⌘V` to paste it into a chat, document, or issue.
 

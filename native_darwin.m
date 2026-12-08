@@ -155,11 +155,10 @@ static void CaptureWindow(CGWindowID windowID, SNPMarkupCapture *capture, SNPSha
 static void SetSelectionMode(SNPSelectionMode mode);
 static void SetSelectionModeWithCatalog(SNPSelectionMode mode, SNPWindowCatalog *preloadedCatalog);
 static void PrefetchShareableContent(void);
-static SNPWindowCatalog *ReadWindowCatalog(NSArray<NSDictionary *> *menus, CGFloat desktopTop);
+static SNPWindowCatalog *ReadWindowCatalog(NSArray<NSDictionary *> *menus, CGFloat desktopTop, CGWindowID settingsID);
 static void HighlightWindowAt(CGPoint mouse);
 static void ObserveMenuShortcuts(void);
-static void FreezeMenuDisplays(SNPSelectionMode mode, uintptr_t settingsHandle,
-                               NSArray<NSDictionary *> *menus, NSArray<NSScreen *> *screens,
+static void FreezeMenuDisplays(SNPSelectionMode mode, NSArray<NSDictionary *> *menus, NSArray<NSScreen *> *screens,
                                SNPWindowCatalog *initialCatalog);
 
 static NSDictionary *GuideTitleAttributes(void) {
@@ -512,7 +511,7 @@ static NSDictionary *SizeBadgeAttributes(void) {
         CGPoint targetPoint = windowPressed ? windowPressPoint : releasePoint;
         windowPressed = NO;
         // An immediate click can beat the background catalog. Dragging never waits for it.
-        if (!windowCatalog) windowCatalog = ReadWindowCatalog(frozenMenus, cachedDesktopTop);
+        if (!windowCatalog) windowCatalog = ReadWindowCatalog(frozenMenus, cachedDesktopTop, settingsWindowID);
         HighlightWindowAt(targetPoint);
         if (highlightedMenu) {
             FinishRegionSelection(self.window.screen, self.selection);
@@ -680,7 +679,8 @@ static CGRect WindowBounds(NSDictionary *window) {
         ? bounds : CGRectZero;
 }
 
-static SNPWindowCatalog *BuildWindowCatalog(NSArray<NSDictionary *> *windows, NSArray<NSDictionary *> *menus, CGFloat desktopTop) {
+static SNPWindowCatalog *BuildWindowCatalog(NSArray<NSDictionary *> *windows, NSArray<NSDictionary *> *menus,
+                                           CGFloat desktopTop, CGWindowID settingsID) {
     size_t capacity = menus.count + windows.count;
     SNPWindowEntry *entries = capacity ? malloc(sizeof(SNPWindowEntry) * capacity) : NULL;
     size_t count = 0;
@@ -698,13 +698,15 @@ static SNPWindowCatalog *BuildWindowCatalog(NSArray<NSDictionary *> *windows, NS
         }
         pid_t myPID = getpid();
         for (NSDictionary *window in windows) {
-            if ([window[(id)kCGWindowOwnerPID] intValue] == myPID ||
+            CGWindowID windowID = [window[(id)kCGWindowNumber] unsignedIntValue];
+            BOOL isSettings = settingsID != kCGNullWindowID && windowID == settingsID;
+            if (([window[(id)kCGWindowOwnerPID] intValue] == myPID && !isSettings) ||
                 [window[(id)kCGWindowLayer] intValue] != 0 ||
                 [window[(id)kCGWindowAlpha] doubleValue] <= 0) continue;
             CGRect bounds = WindowBounds(window);
             if (bounds.size.width < 24 || bounds.size.height < 24) continue;
             entries[count++] = (SNPWindowEntry){
-                .windowID = [window[(id)kCGWindowNumber] unsignedIntValue],
+                .windowID = windowID,
                 .quartzBounds = bounds,
                 .appKitFrame = CGRectMake(bounds.origin.x, desktopTop - CGRectGetMaxY(bounds),
                                           bounds.size.width, bounds.size.height),
@@ -715,11 +717,31 @@ static SNPWindowCatalog *BuildWindowCatalog(NSArray<NSDictionary *> *windows, NS
     return [[SNPWindowCatalog alloc] initWithEntries:entries count:count];
 }
 
-static SNPWindowCatalog *ReadWindowCatalog(NSArray<NSDictionary *> *menus, CGFloat desktopTop) {
+static SNPWindowCatalog *ReadWindowCatalog(NSArray<NSDictionary *> *menus, CGFloat desktopTop, CGWindowID settingsID) {
     NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly |
                                       kCGWindowListExcludeDesktopElements, kCGNullWindowID));
-    return BuildWindowCatalog(windows, menus, desktopTop);
+    return BuildWindowCatalog(windows, menus, desktopTop, settingsID);
 }
+
+#ifdef SNP_ENABLE_TEST_SUPPORT
+uint32_t SNPTestFrontWindow(const SNPWindowCatalogTestWindow *windows, size_t count, uint32_t settingsID) {
+    @autoreleasepool {
+        NSMutableArray<NSDictionary *> *onScreen = [NSMutableArray arrayWithCapacity:count];
+        id bounds = CFBridgingRelease(CGRectCreateDictionaryRepresentation(CGRectMake(0, 0, 640, 480)));
+        for (size_t i = 0; i < count; i++) {
+            [onScreen addObject:@{
+                (id)kCGWindowNumber: @(windows[i].windowID),
+                (id)kCGWindowOwnerPID: @(windows[i].ownProcess ? getpid() : 0),
+                (id)kCGWindowLayer: @(windows[i].layer),
+                (id)kCGWindowAlpha: @1,
+                (id)kCGWindowBounds: bounds,
+            }];
+        }
+        SNPWindowCatalog *catalog = BuildWindowCatalog(onScreen, nil, 800, settingsID);
+        return catalog && catalog->count ? catalog->entries[0].windowID : kCGNullWindowID;
+    }
+}
+#endif
 
 static void PrefetchShareableContent(void) {
     if (!@available(macOS 14.0, *)) return;
@@ -742,15 +764,10 @@ static void PrefetchShareableContent(void) {
     }];
 }
 
-static void ShowSelection(SNPSelectionMode mode, uintptr_t settingsHandle,
-                          SNPWindowCatalog *initialCatalog) {
+static void ShowSelection(SNPSelectionMode mode, SNPWindowCatalog *initialCatalog) {
     RefreshDesktopTop();
     hoverMode = mode == SNPSelectionModeAutomatic ? SNPSelectionModeAutomatic : SNPSelectionModeWindow;
     selecting = YES;
-    NSWindow *settingsWindow = (__bridge NSWindow *)(void *)settingsHandle;
-    NSInteger number = settingsWindow.windowNumber;
-    settingsWindowID = number > 0 ? (CGWindowID)number : kCGNullWindowID;
-
     CGPoint pointer = NSEvent.mouseLocation;
     NSArray<SNPSelectionPanel *> *visiblePanels = panels.allValues;
     SNPSelectionPanel *active = nil;
@@ -778,6 +795,11 @@ void SNPBeginSelection(bool fromShortcut, SNPSelectionMode mode, uintptr_t setti
         SNPSelectionCancelled();
         return;
     }
+
+    // Resolve Settings before the shortcut path takes its first window snapshot.
+    NSWindow *settingsWindow = (__bridge NSWindow *)(void *)settingsHandle;
+    NSInteger number = settingsWindow.windowNumber;
+    settingsWindowID = number > 0 ? (CGWindowID)number : kCGNullWindowID;
 
     if (fromShortcut) {
         RefreshDesktopTop();
@@ -819,15 +841,15 @@ void SNPBeginSelection(bool fromShortcut, SNPSelectionMode mode, uintptr_t setti
             }
             if (!screens.count && NSScreen.mainScreen) [screens addObject:NSScreen.mainScreen];
         }
-        SNPWindowCatalog *initialCatalog = BuildWindowCatalog(windows, menus, cachedDesktopTop);
+        SNPWindowCatalog *initialCatalog = BuildWindowCatalog(windows, menus, cachedDesktopTop, settingsWindowID);
         if (screens.count) {
-            FreezeMenuDisplays(mode, settingsHandle, menus, screens.array, initialCatalog);
+            FreezeMenuDisplays(mode, menus, screens.array, initialCatalog);
             return;
         }
-        ShowSelection(mode, settingsHandle, initialCatalog);
+        ShowSelection(mode, initialCatalog);
         return;
     }
-    ShowSelection(mode, settingsHandle, nil);
+    ShowSelection(mode, nil);
 }
 
 static void ResetSelectionState(void) {
@@ -926,8 +948,9 @@ static void SetSelectionModeWithCatalog(SNPSelectionMode mode, SNPWindowCatalog 
     // and off the main queue so the first selection frame stays fast.
     NSArray<NSDictionary *> *menus = frozenMenus;
     CGFloat desktopTop = cachedDesktopTop;
+    CGWindowID settingsID = settingsWindowID;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
-        SNPWindowCatalog *eligible = ReadWindowCatalog(menus, desktopTop);
+        SNPWindowCatalog *eligible = ReadWindowCatalog(menus, desktopTop, settingsID);
         dispatch_async(dispatch_get_main_queue(), ^{
             if (!selecting || version != windowCatalogVersion || windowCatalog) return;
             windowCatalog = eligible;
@@ -1969,8 +1992,7 @@ static void CaptureDisplayRegion(NSScreen *screen, CGRect region, BOOL preserveM
     }
 }
 
-static void FreezeMenuDisplays(SNPSelectionMode mode, uintptr_t settingsHandle,
-                               NSArray<NSDictionary *> *menus, NSArray<NSScreen *> *screens,
+static void FreezeMenuDisplays(SNPSelectionMode mode, NSArray<NSDictionary *> *menus, NSArray<NSScreen *> *screens,
                                SNPWindowCatalog *initialCatalog) {
     capturing = YES;
     NSMenu *menu = trackingMenu;
@@ -2014,7 +2036,7 @@ static void FreezeMenuDisplays(SNPSelectionMode mode, uintptr_t settingsHandle,
                 capturing = NO;
                 frozenMenus = [menus copy];
                 frozenDisplays = [images copy];
-                ShowSelection(mode, settingsHandle, initialCatalog);
+                ShowSelection(mode, initialCatalog);
             });
         });
         CFRunLoopWakeUp(loop);

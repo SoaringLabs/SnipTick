@@ -4,6 +4,7 @@ import { locales } from './copy.mjs';
 const site = 'https://sniptick.soaring-labs.com';
 const repository = 'https://github.com/SoaringLabs/SnipTick';
 const releaseUrl = repository + '/releases/latest';
+const homebrewCommand = 'brew install --cask soaringlabs/tap/sniptick';
 const file = (path) => new URL(path, import.meta.url);
 const read = (path) => readFile(file(path), 'utf8');
 const [layout, home, guide] = await Promise.all(['layout.html', 'page.html', 'guide.html'].map(read));
@@ -93,7 +94,7 @@ function structuredData({ locale, copy }, canonical, isHome) {
 
 const analyticsScript = postHogScript(process.env);
 await mkdir(file('dist/'), { recursive: true });
-await Promise.all(['assets', 'styles.css', 'demo.js', 'header.js', 'analytics.js'].map((path) => (
+await Promise.all(['assets', 'styles.css', 'demo.js', 'homebrew.js', 'header.js', 'analytics.js'].map((path) => (
   cp(file(path), file(`dist/${path}`), { recursive: true })
 )));
 
@@ -116,6 +117,7 @@ for (const { template, isHome, pages } of routeGroups) {
       guidePath: locale.path + 'guide/',
       shareUrl: site + '/assets/share-' + locale.shareImage + '.jpg',
       releaseUrl,
+      homebrewCommand,
     };
     const languageOptions = [...pages].sort((a, b) => a.locale.order - b.locale.order).map(({ locale: option, path: optionPath }) => {
       const current = optionPath === path ? ' aria-current="page"' : '';
@@ -134,7 +136,7 @@ for (const { template, isHome, pages } of routeGroups) {
       guideCurrent: isHome ? '' : ' aria-current="page"',
       analyticsScript,
       pageScripts: isHome
-        ? `<script id="demo-copy" type="application/json">${scriptJson(locale.demo)}</script>\n<script src="/demo.js" defer></script>`
+        ? `<script id="demo-copy" type="application/json">${scriptJson(locale.demo)}</script>\n<script src="/demo.js" defer></script>\n<script src="/homebrew.js" defer></script>`
         : '',
     });
 

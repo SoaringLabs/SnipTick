@@ -19,6 +19,37 @@
               <span class="cta-arrow" aria-hidden="true">↓</span>
             </a>
             <p class="cta-meta mono">[[downloadMeta]]</p>
+            <div class="brew-install" data-homebrew-install data-state="idle">
+              <div class="brew-box">
+                <div class="brew-head">
+                  <span class="brew-label mono" id="brew-install-label">[[homebrewLabel]]</span>
+                  <button
+                    type="button"
+                    hidden
+                    class="brew-copy"
+                    id="brew-copy-btn"
+                    data-state="idle"
+                    data-copy-label="[[homebrewCopy]]"
+                    data-copied-label="[[homebrewCopied]]"
+                    data-failed-label="[[homebrewCopyFailed]]"
+                    data-copied-status="[[homebrewCopiedStatus]]"
+                    data-failed-status="[[homebrewCopyFailedStatus]]"
+                    aria-describedby="brew-install-label brew-command"
+                  >
+                    <svg class="brew-icon brew-icon-copy" width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                      <rect x="5.25" y="5.25" width="8.5" height="8.5" rx="1.25" stroke="currentColor" stroke-width="1.35"/>
+                      <path d="M10.75 5.25V3.5C10.75 2.81 10.19 2.25 9.5 2.25H3.5C2.81 2.25 2.25 2.81 2.25 3.5V9.5C2.25 10.19 2.81 10.75 3.5 10.75H5.25" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/>
+                    </svg>
+                    <svg class="brew-icon brew-icon-check" width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                      <path d="M3.2 8.4L6.4 11.6L12.8 4.8" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                    <span class="brew-copy-label">[[homebrewCopy]]</span>
+                  </button>
+                </div>
+                <pre class="brew-code mono"><span class="brew-prompt" aria-hidden="true">$</span><code id="brew-command">[[homebrewCommand]]</code></pre>
+              </div>
+              <p class="brew-status" id="brew-status" role="status" aria-live="polite"></p>
+            </div>
           </div>
         </aside>
       </section>
