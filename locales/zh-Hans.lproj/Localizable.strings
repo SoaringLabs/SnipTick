@@ -192,7 +192,7 @@
 "Cancel Verification" = "取消验证";
 "Continue Verification" = "继续验证";
 "Automatic Model" = "自动选模型";
-"Specified Model" = "手动指定模型";
+"Automatic · %s" = "自动 · %s";
 "Choose Model" = "选择模型";
 "Loading models…" = "正在加载可选模型…";
 "Couldn’t load available models." = "无法加载可选模型。";
@@ -234,11 +234,8 @@
 "No connection selected · Choose a ready connection below as current." = "当前未选定连接 · 请从下方选择一条已就绪的连接设为当前。";
 "No connection selected · Verify a connection below to use it as current." = "当前未选定连接 · 请先完成下方连接验证再设为当前。";
 "Current Model" = "当前模型";
-"Selection Mode" = "选模方式";
 "Billing" = "计费方式";
 "Unavailable" = "暂不可用";
-"Detecting…" = "检测中…";
-"Pending Recovery" = "待恢复";
 "Subscription Account" = "订阅账号";
 "API Endpoint" = "接口地址";
 "Model Status" = "模型状态";

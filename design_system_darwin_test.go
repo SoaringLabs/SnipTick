@@ -239,7 +239,7 @@ func TestAIConnectionOptionAStructureDisclosureSwapAndFocus(t *testing.T) {
 			menuCodex.Bounds.X, menuOpenAI.Bounds.X, menuGemini.Bounds.X)
 	}
 	currentPicker, found := view.AccessByRole(ui.RolePopUpButton, localized("Current Model"))
-	if !found || currentPicker.Offscreen || currentPicker.Value != "gpt-5.4" {
+	if !found || currentPicker.Offscreen || currentPicker.Value != fmt.Sprintf(localized("Automatic · %s"), "gpt-5.4") {
 		t.Fatalf("current model select = %+v, found=%v", currentPicker, found)
 	}
 	view.ClickAt(currentPicker.Bounds.X+currentPicker.Bounds.W/2, currentPicker.Bounds.Y+currentPicker.Bounds.H/2)
@@ -272,7 +272,7 @@ func TestAIConnectionOptionAStructureDisclosureSwapAndFocus(t *testing.T) {
 		t.Fatalf("inspecting details must never switch current connection, got active=%q", a.prefs.ActiveAIConnection)
 	}
 	picker, hasPicker := view.AccessByRole(ui.RolePopUpButton, localized("Model"))
-	if !view.HasText("https://api.openai.com/v1") || !hasPicker || picker.Value != "gpt-5-mini" || !view.HasText(localized("Automatic Model")) {
+	if !view.HasText("https://api.openai.com/v1") || !hasPicker || picker.Value != fmt.Sprintf(localized("Automatic · %s"), "gpt-5-mini") {
 		t.Fatal("disclosure drawer should reveal safe endpoint and model mode")
 	}
 	view.ClickAt(picker.Bounds.X+picker.Bounds.W/2, picker.Bounds.Y+picker.Bounds.H/2)
@@ -356,7 +356,7 @@ func TestAIConnectionOptionAVerificationCancelRecoveryNoCurrentAndSingle(t *test
 	if _, found := view.Find(localized("Current · Verifying")); !found {
 		t.Fatal("active connection must report Current · Verifying while probing")
 	}
-	if !view.HasText(localized("Unavailable")) || !view.HasText(localized("Detecting…")) {
+	if !view.HasText(localized("Unavailable")) || !view.HasText(localized("Authorized · Verifying with a sample image…")) {
 		t.Fatal("verifying active card must not show false ready model state")
 	}
 	if err := view.Click(localized("Cancel Verification") + " OpenAI"); err != nil {
@@ -448,16 +448,18 @@ func TestAIConnectionOptionADisambiguationAndNarrow480Stress(t *testing.T) {
 		t.Fatal("raw Codex email must never be displayed unmasked")
 	}
 
-	// Specs grid adapts to 2 columns at 480pt so Billing wraps cleanly onto row 2.
+	// Model and billing fit on one row at 480pt with a long manual model ID.
 	modelLbl, okM := view.Find(localized("Current Model"))
-	modeLbl, okMode := view.Find(localized("Selection Mode"))
 	billingLbl, okB := view.Find(localized("Billing"))
-	if !okM || !okMode || !okB {
-		t.Fatalf("missing current specs labels at 480pt: model=%v mode=%v billing=%v", okM, okMode, okB)
+	if !okM || !okB || view.HasText("Selection Mode") {
+		t.Fatalf("expected only model and billing labels at 480pt, found model=%v billing=%v", okM, okB)
 	}
-	if math.Abs(float64(modelLbl.Y-modeLbl.Y)) > 1 || billingLbl.Y <= modelLbl.Y {
-		t.Fatalf("expected 2-column specs grid at 480pt (model & mode row 1, billing row 2): model=%.1f mode=%.1f billing=%.1f",
-			modelLbl.Y, modeLbl.Y, billingLbl.Y)
+	if math.Abs(float64(modelLbl.Y-billingLbl.Y)) > 1 || billingLbl.X <= modelLbl.X {
+		t.Fatalf("expected model and billing on one row at 480pt, model=%+v billing=%+v", modelLbl, billingLbl)
+	}
+	picker, found := view.AccessByRole(ui.RolePopUpButton, localized("Current Model"))
+	if !found || picker.Value != "gpt-5.4-vision-preview-2026-09" || picker.Bounds.X+picker.Bounds.W > billingLbl.X {
+		t.Fatalf("manual model select should fit before billing, found=%v picker=%+v", found, picker)
 	}
 
 	// All trailing controls stay within 480pt and do not dangle on a broken line.

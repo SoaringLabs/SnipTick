@@ -1187,13 +1187,6 @@ func aiConnectionModelDisplay(conn aiConnection) string {
 	return conn.Model
 }
 
-func aiConnectionModeLabel(conn aiConnection) string {
-	if conn.ManualModel != "" {
-		return "Specified Model"
-	}
-	return "Automatic Model"
-}
-
 func (a *snipTick) aiModelSelect(c *ui.Context, conn aiConnection, label string) {
 	catalog := a.ai.modelCatalogs[conn.ID]
 	options := []string{""}
@@ -1212,6 +1205,8 @@ func (a *snipTick) aiModelSelect(c *ui.Context, conn aiConnection, label string)
 	value := aiConnectionModelDisplay(conn)
 	if value == "" {
 		value = localized("Choose Model")
+	} else if conn.ManualModel == "" && conn.Model != aiEndpointDefault {
+		value = fmt.Sprintf(localized("Automatic · %s"), value)
 	}
 	labels := dsSelectLabels{
 		label: localized(label),
@@ -1604,17 +1599,11 @@ func (a *snipTick) aiCurrentConnectionCard(c *ui.Context, conn aiConnection, dis
 			})
 		}
 
-		// Structured specs strip: Current Model | Selection Mode | Billing.
-		specs := ui.Grid(c).Padding(specPadY, specPadX, specPadB, specPadX).GapX(12).GapY(8).
+		specs := ui.Grid(c).Padding(specPadY, specPadX, specPadB, specPadX).GapX(12).
+			ColumnTracks(ui.Fr(1), ui.FitContent()).
 			Background(p.surfaceRecessed).BorderWidth(1, 0, 0, 0).BorderColor(p.hairline)
-		if narrow {
-			specs.ColumnTracks(ui.Fr(1), ui.Fr(1))
-		} else {
-			specs.ColumnTracks(ui.Fr(1.3), ui.Fr(1.2), ui.FitContent())
-		}
 		specs.Children(func() {
-			// Cell 1: Current Model
-			ui.Column(c).MinWidth(0).Gap(2).Children(func() {
+			ui.Column(c).MinWidth(0).MaxWidth(300).Gap(2).Children(func() {
 				ui.Text(c, localized("Current Model")).FontSize(10.5).TextColor(p.textTertiary).SingleLine()
 				if ready || conn.CheckIssue == aiCheckVision {
 					a.aiModelSelect(c.Key(conn.ID), conn, "Current Model")
@@ -1623,22 +1612,6 @@ func (a *snipTick) aiCurrentConnectionCard(c *ui.Context, conn aiConnection, dis
 						TextColor(p.textTertiary).SingleLine()
 				}
 			})
-			// Cell 2: Selection Mode
-			ui.Column(c).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, localized("Selection Mode")).FontSize(10.5).TextColor(p.textTertiary).SingleLine()
-				modeText := localized("Pending Recovery")
-				modeColor := p.textSecondary
-				switch {
-				case ready:
-					modeText = localized(aiConnectionModeLabel(conn))
-					modeColor = p.textPrimary
-				case probing:
-					modeText = localized("Detecting…")
-				}
-				ui.Text(c, modeText).FontSize(dsTypeMeta).FontWeight(500).
-					TextColor(modeColor).SingleLine().MinWidth(0)
-			})
-			// Cell 3: Billing
 			ui.Column(c).MinWidth(0).Gap(2).AlignItems(ui.Start).Children(func() {
 				ui.Text(c, localized("Billing")).FontSize(10.5).TextColor(p.textTertiary).SingleLine()
 				dsMetaTag(c, localized(billing), conn.Protocol == aiCodex)
@@ -1794,14 +1767,10 @@ func (a *snipTick) aiOtherConnectionRow(c *ui.Context, conn aiConnection, disamb
 							if ready || conn.CheckIssue == aiCheckVision {
 								a.aiModelSelect(c.Key("model-select"), conn, "Model")
 							}
-							switch {
-							case probing:
+							if probing {
 								ui.Text(c, localized("Authorized · Verifying with a sample image…")).Role(ui.RoleStatus).
 									FontSize(dsTypeMeta).TextColor(p.accent).MinWidth(0).Wrap()
-							case ready:
-								ui.Text(c, localized(aiConnectionModeLabel(conn))).FontSize(dsTypeMeta).
-									TextColor(p.textTertiary).SingleLine()
-							default:
+							} else if !ready {
 								ui.Text(c, localized(rec.status)).Role(ui.RoleStatus).
 									FontSize(dsTypeMeta).TextColor(p.warning).MinWidth(0).Wrap()
 							}
