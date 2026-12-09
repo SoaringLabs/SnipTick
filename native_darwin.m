@@ -653,6 +653,22 @@ void SNPPrepare(void) {
             SNPSelectionCancelled();
         }
     }];
+    void (^calendarOrWakeChanged)(NSNotification *) = ^(NSNotification *note) {
+        [NSTimeZone resetSystemTimeZone];
+        SNPSystemCalendarOrWakeChanged();
+    };
+    [NSNotificationCenter.defaultCenter addObserverForName:NSCalendarDayChangedNotification
+                                                    object:nil queue:NSOperationQueue.mainQueue
+                                                usingBlock:calendarOrWakeChanged];
+    [NSNotificationCenter.defaultCenter addObserverForName:NSSystemClockDidChangeNotification
+                                                    object:nil queue:NSOperationQueue.mainQueue
+                                                usingBlock:calendarOrWakeChanged];
+    [NSNotificationCenter.defaultCenter addObserverForName:NSSystemTimeZoneDidChangeNotification
+                                                    object:nil queue:NSOperationQueue.mainQueue
+                                                usingBlock:calendarOrWakeChanged];
+    [[[NSWorkspace sharedWorkspace] notificationCenter] addObserverForName:NSWorkspaceDidWakeNotification
+                                                                    object:nil queue:NSOperationQueue.mainQueue
+                                                                usingBlock:calendarOrWakeChanged];
 }
 
 void SNPPlayCaptureSound(void) {
@@ -2606,6 +2622,28 @@ void SNPPlacePreview(uintptr_t handle, unsigned displayID, int width, int height
     if (!CGRectEqualToRect(window.frame, frame)) [window setFrame:frame display:NO];
 }
 
+unsigned SNPWindowDisplayID(uintptr_t handle) {
+    NSWindow *window = (__bridge NSWindow *)(void *)handle;
+    NSScreen *screen = window.screen ?: NSScreen.mainScreen ?: NSScreen.screens.firstObject;
+    NSNumber *display = screen ? DisplayID(screen) : nil;
+    return display ? display.unsignedIntValue : 0;
+}
+
+int SNPCurrentTimeZoneOffsetSeconds(char *nameBuf, size_t nameBufSize) {
+    @autoreleasepool {
+        NSTimeZone *tz = NSTimeZone.systemTimeZone;
+        if (nameBuf && nameBufSize > 0) {
+            const char *utf8 = tz.name.UTF8String;
+            if (utf8) {
+                strlcpy(nameBuf, utf8, nameBufSize);
+            } else {
+                nameBuf[0] = '\0';
+            }
+        }
+        return (int)[tz secondsFromGMTForDate:[NSDate date]];
+    }
+}
+
 static const CGFloat SNPLargePreviewMaxZoom = 8;
 static const CGFloat SNPLargePreviewZoomStep = 1.25;
 static const CGFloat SNPLargePreviewDragThreshold = 4;
@@ -2941,12 +2979,1227 @@ int SNPShowLargePreview(const void *bytes, size_t size, unsigned displayID) {
     return largePreviewPanel == panel;
 }
 
+static BOOL SNPHideRecentLightboxInternal(void);
+
 void SNPHideLargePreview(void) {
+    BOOL closedAny = NO;
     SNPLargePreviewPanel *panel = largePreviewPanel;
-    if (!panel) return;
-    largePreviewPanel = nil;
-    [panel orderOut:nil];
-    SNPLargePreviewClosed();
+    if (panel) {
+        largePreviewPanel = nil;
+        [panel orderOut:nil];
+        closedAny = YES;
+    }
+    if (SNPHideRecentLightboxInternal()) {
+        closedAny = YES;
+    }
+    if (closedAny) {
+        SNPLargePreviewClosed();
+    }
+}
+
+#pragma mark - Recent Captures Window-Local Lightbox
+
+static const CGFloat SNPRecentLightboxHeaderHeight = 44;
+static const CGFloat SNPRecentLightboxFooterHeight = 48;
+static const CGFloat SNPRecentLightboxBarPadX = 14;
+static const CGFloat SNPRecentLightboxStagePadX = 46;
+static const CGFloat SNPRecentLightboxStagePadY = 16;
+
+static NSColor *SNPSRGB(uint32_t hex, CGFloat alpha) {
+    return [NSColor colorWithSRGBRed:((hex >> 16) & 0xFF) / 255.0
+                               green:((hex >> 8) & 0xFF) / 255.0
+                                blue:(hex & 0xFF) / 255.0
+                               alpha:alpha];
+}
+
+typedef NS_ENUM(NSInteger, SNPLightboxIconKind) {
+    SNPLightboxIconNone = 0,
+    SNPLightboxIconPrev,
+    SNPLightboxIconNext,
+    SNPLightboxIconSave,
+    SNPLightboxIconCopy,
+    SNPLightboxIconCheck,
+    SNPLightboxIconAlert,
+};
+
+static NSImage *SNPLightboxIconImage(SNPLightboxIconKind kind, CGFloat size) {
+    if (kind == SNPLightboxIconNone) return nil;
+    NSImage *img = [NSImage imageWithSize:NSMakeSize(size, size) flipped:YES drawingHandler:^BOOL(NSRect dstRect) {
+        CGFloat s = size / 16.0;
+        NSAffineTransform *tx = [NSAffineTransform transform];
+        [tx scaleBy:s];
+        [tx concat];
+
+        [NSColor.whiteColor setStroke];
+        [NSColor.whiteColor setFill];
+
+        NSBezierPath *path = [NSBezierPath bezierPath];
+        path.lineCapStyle = NSLineCapStyleRound;
+        path.lineJoinStyle = NSLineJoinStyleRound;
+
+        switch (kind) {
+            case SNPLightboxIconPrev:
+                path.lineWidth = 1.7;
+                [path moveToPoint:NSMakePoint(9.8, 3.8)];
+                [path lineToPoint:NSMakePoint(5.6, 8.0)];
+                [path lineToPoint:NSMakePoint(9.8, 12.2)];
+                [path stroke];
+                break;
+            case SNPLightboxIconNext:
+                path.lineWidth = 1.7;
+                [path moveToPoint:NSMakePoint(6.2, 3.8)];
+                [path lineToPoint:NSMakePoint(10.4, 8.0)];
+                [path lineToPoint:NSMakePoint(6.2, 12.2)];
+                [path stroke];
+                break;
+            case SNPLightboxIconSave:
+                path.lineWidth = 1.45;
+                [path moveToPoint:NSMakePoint(8.0, 2.6)];
+                [path lineToPoint:NSMakePoint(8.0, 10.0)];
+                [path moveToPoint:NSMakePoint(5.3, 7.4)];
+                [path lineToPoint:NSMakePoint(8.0, 10.1)];
+                [path lineToPoint:NSMakePoint(10.7, 7.4)];
+                [path moveToPoint:NSMakePoint(3.0, 12.6)];
+                [path lineToPoint:NSMakePoint(13.0, 12.6)];
+                [path stroke];
+                break;
+            case SNPLightboxIconCopy: {
+                path.lineWidth = 1.45;
+                NSBezierPath *front = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(5.5, 5.5, 7.5, 7.5)
+                                                                      xRadius:1.6 yRadius:1.6];
+                front.lineWidth = 1.45;
+                [front stroke];
+
+                NSBezierPath *back = [NSBezierPath bezierPath];
+                back.lineCapStyle = NSLineCapStyleRound;
+                back.lineJoinStyle = NSLineJoinStyleRound;
+                back.lineWidth = 1.45;
+                [back moveToPoint:NSMakePoint(10.5, 5.5)];
+                [back lineToPoint:NSMakePoint(10.5, 4.2)];
+                [back appendBezierPathWithArcFromPoint:NSMakePoint(10.5, 3.0) toPoint:NSMakePoint(9.3, 3.0) radius:1.2];
+                [back lineToPoint:NSMakePoint(4.2, 3.0)];
+                [back appendBezierPathWithArcFromPoint:NSMakePoint(3.0, 3.0) toPoint:NSMakePoint(3.0, 4.2) radius:1.2];
+                [back lineToPoint:NSMakePoint(3.0, 9.3)];
+                [back appendBezierPathWithArcFromPoint:NSMakePoint(3.0, 10.5) toPoint:NSMakePoint(4.2, 10.5) radius:1.2];
+                [back lineToPoint:NSMakePoint(5.5, 10.5)];
+                [back stroke];
+                break;
+            }
+            case SNPLightboxIconCheck:
+                path.lineWidth = 1.8;
+                [path moveToPoint:NSMakePoint(3.5, 8.5)];
+                [path lineToPoint:NSMakePoint(6.5, 11.5)];
+                [path lineToPoint:NSMakePoint(12.8, 4.8)];
+                [path stroke];
+                break;
+            case SNPLightboxIconAlert: {
+                NSBezierPath *circle = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(2.25, 2.25, 11.5, 11.5)];
+                circle.lineWidth = 1.5;
+                [circle stroke];
+                path.lineWidth = 1.6;
+                [path moveToPoint:NSMakePoint(8.0, 5.2)];
+                [path lineToPoint:NSMakePoint(8.0, 8.5)];
+                [path stroke];
+                [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(7.35, 10.45, 1.3, 1.3)] fill];
+                break;
+            }
+            default:
+                break;
+        }
+        return YES;
+    }];
+    img.template = YES;
+    return img;
+}
+
+@interface SNPLightboxButton : NSButton
+@property (nonatomic, strong) NSColor *fillColor;
+@property (nonatomic, strong) NSColor *hoverFillColor;
+@property (nonatomic, strong) NSColor *pressedFillColor;
+@property (nonatomic, strong) NSColor *borderColor;
+@property (nonatomic, strong) NSColor *hoverBorderColor;
+@property (nonatomic, strong) NSColor *textColor;
+@property (nonatomic, strong) NSColor *hoverTextColor;
+@property (nonatomic, strong) NSFont *buttonFont;
+@property (nonatomic, copy) NSString *labelText;
+@property (nonatomic) CGFloat cornerRadius;
+@property (nonatomic) CGFloat horizontalPadding;
+@property (nonatomic) CGFloat disabledAlpha;
+@property (nonatomic) BOOL hovered;
+@property (nonatomic) BOOL pressed;
+- (void)updateStyle;
+- (CGFloat)preferredWidth;
+@end
+
+@implementation SNPLightboxButton
+- (instancetype)initWithFrame:(NSRect)frameRect {
+    self = [super initWithFrame:frameRect];
+    if (!self) return nil;
+    self.bordered = NO;
+    self.bezelStyle = NSBezelStyleShadowlessSquare;
+    if ([self.cell isKindOfClass:[NSButtonCell class]]) {
+        NSButtonCell *cell = (NSButtonCell *)self.cell;
+        cell.highlightsBy = NSNoCellMask;
+        cell.showsStateBy = NSNoCellMask;
+    }
+    self.wantsLayer = YES;
+    self.imagePosition = NSImageLeft;
+    self.imageHugsTitle = YES;
+    self.focusRingType = NSFocusRingTypeExterior;
+    self.cornerRadius = 7;
+    self.horizontalPadding = 9;
+    self.disabledAlpha = 0.52;
+    self.buttonFont = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
+    return self;
+}
+
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    for (NSTrackingArea *area in self.trackingAreas) {
+        [self removeTrackingArea:area];
+    }
+    NSTrackingAreaOptions opts = NSTrackingMouseEnteredAndExited |
+                                 NSTrackingActiveInKeyWindow |
+                                 NSTrackingInVisibleRect;
+    [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:self.bounds options:opts owner:self userInfo:nil]];
+}
+
+- (void)resetCursorRects {
+    [super resetCursorRects];
+    if (self.enabled) {
+        [self addCursorRect:self.bounds cursor:NSCursor.pointingHandCursor];
+    }
+}
+
+- (void)setEnabled:(BOOL)enabled {
+    [super setEnabled:enabled];
+    if (!enabled) {
+        self.hovered = NO;
+        self.pressed = NO;
+    }
+    [self updateStyle];
+    [self.window invalidateCursorRectsForView:self];
+}
+
+- (void)mouseEntered:(NSEvent *)event {
+    [super mouseEntered:event];
+    if (self.enabled) {
+        self.hovered = YES;
+        [self updateStyle];
+    }
+}
+
+- (void)mouseExited:(NSEvent *)event {
+    [super mouseExited:event];
+    self.hovered = NO;
+    [self updateStyle];
+}
+
+- (void)mouseDown:(NSEvent *)event {
+    if (!self.enabled) return;
+    self.pressed = YES;
+    [self updateStyle];
+    [super mouseDown:event];
+    self.pressed = NO;
+    if (self.window) {
+        NSPoint local = [self convertPoint:self.window.mouseLocationOutsideOfEventStream fromView:nil];
+        self.hovered = NSPointInRect(local, self.bounds);
+    } else {
+        self.hovered = NO;
+    }
+    [self updateStyle];
+}
+
+- (void)updateStyle {
+    NSColor *bg = self.fillColor ?: NSColor.clearColor;
+    if (self.enabled) {
+        if (self.pressed && self.pressedFillColor) {
+            bg = self.pressedFillColor;
+        } else if (self.hovered && self.hoverFillColor) {
+            bg = self.hoverFillColor;
+        }
+    }
+    NSColor *border = (self.enabled && self.hovered && self.hoverBorderColor) ? self.hoverBorderColor : self.borderColor;
+    NSColor *fg = (self.enabled && self.hovered && self.hoverTextColor) ? self.hoverTextColor : (self.textColor ?: NSColor.whiteColor);
+
+    self.layer.cornerRadius = self.cornerRadius;
+    self.layer.backgroundColor = bg.CGColor;
+    if (border && border.alphaComponent > 0) {
+        self.layer.borderWidth = 1;
+        self.layer.borderColor = border.CGColor;
+    } else {
+        self.layer.borderWidth = 0;
+        self.layer.borderColor = nil;
+    }
+    self.alphaValue = self.enabled ? 1.0 : self.disabledAlpha;
+    self.contentTintColor = fg;
+
+    if (self.labelText.length > 0) {
+        NSMutableParagraphStyle *para = [[NSMutableParagraphStyle alloc] init];
+        para.alignment = NSTextAlignmentCenter;
+        para.lineBreakMode = NSLineBreakByTruncatingTail;
+        NSDictionary *attrs = @{
+            NSFontAttributeName: self.buttonFont ?: [NSFont systemFontOfSize:12 weight:NSFontWeightMedium],
+            NSForegroundColorAttributeName: fg,
+            NSParagraphStyleAttributeName: para,
+        };
+        self.attributedTitle = [[NSAttributedString alloc] initWithString:self.labelText attributes:attrs];
+        self.imagePosition = self.image ? NSImageLeft : NSNoImage;
+    } else {
+        self.title = @"";
+        self.imagePosition = self.image ? NSImageOnly : NSNoImage;
+    }
+}
+
+- (CGFloat)preferredWidth {
+    CGFloat textWidth = self.labelText.length > 0 ? ceil(self.attributedTitle.size.width) : 0;
+    CGFloat iconWidth = self.image ? ceil(self.image.size.width) : 0;
+    CGFloat gap = (textWidth > 0 && iconWidth > 0) ? 5 : 0;
+    return ceil(textWidth + iconWidth + gap + 2 * self.horizontalPadding + 2);
+}
+@end
+
+@interface SNPLightboxHeaderBar : NSView
+@end
+
+@implementation SNPLightboxHeaderBar
+- (void)mouseDown:(NSEvent *)event {
+    [self.window performWindowDragWithEvent:event];
+}
+@end
+
+@class SNPRecentLightboxView;
+
+@interface SNPLightboxScrollView : NSScrollView
+@property (nonatomic, weak) SNPRecentLightboxView *lightbox;
+@property (nonatomic, weak) SNPPreviewClipView *zoomClip;
+@property (nonatomic) NSPoint pointerOrigin;
+@property (nonatomic) NSPoint lastDragPoint;
+@property (nonatomic) BOOL trackingPointer;
+@property (nonatomic) BOOL pressedImage;
+@property (nonatomic) BOOL pointerMoved;
+@end
+
+@interface SNPRecentLightboxView : NSView
+@property (nonatomic, weak) NSWindow *ownerWindow;
+@property (nonatomic, weak) NSResponder *savedFirstResponder;
+@property (nonatomic) BOOL savedCloseHidden;
+@property (nonatomic) BOOL savedMiniHidden;
+@property (nonatomic) BOOL savedZoomHidden;
+@property (nonatomic, strong) id keyMonitor;
+@property (nonatomic, strong) id sheetEndObserver;
+
+@property (nonatomic, strong) NSVisualEffectView *backdropEffect;
+@property (nonatomic, strong) NSView *backdropTint;
+
+@property (nonatomic, strong) SNPLightboxHeaderBar *headerBar;
+@property (nonatomic, strong) NSView *headerBottomLine;
+@property (nonatomic, strong) NSView *latestPill;
+@property (nonatomic, strong) NSTextField *latestLabel;
+@property (nonatomic, strong) NSTextField *titleLabel;
+@property (nonatomic, strong) NSTextField *specsLabel;
+@property (nonatomic, strong) NSView *zoomSegmentTrack;
+@property (nonatomic, strong) SNPLightboxButton *zoomFitButton;
+@property (nonatomic, strong) SNPLightboxButton *zoomActualButton;
+@property (nonatomic, strong) SNPLightboxButton *closeButton;
+
+@property (nonatomic, strong) NSView *stageView;
+@property (nonatomic, strong) SNPLightboxScrollView *scrollView;
+@property (nonatomic, strong) SNPPreviewClipView *zoomClip;
+@property (nonatomic, strong) NSView *imageContainer;
+@property (nonatomic, strong) NSImageView *imageView;
+@property (nonatomic, strong) SNPLightboxButton *prevButton;
+@property (nonatomic, strong) SNPLightboxButton *nextButton;
+@property (nonatomic, strong) NSView *toastPill;
+@property (nonatomic, strong) NSImageView *toastIcon;
+@property (nonatomic, strong) NSTextField *toastLabel;
+
+@property (nonatomic, strong) NSView *footerBar;
+@property (nonatomic, strong) NSView *footerTopLine;
+@property (nonatomic, strong) NSTextField *hintLabel;
+@property (nonatomic, strong) SNPLightboxButton *saveActionButton;
+@property (nonatomic, strong) SNPLightboxButton *primaryCopyButton;
+
+@property (nonatomic) BOOL actualPixelsMode;
+@property (nonatomic) NSSize currentImageSize;
+
+- (void)applyImage:(NSImage *)image resetZoom:(BOOL)resetZoom;
+- (void)applyState:(const SNPRecentLightboxState *)state;
+- (void)setActualPixelsMode:(BOOL)actual centeredAtWindowPoint:(NSPoint)point;
+- (void)toggleZoomModeAtWindowPoint:(NSPoint)point;
+- (void)setZoomLevel:(CGFloat)zoom centeredAtWindowPoint:(NSPoint)point;
+- (NSPoint)viewportCenterInWindow;
+- (BOOL)handleLightboxKeyEvent:(NSEvent *)event;
+@end
+
+@implementation SNPLightboxScrollView
+- (NSView *)hitTest:(NSPoint)point {
+    NSView *hit = [super hitTest:point];
+    if (!hit) return nil;
+    if ([hit isKindOfClass:[NSScroller class]]) return hit;
+    return self;
+}
+
+- (BOOL)isOverImageAtWindowPoint:(NSPoint)point {
+    if (!self.zoomClip || !self.documentView) return NO;
+    NSPoint clipPt = [self.zoomClip convertPoint:point fromView:nil];
+    if (!NSPointInRect(clipPt, self.zoomClip.bounds)) return NO;
+    NSPoint docPt = [self.documentView convertPoint:point fromView:nil];
+    return NSPointInRect(docPt, self.documentView.bounds);
+}
+
+- (void)resetCursorRects {
+    [super resetCursorRects];
+    if (!self.zoomClip || !self.documentView) return;
+    NSRect visibleDoc = NSIntersectionRect(self.zoomClip.visibleRect, self.documentView.frame);
+    if (NSIsEmptyRect(visibleDoc)) return;
+    NSRect rectInSelf = [self convertRect:visibleDoc fromView:self.zoomClip];
+    if ([self.zoomClip canPan]) {
+        [self addCursorRect:rectInSelf cursor:NSCursor.openHandCursor];
+    } else {
+        [self addCursorRect:rectInSelf cursor:NSCursor.pointingHandCursor];
+    }
+}
+
+- (void)mouseDown:(NSEvent *)event {
+    NSPoint point = event.locationInWindow;
+    self.trackingPointer = YES;
+    self.pressedImage = [self isOverImageAtWindowPoint:point];
+    self.pointerMoved = NO;
+    self.pointerOrigin = self.lastDragPoint = point;
+}
+
+- (void)mouseDragged:(NSEvent *)event {
+    if (!self.trackingPointer) return;
+    NSPoint point = event.locationInWindow;
+    CGFloat dist = hypot(point.x - self.pointerOrigin.x, point.y - self.pointerOrigin.y);
+    self.pointerMoved |= dist >= SNPLargePreviewDragThreshold;
+    if (self.pointerMoved && self.pressedImage && [self.zoomClip canPan]) {
+        SNPPreviewClipView *clip = self.zoomClip;
+        NSPoint prev = [clip convertPoint:self.lastDragPoint fromView:nil];
+        NSPoint curr = [clip convertPoint:point fromView:nil];
+        NSRect bounds = NSOffsetRect(clip.bounds, prev.x - curr.x, prev.y - curr.y);
+        [clip scrollToPoint:[clip constrainBoundsRect:bounds].origin];
+        [self reflectScrolledClipView:clip];
+        self.lastDragPoint = point;
+        [NSCursor.closedHandCursor set];
+    }
+}
+
+- (void)mouseUp:(NSEvent *)event {
+    if (!self.trackingPointer) return;
+    self.trackingPointer = NO;
+    NSPoint point = event.locationInWindow;
+    BOOL overImage = [self isOverImageAtWindowPoint:point];
+    if (self.pointerMoved) {
+        if (overImage && [self.zoomClip canPan]) {
+            [NSCursor.openHandCursor set];
+        } else {
+            [NSCursor.arrowCursor set];
+        }
+    } else if (self.pressedImage && overImage) {
+        [self.lightbox toggleZoomModeAtWindowPoint:point];
+    } else if (!self.pressedImage && !overImage) {
+        SNPHideRecentLightbox();
+    }
+}
+
+- (void)magnifyWithEvent:(NSEvent *)event {
+    CGFloat zoom = self.magnification * MAX(0.05, 1 + event.magnification);
+    [self.lightbox setZoomLevel:zoom centeredAtWindowPoint:event.locationInWindow];
+}
+
+- (void)smartMagnifyWithEvent:(NSEvent *)event {
+    [self.lightbox toggleZoomModeAtWindowPoint:event.locationInWindow];
+}
+
+- (void)scrollWheel:(NSEvent *)event {
+    if (event.hasPreciseScrollingDeltas && !(event.modifierFlags & NSEventModifierFlagCommand)) {
+        [super scrollWheel:event];
+        return;
+    }
+    if (event.momentumPhase != NSEventPhaseNone || event.scrollingDeltaY == 0) return;
+    CGFloat rate = event.hasPreciseScrollingDeltas ? 0.012 : 0.15;
+    CGFloat zoom = self.magnification * exp(event.scrollingDeltaY * rate);
+    [self.lightbox setZoomLevel:zoom centeredAtWindowPoint:event.locationInWindow];
+}
+@end
+
+static SNPRecentLightboxView *recentLightboxView;
+
+static NSTextField *SNPMakeLightboxLabel(NSFont *font, NSColor *color) {
+    NSTextField *label = [NSTextField labelWithString:@""];
+    label.font = font;
+    label.textColor = color;
+    label.lineBreakMode = NSLineBreakByTruncatingTail;
+    label.maximumNumberOfLines = 1;
+    label.selectable = NO;
+    label.editable = NO;
+    label.drawsBackground = NO;
+    label.bordered = NO;
+    return label;
+}
+
+static void SNPStyleDarkActionButton(SNPLightboxButton *button, BOOL primary, SNPRecentActionState state,
+                                     NSString *label, SNPLightboxIconKind idleIcon) {
+    button.labelText = label ?: @"";
+    button.enabled = (state != SNPRecentActionBusy);
+    button.horizontalPadding = primary ? 10 : 9;
+    button.buttonFont = [NSFont systemFontOfSize:12 weight:primary ? NSFontWeightSemibold : NSFontWeightMedium];
+    button.cornerRadius = 7;
+
+    switch (state) {
+        case SNPRecentActionSuccess:
+            button.image = SNPLightboxIconImage(SNPLightboxIconCheck, 13);
+            if (primary) {
+                button.fillColor = SNPSRGB(0x4ADE80, 1.0);
+                button.hoverFillColor = SNPSRGB(0x4ADE80, 1.0);
+                button.pressedFillColor = SNPSRGB(0x22C55E, 1.0);
+                button.borderColor = SNPSRGB(0x4ADE80, 1.0);
+                button.hoverBorderColor = SNPSRGB(0x4ADE80, 1.0);
+                button.textColor = SNPSRGB(0x0B2414, 1.0);
+                button.hoverTextColor = SNPSRGB(0x0B2414, 1.0);
+            } else {
+                button.fillColor = SNPSRGB(0x4ADE80, 0.15);
+                button.hoverFillColor = SNPSRGB(0x4ADE80, 0.20);
+                button.pressedFillColor = SNPSRGB(0x4ADE80, 0.24);
+                button.borderColor = SNPSRGB(0x4ADE80, 0.34);
+                button.hoverBorderColor = SNPSRGB(0x4ADE80, 0.42);
+                button.textColor = SNPSRGB(0x4ADE80, 1.0);
+                button.hoverTextColor = SNPSRGB(0x4ADE80, 1.0);
+            }
+            break;
+        case SNPRecentActionError:
+            button.image = SNPLightboxIconImage(SNPLightboxIconAlert, 13);
+            button.fillColor = SNPSRGB(0xF87171, 0.16);
+            button.hoverFillColor = SNPSRGB(0xF87171, 0.22);
+            button.pressedFillColor = SNPSRGB(0xF87171, 0.28);
+            button.borderColor = SNPSRGB(0xF87171, 0.38);
+            button.hoverBorderColor = SNPSRGB(0xF87171, 0.46);
+            button.textColor = SNPSRGB(0xFCA5A5, 1.0);
+            button.hoverTextColor = SNPSRGB(0xFCA5A5, 1.0);
+            break;
+        default:
+            button.image = SNPLightboxIconImage(idleIcon, 13);
+            if (primary) {
+                button.fillColor = SNPSRGB(0xA5B4FC, 1.0);
+                button.hoverFillColor = SNPSRGB(0xBAC6FD, 1.0);
+                button.pressedFillColor = SNPSRGB(0xC7D2FE, 1.0);
+                button.borderColor = SNPSRGB(0xA5B4FC, 1.0);
+                button.hoverBorderColor = SNPSRGB(0xBAC6FD, 1.0);
+                button.textColor = SNPSRGB(0x161622, 1.0);
+                button.hoverTextColor = SNPSRGB(0x161622, 1.0);
+            } else {
+                button.fillColor = SNPSRGB(0x31313A, 1.0);
+                button.hoverFillColor = SNPSRGB(0x3A3A45, 1.0);
+                button.pressedFillColor = SNPSRGB(0x434350, 1.0);
+                button.borderColor = SNPSRGB(0xFFFFFF, 0.16);
+                button.hoverBorderColor = SNPSRGB(0xFFFFFF, 0.22);
+                button.textColor = SNPSRGB(0xF3F4F8, 1.0);
+                button.hoverTextColor = SNPSRGB(0xFFFFFF, 1.0);
+            }
+            break;
+    }
+    button.accessibilityLabel = button.labelText;
+    [button updateStyle];
+}
+
+@implementation SNPRecentLightboxView
+- (instancetype)initWithFrame:(NSRect)frameRect {
+    self = [super initWithFrame:frameRect];
+    if (!self) return nil;
+    self.wantsLayer = YES;
+    self.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    self.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    self.accessibilityRole = NSAccessibilityGroupRole;
+    self.accessibilityLabel = SNPLocalized(@"Recent Captures");
+
+    // Dark studio translucent backdrop.
+    NSVisualEffectView *effect = [[NSVisualEffectView alloc] initWithFrame:self.bounds];
+    effect.material = NSVisualEffectMaterialHUDWindow;
+    effect.blendingMode = NSVisualEffectBlendingModeWithinWindow;
+    effect.state = NSVisualEffectStateActive;
+    effect.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    effect.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    self.backdropEffect = effect;
+    [self addSubview:effect];
+
+    NSView *tint = [[NSView alloc] initWithFrame:self.bounds];
+    tint.wantsLayer = YES;
+    tint.layer.backgroundColor = SNPSRGB(0x18181E, 0.90).CGColor;
+    tint.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    self.backdropTint = tint;
+    [self addSubview:tint];
+
+    // Stage area (between header and footer).
+    self.stageView = [[NSView alloc] initWithFrame:NSZeroRect];
+    self.stageView.wantsLayer = YES;
+    self.stageView.layer.masksToBounds = YES;
+    [self addSubview:self.stageView];
+
+    SNPLightboxScrollView *scroll = [[SNPLightboxScrollView alloc] initWithFrame:NSZeroRect];
+    scroll.lightbox = self;
+    SNPPreviewClipView *clip = [[SNPPreviewClipView alloc] initWithFrame:scroll.contentView.frame];
+    clip.drawsBackground = NO;
+    scroll.contentView = clip;
+    scroll.zoomClip = clip;
+    scroll.drawsBackground = NO;
+    scroll.automaticallyAdjustsContentInsets = NO;
+    scroll.hasHorizontalScroller = YES;
+    scroll.hasVerticalScroller = YES;
+    scroll.autohidesScrollers = YES;
+    scroll.scrollerStyle = NSScrollerStyleOverlay;
+    scroll.horizontalScrollElasticity = NSScrollElasticityNone;
+    scroll.verticalScrollElasticity = NSScrollElasticityNone;
+    scroll.allowsMagnification = YES;
+    scroll.maxMagnification = SNPLargePreviewMaxZoom;
+    scroll.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    self.scrollView = scroll;
+    self.zoomClip = clip;
+    [self.stageView addSubview:scroll];
+
+    // Circular previous / next stepping buttons over stage edges.
+    self.prevButton = [self makeStepButtonWithIcon:SNPLightboxIconPrev
+                                             label:SNPLocalized(@"Previous Capture (Newer)")
+                                            action:@selector(onPrevClicked:)];
+    self.nextButton = [self makeStepButtonWithIcon:SNPLightboxIconNext
+                                             label:SNPLocalized(@"Next Capture (Older)")
+                                            action:@selector(onNextClicked:)];
+    [self.stageView addSubview:self.prevButton];
+    [self.stageView addSubview:self.nextButton];
+
+    // Transient real-action status pill inside bottom-center of stage.
+    NSView *toast = [[NSView alloc] initWithFrame:NSZeroRect];
+    toast.wantsLayer = YES;
+    toast.layer.backgroundColor = SNPSRGB(0x16161B, 0.92).CGColor;
+    toast.layer.borderWidth = 1;
+    toast.layer.borderColor = SNPSRGB(0xFFFFFF, 0.12).CGColor;
+    toast.hidden = YES;
+    self.toastPill = toast;
+    self.toastIcon = [[NSImageView alloc] initWithFrame:NSMakeRect(10, 6, 12, 12)];
+    self.toastIcon.imageScaling = NSImageScaleProportionallyDown;
+    [toast addSubview:self.toastIcon];
+    self.toastLabel = SNPMakeLightboxLabel([NSFont systemFontOfSize:11.5 weight:NSFontWeightMedium], SNPSRGB(0xF5F6FA, 1.0));
+    [toast addSubview:self.toastLabel];
+    [self.stageView addSubview:toast];
+
+    // Header bar.
+    self.headerBar = [[SNPLightboxHeaderBar alloc] initWithFrame:NSZeroRect];
+    self.headerBar.wantsLayer = YES;
+    self.headerBar.layer.backgroundColor = SNPSRGB(0x232329, 0.94).CGColor;
+    [self addSubview:self.headerBar];
+
+    self.headerBottomLine = [[NSView alloc] initWithFrame:NSZeroRect];
+    self.headerBottomLine.wantsLayer = YES;
+    self.headerBottomLine.layer.backgroundColor = SNPSRGB(0xFFFFFF, 0.09).CGColor;
+    [self.headerBar addSubview:self.headerBottomLine];
+
+    self.latestPill = [[NSView alloc] initWithFrame:NSZeroRect];
+    self.latestPill.wantsLayer = YES;
+    self.latestPill.layer.backgroundColor = SNPSRGB(0xA5B4FC, 0.18).CGColor;
+    self.latestPill.layer.cornerRadius = 5;
+    self.latestLabel = SNPMakeLightboxLabel([NSFont systemFontOfSize:10.5 weight:NSFontWeightSemibold], SNPSRGB(0xA5B4FC, 1.0));
+    self.latestLabel.stringValue = SNPLocalized(@"Latest");
+    [self.latestLabel sizeToFit];
+    [self.latestPill addSubview:self.latestLabel];
+    [self.headerBar addSubview:self.latestPill];
+
+    self.titleLabel = SNPMakeLightboxLabel([NSFont monospacedDigitSystemFontOfSize:13 weight:NSFontWeightSemibold], SNPSRGB(0xF3F4F8, 1.0));
+    [self.headerBar addSubview:self.titleLabel];
+
+    self.specsLabel = SNPMakeLightboxLabel([NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightRegular], SNPSRGB(0xA5A8B6, 1.0));
+    [self.headerBar addSubview:self.specsLabel];
+
+    self.zoomSegmentTrack = [[NSView alloc] initWithFrame:NSZeroRect];
+    self.zoomSegmentTrack.wantsLayer = YES;
+    self.zoomSegmentTrack.layer.backgroundColor = SNPSRGB(0xFFFFFF, 0.08).CGColor;
+    self.zoomSegmentTrack.layer.cornerRadius = 7;
+    self.zoomSegmentTrack.layer.borderWidth = 1;
+    self.zoomSegmentTrack.layer.borderColor = SNPSRGB(0xFFFFFF, 0.09).CGColor;
+    self.zoomSegmentTrack.accessibilityRole = NSAccessibilityGroupRole;
+    self.zoomSegmentTrack.accessibilityLabel = SNPLocalized(@"Zoom Mode");
+    [self.headerBar addSubview:self.zoomSegmentTrack];
+
+    self.zoomFitButton = [[SNPLightboxButton alloc] initWithFrame:NSZeroRect];
+    self.zoomFitButton.target = self;
+    self.zoomFitButton.action = @selector(onZoomFitClicked:);
+    self.zoomFitButton.cornerRadius = 5;
+    self.zoomFitButton.horizontalPadding = 8;
+    self.zoomFitButton.labelText = SNPLocalized(@"Fit to Window");
+    self.zoomFitButton.accessibilityLabel = SNPLocalized(@"Fit to Window");
+    [self.zoomSegmentTrack addSubview:self.zoomFitButton];
+
+    self.zoomActualButton = [[SNPLightboxButton alloc] initWithFrame:NSZeroRect];
+    self.zoomActualButton.target = self;
+    self.zoomActualButton.action = @selector(onZoomActualClicked:);
+    self.zoomActualButton.cornerRadius = 5;
+    self.zoomActualButton.horizontalPadding = 8;
+    self.zoomActualButton.labelText = SNPLocalized(@"Actual Pixels");
+    self.zoomActualButton.accessibilityLabel = SNPLocalized(@"Actual Pixels");
+    [self.zoomSegmentTrack addSubview:self.zoomActualButton];
+
+    self.closeButton = [[SNPLightboxButton alloc] initWithFrame:NSZeroRect];
+    self.closeButton.target = self;
+    self.closeButton.action = @selector(onCloseClicked:);
+    SNPStyleDarkActionButton(self.closeButton, NO, SNPRecentActionIdle, SNPLocalized(@"Close"), SNPLightboxIconNone);
+    [self.headerBar addSubview:self.closeButton];
+
+    // Footer bar.
+    self.footerBar = [[NSView alloc] initWithFrame:NSZeroRect];
+    self.footerBar.wantsLayer = YES;
+    self.footerBar.layer.backgroundColor = SNPSRGB(0x232329, 0.94).CGColor;
+    [self addSubview:self.footerBar];
+
+    self.footerTopLine = [[NSView alloc] initWithFrame:NSZeroRect];
+    self.footerTopLine.wantsLayer = YES;
+    self.footerTopLine.layer.backgroundColor = SNPSRGB(0xFFFFFF, 0.09).CGColor;
+    [self.footerBar addSubview:self.footerTopLine];
+
+    self.hintLabel = SNPMakeLightboxLabel([NSFont systemFontOfSize:11.5 weight:NSFontWeightRegular], SNPSRGB(0xA5A8B6, 1.0));
+    self.hintLabel.stringValue = SNPLocalized(@"← → Navigate · Click image to zoom · Esc to close");
+    [self.footerBar addSubview:self.hintLabel];
+
+    self.saveActionButton = [[SNPLightboxButton alloc] initWithFrame:NSZeroRect];
+    self.saveActionButton.target = self;
+    self.saveActionButton.action = @selector(onSaveClicked:);
+    SNPStyleDarkActionButton(self.saveActionButton, NO, SNPRecentActionIdle, SNPLocalized(@"Save PNG"), SNPLightboxIconSave);
+    [self.footerBar addSubview:self.saveActionButton];
+
+    self.primaryCopyButton = [[SNPLightboxButton alloc] initWithFrame:NSZeroRect];
+    self.primaryCopyButton.target = self;
+    self.primaryCopyButton.action = @selector(onCopyClicked:);
+    SNPStyleDarkActionButton(self.primaryCopyButton, YES, SNPRecentActionIdle, SNPLocalized(@"Copy Image"), SNPLightboxIconCopy);
+    [self.footerBar addSubview:self.primaryCopyButton];
+
+    // Keep keyboard Tab ring trapped inside the lightbox dialog.
+    self.zoomFitButton.nextKeyView = self.zoomActualButton;
+    self.zoomActualButton.nextKeyView = self.closeButton;
+    self.closeButton.nextKeyView = self.prevButton;
+    self.prevButton.nextKeyView = self.nextButton;
+    self.nextButton.nextKeyView = self.saveActionButton;
+    self.saveActionButton.nextKeyView = self.primaryCopyButton;
+    self.primaryCopyButton.nextKeyView = self.zoomFitButton;
+
+    [self updateZoomSegmentStyles];
+    return self;
+}
+
+- (SNPLightboxButton *)makeStepButtonWithIcon:(SNPLightboxIconKind)icon label:(NSString *)label action:(SEL)action {
+    SNPLightboxButton *btn = [[SNPLightboxButton alloc] initWithFrame:NSMakeRect(0, 0, 26, 26)];
+    btn.target = self;
+    btn.action = action;
+    btn.image = SNPLightboxIconImage(icon, 13);
+    btn.cornerRadius = 13;
+    btn.horizontalPadding = 0;
+    btn.disabledAlpha = 0.28;
+    btn.fillColor = SNPSRGB(0x31313A, 0.88);
+    btn.hoverFillColor = SNPSRGB(0x434350, 1.0);
+    btn.pressedFillColor = SNPSRGB(0x50505F, 1.0);
+    btn.borderColor = SNPSRGB(0xFFFFFF, 0.16);
+    btn.hoverBorderColor = SNPSRGB(0xFFFFFF, 0.24);
+    btn.textColor = SNPSRGB(0xE4E6F0, 1.0);
+    btn.hoverTextColor = NSColor.whiteColor;
+    btn.accessibilityLabel = label;
+    btn.toolTip = label;
+    btn.layer.shadowColor = NSColor.blackColor.CGColor;
+    btn.layer.shadowOpacity = 0.28;
+    btn.layer.shadowRadius = 3;
+    btn.layer.shadowOffset = CGSizeMake(0, -1);
+    [btn updateStyle];
+    return btn;
+}
+
+- (BOOL)acceptsFirstResponder { return YES; }
+
+- (void)updateZoomSegmentStyles {
+    BOOL fitActive = !self.actualPixelsMode;
+    self.zoomFitButton.state = fitActive ? NSControlStateValueOn : NSControlStateValueOff;
+    self.zoomActualButton.state = fitActive ? NSControlStateValueOff : NSControlStateValueOn;
+
+    self.zoomFitButton.buttonFont = [NSFont systemFontOfSize:11.5 weight:fitActive ? NSFontWeightSemibold : NSFontWeightMedium];
+    self.zoomFitButton.fillColor = fitActive ? SNPSRGB(0x3A3A45, 1.0) : NSColor.clearColor;
+    self.zoomFitButton.hoverFillColor = fitActive ? SNPSRGB(0x3A3A45, 1.0) : SNPSRGB(0xFFFFFF, 0.06);
+    self.zoomFitButton.pressedFillColor = SNPSRGB(0x434350, 1.0);
+    self.zoomFitButton.textColor = fitActive ? NSColor.whiteColor : SNPSRGB(0xA5A8B6, 1.0);
+    self.zoomFitButton.hoverTextColor = NSColor.whiteColor;
+    [self.zoomFitButton updateStyle];
+
+    self.zoomActualButton.buttonFont = [NSFont systemFontOfSize:11.5 weight:!fitActive ? NSFontWeightSemibold : NSFontWeightMedium];
+    self.zoomActualButton.fillColor = !fitActive ? SNPSRGB(0x3A3A45, 1.0) : NSColor.clearColor;
+    self.zoomActualButton.hoverFillColor = !fitActive ? SNPSRGB(0x3A3A45, 1.0) : SNPSRGB(0xFFFFFF, 0.06);
+    self.zoomActualButton.pressedFillColor = SNPSRGB(0x434350, 1.0);
+    self.zoomActualButton.textColor = !fitActive ? NSColor.whiteColor : SNPSRGB(0xA5A8B6, 1.0);
+    self.zoomActualButton.hoverTextColor = NSColor.whiteColor;
+    [self.zoomActualButton updateStyle];
+}
+
+- (CGFloat)fitMagnificationForStageSize:(NSSize)stageSize {
+    if (self.currentImageSize.width <= 0 || self.currentImageSize.height <= 0) return 1.0;
+    CGFloat availW = MAX(1, stageSize.width - 2 * SNPRecentLightboxStagePadX);
+    CGFloat availH = MAX(1, stageSize.height - 2 * SNPRecentLightboxStagePadY);
+    CGFloat fit = MIN(1.0, MIN(availW / self.currentImageSize.width, availH / self.currentImageSize.height));
+    return (fit > 0 && isfinite(fit)) ? fit : 1.0;
+}
+
+- (void)updateImageChromeForMagnification:(CGFloat)mag {
+    if (!self.imageView) return;
+    CGFloat denom = MAX(0.25, mag);
+    self.imageView.layer.borderWidth = 1.0 / denom;
+    self.imageView.layer.cornerRadius = 5.0 / denom;
+}
+
+- (NSPoint)viewportCenterInWindow {
+    NSRect bounds = self.zoomClip.bounds;
+    return [self.zoomClip convertPoint:NSMakePoint(NSMidX(bounds), NSMidY(bounds)) toView:nil];
+}
+
+- (void)applyZoomLevel:(CGFloat)zoom centeredAtWindowPoint:(NSPoint)point updateMode:(BOOL)updateMode {
+    if (!self.scrollView.documentView) return;
+    NSScrollView *scroll = self.scrollView;
+    CGFloat target = MIN(scroll.maxMagnification, MAX(scroll.minMagnification, zoom));
+    NSPoint anchor = [self.zoomClip convertPoint:point fromView:nil];
+    [scroll setMagnification:target centeredAtPoint:anchor];
+    [self updateImageChromeForMagnification:scroll.magnification];
+    [self.window invalidateCursorRectsForView:self.scrollView];
+    if (updateMode) {
+        BOOL nextActual = scroll.magnification > scroll.minMagnification + 0.001;
+        if (nextActual != self.actualPixelsMode) {
+            self.actualPixelsMode = nextActual;
+            [self updateZoomSegmentStyles];
+            self.needsLayout = YES;
+        }
+    }
+}
+
+- (void)setZoomLevel:(CGFloat)zoom centeredAtWindowPoint:(NSPoint)point {
+    [self applyZoomLevel:zoom centeredAtWindowPoint:point updateMode:YES];
+}
+
+- (void)setActualPixelsMode:(BOOL)actual centeredAtWindowPoint:(NSPoint)point {
+    self.actualPixelsMode = actual;
+    [self updateZoomSegmentStyles];
+    self.needsLayout = YES;
+    if (!self.scrollView.documentView) return;
+    CGFloat target = actual ? 1.0 : self.scrollView.minMagnification;
+    [self applyZoomLevel:target centeredAtWindowPoint:point updateMode:NO];
+}
+
+- (void)toggleZoomModeAtWindowPoint:(NSPoint)point {
+    [self setActualPixelsMode:!self.actualPixelsMode centeredAtWindowPoint:point];
+}
+
+- (void)applyImage:(NSImage *)image resetZoom:(BOOL)resetZoom {
+    if (!image) return;
+    NSSize size = image.size;
+    if (size.width <= 0 || size.height <= 0) return;
+    self.currentImageSize = size;
+
+    NSView *container = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, size.width, size.height)];
+    container.wantsLayer = YES;
+    container.layer.masksToBounds = NO;
+    container.layer.shadowColor = NSColor.blackColor.CGColor;
+    container.layer.shadowOpacity = 0.45;
+    container.layer.shadowRadius = 16;
+    container.layer.shadowOffset = CGSizeMake(0, -6);
+
+    NSImageView *imgView = [[NSImageView alloc] initWithFrame:container.bounds];
+    imgView.image = image;
+    imgView.imageScaling = NSImageScaleProportionallyUpOrDown;
+    imgView.wantsLayer = YES;
+    imgView.layer.cornerRadius = 5;
+    imgView.layer.masksToBounds = YES;
+    imgView.layer.borderWidth = 1;
+    imgView.layer.borderColor = SNPSRGB(0xFFFFFF, 0.12).CGColor;
+    imgView.accessibilityLabel = SNPLocalized(@"Screenshot");
+    [container addSubview:imgView];
+
+    self.imageContainer = container;
+    self.imageView = imgView;
+    self.scrollView.minMagnification = 0.05;
+    self.scrollView.magnification = 1.0;
+    [self.zoomClip scrollToPoint:NSZeroPoint];
+    self.scrollView.documentView = container;
+
+    self.needsLayout = YES;
+    [self layoutSubtreeIfNeeded];
+    [self.scrollView tile];
+
+    CGFloat fit = [self fitMagnificationForStageSize:self.stageView.bounds.size];
+    self.scrollView.minMagnification = fit;
+    if (resetZoom) {
+        self.actualPixelsMode = NO;
+        [self updateZoomSegmentStyles];
+    }
+    CGFloat target = self.actualPixelsMode ? 1.0 : fit;
+    [self.scrollView setMagnification:target centeredAtPoint:NSMakePoint(size.width / 2.0, size.height / 2.0)];
+    [self.zoomClip scrollToPoint:[self.zoomClip constrainBoundsRect:self.zoomClip.bounds].origin];
+    [self.scrollView reflectScrolledClipView:self.zoomClip];
+    [self updateImageChromeForMagnification:self.scrollView.magnification];
+    [self.window invalidateCursorRectsForView:self.scrollView];
+}
+
+- (void)applyState:(const SNPRecentLightboxState *)state {
+    if (!state) return;
+    NSString *title = state->title ? [NSString stringWithUTF8String:state->title] : @"";
+    NSString *specs = state->specs ? [NSString stringWithUTF8String:state->specs] : @"";
+    NSString *copyLabel = state->copyLabel ? [NSString stringWithUTF8String:state->copyLabel] : SNPLocalized(@"Copy Image");
+    NSString *saveLabel = state->saveLabel ? [NSString stringWithUTF8String:state->saveLabel] : SNPLocalized(@"Save PNG");
+    NSString *toastText = (state->toastText && state->toastText[0] != '\0') ? [NSString stringWithUTF8String:state->toastText] : nil;
+
+    self.latestPill.hidden = !state->isLatest;
+    self.titleLabel.stringValue = title;
+    [self.titleLabel sizeToFit];
+    self.specsLabel.stringValue = specs;
+    [self.specsLabel sizeToFit];
+    self.accessibilityLabel = title.length > 0 ? title : SNPLocalized(@"Recent Captures");
+
+    self.prevButton.enabled = state->canPrev;
+    self.nextButton.enabled = state->canNext;
+
+    SNPStyleDarkActionButton(self.saveActionButton, NO, state->saveState, saveLabel, SNPLightboxIconSave);
+    SNPStyleDarkActionButton(self.primaryCopyButton, YES, state->copyState, copyLabel, SNPLightboxIconCopy);
+
+    if (toastText.length > 0) {
+        self.toastPill.hidden = NO;
+        self.toastLabel.stringValue = toastText;
+        [self.toastLabel sizeToFit];
+        self.toastIcon.image = SNPLightboxIconImage(state->toastError ? SNPLightboxIconAlert : SNPLightboxIconCheck, 12);
+        self.toastIcon.contentTintColor = state->toastError ? SNPSRGB(0xFCA5A5, 1.0) : SNPSRGB(0x4ADE80, 1.0);
+    } else {
+        self.toastPill.hidden = YES;
+    }
+
+    self.needsLayout = YES;
+}
+
+- (void)layout {
+    [super layout];
+    NSRect b = self.bounds;
+    CGFloat W = b.size.width;
+    CGFloat H = b.size.height;
+    if (W <= 0 || H <= 0) return;
+
+    self.backdropEffect.frame = b;
+    self.backdropTint.frame = b;
+
+    // Header (top 44pt), Footer (bottom 48pt), Stage (middle).
+    CGFloat headerH = SNPRecentLightboxHeaderHeight;
+    CGFloat footerH = SNPRecentLightboxFooterHeight;
+    CGFloat stageH = MAX(1, H - headerH - footerH);
+
+    self.footerBar.frame = NSMakeRect(0, 0, W, footerH);
+    self.footerTopLine.frame = NSMakeRect(0, footerH - 1, W, 1);
+
+    self.headerBar.frame = NSMakeRect(0, H - headerH, W, headerH);
+    self.headerBottomLine.frame = NSMakeRect(0, 0, W, 1);
+
+    NSSize prevStageSize = self.stageView.frame.size;
+    self.stageView.frame = NSMakeRect(0, footerH, W, stageH);
+    self.scrollView.frame = self.stageView.bounds;
+
+    // Header right controls: [Fit | Actual] [Close].
+    CGFloat closeW = MAX(48, [self.closeButton preferredWidth]);
+    CGFloat closeH = 28;
+    CGFloat closeX = W - SNPRecentLightboxBarPadX - closeW;
+    self.closeButton.frame = NSMakeRect(closeX, floor((headerH - closeH) / 2), closeW, closeH);
+
+    CGFloat fitW = [self.zoomFitButton preferredWidth];
+    CGFloat actualW = [self.zoomActualButton preferredWidth];
+    CGFloat segH = 26;
+    CGFloat segW = fitW + actualW + 4;
+    CGFloat segX = closeX - 8 - segW;
+    self.zoomSegmentTrack.frame = NSMakeRect(segX, floor((headerH - segH) / 2), segW, segH);
+    self.zoomFitButton.frame = NSMakeRect(2, 2, fitW, 22);
+    self.zoomActualButton.frame = NSMakeRect(2 + fitW, 2, actualW, 22);
+
+    // Header left info: [Latest] [Title] [Specs].
+    CGFloat leftX = SNPRecentLightboxBarPadX;
+    CGFloat leftMaxX = MAX(leftX, segX - 10);
+    if (!self.latestPill.hidden) {
+        [self.latestLabel sizeToFit];
+        CGFloat pillW = ceil(self.latestLabel.frame.size.width) + 10;
+        CGFloat pillH = 17;
+        self.latestPill.frame = NSMakeRect(leftX, floor((headerH - pillH) / 2), pillW, pillH);
+        self.latestLabel.frame = NSMakeRect(5, floor((pillH - self.latestLabel.frame.size.height) / 2),
+                                            ceil(self.latestLabel.frame.size.width), ceil(self.latestLabel.frame.size.height));
+        leftX += pillW + 8;
+    }
+
+    [self.titleLabel sizeToFit];
+    CGFloat titleW = MIN(ceil(self.titleLabel.frame.size.width), MAX(0, leftMaxX - leftX));
+    CGFloat titleH = ceil(self.titleLabel.frame.size.height);
+    self.titleLabel.frame = NSMakeRect(leftX, floor((headerH - titleH) / 2), titleW, titleH);
+    leftX += titleW + 8;
+
+    [self.specsLabel sizeToFit];
+    CGFloat specsAvail = leftMaxX - leftX;
+    if (specsAvail >= 40) {
+        self.specsLabel.hidden = NO;
+        CGFloat specsW = MIN(ceil(self.specsLabel.frame.size.width), specsAvail);
+        CGFloat specsH = ceil(self.specsLabel.frame.size.height);
+        self.specsLabel.frame = NSMakeRect(leftX, floor((headerH - specsH) / 2), specsW, specsH);
+    } else {
+        self.specsLabel.hidden = YES;
+    }
+
+    // Stage circular arrow buttons & toast pill.
+    CGFloat arrowSize = 26;
+    CGFloat arrowY = floor((stageH - arrowSize) / 2);
+    self.prevButton.frame = NSMakeRect(9, arrowY, arrowSize, arrowSize);
+    self.nextButton.frame = NSMakeRect(W - 9 - arrowSize, arrowY, arrowSize, arrowSize);
+
+    if (!self.toastPill.hidden) {
+        [self.toastLabel sizeToFit];
+        CGFloat labelW = ceil(self.toastLabel.frame.size.width);
+        CGFloat labelH = ceil(self.toastLabel.frame.size.height);
+        CGFloat toastH = 24;
+        CGFloat toastW = MIN(W - 32, 10 + 12 + 5 + labelW + 10);
+        self.toastPill.frame = NSMakeRect(floor((W - toastW) / 2), 10, toastW, toastH);
+        self.toastPill.layer.cornerRadius = toastH / 2;
+        self.toastIcon.frame = NSMakeRect(10, floor((toastH - 12) / 2), 12, 12);
+        self.toastLabel.frame = NSMakeRect(27, floor((toastH - labelH) / 2), MAX(0, toastW - 37), labelH);
+    }
+
+    // Footer right buttons: [Save PNG] [Copy Image].
+    CGFloat btnH = 28;
+    CGFloat copyW = [self.primaryCopyButton preferredWidth];
+    CGFloat saveW = [self.saveActionButton preferredWidth];
+    CGFloat copyX = W - SNPRecentLightboxBarPadX - copyW;
+    CGFloat saveX = copyX - 6 - saveW;
+    self.primaryCopyButton.frame = NSMakeRect(copyX, floor((footerH - btnH) / 2), copyW, btnH);
+    self.saveActionButton.frame = NSMakeRect(saveX, floor((footerH - btnH) / 2), saveW, btnH);
+
+    // Footer left hint caption.
+    [self.hintLabel sizeToFit];
+    CGFloat hintAvail = saveX - 10 - SNPRecentLightboxBarPadX;
+    if (hintAvail >= 140) {
+        self.hintLabel.hidden = NO;
+        CGFloat hintW = MIN(ceil(self.hintLabel.frame.size.width), hintAvail);
+        CGFloat hintH = ceil(self.hintLabel.frame.size.height);
+        self.hintLabel.frame = NSMakeRect(SNPRecentLightboxBarPadX, floor((footerH - hintH) / 2), hintW, hintH);
+    } else {
+        self.hintLabel.hidden = YES;
+    }
+
+    // Recompute fit scale cleanly when window/stage resizes.
+    if (self.scrollView.documentView &&
+        (fabs(prevStageSize.width - W) > 0.01 || fabs(prevStageSize.height - stageH) > 0.01)) {
+        CGFloat fit = [self fitMagnificationForStageSize:NSMakeSize(W, stageH)];
+        self.scrollView.minMagnification = fit;
+        if (!self.actualPixelsMode) {
+            [self applyZoomLevel:fit centeredAtWindowPoint:[self viewportCenterInWindow] updateMode:NO];
+        } else if (self.scrollView.magnification < fit) {
+            [self applyZoomLevel:fit centeredAtWindowPoint:[self viewportCenterInWindow] updateMode:NO];
+        }
+    }
+}
+
+- (void)onCloseClicked:(id)sender { SNPHideRecentLightbox(); }
+- (void)onPrevClicked:(id)sender { SNPRecentLightboxStep(-1); }
+- (void)onNextClicked:(id)sender { SNPRecentLightboxStep(1); }
+- (void)onCopyClicked:(id)sender { SNPRecentLightboxCopy(); }
+- (void)onSaveClicked:(id)sender { SNPRecentLightboxSave(); }
+- (void)onZoomFitClicked:(id)sender { [self setActualPixelsMode:NO centeredAtWindowPoint:[self viewportCenterInWindow]]; }
+- (void)onZoomActualClicked:(id)sender { [self setActualPixelsMode:YES centeredAtWindowPoint:[self viewportCenterInWindow]]; }
+
+- (BOOL)handleLightboxKeyEvent:(NSEvent *)event {
+    NSEventModifierFlags mods = event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
+    BOOL hasCmd = (mods & NSEventModifierFlagCommand) != 0;
+    BOOL hasCtrlOrOpt = (mods & (NSEventModifierFlagControl | NSEventModifierFlagOption)) != 0;
+    BOOL hasShift = (mods & NSEventModifierFlagShift) != 0;
+
+    if (event.keyCode == kVK_Escape) {
+        SNPHideRecentLightbox();
+        return YES;
+    }
+    if (hasCmd && !hasCtrlOrOpt && !hasShift) {
+        NSString *lower = event.charactersIgnoringModifiers.lowercaseString;
+        if ([lower isEqualToString:@"c"]) {
+            SNPRecentLightboxCopy();
+            return YES;
+        }
+        if ([lower isEqualToString:@"s"]) {
+            SNPRecentLightboxSave();
+            return YES;
+        }
+        if ([lower isEqualToString:@"w"]) {
+            SNPHideRecentLightbox();
+            return YES;
+        }
+    }
+    if (!hasCmd && !hasCtrlOrOpt) {
+        switch (event.keyCode) {
+            case kVK_LeftArrow:
+            case kVK_UpArrow:
+                SNPRecentLightboxStep(-1);
+                return YES;
+            case kVK_RightArrow:
+            case kVK_DownArrow:
+                SNPRecentLightboxStep(1);
+                return YES;
+            case kVK_Home:
+                SNPRecentLightboxStep(-2);
+                return YES;
+            case kVK_End:
+                SNPRecentLightboxStep(2);
+                return YES;
+            case kVK_Space: {
+                NSResponder *fr = self.window.firstResponder;
+                if ([fr isKindOfClass:[NSButton class]] && fr != self.closeButton) {
+                    return NO;
+                }
+                SNPHideRecentLightbox();
+                return YES;
+            }
+            default:
+                break;
+        }
+    }
+    if (hasCtrlOrOpt) return NO;
+    NSString *key = event.charactersIgnoringModifiers;
+    if ([key isEqualToString:@"+"] || [key isEqualToString:@"="]) {
+        [self setZoomLevel:self.scrollView.magnification * SNPLargePreviewZoomStep centeredAtWindowPoint:[self viewportCenterInWindow]];
+        return YES;
+    }
+    if ([key isEqualToString:@"-"] || [key isEqualToString:@"−"]) {
+        [self setZoomLevel:self.scrollView.magnification / SNPLargePreviewZoomStep centeredAtWindowPoint:[self viewportCenterInWindow]];
+        return YES;
+    }
+    if ([key isEqualToString:@"0"]) {
+        [self setActualPixelsMode:NO centeredAtWindowPoint:[self viewportCenterInWindow]];
+        return YES;
+    }
+    if ([key isEqualToString:@"1"]) {
+        [self setActualPixelsMode:YES centeredAtWindowPoint:[self viewportCenterInWindow]];
+        return YES;
+    }
+    return NO;
+}
+@end
+
+static NSImage *SNPDecodeLightboxImage(const void *bytes, size_t size, NSWindow *owner) {
+    if (!bytes || !size) return nil;
+    NSImage *image = [[NSImage alloc] initWithData:[NSData dataWithBytes:bytes length:size]];
+    NSImageRep *rep = image.representations.firstObject;
+    if (!rep || rep.pixelsWide <= 0 || rep.pixelsHigh <= 0) return nil;
+    CGFloat scale = owner.screen.backingScaleFactor;
+    if (scale <= 0) scale = NSScreen.mainScreen.backingScaleFactor;
+    if (scale <= 0) scale = 1.0;
+    image.size = NSMakeSize(rep.pixelsWide / scale, rep.pixelsHigh / scale);
+    return image;
+}
+
+static BOOL SNPHideRecentLightboxInternal(void) {
+    SNPRecentLightboxView *view = recentLightboxView;
+    if (!view) return NO;
+    recentLightboxView = nil;
+
+    if (view.keyMonitor) {
+        [NSEvent removeMonitor:view.keyMonitor];
+        view.keyMonitor = nil;
+    }
+    if (view.sheetEndObserver) {
+        [NSNotificationCenter.defaultCenter removeObserver:view.sheetEndObserver];
+        view.sheetEndObserver = nil;
+    }
+    NSWindow *owner = view.ownerWindow;
+    NSResponder *saved = view.savedFirstResponder;
+    [view removeFromSuperview];
+    if (owner) {
+        [owner standardWindowButton:NSWindowCloseButton].hidden = view.savedCloseHidden;
+        [owner standardWindowButton:NSWindowMiniaturizeButton].hidden = view.savedMiniHidden;
+        [owner standardWindowButton:NSWindowZoomButton].hidden = view.savedZoomHidden;
+        if (saved && [saved isKindOfClass:[NSView class]] && ((NSView *)saved).window == owner) {
+            [owner makeFirstResponder:saved];
+        }
+    }
+    return YES;
+}
+
+int SNPShowRecentLightbox(uintptr_t ownerWindow, const void *bytes, size_t size, const SNPRecentLightboxState *state) {
+    @autoreleasepool {
+        NSWindow *owner = (__bridge NSWindow *)(void *)ownerWindow;
+        if (!owner || !owner.contentView || !bytes || !size) return 0;
+        NSImage *image = SNPDecodeLightboxImage(bytes, size, owner);
+        if (!image) return 0;
+
+        if (recentLightboxView && recentLightboxView.ownerWindow == owner && recentLightboxView.superview == owner.contentView) {
+            [recentLightboxView applyState:state];
+            [recentLightboxView applyImage:image resetZoom:NO];
+            return 1;
+        }
+        if (recentLightboxView) {
+            SNPHideRecentLightboxInternal();
+        }
+
+        NSView *content = owner.contentView;
+        SNPRecentLightboxView *view = [[SNPRecentLightboxView alloc] initWithFrame:content.bounds];
+        view.ownerWindow = owner;
+        view.savedFirstResponder = owner.firstResponder;
+
+        NSButton *btnClose = [owner standardWindowButton:NSWindowCloseButton];
+        NSButton *btnMini = [owner standardWindowButton:NSWindowMiniaturizeButton];
+        NSButton *btnZoom = [owner standardWindowButton:NSWindowZoomButton];
+        view.savedCloseHidden = btnClose.hidden;
+        view.savedMiniHidden = btnMini.hidden;
+        view.savedZoomHidden = btnZoom.hidden;
+        btnClose.hidden = YES;
+        btnMini.hidden = YES;
+        btnZoom.hidden = YES;
+
+        [content addSubview:view positioned:NSWindowAbove relativeTo:nil];
+        recentLightboxView = view;
+
+        [view applyState:state];
+        [view applyImage:image resetZoom:YES];
+
+        __weak SNPRecentLightboxView *weakView = view;
+        view.keyMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent *(NSEvent *event) {
+            SNPRecentLightboxView *strongView = weakView;
+            if (!strongView || !strongView.window) return event;
+            if (event.window != strongView.window || strongView.window.attachedSheet != nil) {
+                return event;
+            }
+            return [strongView handleLightboxKeyEvent:event] ? nil : event;
+        }];
+        view.sheetEndObserver = [NSNotificationCenter.defaultCenter
+            addObserverForName:NSWindowDidEndSheetNotification
+                        object:owner
+                         queue:NSOperationQueue.mainQueue
+                    usingBlock:^(NSNotification *note) {
+                        SNPRecentLightboxView *strongView = weakView;
+                        if (!strongView || strongView != recentLightboxView) return;
+                        NSWindow *win = strongView.ownerWindow;
+                        if (win && win.isVisible && win.attachedSheet == nil) {
+                            [win makeFirstResponder:strongView];
+                        }
+                    }];
+
+        [owner makeFirstResponder:view];
+        return 1;
+    }
+}
+
+void SNPUpdateRecentLightboxState(const SNPRecentLightboxState *state) {
+    @autoreleasepool {
+        SNPRecentLightboxView *view = recentLightboxView;
+        if (!view || !state) return;
+        [view applyState:state];
+        NSWindow *owner = view.ownerWindow;
+        if (owner && owner.isKeyWindow && owner.attachedSheet == nil) {
+            NSResponder *fr = owner.firstResponder;
+            BOOL insideLightbox = [fr isKindOfClass:[NSView class]] && [(NSView *)fr isDescendantOf:view];
+            if (!insideLightbox) {
+                [owner makeFirstResponder:view];
+            }
+        }
+    }
+}
+
+void SNPHideRecentLightbox(void) {
+    if (SNPHideRecentLightboxInternal()) {
+        SNPLargePreviewClosed();
+    }
 }
 
 SNPClipboardResult SNPWriteClipboard(const void *bytes, int size) {

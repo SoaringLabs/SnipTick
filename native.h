@@ -32,8 +32,35 @@ void SNPRecordShortcut(uintptr_t window);
 void SNPStopRecording(void);
 int SNPPreviewHeightLimit(unsigned displayID, int maximum);
 void SNPPlacePreview(uintptr_t window, unsigned displayID, int width, int height);
+unsigned SNPWindowDisplayID(uintptr_t handle);
+int SNPCurrentTimeZoneOffsetSeconds(char *nameBuf, size_t nameBufSize);
 int SNPShowLargePreview(const void *bytes, size_t size, unsigned displayID);
 void SNPHideLargePreview(void);
+
+typedef enum {
+    SNPRecentActionIdle = 0,
+    SNPRecentActionBusy = 1,
+    SNPRecentActionSuccess = 2,
+    SNPRecentActionError = 3,
+} SNPRecentActionState;
+
+typedef struct {
+    const char *title;
+    const char *specs;
+    bool isLatest;
+    bool canPrev;
+    bool canNext;
+    SNPRecentActionState copyState;
+    const char *copyLabel;
+    SNPRecentActionState saveState;
+    const char *saveLabel;
+    const char *toastText;
+    bool toastError;
+} SNPRecentLightboxState;
+
+int SNPShowRecentLightbox(uintptr_t ownerWindow, const void *bytes, size_t size, const SNPRecentLightboxState *state);
+void SNPUpdateRecentLightboxState(const SNPRecentLightboxState *state);
+void SNPHideRecentLightbox(void);
 SNPClipboardResult SNPWriteClipboard(const void *bytes, int size);
 char *SNPCopyRecognizedScreenshotText(const void *bytes, size_t size);
 long SNPScreenshotClipboardChangeCount(void);

@@ -52,6 +52,7 @@ type snipTick struct {
 	status             string
 	shortcutError      string
 	previews           previewStack
+	recent             recentCapturesController
 	language           string
 	settingsPage       settingsPage
 	settingsPageFocus  bool
@@ -97,6 +98,7 @@ func (a *snipTick) ready() {
 	C.SNPPrepare()
 	go pruneScreenshotDragCache()
 	go pruneScreenshotActionCache()
+	a.initRecentCaptures()
 	a.version = mygo.App.Version()
 	a.permission = C.SNPHasCaptureAccess() != 0
 	if isDevelopmentBuild() {
@@ -125,6 +127,7 @@ func (a *snipTick) ready() {
 	a.settings.OnFocus(func() {
 		a.permission = C.SNPHasCaptureAccess() != 0
 		a.refreshLoginItem()
+		a.reconcileRecentCaptures(a.currentLocalTime())
 		if a.settingsPage == settingsAI && len(a.ai.detected) == 0 {
 			a.findCodexAccount()
 		}
@@ -181,6 +184,7 @@ func (a *snipTick) ready() {
 		cancelAllRedactionScans()
 		a.cancelRedactionAIPreparation()
 		a.previews.stopTimer()
+		a.shutdownRecentCaptures()
 	})
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) { a.tray.Destroy() })
 
@@ -205,16 +209,22 @@ func (a *snipTick) ready() {
 func (a *snipTick) showSettings() {
 	a.permission = C.SNPHasCaptureAccess() != 0
 	a.refreshLoginItem()
+	a.reconcileRecentCaptures(a.currentLocalTime())
 	if a.settingsPage == settingsAI {
 		a.findCodexAccount()
 	}
-	a.settings.Invalidate()
-	a.settings.Show()
+	if a.settings != nil {
+		a.settings.Invalidate()
+		a.settings.Show()
+	}
 }
 
 func (a *snipTick) hideSettings() {
 	a.stopRecording()
 	a.cancelCodexAuthorization()
+	if a.recent.viewingID != "" {
+		C.SNPHideLargePreview()
+	}
 	a.ai.closeForm()
 	a.ai.manualID, a.ai.manualModel = "", ""
 	a.ai.adding = false
@@ -229,7 +239,7 @@ func (a *snipTick) maskSettingsAPIKey() {
 }
 
 func (a *snipTick) beginCapture(fromShortcut bool, mode C.SNPSelectionMode) {
-	if a.capturing || a.previews.saving != nil || a.previews.exporting != nil || a.previews.systemAction != nil {
+	if a.capturing || a.previews.saving != nil || a.previews.exporting != nil || a.previews.systemAction != nil || a.recent.savingID != "" {
 		return
 	}
 	if !a.permission {
@@ -320,6 +330,9 @@ func (a *snipTick) result(png, thumbPixels []byte, thumbW, thumbH, width, height
 	if a.prefs.CaptureSound {
 		C.SNPPlayCaptureSound()
 	}
+	if len(png) > 0 && width > 0 && height > 0 {
+		a.recordRecentCapture(png, thumbPixels, thumbW, thumbH, width, height)
+	}
 	a.previews.add(a, png, thumbPixels, thumbW, thumbH, width, height, display, clipboard)
 }
 
@@ -396,6 +409,11 @@ func SNPSelectionCancelled() {
 func SNPSelectionCompletedForText() {
 	app.capturing = false
 	app.cancelRedactionAIPreparation()
+}
+
+//export SNPSystemCalendarOrWakeChanged
+func SNPSystemCalendarOrWakeChanged() {
+	app.handleRecentSystemCalendarOrWake()
 }
 
 //export SNPSelectionFinished
