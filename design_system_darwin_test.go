@@ -162,7 +162,11 @@ func TestAIModelPickerAppliesChoiceWithoutVerification(t *testing.T) {
 		ai: aiSettings{
 			jobs: map[string]*aiJob{conn.ID: job},
 			modelCatalogs: map[string]*aiModelCatalog{
-				conn.ID: {models: []aiModel{{ID: "vision-manual", Effort: "minimal"}}},
+				conn.ID: {models: []aiModel{
+					{ID: "vision-first"},
+					{ID: "vision-manual", Effort: "minimal"},
+					{ID: "vision-second"},
+				}},
 			},
 		},
 	}
@@ -172,13 +176,16 @@ func TestAIModelPickerAppliesChoiceWithoutVerification(t *testing.T) {
 	}
 
 	view := ui.NewTesterWith(a.settingsView, settingsWindowWidth, 640, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
-	choose := func(option string) {
+	openPicker := func() {
 		t.Helper()
 		picker, found := view.AccessByRole(ui.RolePopUpButton, localized("Current Model"))
 		if !found || picker.Disabled || picker.Offscreen {
 			t.Fatalf("model picker unavailable: %+v", picker)
 		}
 		view.ClickAt(picker.Bounds.X+picker.Bounds.W/2, picker.Bounds.Y+picker.Bounds.H/2)
+	}
+	choose := func(option string) {
+		t.Helper()
 		if err := view.Click(option); err != nil {
 			t.Fatal(err)
 		}
@@ -187,6 +194,7 @@ func TestAIModelPickerAppliesChoiceWithoutVerification(t *testing.T) {
 		}
 	}
 
+	openPicker()
 	choose("vision-manual")
 	if current, ready := a.readyAIConnection(); !ready || current.Model != "vision-manual" || current.Effort != "minimal" {
 		t.Fatalf("effective model immediately after picking = %+v, ready=%v", current, ready)
@@ -199,6 +207,15 @@ func TestAIModelPickerAppliesChoiceWithoutVerification(t *testing.T) {
 		t.Fatalf("saved manual connection = %+v", current)
 	}
 
+	openPicker()
+	first, foundFirst := view.AccessByRole(ui.RoleOption, "vision-first")
+	selected, foundSelected := view.AccessByRole(ui.RoleOption, "vision-manual")
+	last, foundLast := view.AccessByRole(ui.RoleOption, "vision-second")
+	if !foundFirst || !foundSelected || !foundLast || !selected.Selected ||
+		first.PosInSet != 2 || selected.PosInSet != 3 || last.PosInSet != 4 {
+		t.Fatalf("expected the selected model in the original order, got positions %d, %d, %d, selected=%v",
+			first.PosInSet, selected.PosInSet, last.PosInSet, selected.Selected)
+	}
 	choose(localized("Automatic Model"))
 	saved, err = loadPreferences(a.prefsPath)
 	if err != nil {

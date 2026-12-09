@@ -1235,15 +1235,13 @@ func (a *snipTick) aiModelSelect(c *ui.Context, conn aiConnection, label string)
 	if conn.verified() && conn.automaticSelection().ID != "" {
 		options = append(options, "")
 	}
-	if conn.ManualModel != "" {
-		options = append(options, conn.ManualModel)
-	}
 	if catalog != nil {
 		for _, model := range catalog.models {
-			if model.ID != conn.ManualModel {
-				options = append(options, model.ID)
-			}
+			options = append(options, model.ID)
 		}
+	}
+	if conn.ManualModel != "" && !slices.Contains(options, conn.ManualModel) {
+		options = append(options, conn.ManualModel)
 	}
 
 	chosen := conn.ManualModel
