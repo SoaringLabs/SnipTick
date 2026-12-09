@@ -19,8 +19,14 @@ import (
 //go:embed testdata/update-preview.md
 var updatePreviewBody string
 
+type updateCheck struct {
+	release releaseManifest
+	err     error
+	retryAt time.Time
+}
+
 func (a *snipTick) showUpdatePreview() {
-	release := githubRelease{Tag: "v0.4.0", Body: updatePreviewBody}
+	release := releaseManifest{Tag: "v0.4.0", Body: updatePreviewBody}
 	a.presentUpdate(release, releaseNotes(release, mygo.App.Locale()))
 }
 
@@ -28,34 +34,48 @@ func (a *snipTick) checkForUpdate(manual bool) {
 	if isDevelopmentBuild() || a.checking || a.installingUpdate || a.version == "" {
 		return
 	}
+	if time.Now().Before(a.lastUpdateCheck.retryAt) {
+		if manual {
+			a.showUpdateCheckResult(true)
+			a.settings.Invalidate()
+		}
+		return
+	}
 	a.checking = true
 	a.updateText = ""
 	a.settings.Invalidate()
 
-	version, locale := a.version, mygo.App.Locale()
+	version := a.version
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		release, err := findUpdate(ctx, version, githubReleaseAPI)
-		var notes string
-		if release.Tag != "" {
-			notes = releaseNotes(release, locale)
+		release, err := findUpdate(ctx, version, updateManifestURL)
+		cooldown := 30 * time.Second
+		if err != nil {
+			cooldown = time.Minute
 		}
+		result := updateCheck{release: release, err: err, retryAt: time.Now().Add(cooldown)}
 		a.settings.Update(func() {
 			if a.quitting {
 				return
 			}
 			a.checking = false
-			if release.Tag != "" {
-				a.presentUpdate(release, notes)
-			} else if manual {
-				a.updateText = updateCheckMessage(err)
-			}
+			a.lastUpdateCheck = result
+			a.showUpdateCheckResult(manual)
 		})
 	}()
 }
 
-func (a *snipTick) presentUpdate(release githubRelease, notes string) {
+func (a *snipTick) showUpdateCheckResult(manual bool) {
+	result := a.lastUpdateCheck
+	if result.release.Tag != "" {
+		a.presentUpdate(result.release, releaseNotes(result.release, mygo.App.Locale()))
+	} else if manual {
+		a.updateText = updateCheckMessage(result.err)
+	}
+}
+
+func (a *snipTick) presentUpdate(release releaseManifest, notes string) {
 	a.updateText = fmt.Sprintf(localized("New version available: %s"), release.Tag)
 	a.updateRelease, a.updateNotes = release, notes
 	a.updateLinkError = false
@@ -69,7 +89,7 @@ func updateCheckMessage(err error) string {
 	case errors.Is(err, errReleaseVersion):
 		return localized("Couldn’t read the version number. Try again later.")
 	case err != nil:
-		return localized("Couldn’t check for updates. Check your connection and try again.")
+		return localized("Couldn’t check for updates. Try again later.")
 	default:
 		return localized("You’re up to date.")
 	}

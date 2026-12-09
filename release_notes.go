@@ -14,7 +14,7 @@ var chineseChangelog string
 //go:embed CHANGELOG.en.md
 var englishChangelog string
 
-func releaseNotes(release githubRelease, locale string) string {
+func releaseNotes(release releaseManifest, locale string) string {
 	language, heading, changelog := "en", "English", englishChangelog
 	if i18n.Match([]string{locale}, []string{"zh-Hans", "en"}) == "zh-Hans" {
 		language, heading, changelog = "zh-Hans", "简体中文", chineseChangelog

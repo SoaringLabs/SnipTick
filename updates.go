@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,15 +14,19 @@ import (
 )
 
 const (
-	githubReleaseAPI   = "https://api.github.com/repos/SoaringLabs/SnipTick/releases/latest"
-	githubReleasePage  = "https://github.com/SoaringLabs/SnipTick/releases/tag/"
-	githubDownloadBase = "https://github.com/SoaringLabs/SnipTick/releases/download/"
+	githubReleases      = "https://github.com/SoaringLabs/SnipTick/releases/"
+	githubLatestRelease = githubReleases + "latest"
+	updateManifestURL   = githubLatestRelease + "/download/update.json"
+	githubReleasePage   = githubReleases + "tag/"
+	githubDownloadBase  = githubReleases + "download/"
+	maxManifestSize     = 1 << 20
 )
 
 var (
 	buildCommit           string
 	errReleaseUnavailable = errors.New("release unavailable")
 	errReleaseVersion     = errors.New("invalid release version")
+	errReleaseManifest    = errors.New("invalid update manifest")
 )
 
 func formatDisplayVersion(version, commit string) string {
@@ -36,7 +41,7 @@ func formatDisplayVersion(version, commit string) string {
 	return fmt.Sprintf("%s (%s)", version, commit)
 }
 
-type githubRelease struct {
+type releaseManifest struct {
 	Tag        string         `json:"tag_name"`
 	Body       string         `json:"body"`
 	Draft      bool           `json:"draft"`
@@ -50,7 +55,7 @@ type releaseAsset struct {
 	Digest string `json:"digest"`
 }
 
-func (r githubRelease) macOSAsset(arch string) (releaseAsset, bool) {
+func (r releaseManifest) macOSAsset(arch string) (releaseAsset, bool) {
 	if arch != "arm64" && arch != "amd64" {
 		return releaseAsset{}, false
 	}
@@ -65,25 +70,51 @@ func (r githubRelease) macOSAsset(arch string) (releaseAsset, bool) {
 	return releaseAsset{}, false
 }
 
+func (r releaseManifest) hasValidAssets() bool {
+	if len(r.Assets) == 0 {
+		return false
+	}
+	prefix := "SnipTick-" + r.Tag + "-macos-"
+	seen := make(map[string]bool, len(r.Assets))
+	for _, asset := range r.Assets {
+		target, ok := strings.CutPrefix(asset.Name, prefix)
+		if !ok || (target != "universal.zip" && target != "arm64.zip" && target != "amd64.zip") || seen[target] {
+			return false
+		}
+		seen[target] = true
+		digest, ok := strings.CutPrefix(asset.Digest, "sha256:")
+		if !ok || len(digest) != 64 || asset.Size <= 0 || asset.Size > 128<<20 {
+			return false
+		}
+		if _, err := hex.DecodeString(digest); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
 // findUpdate returns an empty release when the installed version is up to date.
-func findUpdate(ctx context.Context, current, endpoint string) (githubRelease, error) {
+func findUpdate(ctx context.Context, current, endpoint string) (releaseManifest, error) {
 	installed, err := releaseVersion(current)
 	if err != nil {
-		return githubRelease{}, err
+		return releaseManifest{}, err
 	}
-	release, err := latestRelease(ctx, endpoint)
+	release, err := fetchUpdateManifest(ctx, endpoint)
 	if err != nil {
-		return githubRelease{}, err
+		return releaseManifest{}, err
 	}
 	if release.Draft || release.Prerelease {
-		return githubRelease{}, errReleaseVersion
+		return releaseManifest{}, errReleaseVersion
 	}
 	latest, err := releaseVersion(release.Tag)
 	if err != nil {
-		return githubRelease{}, err
+		return releaseManifest{}, err
+	}
+	if !release.hasValidAssets() {
+		return releaseManifest{}, errReleaseManifest
 	}
 	if slices.Compare(latest[:], installed[:]) <= 0 {
-		return githubRelease{}, nil
+		return releaseManifest{}, nil
 	}
 	return release, nil
 }
@@ -104,25 +135,36 @@ func releaseVersion(tag string) ([3]uint64, error) {
 	return version, nil
 }
 
-func latestRelease(ctx context.Context, endpoint string) (githubRelease, error) {
-	var release githubRelease
+func fetchUpdateManifest(ctx context.Context, endpoint string) (releaseManifest, error) {
+	var release releaseManifest
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return release, err
 	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	resp, err := http.DefaultClient.Do(req)
+	client := http.Client{CheckRedirect: func(next *http.Request, via []*http.Request) error {
+		if len(via) >= 5 || (via[0].URL.Scheme == "https" && next.URL.Scheme != "https") {
+			return errors.New("invalid update manifest redirect")
+		}
+		return nil
+	}}
+	resp, err := client.Do(req)
 	if err != nil {
 		return release, err
 	}
 	defer resp.Body.Close()
 	switch resp.StatusCode {
 	case http.StatusOK:
-		err = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&release)
-		return release, err
+		data, err := io.ReadAll(io.LimitReader(resp.Body, maxManifestSize+1))
+		if err != nil {
+			return release, err
+		}
+		if len(data) > maxManifestSize || json.Unmarshal(data, &release) != nil {
+			return releaseManifest{}, errReleaseManifest
+		}
+		return release, nil
 	case http.StatusNotFound:
 		return release, errReleaseUnavailable
 	default:
-		return release, fmt.Errorf("GitHub release check returned HTTP %d", resp.StatusCode)
+		return release, fmt.Errorf("update manifest request returned HTTP %d", resp.StatusCode)
 	}
 }
