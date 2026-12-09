@@ -517,34 +517,57 @@ func dsSelectItem(item ui.Element, p dsPalette) ui.Color {
 }
 
 func dsSelect(c *ui.Context, selected *string, options []string, label string) ui.Element {
+	trigger, _ := dsSelectLabeled(c, selected, options, dsSelectLabels{label: label, value: *selected})
+	return trigger
+}
+
+type dsSelectLabels struct {
+	label, value, status string
+	option               func(string) string
+}
+
+func dsSelectLabeled(c *ui.Context, selected *string, options []string, labels dsSelectLabels) (ui.Element, bool) {
 	p := snipTickPalette(c)
 	sel := ui.SelectBase(c, selected)
-	trigger := dsSelectTrigger(sel.Trigger.Label(label), p, sel.Open())
+	trigger := dsSelectTrigger(sel.Trigger.Label(labels.label).Value(labels.value), p, sel.Open())
 	trigger.Children(func() {
-		ui.Text(c, *selected).Grow(1).MinWidth(0).FontSize(dsTypeControl).FontWeight(500).
+		ui.Text(c, labels.value).Grow(1).MinWidth(0).TruncateMiddle().FontSize(dsTypeControl).FontWeight(500).
 			TextColor(p.textPrimary).SingleLine()
 		dsSelectChevron(c, trigger, p, sel.Open())
 	})
 
 	sel.Popup(func(panel ui.Element) {
+		winW, _ := c.Size()
 		dsSelectPanel(c, panel, trigger, p)
-		for _, opt := range options {
-			item := sel.Item(opt)
-			fg, weight := dsSelectItem(item, p), 450
-			if opt == *selected {
-				weight = 600
-			}
-			item.Children(func() {
-				ui.Text(c, opt).FontSize(dsTypeControl).FontWeight(weight).TextColor(fg).SingleLine()
-				if opt == *selected {
-					ui.Icon(c, iconCheck).Size(12, 12).Shrink(0).TextColor(p.accent).AccessHidden(true)
-				} else {
-					ui.Box(c).Size(12, 12).Shrink(0).AccessHidden(true)
+		panel.MaxWidth(min(420, winW-16))
+		ui.Scroll(c).MaxHeight(240).Children(func() {
+			for _, opt := range options {
+				text := opt
+				if labels.option != nil {
+					text = labels.option(opt)
 				}
-			})
+				item := sel.Item(opt).Label(text)
+				fg, weight := dsSelectItem(item, p), 450
+				if opt == *selected {
+					weight = 600
+				}
+				item.Children(func() {
+					ui.Text(c, text).MinWidth(0).Shrink(1).TruncateMiddle().Tooltip(text).
+						FontSize(dsTypeControl).FontWeight(weight).TextColor(fg).SingleLine()
+					if opt == *selected {
+						ui.Icon(c, iconCheck).Size(12, 12).Shrink(0).TextColor(p.accent).AccessHidden(true)
+					} else {
+						ui.Box(c).Size(12, 12).Shrink(0).AccessHidden(true)
+					}
+				})
+			}
+		})
+		if labels.status != "" {
+			ui.Text(c, labels.status).Role(ui.RoleStatus).Padding(4, 8, 6).FontSize(dsTypeCaption).
+				TextColor(p.textSecondary).MinWidth(0).Wrap()
 		}
 	})
-	return trigger
+	return trigger, sel.Open()
 }
 
 type dsMenuAction struct {

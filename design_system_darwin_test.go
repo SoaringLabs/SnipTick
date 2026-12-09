@@ -106,6 +106,146 @@ func TestDSSelectKeyboardSemanticsAndInterruptibility(t *testing.T) {
 	}
 }
 
+func TestDSSelectLabeledChoosesFromScrollableModelList(t *testing.T) {
+	options := []string{""}
+	for i := range 40 {
+		options = append(options, fmt.Sprintf("vision-%02d", i))
+	}
+	selected := ""
+	view := ui.NewTesterWith(func(c *ui.Context) {
+		choice := selected
+		trigger, _ := dsSelectLabeled(c, &choice, options, dsSelectLabels{
+			label: "Model", value: "Recommended",
+			option: func(id string) string {
+				if id == "" {
+					return "Automatic"
+				}
+				return id
+			},
+		})
+		if trigger.Changed() {
+			selected = choice
+		}
+	}, 400, 400, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+
+	if err := view.Click("Model"); err != nil {
+		t.Fatal(err)
+	}
+	if err := view.Click("vision-01"); err != nil {
+		t.Fatal(err)
+	}
+	if selected != "vision-01" {
+		t.Fatalf("clicked model = %q, want vision-01", selected)
+	}
+	view.Key(0, ui.KeyDown)
+	view.Key(0, ui.KeyEnd)
+	view.Key(0, ui.KeyEnter)
+	if selected != "vision-39" {
+		t.Fatalf("keyboard-selected model = %q, want vision-39", selected)
+	}
+	view.Key(0, ui.KeyDown)
+	view.Key(0, ui.KeyHome)
+	view.Key(0, ui.KeyEnter)
+	if selected != "" {
+		t.Fatalf("automatic selection = %q, want empty manual model", selected)
+	}
+}
+
+func TestAIModelPickerAppliesChoiceWithoutVerification(t *testing.T) {
+	conn := aiConnection{ID: "codex", Name: "Codex", Protocol: aiCodex}
+	job := &aiJob{}
+	prefs := defaultPreferences()
+	prefs.AIConnections = []aiConnection{conn}
+	a := snipTick{
+		prefs: prefs, prefsPath: filepath.Join(t.TempDir(), "preferences.json"),
+		permission: true, settingsPage: settingsAI,
+		ai: aiSettings{
+			jobs: map[string]*aiJob{conn.ID: job},
+			modelCatalogs: map[string]*aiModelCatalog{
+				conn.ID: {models: []aiModel{
+					{ID: "vision-first"},
+					{ID: "vision-manual", Effort: "minimal"},
+					{ID: "vision-second"},
+				}},
+			},
+		},
+	}
+	a.finishAIProbe(conn.ID, job, aiModel{ID: "vision-auto", Effort: "low"}, nil)
+	if current, ready := a.readyAIConnection(); !ready || current.AutomaticModel != "vision-auto" || current.ManualModel != "" {
+		t.Fatalf("initial automatic selection = %+v, ready=%v", current, ready)
+	}
+
+	view := ui.NewTesterWith(a.settingsView, settingsWindowWidth, 640, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	openPicker := func() {
+		t.Helper()
+		picker, found := view.AccessByRole(ui.RolePopUpButton, localized("Current Model"))
+		if !found || picker.Disabled || picker.Offscreen {
+			t.Fatalf("model picker unavailable: %+v", picker)
+		}
+		view.ClickAt(picker.Bounds.X+picker.Bounds.W/2, picker.Bounds.Y+picker.Bounds.H/2)
+	}
+	choose := func(option string) {
+		t.Helper()
+		if err := view.Click(option); err != nil {
+			t.Fatal(err)
+		}
+		if len(a.ai.jobs) != 0 {
+			t.Fatalf("choosing %q started a verification job", option)
+		}
+	}
+
+	openPicker()
+	choose("vision-manual")
+	if current, ready := a.readyAIConnection(); !ready || current.Model != "vision-manual" || current.Effort != "minimal" {
+		t.Fatalf("effective model immediately after picking = %+v, ready=%v", current, ready)
+	}
+	saved, err := loadPreferences(a.prefsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current := saved.AIConnections[0]; current.Model != "vision-manual" || current.ManualModel != "vision-manual" || current.AutomaticModel != "vision-auto" {
+		t.Fatalf("saved manual connection = %+v", current)
+	}
+
+	openPicker()
+	first, foundFirst := view.AccessByRole(ui.RoleOption, "vision-first")
+	selected, foundSelected := view.AccessByRole(ui.RoleOption, "vision-manual")
+	last, foundLast := view.AccessByRole(ui.RoleOption, "vision-second")
+	if !foundFirst || !foundSelected || !foundLast || !selected.Selected ||
+		first.PosInSet != 2 || selected.PosInSet != 3 || last.PosInSet != 4 {
+		t.Fatalf("expected the selected model in the original order, got positions %d, %d, %d, selected=%v",
+			first.PosInSet, selected.PosInSet, last.PosInSet, selected.Selected)
+	}
+	choose(localized("Automatic Model"))
+	saved, err = loadPreferences(a.prefsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current := saved.AIConnections[0]; current.Model != "vision-auto" || current.ManualModel != "" || current.Effort != "low" || saved.ActiveAIConnection != conn.ID {
+		t.Fatalf("saved automatic connection = %+v, active=%q", current, saved.ActiveAIConnection)
+	}
+}
+
+func TestAIModelPickerPreservesLegacySelectionOnSaveFailure(t *testing.T) {
+	conn := aiConnection{ID: "codex", Protocol: aiCodex, Model: "vision-auto", Effort: "low"}
+	prefs := defaultPreferences()
+	prefs.AIConnections = []aiConnection{conn}
+	prefs.ActiveAIConnection = conn.ID
+	a := snipTick{prefs: prefs, prefsPath: t.TempDir()}
+	manual := aiModel{ID: "vision-manual", Effort: "minimal"}
+
+	a.selectAIModel(conn.ID, manual)
+	if current, ready := a.readyAIConnection(); !ready || current != conn || a.ai.notice == "" {
+		t.Fatalf("effective connection after failed save = %+v, ready=%v, notice=%q", current, ready, a.ai.notice)
+	}
+
+	a.prefsPath = filepath.Join(a.prefsPath, "preferences.json")
+	a.selectAIModel(conn.ID, manual)
+	if current, ready := a.readyAIConnection(); !ready || current.Model != manual.ID || current.AutomaticModel != conn.Model || current.AutomaticEffort != conn.Effort {
+		t.Fatalf("effective connection after save = %+v, ready=%v", current, ready)
+	}
+}
+
 func TestAIConnectionOptionAStructureDisclosureSwapAndFocus(t *testing.T) {
 	prefs := defaultPreferences()
 	prefs.AIConnections = []aiConnection{
@@ -119,6 +259,10 @@ func TestAIConnectionOptionAStructureDisclosureSwapAndFocus(t *testing.T) {
 		prefsPath:    filepath.Join(t.TempDir(), "preferences.json"),
 		permission:   true,
 		settingsPage: settingsAI,
+		ai: aiSettings{modelCatalogs: map[string]*aiModelCatalog{
+			"codex":  {models: []aiModel{{ID: "codex-alternate"}}},
+			"openai": {models: []aiModel{{ID: "openai-alternate"}}},
+		}},
 	}
 	view := ui.NewTester(a.settingsView, settingsWindowWidth, 640)
 
@@ -143,6 +287,17 @@ func TestAIConnectionOptionAStructureDisclosureSwapAndFocus(t *testing.T) {
 		t.Fatalf("menu buttons should share trailing axis: codex=%.1f openai=%.1f gemini=%.1f",
 			menuCodex.Bounds.X, menuOpenAI.Bounds.X, menuGemini.Bounds.X)
 	}
+	currentPicker, found := view.AccessByRole(ui.RolePopUpButton, localized("Current Model"))
+	if !found || currentPicker.Offscreen || currentPicker.Value != fmt.Sprintf(localized("Automatic · %s"), "gpt-5.4") {
+		t.Fatalf("current model select = %+v, found=%v", currentPicker, found)
+	}
+	view.ClickAt(currentPicker.Bounds.X+currentPicker.Bounds.W/2, currentPicker.Bounds.Y+currentPicker.Bounds.H/2)
+	view.Advance(dsDurSelectOpen)
+	if !view.HasText(localized("Automatic Model")) || !view.HasText("codex-alternate") || view.HasText("openai-alternate") {
+		t.Fatalf("current model select should list options from the current connection, got %v", view.Texts())
+	}
+	view.Key(0, ui.KeyEscape)
+	view.Advance(dsDurSelectClose)
 
 	// Inactive non-ready row shows concise warning recovery without Set as Current or false ready.
 	if _, found := view.AccessByRole(ui.RoleButton, localized("Set as Current")+" Google Gemini"); found {
@@ -165,9 +320,25 @@ func TestAIConnectionOptionAStructureDisclosureSwapAndFocus(t *testing.T) {
 	if a.prefs.ActiveAIConnection != "codex" {
 		t.Fatalf("inspecting details must never switch current connection, got active=%q", a.prefs.ActiveAIConnection)
 	}
-	if !view.HasText("https://api.openai.com/v1") || !view.HasText("gpt-5-mini · "+localized("Automatic Model")) {
+	picker, hasPicker := view.AccessByRole(ui.RolePopUpButton, localized("Model"))
+	if !view.HasText("https://api.openai.com/v1") || !hasPicker || picker.Value != fmt.Sprintf(localized("Automatic · %s"), "gpt-5-mini") {
 		t.Fatal("disclosure drawer should reveal safe endpoint and model mode")
 	}
+	modelLabel, foundLabel := view.Find(localized("Model"))
+	if !foundLabel || math.Abs(float64(modelLabel.Y+modelLabel.H/2-picker.Bounds.Y-picker.Bounds.H/2)) > 1 {
+		t.Fatalf("model label should be centered against its dropdown, label=%+v dropdown=%+v", modelLabel, picker.Bounds)
+	}
+	remove, foundRemove := view.AccessByRole(ui.RoleButton, localized("Remove Connection")+" OpenAI")
+	if !foundRemove || remove.Bounds.Y-picker.Bounds.Y-picker.Bounds.H < 20 {
+		t.Fatalf("footer should be separated from the dropdown, dropdown=%+v footer=%+v", picker.Bounds, remove.Bounds)
+	}
+	view.ClickAt(picker.Bounds.X+picker.Bounds.W/2, picker.Bounds.Y+picker.Bounds.H/2)
+	view.Advance(dsDurSelectOpen)
+	if !view.HasText("openai-alternate") || view.HasText("codex-alternate") {
+		t.Fatal("inspected connection should show its own catalog")
+	}
+	view.Key(0, ui.KeyEscape)
+	view.Advance(dsDurSelectClose)
 
 	// Nested Escape semantics: open Specify Model inside drawer -> first Escape closes form, second closes drawer & restores focus.
 	if err := view.Click(localized("Specify Model")); err != nil {
@@ -242,7 +413,7 @@ func TestAIConnectionOptionAVerificationCancelRecoveryNoCurrentAndSingle(t *test
 	if _, found := view.Find(localized("Current · Verifying")); !found {
 		t.Fatal("active connection must report Current · Verifying while probing")
 	}
-	if !view.HasText(localized("Unavailable")) || !view.HasText(localized("Detecting…")) {
+	if !view.HasText(localized("Unavailable")) || !view.HasText(localized("Authorized · Verifying with a sample image…")) {
 		t.Fatal("verifying active card must not show false ready model state")
 	}
 	if err := view.Click(localized("Cancel Verification") + " OpenAI"); err != nil {
@@ -334,16 +505,18 @@ func TestAIConnectionOptionADisambiguationAndNarrow480Stress(t *testing.T) {
 		t.Fatal("raw Codex email must never be displayed unmasked")
 	}
 
-	// Specs grid adapts to 2 columns at 480pt so Billing wraps cleanly onto row 2.
+	// Model and billing fit on one row at 480pt with a long manual model ID.
 	modelLbl, okM := view.Find(localized("Current Model"))
-	modeLbl, okMode := view.Find(localized("Selection Mode"))
 	billingLbl, okB := view.Find(localized("Billing"))
-	if !okM || !okMode || !okB {
-		t.Fatalf("missing current specs labels at 480pt: model=%v mode=%v billing=%v", okM, okMode, okB)
+	if !okM || !okB || view.HasText("Selection Mode") {
+		t.Fatalf("expected only model and billing labels at 480pt, found model=%v billing=%v", okM, okB)
 	}
-	if math.Abs(float64(modelLbl.Y-modeLbl.Y)) > 1 || billingLbl.Y <= modelLbl.Y {
-		t.Fatalf("expected 2-column specs grid at 480pt (model & mode row 1, billing row 2): model=%.1f mode=%.1f billing=%.1f",
-			modelLbl.Y, modeLbl.Y, billingLbl.Y)
+	if math.Abs(float64(modelLbl.Y-billingLbl.Y)) > 1 || billingLbl.X <= modelLbl.X {
+		t.Fatalf("expected model and billing on one row at 480pt, model=%+v billing=%+v", modelLbl, billingLbl)
+	}
+	picker, found := view.AccessByRole(ui.RolePopUpButton, localized("Current Model"))
+	if !found || picker.Value != "gpt-5.4-vision-preview-2026-09" || picker.Bounds.X+picker.Bounds.W > billingLbl.X {
+		t.Fatalf("manual model select should fit before billing, found=%v picker=%+v", found, picker)
 	}
 
 	// All trailing controls stay within 480pt and do not dangle on a broken line.

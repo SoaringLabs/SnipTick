@@ -335,7 +335,7 @@ func TestAISettingsSidebarAndConnectionForm(t *testing.T) {
 	if _, found := view.Find(localized("Current Model")); !found {
 		t.Fatal("expected the pinned current card to show structured model specs")
 	}
-	if _, found := view.Find("vision-mini"); !found {
+	if _, found := view.Find(fmt.Sprintf(localized("Automatic · %s"), "vision-mini")); !found {
 		t.Fatal("expected the selected model ID to be visible without hovering")
 	}
 	if _, found := view.Find(localized("Provider Billing")); !found {

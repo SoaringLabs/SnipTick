@@ -18,7 +18,15 @@ import (
 )
 
 type aiJob struct {
+	cancel       context.CancelFunc
+	manualModel  string
+	keepVerified bool
+}
+
+type aiModelCatalog struct {
 	cancel context.CancelFunc
+	models []aiModel
+	err    error
 }
 
 type codexAccountJob struct {
@@ -46,6 +54,7 @@ type aiSettings struct {
 	expandedID            string
 	focusKind, focusID    string
 	jobs                  map[string]*aiJob
+	modelCatalogs         map[string]*aiModelCatalog
 	codexJob              *codexAccountJob
 	detected              []detectedAISubscription
 	codexError            error
@@ -109,6 +118,9 @@ func (a *aiSettings) cancelCodexJob() {
 func (a *snipTick) cancelAIJobs() {
 	for _, job := range a.ai.jobs {
 		job.cancel()
+	}
+	for id := range a.ai.modelCatalogs {
+		a.forgetAIModelCatalog(id)
 	}
 	a.ai.cancelCodexJob()
 	a.ai.jobs = nil
@@ -205,12 +217,20 @@ func (a *snipTick) finishCodexAccountJob(job *codexAccountJob, email string, err
 		}
 		if !strings.EqualFold(conn.Account, email) {
 			a.forgetAIJob(conn.ID)
-			conn.Model, conn.Effort, conn.CheckIssue = "", "", aiCheckAuth
+			a.forgetAIModelCatalog(conn.ID)
+			conn.CheckIssue = aiCheckAuth
 			a.storeAISettings(a.preferencesWithAIConnection(conn))
 			a.ai.codexSignInError = "Sign in with this connection’s Codex account."
 			return
 		}
 		a.ai.adding, a.ai.authOpen = false, false
+		if conn.Model != "" {
+			if conn.CheckIssue == aiCheckAuth {
+				conn.CheckIssue = ""
+				a.storeAISettings(a.preferencesWithAIConnection(conn))
+			}
+			return
+		}
 		a.startAIProbe(conn)
 		return
 	}
@@ -269,6 +289,7 @@ func (a *snipTick) addAIConnection(conn aiConnection, key string) {
 	}
 	if editing {
 		a.forgetAIJob(old.ID)
+		a.forgetAIModelCatalog(old.ID)
 		if a.ai.expandedID == old.ID {
 			if prefs.ActiveAIConnection == conn.ID {
 				a.ai.expandedID = ""
@@ -309,7 +330,9 @@ func (a *snipTick) connectAISubscription(subscription detectedAISubscription) {
 	a.ai.closeForm()
 	if existing, ok := a.savedSubscription(subscription); ok {
 		a.ai.adding, a.ai.authOpen = false, false
-		a.startAIProbe(existing)
+		if !existing.verified() {
+			a.startAIProbe(existing)
+		}
 		return
 	}
 	a.addAIConnection(aiConnection{Name: subscription.name, Account: subscription.account, Protocol: subscription.protocol}, "")
@@ -374,17 +397,21 @@ func (a *snipTick) startAIProbe(conn aiConnection) {
 	if !ok {
 		return
 	}
-	conn.Model, conn.Effort, conn.CheckIssue = "", "", ""
-	if conn != saved && !a.storeAISettings(a.preferencesWithAIConnection(conn)) {
-		return
+	keepVerified := saved.verified() && conn.ManualModel != saved.ManualModel
+	if !keepVerified {
+		conn.Model, conn.Effort, conn.CheckIssue = "", "", ""
+		if conn != saved && !a.storeAISettings(a.preferencesWithAIConnection(conn)) {
+			return
+		}
 	}
 	a.forgetAIJob(conn.ID)
 	if a.ai.jobs == nil {
 		a.ai.jobs = make(map[string]*aiJob)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 55*time.Second)
-	job := &aiJob{cancel: cancel}
+	job := &aiJob{cancel: cancel, manualModel: conn.ManualModel, keepVerified: keepVerified}
 	a.ai.jobs[conn.ID] = job
+	a.ai.notice = ""
 	go func() {
 		defer cancel()
 		var model aiModel
@@ -416,9 +443,19 @@ func (a *snipTick) finishAIProbe(id string, job *aiJob, model aiModel, err error
 		return
 	}
 	if err != nil {
+		if job.keepVerified {
+			a.ai.notice = "Couldn’t verify the selected model."
+			return
+		}
 		conn.CheckIssue = aiCheckFailure(err)
 	} else {
+		if job.keepVerified {
+			conn.ManualModel = job.manualModel
+		}
 		conn.Model, conn.Effort = model.ID, model.Effort
+		if conn.ManualModel == "" {
+			conn.AutomaticModel, conn.AutomaticEffort = model.ID, model.Effort
+		}
 	}
 	prefs := a.preferencesWithAIConnection(conn)
 	if conn.verified() && prefs.ActiveAIConnection == "" && !prefs.AISelectionRequired {
@@ -440,14 +477,53 @@ func (a *snipTick) finishAIProbe(id string, job *aiJob, model aiModel, err error
 }
 
 func (a *snipTick) cancelAIProbe(id string) {
-	if a.ai.jobs[id] == nil {
+	job := a.ai.jobs[id]
+	if job == nil {
 		return
 	}
 	a.forgetAIJob(id)
+	a.requestConnectionFocus(id)
+	if job.keepVerified {
+		return
+	}
 	if conn, ok := a.aiConnection(id); ok {
 		conn.CheckIssue = aiCheckCancelled
 		a.storeAISettings(a.preferencesWithAIConnection(conn))
-		a.requestConnectionFocus(id)
+	}
+}
+
+func (a *snipTick) loadAIModelCatalog(conn aiConnection) {
+	if a.settings == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), aiRequestTimeout)
+	catalog := &aiModelCatalog{cancel: cancel}
+	if a.ai.modelCatalogs == nil {
+		a.ai.modelCatalogs = make(map[string]*aiModelCatalog)
+	}
+	a.ai.modelCatalogs[conn.ID] = catalog
+	go func() {
+		defer cancel()
+		var models []aiModel
+		backend, err := aiBackendFor(conn)
+		if err == nil {
+			models, err = backend.models(ctx)
+		}
+		a.settings.Update(func() {
+			if !a.quitting && a.ai.modelCatalogs[conn.ID] == catalog {
+				catalog.models, catalog.err = aiSelectableModels(models), err
+				catalog.cancel = nil
+			}
+		})
+	}()
+}
+
+func (a *snipTick) forgetAIModelCatalog(id string) {
+	if catalog := a.ai.modelCatalogs[id]; catalog != nil {
+		if catalog.cancel != nil {
+			catalog.cancel()
+		}
+		delete(a.ai.modelCatalogs, id)
 	}
 }
 
@@ -493,6 +569,7 @@ func (a *snipTick) removeAIConnection(conn aiConnection) {
 		return
 	}
 	a.forgetAIJob(conn.ID)
+	a.forgetAIModelCatalog(conn.ID)
 	if a.ai.expandedID == conn.ID {
 		a.ai.expandedID = ""
 	}
@@ -578,7 +655,7 @@ func (a *aiSettings) browserAuthPending() bool {
 
 func (a *snipTick) readyAIConnection() (aiConnection, bool) {
 	conn, ok := a.aiConnection(a.prefs.ActiveAIConnection)
-	return conn, ok && conn.verified() && a.ai.jobs[conn.ID] == nil
+	return conn, ok && conn.verified()
 }
 
 func (a *snipTick) prepareRedactionAI() {
@@ -1122,11 +1199,100 @@ func aiConnectionModelDisplay(conn aiConnection) string {
 	return conn.Model
 }
 
-func aiConnectionModeLabel(conn aiConnection) string {
-	if conn.ManualModel != "" {
-		return "Specified Model"
+func (a *snipTick) selectAIModel(id string, choice aiModel) {
+	conn, ok := a.aiConnection(id)
+	if !ok || a.ai.jobs[id] != nil {
+		return
 	}
-	return "Automatic Model"
+	if !conn.verified() {
+		if choice.ID != "" {
+			conn.ManualModel = choice.ID
+			a.startAIProbe(conn)
+		}
+		return
+	}
+
+	automatic := conn.automaticSelection()
+	model := choice
+	if choice.ID == "" {
+		if automatic.ID == "" {
+			return
+		}
+		model = automatic
+	} else if model.ID == conn.Model && model.Effort == "" {
+		model.Effort = conn.Effort
+	}
+	conn.AutomaticModel, conn.AutomaticEffort = automatic.ID, automatic.Effort
+	conn.ManualModel, conn.Model, conn.Effort = choice.ID, model.ID, model.Effort
+	if a.storeAISettings(a.preferencesWithAIConnection(conn)) {
+		a.forgetAIJob(id)
+	}
+}
+
+func (a *snipTick) aiModelSelect(c *ui.Context, conn aiConnection, label string) {
+	catalog := a.ai.modelCatalogs[conn.ID]
+	var options []string
+	if conn.verified() && conn.automaticSelection().ID != "" {
+		options = append(options, "")
+	}
+	if catalog != nil {
+		for _, model := range catalog.models {
+			options = append(options, model.ID)
+		}
+	}
+	if conn.ManualModel != "" && !slices.Contains(options, conn.ManualModel) {
+		options = append(options, conn.ManualModel)
+	}
+
+	chosen := conn.ManualModel
+	value := aiConnectionModelDisplay(conn)
+	if value == "" {
+		value = localized("Choose Model")
+	} else if conn.ManualModel == "" && conn.Model != aiEndpointDefault {
+		value = fmt.Sprintf(localized("Automatic · %s"), value)
+	}
+	labels := dsSelectLabels{
+		label: localized(label),
+		value: value,
+		option: func(id string) string {
+			if id == "" {
+				return localized("Automatic Model")
+			}
+			return id
+		},
+	}
+	switch {
+	case catalog == nil || catalog.cancel != nil:
+		labels.status = localized("Loading models…")
+	case catalog.err != nil:
+		labels.status = localized("Couldn’t load available models.")
+	case len(catalog.models) == 0:
+		labels.status = localized("No selectable models returned.")
+	}
+	trigger, open := dsSelectLabeled(c, &chosen, options, labels)
+	probing := a.ai.jobs[conn.ID] != nil
+	trigger.Grow(1).Shrink(1).MinWidth(0).Tooltip(value).Disabled(probing)
+	if trigger.Changed() && chosen != conn.ManualModel && !probing {
+		if chosen == "" {
+			a.selectAIModel(conn.ID, aiModel{})
+		} else if catalog != nil {
+			for _, model := range catalog.models {
+				if model.ID == chosen {
+					a.selectAIModel(conn.ID, model)
+					break
+				}
+			}
+		}
+	}
+	if !open {
+		if catalog != nil && catalog.err != nil {
+			a.forgetAIModelCatalog(conn.ID)
+		}
+		return
+	}
+	if catalog == nil {
+		a.loadAIModelCatalog(conn)
+	}
 }
 
 type aiDisambigInfo struct {
@@ -1484,46 +1650,19 @@ func (a *snipTick) aiCurrentConnectionCard(c *ui.Context, conn aiConnection, dis
 			})
 		}
 
-		// Structured specs strip: Current Model | Selection Mode | Billing.
-		specs := ui.Grid(c).Padding(specPadY, specPadX, specPadB, specPadX).GapX(12).GapY(8).
+		specs := ui.Grid(c).Padding(specPadY, specPadX, specPadB, specPadX).GapX(12).
+			ColumnTracks(ui.Fr(1), ui.FitContent()).
 			Background(p.surfaceRecessed).BorderWidth(1, 0, 0, 0).BorderColor(p.hairline)
-		if narrow {
-			specs.ColumnTracks(ui.Fr(1), ui.Fr(1))
-		} else {
-			specs.ColumnTracks(ui.Fr(1.3), ui.Fr(1.2), ui.FitContent())
-		}
 		specs.Children(func() {
-			// Cell 1: Current Model
-			ui.Column(c).MinWidth(0).Gap(2).Children(func() {
+			ui.Column(c).MinWidth(0).MaxWidth(300).Gap(2).Children(func() {
 				ui.Text(c, localized("Current Model")).FontSize(10.5).TextColor(p.textTertiary).SingleLine()
-				if ready {
-					modelDisplay := aiConnectionModelDisplay(conn)
-					ui.Row(c).MinWidth(0).Gap(5).AlignItems(ui.Center).Children(func() {
-						aiDot(c, p.success)
-						ui.Text(c, modelDisplay).Font(dsFontMono).FontSize(dsTypeMeta).FontWeight(500).
-							TextColor(p.textPrimary).SingleLine().MinWidth(0).Shrink(1).Tooltip(modelDisplay)
-					})
+				if ready || conn.CheckIssue == aiCheckVision {
+					a.aiModelSelect(c.Key(conn.ID), conn, "Current Model")
 				} else {
 					ui.Text(c, localized("Unavailable")).FontSize(dsTypeMeta).FontWeight(500).
 						TextColor(p.textTertiary).SingleLine()
 				}
 			})
-			// Cell 2: Selection Mode
-			ui.Column(c).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, localized("Selection Mode")).FontSize(10.5).TextColor(p.textTertiary).SingleLine()
-				modeText := localized("Pending Recovery")
-				modeColor := p.textSecondary
-				switch {
-				case ready:
-					modeText = localized(aiConnectionModeLabel(conn))
-					modeColor = p.textPrimary
-				case probing:
-					modeText = localized("Detecting…")
-				}
-				ui.Text(c, modeText).FontSize(dsTypeMeta).FontWeight(500).
-					TextColor(modeColor).SingleLine().MinWidth(0)
-			})
-			// Cell 3: Billing
 			ui.Column(c).MinWidth(0).Gap(2).AlignItems(ui.Start).Children(func() {
 				ui.Text(c, localized("Billing")).FontSize(10.5).TextColor(p.textTertiary).SingleLine()
 				dsMetaTag(c, localized(billing), conn.Protocol == aiCodex)
@@ -1656,9 +1795,10 @@ func (a *snipTick) aiOtherConnectionRow(c *ui.Context, conn aiConnection, disamb
 		if expanded {
 			ui.Column(c.Key("drawer-"+conn.ID)).Padding(0, rowPadX, 10, drawerLeft).Gap(8).
 				Transition(aiDrawerTransition(c.Preferences().ReduceMotion)).Children(func() {
-				ui.Column(c).Padding(9, 11).Gap(8).Radius(8).
+				ui.Column(c).Padding(13, 16).Gap(13).Radius(8).
 					Background(p.surfaceRecessed).Border(1, p.hairline).Children(func() {
-					ui.Grid(c).ColumnTracks(ui.FitContent(), ui.Fr(1)).GapX(12).GapY(5).Children(func() {
+					ui.Grid(c).ColumnTracks(ui.FitContent(), ui.Fr(1)).GapX(12).GapY(10).
+						AlignItems(ui.Center).Children(func() {
 						// Row 1: Billing
 						ui.Text(c, localized("Billing")).FontSize(dsTypeMeta).TextColor(p.textTertiary).SingleLine()
 						ui.Row(c).MinWidth(0).AlignItems(ui.Center).Children(func() {
@@ -1674,30 +1814,31 @@ func (a *snipTick) aiOtherConnectionRow(c *ui.Context, conn aiConnection, disamb
 						ui.Text(c, safeAddr).Font(dsFontMono).FontSize(dsTypeMeta).
 							TextColor(p.textPrimary).MinWidth(0).Wrap().Tooltip(safeAddr)
 
-						// Row 3: Model Status & Mode
-						ui.Text(c, localized("Model Status")).FontSize(dsTypeMeta).TextColor(p.textTertiary).SingleLine()
-						switch {
-						case ready:
-							statusLine := aiConnectionModelDisplay(conn) + " · " + localized(aiConnectionModeLabel(conn))
-							ui.Text(c, statusLine).Font(dsFontMono).FontSize(dsTypeMeta).
-								TextColor(p.textPrimary).MinWidth(0).Wrap()
-						case probing:
-							ui.Text(c, localized("Authorized · Verifying with a sample image…")).Role(ui.RoleStatus).
-								FontSize(dsTypeMeta).TextColor(p.accent).MinWidth(0).Wrap()
-						default:
-							ui.Text(c, localized(rec.status)).Role(ui.RoleStatus).
-								FontSize(dsTypeMeta).TextColor(p.warning).MinWidth(0).Wrap()
-						}
+						ui.Text(c, localized("Model")).FontSize(dsTypeMeta).TextColor(p.textTertiary).SingleLine()
+						ui.Column(c).MinWidth(0).Gap(3).Children(func() {
+							if ready || conn.CheckIssue == aiCheckVision {
+								a.aiModelSelect(c.Key("model-select"), conn, "Model")
+							}
+							if probing {
+								ui.Text(c, localized("Authorized · Verifying with a sample image…")).Role(ui.RoleStatus).
+									FontSize(dsTypeMeta).TextColor(p.accent).MinWidth(0).Wrap()
+							} else if !ready {
+								ui.Text(c, localized(rec.status)).Role(ui.RoleStatus).
+									FontSize(dsTypeMeta).TextColor(p.warning).MinWidth(0).Wrap()
+							}
+						})
 					})
 
 					// Contextual footer actions: Verify / Edit / Specify Model + Remove.
-					ui.Row(c).Padding(7, 0, 0, 0).GapX(6).GapY(6).AlignItems(ui.Center).
+					ui.Row(c).Padding(10, 0, 0, 0).GapX(6).GapY(6).AlignItems(ui.Center).
 						Justify(ui.SpaceBetween).Wrap().
 						BorderWidth(1, 0, 0, 0).BorderColor(p.hairline).Children(func() {
 						ui.Row(c).Gap(5).AlignItems(ui.Center).Wrap().Children(func() {
 							if !probing {
-								aiMiniButton(c, localized("Verify With Automatic Model")).
-									OnClick(func() { a.reselectAIModel(conn) })
+								if !ready || conn.automaticSelection().ID == "" {
+									aiMiniButton(c, localized("Verify With Automatic Model")).
+										OnClick(func() { a.reselectAIModel(conn) })
+								}
 								if conn.Protocol == aiCodex {
 									aiMiniButton(c, localized("Sign In Again")).
 										OnClick(func() { a.reauthorizeCodex(conn) })
@@ -1739,20 +1880,23 @@ func (a *snipTick) aiConnectionInlineForms(c *ui.Context, conn aiConnection, pro
 				})
 			})
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				verify := func() {
+				apply := func() {
 					if modelID := strings.TrimSpace(a.ai.manualModel); modelID != "" {
-						conn.ManualModel = modelID
-						a.startAIProbe(conn)
+						a.selectAIModel(conn.ID, aiModel{ID: modelID})
 					}
 				}
 				input := dsTextInput(c, &a.ai.manualModel, true, false).Label(localized("Model ID")).
-					Grow(1).MinWidth(0).Placeholder(localized("Model ID")).OnSubmit(verify)
+					Grow(1).MinWidth(0).Placeholder(localized("Model ID")).OnSubmit(apply)
 				if a.ai.focusForm {
 					input.ScrollIntoView().Focus(ui.FocusOptions{PreventScroll: true})
 					a.ai.focusForm = false
 				}
-				dsPrimaryButton(c, localized("Verify Connection")).
-					Disabled(strings.TrimSpace(a.ai.manualModel) == "").OnClick(verify)
+				action := "Verify Connection"
+				if conn.verified() {
+					action = "Use Model"
+				}
+				dsPrimaryButton(c, localized(action)).
+					Disabled(strings.TrimSpace(a.ai.manualModel) == "").OnClick(apply)
 			})
 		})
 	}
@@ -1871,8 +2015,10 @@ func (a *snipTick) aiConnectionMenu(c *ui.Context, conn aiConnection, probing, a
 				}
 			} else {
 				hasTop = true
-				if menu.Item(localized("Verify With Automatic Model")).Chosen() {
-					a.reselectAIModel(conn)
+				if !conn.verified() || conn.automaticSelection().ID == "" {
+					if menu.Item(localized("Verify With Automatic Model")).Chosen() {
+						a.reselectAIModel(conn)
+					}
 				}
 				if conn.Protocol == aiCodex {
 					if menu.Item(localized("Sign In Again")).Chosen() {
