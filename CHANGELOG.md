@@ -2,7 +2,7 @@
 
 [English changelog](CHANGELOG.en.md)
 
-发布到 GitHub 时，将本次更新的两种语言分别放在二级标题 `## 简体中文` 和 `## English` 下。应用会按界面语言读取对应段落。段落内的小标题使用三级或更深的标题。
+发布到 GitHub 时，使用 [Release 正文模板](docs/release-notes-template.md)，并从本文件对应版本提取中文更新内容。
 
 ## v0.4.0（构建 6）· 2026-12-08
 
