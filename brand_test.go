@@ -104,7 +104,7 @@ func TestSettingsFooterRendersLogo(t *testing.T) {
 	a := snipTick{
 		prefs:        defaultPreferences(),
 		version:      "0.2.0",
-		settingsPage: settingsSystem,
+		settingsPage: settingsGeneral,
 		permission:   true,
 		registered:   true,
 	}
@@ -172,16 +172,17 @@ func TestSettingsPermissionAndShortcutFeedback(t *testing.T) {
 			if distance := soundRow.Y - shortcutRow.Y; math.Abs(float64(distance-45)) > 1 {
 				t.Errorf("expected 44-point rows with a divider, got %.1f points between labels", distance)
 			}
-			if err := view.Click(localized("System")); err != nil {
+			if err := view.Click(localized("General")); err != nil {
 				t.Fatal(err)
 			}
 			for _, label := range []string{"Language", "Allowed"} {
 				if !visible(label) {
-					t.Errorf("expected %q in System", label)
+					t.Errorf("expected %q in General", label)
 				}
 			}
-			if visible("Launch at Login") == isDevelopmentBuild() {
-				t.Error("unexpected visibility for Launch at Login")
+			login, found := view.AccessByRole(ui.RoleSwitch, localized("Launch at Login"))
+			if !found || login.Disabled != isDevelopmentBuild() {
+				t.Error("expected a visible login switch, disabled only in Dev")
 			}
 			if !visible("Check for Updates") {
 				t.Error("expected Check for Updates in the visible footer")
@@ -250,6 +251,68 @@ func TestSettingsPermissionAndShortcutFeedback(t *testing.T) {
 	}
 }
 
+func TestGeneralAppearanceCardsChooseAndSave(t *testing.T) {
+	a := snipTick{
+		prefs:        defaultPreferences(),
+		prefsPath:    filepath.Join(t.TempDir(), "preferences.json"),
+		settingsPage: settingsGeneral,
+		language:     settingsLanguageLabel(""),
+		permission:   true,
+	}
+	view := ui.NewTesterWith(a.settingsView, settingsWindowWidth, settingsWindowHeight(), ui.TesterOptions{
+		Preferences: ui.Preferences{ReduceMotion: true},
+	})
+	group, found := view.AccessByRole(ui.RoleRadioGroup, localized("Appearance Mode"))
+	language, languageFound := view.Find(localized("Language"))
+	if !found || !languageFound || group.Bounds.Y+group.Bounds.H >= language.Y {
+		t.Fatalf("expected appearance cards above system settings: group=%+v language=%+v", group.Bounds, language)
+	}
+	paneCenterX := float32(settingsSidebarWidth+settingsWindowWidth) / 2
+	groupCenterX := group.Bounds.X + group.Bounds.W/2
+	if math.Abs(float64(groupCenterX-paneCenterX)) > 1 || math.Abs(float64(group.Bounds.W-appearancePreviewRowWidth)) > 1 {
+		t.Fatalf("expected a centered appearance group %dpt wide: %+v", appearancePreviewRowWidth, group.Bounds)
+	}
+	options := [...]struct {
+		label string
+		mode  appearanceMode
+	}{
+		{"Follow System", appearanceSystem},
+		{"Light", appearanceLight},
+		{"Dark", appearanceDark},
+	}
+	previousX := float32(0)
+	for _, option := range options {
+		radio, found := view.AccessByRole(ui.RoleRadio, localized(option.label))
+		if !found || math.Abs(float64(radio.Bounds.W-184)) > 1 || radio.Bounds.X <= previousX || radio.Checked != (option.mode == appearanceSystem) {
+			t.Fatalf("unexpected appearance card %q: %+v", option.label, radio)
+		}
+		previousX = radio.Bounds.X
+	}
+	for _, index := range [...]int{2, 1, 0} {
+		option := options[index]
+		radio, _ := view.AccessByRole(ui.RoleRadio, localized(option.label))
+		view.ClickAt(radio.Bounds.X+radio.Bounds.W/2, radio.Bounds.Y+radio.Bounds.H/2)
+		selected, _ := view.AccessByRole(ui.RoleRadio, localized(option.label))
+		saved, err := loadPreferences(a.prefsPath)
+		if !selected.Checked || a.prefs.Appearance != option.mode || err != nil || saved.Appearance != option.mode {
+			t.Fatalf("appearance %q not selected and saved: active=%q saved=%q err=%v", option.label, a.prefs.Appearance, saved.Appearance, err)
+		}
+	}
+	appearanceHeading, hasAppearance := view.Find(localized("Appearance"))
+	updateButton, hasUpdate := view.AccessByRole(ui.RoleButton, localized("Check for Updates"))
+	if err := view.Click(localized("Screenshot")); err != nil {
+		t.Fatal(err)
+	}
+	redactionHeading, hasRedaction := view.Find(localized("Redaction"))
+	folderButton, hasFolder := view.AccessByRole(ui.RoleButton, localized("Choose Folder…"))
+	if !hasAppearance || !hasRedaction || !hasUpdate || !hasFolder ||
+		math.Abs(float64(appearanceHeading.X-redactionHeading.X)) > 1 ||
+		math.Abs(float64((updateButton.Bounds.X+updateButton.Bounds.W)-(folderButton.Bounds.X+folderButton.Bounds.W))) > 1 {
+		t.Fatalf("General groups must align with Screenshot groups: headings=%+v / %+v, trailing controls=%+v / %+v",
+			appearanceHeading, redactionHeading, updateButton.Bounds, folderButton.Bounds)
+	}
+}
+
 func TestSettingsDoubleTapUsesShortcutRow(t *testing.T) {
 	prefs := defaultPreferences()
 	prefs.Shortcut = shortcut{Modifiers: modOption, DoubleTap: true}
@@ -297,8 +360,8 @@ func TestAISettingsSidebarAndConnectionForm(t *testing.T) {
 		t.Fatal("expected the AI sidebar item to be selected")
 	}
 	view.Key(0, ui.KeyDown)
-	if a.settingsPage != settingsSystem {
-		t.Fatal("down arrow should activate the next sidebar section")
+	if a.settingsPage != settingsRecent {
+		t.Fatal("down arrow should wrap to Recent Captures")
 	}
 	view.Key(0, ui.KeyUp)
 	if a.settingsPage != settingsAI {

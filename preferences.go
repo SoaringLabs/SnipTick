@@ -80,10 +80,19 @@ func modifierSymbols(modifiers uint32) string {
 	return keys
 }
 
+type appearanceMode string
+
+const (
+	appearanceSystem appearanceMode = ""
+	appearanceLight  appearanceMode = "light"
+	appearanceDark   appearanceMode = "dark"
+)
+
 type preferences struct {
 	Shortcut             shortcut       `json:"shortcut"`
 	PendingShortcut      *shortcut      `json:"pending_shortcut,omitempty"`
 	CaptureSound         bool           `json:"capture_sound"`
+	Appearance           appearanceMode `json:"appearance,omitempty"`
 	AIRedaction          bool           `json:"ai_redaction"`
 	ScreenshotSaveFolder string         `json:"screenshot_save_folder,omitempty"`
 	AIConnections        []aiConnection `json:"ai_connections,omitempty"`
@@ -135,6 +144,11 @@ func loadPreferences(path string) (preferences, error) {
 	}
 	if pending := prefs.PendingShortcut; pending != nil && (!pending.DoubleTap || !pending.valid()) {
 		prefs.PendingShortcut = nil
+	}
+	switch prefs.Appearance {
+	case appearanceLight, appearanceDark:
+	default:
+		prefs.Appearance = appearanceSystem
 	}
 	return prefs, nil
 }

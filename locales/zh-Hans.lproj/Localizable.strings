@@ -146,6 +146,14 @@
 "Zoom Out" = "缩小";
 "Zoom to 200%" = "放大至 200%";
 
+/* Appearance */
+"General" = "通用";
+"Appearance" = "外观";
+"Appearance Mode" = "外观模式";
+"Light" = "浅色";
+"Dark" = "深色";
+"SnipTick Dev doesn’t launch at login." = "SnipTick Dev 不会在登录时启动。";
+
 /* AI Connections */
 "Settings Sections" = "设置分类";
 "AI Connections" = "AI 连接";

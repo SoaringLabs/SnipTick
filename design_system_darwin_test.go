@@ -590,12 +590,12 @@ func TestAIFormUniform28ptControlsAndDistinctCancelVsCollapse(t *testing.T) {
 	}
 }
 
-func TestSystemPageNarrowWidthAndPermissionPillHeight(t *testing.T) {
+func TestGeneralPageNarrowWidthAndPermissionPillHeight(t *testing.T) {
 	a := snipTick{
 		prefs:        defaultPreferences(),
 		language:     settingsLanguageLabel(""),
 		version:      "0.3.1",
-		settingsPage: settingsSystem,
+		settingsPage: settingsGeneral,
 		permission:   true,
 		registered:   true,
 	}
@@ -614,6 +614,6 @@ func TestSystemPageNarrowWidthAndPermissionPillHeight(t *testing.T) {
 	}
 	verText := fmt.Sprintf(localized("Version %s"), formatDisplayVersion(a.version, buildCommit))
 	if _, ok := view.Find(verText); !ok {
-		t.Fatalf("expected version text %q in System app identity row", verText)
+		t.Fatalf("expected version text %q in General app identity row", verText)
 	}
 }
