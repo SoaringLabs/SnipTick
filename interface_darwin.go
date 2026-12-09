@@ -472,6 +472,16 @@ func (a *snipTick) settingsFooter(c *ui.Context) {
 		})
 		if a.updateText != "" {
 			ui.Text(c, a.updateText).Padding(0, 0, 0, 44).FontSize(dsTypeCaption).TextColor(p.textSecondary).Wrap()
+			if a.lastUpdateCheck.err != nil {
+				ui.Row(c).Padding(0, 0, 0, 44).Children(func() {
+					dsLinkButton(c, localized("Release page ↗"), localized("View GitHub Release")).OnClick(func() {
+						if mygo.Shell.OpenExternal(githubLatestRelease) != nil {
+							a.updateText = localized("Couldn’t open the release page. Try again.")
+							a.settings.Invalidate()
+						}
+					})
+				})
+			}
 		} else if dev {
 			ui.Text(c, localized("Rebuild SnipTick Dev to update it.")).Padding(0, 0, 0, 44).
 				FontSize(dsTypeCaption).TextColor(p.textTertiary).Wrap()

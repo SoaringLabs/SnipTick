@@ -34,9 +34,10 @@ type snipTick struct {
 	captureItem        *mygo.MenuItem
 	version            string
 	checking           bool
+	lastUpdateCheck    updateCheck
 	updateText         string
 	updateWindow       *mygo.Window
-	updateRelease      githubRelease
+	updateRelease      releaseManifest
 	installingUpdate   bool
 	updateProgress     float64
 	updateInstallError bool
