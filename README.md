@@ -37,7 +37,7 @@ Press <kbd>⌥⇧4</kbd> to capture a region or window. Mark up the image, redac
 - **Mark a detail.** Draw rectangles or ellipses before confirming. Each shape remembers its last stroke color and width.
 - **Hide sensitive details.** Choose **Redact** in the capture toolbar, select a mosaic or solid mask, and drag over the details you want to hide. On-device text recognition can suggest areas to cover. Review the masks, then press Return to copy the result. [How AI-assisted redaction handles your selection](https://sniptick.soaring-labs.com/guide/#redact)
 - **Work from the preview.** The preview appears on the display you captured. Copy the image again, save a full-resolution PNG, or drag the thumbnail into an app that accepts images. Hover to pause the timer, pin the card to keep it on screen, or click the thumbnail to zoom in.
-- **Copy text from an image.** Choose **Recognize Text** in the capture toolbar to review and edit the result beside the screenshot. Choose **Copy Text** in the preview menu to copy it directly. Recognition for English and Simplified Chinese runs on your Mac.
+- **Copy text from an image.** Choose **Recognize Text** in the capture toolbar to review and edit the result beside the screenshot. Choose **Copy Text** in the preview menu to copy it directly. Recognition for English and Simplified Chinese runs on your Mac. [Read the screenshot OCR guide](https://sniptick.soaring-labs.com/guide/#ocr)
 
 <details>
 <summary>See the preview card and text recognition window</summary>

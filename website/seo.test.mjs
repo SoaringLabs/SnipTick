@@ -118,9 +118,16 @@ test('structured data describes the free app and connects each localized guide',
     }
     const website = data['@graph'].find((item) => item['@type'] === 'WebSite');
     const app = data['@graph'].find((item) => item['@type'] === 'SoftwareApplication');
+    const publisher = data['@graph'].find((item) => item['@type'] === 'Organization');
+    const publisherId = site + '/#publisher';
     assert.equal(website.url, site + '/');
+    assert.deepEqual(publisher, {
+      '@type': 'Organization', '@id': publisherId, name: 'Soaring Labs', url: 'https://github.com/SoaringLabs',
+    });
+    assert.deepEqual(website.publisher, { '@id': publisherId });
     assert.deepEqual(page.mainEntity, { '@id': appId });
     assert.equal(app['@id'], appId);
+    assert.deepEqual(app.publisher, { '@id': publisherId });
     assert.equal(app.operatingSystem, 'macOS 13.0 or later');
     assert.equal(app.processorRequirements, 'Apple silicon or Intel');
     assert.equal(app.offers.price, 0);
@@ -160,6 +167,7 @@ test('the guide and its navigation work from static HTML, with the demo confined
       route.path,
     );
     assert.ok(features.includes(`href="${route.guide}#redact"`), route.path);
+    assert.ok(features.includes(`href="${route.guide}#ocr"`), route.path);
     assert.match(home, /class="nav-cell nav-meta mono">macOS 13\.0/, route.path);
     assert.match(guide, /macOS 13\.0/, route.guide);
     const demo = home.match(/<script src="(\/demo\.([a-f0-9]{12})\.js)" defer><\/script>/);

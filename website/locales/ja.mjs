@@ -74,6 +74,7 @@ export default {
     spec04Tag: "05 / ローカルOCR",
     spec04Title: "スクリーンショットから文字をコピー",
     spec04Body: "英語と簡体字中国語をMac上で認識。元の画像と見比べたり、ワンクリックでコピーしたりできます。",
+    specOcrGuide: "文字認識の使い方",
     closingLabel: "ダウンロード",
     closingTitle: "MacでSnipTickを試す",
     closingBody: "アカウントもサブスクリプションも不要。画面の撮影、手動でのマスキング、文字認識はすべて Mac 上で行えます。",
