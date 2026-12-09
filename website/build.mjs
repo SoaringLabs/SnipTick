@@ -3,7 +3,8 @@ import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { locales } from './copy.mjs';
 
 const site = 'https://sniptick.soaring-labs.com';
-const repository = 'https://github.com/SoaringLabs/SnipTick';
+const organization = 'https://github.com/SoaringLabs';
+const repository = organization + '/SnipTick';
 const releaseUrl = repository + '/releases/latest';
 const homebrewCommand = 'brew install --cask soaringlabs/tap/sniptick';
 const file = (path) => new URL(path, import.meta.url);
@@ -56,6 +57,7 @@ const routeGroups = [
 
 const websiteId = site + '/#website';
 const appId = site + '/#app';
+const publisherId = site + '/#publisher';
 
 function structuredData({ locale, copy }, canonical, isHome) {
   const page = {
@@ -71,7 +73,19 @@ function structuredData({ locale, copy }, canonical, isHome) {
   const graph = [page];
   if (isHome) {
     graph.push(
-      { '@type': 'WebSite', '@id': websiteId, name: 'SnipTick', url: site + '/' },
+      {
+        '@type': 'WebSite',
+        '@id': websiteId,
+        name: 'SnipTick',
+        url: site + '/',
+        publisher: { '@id': publisherId },
+      },
+      {
+        '@type': 'Organization',
+        '@id': publisherId,
+        name: 'Soaring Labs',
+        url: organization,
+      },
       {
         '@type': 'SoftwareApplication',
         '@id': appId,
@@ -83,6 +97,7 @@ function structuredData({ locale, copy }, canonical, isHome) {
         processorRequirements: 'Apple silicon or Intel',
         screenshot: site + '/assets/guide-capture.webp',
         sameAs: repository,
+        publisher: { '@id': publisherId },
         softwareHelp: { '@id': site + locale.path + 'guide/#page' },
         isAccessibleForFree: true,
         license: repository + '/blob/main/LICENSE',

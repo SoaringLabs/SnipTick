@@ -74,6 +74,7 @@ export default {
     spec04Tag: "05 / 기기 내 OCR",
     spec04Title: "스크린샷에서 텍스트 복사",
     spec04Body: "Mac에서 영어와 중국어 간체를 인식합니다. 원본과 나란히 확인하거나 클릭 한 번으로 복사하세요.",
+    specOcrGuide: "텍스트 인식 사용법",
     closingLabel: "다운로드",
     closingTitle: "Mac에서 SnipTick 사용해 보기",
     closingBody: "계정이나 구독이 필요 없습니다. 화면 캡처, 수동 가리기, 텍스트 인식은 모두 Mac에서 할 수 있습니다.",

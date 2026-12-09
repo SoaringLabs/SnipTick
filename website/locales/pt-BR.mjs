@@ -74,6 +74,7 @@ export default {
     spec04Tag: "05 / OCR LOCAL",
     spec04Title: "Copie texto de uma captura",
     spec04Body: "Reconheça inglês e chinês simplificado no próprio Mac. Confira o texto ao lado da imagem ou copie tudo com um clique.",
+    specOcrGuide: "Guia de reconhecimento de texto",
     closingLabel: "BAIXAR SNIPTICK",
     closingTitle: "Experimente o SnipTick no Mac",
     closingBody: "Sem conta nem assinatura. Você pode capturar a tela, ocultar dados manualmente e reconhecer texto no seu Mac.",

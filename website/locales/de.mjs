@@ -74,6 +74,7 @@ export default {
     spec04Tag: "05 / LOKALE OCR",
     spec04Title: "Text aus einem Screenshot kopieren",
     spec04Body: "Erkenne Englisch und vereinfachtes Chinesisch lokal auf dem Mac. Vergleiche den Text mit dem Original oder kopiere ihn mit einem Klick.",
+    specOcrGuide: "Anleitung zur Texterkennung",
     closingLabel: "SNIPTICK LADEN",
     closingTitle: "Probiere SnipTick auf deinem Mac",
     closingBody: "Kein Konto oder Abo erforderlich. Bildschirmaufnahme, manuelles Verdecken und Texterkennung sind direkt auf deinem Mac möglich.",

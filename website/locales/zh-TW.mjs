@@ -74,6 +74,7 @@ export default {
     spec04Tag: "05 / 本機 OCR",
     spec04Title: "複製截圖中的文字",
     spec04Body: "在 Mac 本機辨識英文和簡體中文。可對照原圖校正，也能一鍵複製。",
+    specOcrGuide: "查看截圖文字辨識指南",
     closingLabel: "開始使用",
     closingTitle: "在 Mac 上試試 SnipTick",
     closingBody: "無須註冊或訂閱。截圖、手動遮蔽和文字辨識都可以在 Mac 本機完成。",
