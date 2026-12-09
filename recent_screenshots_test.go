@@ -592,20 +592,18 @@ func TestRecentCapturesUIGrid4x3AndDockedFooter(t *testing.T) {
 	a.recent.items = testMakeRecentItems(t, now, 14)
 	a.recent.selectedID = a.recent.items[0].record.ID
 
-	view := ui.NewTesterWith(a.settingsView, settingsWindowWidth, settingsWindowHeight(), ui.TesterOptions{
+	view := ui.NewTesterWith(a.settingsView, 940, settingsWindowHeight(), ui.TesterOptions{
 		Now:         now,
 		Preferences: ui.Preferences{ReduceMotion: true},
 	})
 
-	// Sidebar item appears after Screenshot and before AI Connections.
-	shotTab, ok1 := view.AccessByRole(ui.RoleTab, localized("Screenshot"))
-	recentTab, ok2 := view.AccessByRole(ui.RoleTab, localized("Recent Captures"))
-	aiTab, ok3 := view.AccessByRole(ui.RoleTab, localized("AI Connections"))
-	if !ok1 || !ok2 || !ok3 || !(shotTab.Bounds.Y < recentTab.Bounds.Y && recentTab.Bounds.Y < aiTab.Bounds.Y) {
-		t.Fatalf("unexpected sidebar tab ordering: shot=%+v recent=%+v ai=%+v", shotTab, recentTab, aiTab)
-	}
-	if !recentTab.Selected {
-		t.Fatal("expected Recent Captures sidebar tab to be selected")
+	previousY := float32(-1)
+	for i, label := range []string{"Recent Captures", "General", "Screenshot", "AI Connections"} {
+		tab, found := view.AccessByRole(ui.RoleTab, localized(label))
+		if !found || tab.Bounds.Y <= previousY || tab.Selected != (i == 0) {
+			t.Fatalf("unexpected sidebar tab %q: %+v", label, tab)
+		}
+		previousY = tab.Bounds.Y
 	}
 
 	// Header shows count and localized retention note.
@@ -632,6 +630,9 @@ func TestRecentCapturesUIGrid4x3AndDockedFooter(t *testing.T) {
 	// Row 1 (0..3), Row 2 (4..7), Row 3 (8..11) share Y within each row and step X left-to-right.
 	for row := range 3 {
 		baseY := tiles[row*4].Bounds.Y
+		if height := tiles[row*4].Bounds.H; height != tiles[0].Bounds.H {
+			t.Fatalf("row %d is clipped: tile height %gpt, want %gpt", row, height, tiles[0].Bounds.H)
+		}
 		for col := 1; col < 4; col++ {
 			cur := tiles[row*4+col].Bounds
 			prev := tiles[row*4+col-1].Bounds
@@ -684,34 +685,44 @@ func TestRecentCapturesUIKeyboardNavigationLiveColumnsPreviewAndActions(t *testi
 		Preferences: ui.Preferences{ReduceMotion: true},
 	})
 
-	// Four-direction keyboard navigation on 4 live columns.
+	if a.recent.lastCols != 3 {
+		t.Fatalf("default live columns = %d, want 3", a.recent.lastCols)
+	}
+
+	// Four-direction keyboard navigation on the default three-column layout.
 	view.Key(0, ui.KeyRight)
 	if a.recent.selectedIndex() != 1 {
 		t.Fatalf("after Right: index = %d, want 1", a.recent.selectedIndex())
 	}
 	view.Key(0, ui.KeyDown)
-	if a.recent.selectedIndex() != 5 {
-		t.Fatalf("after Down (4 cols): index = %d, want 5", a.recent.selectedIndex())
+	if a.recent.selectedIndex() != 4 {
+		t.Fatalf("after Down (3 cols): index = %d, want 4", a.recent.selectedIndex())
 	}
 	view.Key(0, ui.KeyLeft)
-	if a.recent.selectedIndex() != 4 {
-		t.Fatalf("after Left: index = %d, want 4", a.recent.selectedIndex())
+	if a.recent.selectedIndex() != 3 {
+		t.Fatalf("after Left: index = %d, want 3", a.recent.selectedIndex())
 	}
 	view.Key(0, ui.KeyUp)
 	if a.recent.selectedIndex() != 0 {
-		t.Fatalf("after Up (4 cols): index = %d, want 0", a.recent.selectedIndex())
+		t.Fatalf("after Up (3 cols): index = %d, want 0", a.recent.selectedIndex())
 	}
 
-	// Narrow window switches live columns to 3; Down moves by 3!
 	view.SetSize(520, settingsWindowHeight())
-	if a.recent.lastCols != 3 {
-		t.Fatalf("narrow live columns = %d, want 3", a.recent.lastCols)
+	if a.recent.lastCols != 2 {
+		t.Fatalf("narrow live columns = %d, want 2", a.recent.lastCols)
 	}
+
+	view.SetSize(940, settingsWindowHeight())
+	if a.recent.lastCols != 4 {
+		t.Fatalf("wide live columns = %d, want 4", a.recent.lastCols)
+	}
+	view.SetSize(settingsWindowWidth, settingsWindowHeight())
+
+	// Down follows the grid after returning to the default width.
 	view.Key(0, ui.KeyDown)
 	if a.recent.selectedIndex() != 3 {
 		t.Fatalf("after Down (3 cols): index = %d, want 3", a.recent.selectedIndex())
 	}
-	view.SetSize(settingsWindowWidth, settingsWindowHeight())
 
 	// Space launches native dark full-image preview, and close restores selection & focus!
 	view.Key(0, ui.KeySpace)

@@ -19,9 +19,9 @@ import (
 )
 
 const (
-	settingsWindowWidth    = 688
+	settingsWindowWidth    = 880
 	settingsTitleBarHeight = 38
-	settingsBodyHeight     = 472
+	settingsBodyHeight     = 582
 	settingsSidebarWidth   = 136
 	settingsContentInset   = 18
 	settingsRowHeight      = 44
@@ -53,8 +53,18 @@ const (
 	settingsScreenshot settingsPage = iota
 	settingsRecent
 	settingsAI
-	settingsSystem
+	settingsGeneral
 )
+
+var settingsSections = [...]struct {
+	page  settingsPage
+	label string
+}{
+	{settingsRecent, "Recent Captures"},
+	{settingsGeneral, "General"},
+	{settingsScreenshot, "Screenshot"},
+	{settingsAI, "AI Connections"},
+}
 
 func settingsWindowHeight() int {
 	return settingsTitleBarHeight + settingsBodyHeight
@@ -102,26 +112,33 @@ func (a *snipTick) settingsBody(c *ui.Context) {
 	p := snipTickPalette(c)
 	ui.Row(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
 		sidebar := p.bgChrome
-		ui.Column(c).Width(settingsSidebarWidth).Shrink(0).Padding(14, 10).Gap(2).Background(sidebar).
+		ui.Column(c).Width(settingsSidebarWidth).Shrink(0).Padding(12, 10, 14).Gap(2).Background(sidebar).
 			BorderWidth(0, 1, 0, 0).BorderColor(p.hairline).
 			Role(ui.RoleTabList).Label(localized("Settings Sections")).FocusGroup(ui.Vertical).Children(func() {
-			sections := []string{"Screenshot", "Recent Captures", "AI Connections", "System"}
-			for page, label := range sections {
-				pSection := settingsPage(page)
-				selected := a.settingsPage == pSection
-				tab := ui.ButtonBase(c.Key(label)).Role(ui.RoleTab).Label(localized(label)).AccessSelected(selected).
+			for index, section := range settingsSections {
+				if section.page == settingsGeneral {
+					ui.Box(c.Key("recent-separator")).Padding(5, 6, 6).AccessHidden(true).Children(func() {
+						ui.Divider(c).Background(p.hairline)
+					})
+				}
+				label := localized(section.label)
+				selected := a.settingsPage == section.page
+				tab := ui.ButtonBase(c.Key(section.page)).Role(ui.RoleTab).Label(label).AccessSelected(selected).
 					FillWidth().MinHeight(30).Padding(4, 8).Gap(6).Radius(dsRadiusSM).
 					Justify(ui.Start).AlignItems(ui.Center).
 					Transition(dsColorTransition(dsDurFast)).
-					OnClick(func() { a.selectSettingsPage(pSection) }).
+					OnClick(func() { a.selectSettingsPage(section.page) }).
 					OnShortcut(0, ui.KeyUp, func() {
 						a.settingsPageFocus = true
-						a.selectSettingsPage(settingsPage((page + len(sections) - 1) % len(sections)))
+						a.selectSettingsPage(settingsSections[(index+len(settingsSections)-1)%len(settingsSections)].page)
 					}).
 					OnShortcut(0, ui.KeyDown, func() {
 						a.settingsPageFocus = true
-						a.selectSettingsPage(settingsPage((page + 1) % len(sections)))
+						a.selectSettingsPage(settingsSections[(index+1)%len(settingsSections)].page)
 					})
+				if section.page == settingsRecent {
+					tab.Padding(4, 6).Gap(4)
+				}
 				if selected && a.settingsPageFocus {
 					tab.Focus()
 					a.settingsPageFocus = false
@@ -134,19 +151,22 @@ func (a *snipTick) settingsBody(c *ui.Context) {
 					bg = p.surfaceMeta
 				}
 				tab.Background(bg).Children(func() {
-					ui.Text(c, localized(label)).Grow(1).MinWidth(0).FontSize(dsTypeLabel).FontWeight(weight).TextColor(fg).Wrap()
-					if pSection == settingsRecent && len(a.recent.items) > 0 {
+					if section.page == settingsRecent {
+						ui.Icon(c, iconRecentClock).Size(13, 13).Shrink(0).TextColor(fg).AccessHidden(true)
+					}
+					ui.Text(c, label).Grow(1).MinWidth(0).FontSize(dsTypeLabel).FontWeight(weight).TextColor(fg).Wrap()
+					if section.page == settingsRecent && len(a.recent.items) > 0 {
 						badgeBg, badgeFg := p.surfaceMeta, p.textSecondary
 						if selected {
 							badgeBg, badgeFg = p.accentSoft, p.accent
 						}
-						ui.Row(c).MinWidth(18).Height(17).Shrink(0).Padding(0, 5).Radius(dsRadiusPill).
+						ui.Row(c).MinWidth(18).Height(17).Shrink(0).Padding(0, 3).Radius(dsRadiusPill).
 							Center().Background(badgeBg).AccessHidden(true).Children(func() {
 							ui.Text(c, fmt.Sprintf("%d", len(a.recent.items))).FontSize(11).FontWeight(600).
 								FontFeatures("tnum").TextColor(badgeFg).SingleLine().AccessHidden(true)
 						})
 					}
-					if pSection == settingsAI {
+					if section.page == settingsAI {
 						dot := a.aiStatusColor(t)
 						if dot == t.Accent && !c.Preferences().ReduceMotion {
 							elapsed := c.Now().UnixMilli() % 1200
@@ -174,12 +194,16 @@ func (a *snipTick) settingsBody(c *ui.Context) {
 			pane.Transition(dsTabPaneTransition(false))
 		}
 		pane.Children(func() {
-			ui.Column(c).AlignSelf(ui.Stretch).Shrink(0).Padding(16, settingsContentInset).Gap(10).Children(func() {
+			content := ui.Column(c).AlignSelf(ui.Stretch).Shrink(0).Padding(16, settingsContentInset, 18).Gap(10)
+			if a.settingsPage == settingsGeneral {
+				content.Gap(12)
+			}
+			content.Children(func() {
 				switch a.settingsPage {
 				case settingsAI:
 					a.aiSettingsView(c)
-				case settingsSystem:
-					a.systemSettingsView(c)
+				case settingsGeneral:
+					a.generalSettingsView(c)
 				default:
 					a.screenshotSettingsView(c)
 				}
@@ -244,17 +268,24 @@ func (a *snipTick) screenshotSaveFolderSettingsRow(c *ui.Context) {
 	})
 }
 
-func (a *snipTick) systemSettingsView(c *ui.Context) {
+func (a *snipTick) generalSettingsView(c *ui.Context) {
+	settingsGroup(c, localized("Appearance"), func() { a.appearanceSettingsView(c) })
 	if !a.permission {
 		a.capturePermissionNotice(c)
 	}
 	settingsGroup(c, localized("System"), func() {
 		a.languageSettingsRow(c)
 		ui.Divider(c).Background(settingsHairline(c))
-		if !isDevelopmentBuild() {
+		if isDevelopmentBuild() {
+			settingsRow(c, localized("Launch at Login"), func(label string) {
+				enabled := false
+				ui.Switch(c, &enabled).Label(label).Disabled(true).
+					Tooltip(localized("SnipTick Dev doesn’t launch at login."))
+			})
+		} else {
 			a.loginItemView(c)
-			ui.Divider(c).Background(settingsHairline(c))
 		}
+		ui.Divider(c).Background(settingsHairline(c))
 		settingsRow(c, localized("Screen Recording Permission"), func(string) {
 			label, tone := localized("Not Authorized"), dsToneWarning
 			if a.permission {

@@ -23,6 +23,7 @@ import (
 
 const (
 	recentGridGap          float32 = 8
+	recentTileTargetWidth  float32 = 170
 	recentGridViewportPad  float32 = 9
 	recentPanePadTop       float32 = 12
 	recentPanePadX         float32 = 14
@@ -1352,16 +1353,7 @@ func (a *snipTick) recentLargePreviewClosed() {
 }
 
 func recentGridColumns(gridWidth float32) int {
-	switch {
-	case gridWidth >= 632:
-		return max(4, int((gridWidth+recentGridGap)/(120+recentGridGap)))
-	case gridWidth >= 420:
-		return 4
-	case gridWidth >= 290:
-		return 3
-	default:
-		return 2
-	}
+	return max(2, int((gridWidth+recentGridGap)/(recentTileTargetWidth+recentGridGap)))
 }
 
 func recentRelativeTimeLabel(capturedAt, now time.Time) string {

@@ -87,6 +87,7 @@ func main() {
 
 	mygo.App.SetLanguages("en", "zh-Hans")
 	mygo.App.SetActivationPolicy(mygo.ActivationPolicyAccessory)
+	mygo.Theme.SetSource(mygo.ThemeSource(app.prefs.Appearance))
 	mygo.App.OnWindowAllClosed(func() {})
 	mygo.App.WhenReady(app.ready)
 	if err := mygo.App.Run(); err != nil {
@@ -110,6 +111,7 @@ func (a *snipTick) ready() {
 		a.initializeLoginItem()
 	}
 	a.language = settingsLanguageLabel(mygo.App.ChosenLocale())
+	a.settingsPage = settingsGeneral
 
 	a.settings = mygo.NewWindow(mygo.WindowOptions{
 		Title: localized(appDisplayName() + " Settings"), Width: settingsWindowWidth, Height: settingsWindowHeight(), UseContentSize: true,
@@ -155,8 +157,12 @@ func (a *snipTick) ready() {
 	}}
 	menu := mygo.NewMenu([]*mygo.MenuItem{
 		a.captureItem,
+		{Label: localized("Recent Captures"), Click: func(*mygo.MenuItem, *mygo.Window) {
+			a.settings.Update(func() { a.openSettingsPage(settingsRecent) })
+		}},
+		mygo.Separator(),
 		{Label: localized("Settings…"), Click: func(*mygo.MenuItem, *mygo.Window) {
-			a.settings.Update(a.showSettings)
+			a.settings.Update(func() { a.openSettingsPage(settingsGeneral) })
 		}},
 		mygo.Separator(),
 		{Label: localized("Quit " + appDisplayName()), Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
@@ -175,7 +181,7 @@ func (a *snipTick) ready() {
 		a.setShortcut(*pending)
 	}
 	if !a.registered {
-		a.showSettings()
+		a.openSettingsPage(settingsScreenshot)
 	}
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 		a.quitting = true
@@ -204,6 +210,11 @@ func (a *snipTick) ready() {
 		}
 	}
 	a.checkForUpdate(false)
+}
+
+func (a *snipTick) openSettingsPage(page settingsPage) {
+	a.selectSettingsPage(page)
+	a.showSettings()
 }
 
 func (a *snipTick) showSettings() {
@@ -245,8 +256,7 @@ func (a *snipTick) beginCapture(fromShortcut bool, mode C.SNPSelectionMode) {
 	if !a.permission {
 		a.permission = C.SNPHasCaptureAccess() != 0
 		if !a.permission {
-			a.settingsPage = settingsSystem
-			a.showSettings()
+			a.openSettingsPage(settingsGeneral)
 			return
 		}
 	}
@@ -276,7 +286,7 @@ func (a *snipTick) installShortcut(next shortcut) bool {
 	}
 	a.registered = true
 	a.shortcutError = ""
-	a.captureItem.SetLabel(localized("Screenshot") + "    " + next.displayLabel())
+	a.captureItem.SetBadge(next.displayLabel())
 	return true
 }
 
@@ -357,7 +367,7 @@ func SNPShortcutPressed() {
 func SNPShortcutRestoreFailed(status C.int) {
 	log.Printf("restore shortcut %s after menu tracking: OSStatus %d", app.prefs.Shortcut, int(status))
 	app.registered = false
-	app.captureItem.SetLabel(localized("Screenshot"))
+	app.captureItem.SetBadge("")
 	app.status = fmt.Sprintf(localized("Couldn’t restore %s. Choose a different shortcut."), app.prefs.Shortcut.displayLabel())
 	app.settings.Invalidate()
 }
