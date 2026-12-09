@@ -187,6 +187,11 @@ func (a *snipTick) ready() {
 		switch os.Args[1] {
 		case "--settings":
 			a.showSettings()
+		case "--preview-update":
+			if isDevelopmentBuild() {
+				a.showUpdatePreview()
+				return
+			}
 		case "--update-install-failed":
 			a.updateInstallError = true
 			a.status = localized("Couldn’t install the update. SnipTick is still on the previous version.")

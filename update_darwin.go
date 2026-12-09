@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"errors"
 	"fmt"
 	"log"
@@ -15,6 +16,14 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 )
 
+//go:embed testdata/update-preview.md
+var updatePreviewBody string
+
+func (a *snipTick) showUpdatePreview() {
+	release := githubRelease{Tag: "v0.4.0", Body: updatePreviewBody}
+	a.presentUpdate(release, releaseNotes(release, mygo.App.Locale()))
+}
+
 func (a *snipTick) checkForUpdate(manual bool) {
 	if isDevelopmentBuild() || a.checking || a.installingUpdate || a.version == "" {
 		return
@@ -23,7 +32,7 @@ func (a *snipTick) checkForUpdate(manual bool) {
 	a.updateText = ""
 	a.settings.Invalidate()
 
-	version, locale := a.version, mygo.App.ChosenLocale()
+	version, locale := a.version, mygo.App.Locale()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -38,15 +47,19 @@ func (a *snipTick) checkForUpdate(manual bool) {
 			}
 			a.checking = false
 			if release.Tag != "" {
-				a.updateText = fmt.Sprintf(localized("New version available: %s"), release.Tag)
-				a.updateRelease, a.updateNotes = release, notes
-				a.updateLinkError = false
-				a.showUpdateWindow()
+				a.presentUpdate(release, notes)
 			} else if manual {
 				a.updateText = updateCheckMessage(err)
 			}
 		})
 	}()
+}
+
+func (a *snipTick) presentUpdate(release githubRelease, notes string) {
+	a.updateText = fmt.Sprintf(localized("New version available: %s"), release.Tag)
+	a.updateRelease, a.updateNotes = release, notes
+	a.updateLinkError = false
+	a.showUpdateWindow()
 }
 
 func updateCheckMessage(err error) string {
@@ -117,18 +130,19 @@ func (a *snipTick) updateView(c *ui.Context) {
 		}
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			asset, canInstall := a.updateRelease.macOSAsset(runtime.GOARCH)
+			preview := isDevelopmentBuild()
 			openRelease := func() {
 				a.updateLinkError = mygo.Shell.OpenExternal(githubReleasePage+a.updateRelease.Tag) != nil
 				a.updateWindow.Invalidate()
 			}
-			if canInstall {
+			if preview || canInstall {
 				ui.Link(c, localized("Release page ↗"), "").FontSize(12).
 					TextColor(theme.TextMuted).Label(localized("View GitHub Release")).
-					Disabled(a.installingUpdate).OnClick(openRelease)
+					Disabled(preview || a.installingUpdate).OnClick(openRelease)
 			}
 			ui.Spacer(c).Grow(1)
 			ui.Button(c, localized("Later")).Disabled(a.installingUpdate).OnClick(dismiss)
-			if canInstall {
+			if preview || canInstall {
 				a.updateButton(c, theme, asset)
 			} else {
 				ui.PrimaryButton(c, localized("View GitHub Release")).OnClick(openRelease)
@@ -140,7 +154,7 @@ func (a *snipTick) updateView(c *ui.Context) {
 func (a *snipTick) updateButton(c *ui.Context, theme *ui.Theme, asset releaseAsset) {
 	const width, height = 100, 30
 	if !a.installingUpdate {
-		ui.PrimaryButton(c, localized("Update")).Size(width, height).OnClick(func() {
+		ui.PrimaryButton(c, localized("Update")).Size(width, height).Disabled(isDevelopmentBuild()).OnClick(func() {
 			a.installRelease(asset)
 		})
 		return
