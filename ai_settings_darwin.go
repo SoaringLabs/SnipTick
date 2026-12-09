@@ -723,14 +723,14 @@ func (a *snipTick) aiSettingsView(c *ui.Context) {
 		a.aiAPIKeyView(c, saved > 0, !showSubscriptions)
 	} else {
 		p := snipTickPalette(c)
-		hint := localized("Bring Your Own API Key")
+		hint := localized("API Keys")
 		switch {
 		case len(detected) > 0:
-			hint = fmt.Sprintf(localized("Detected local sign-ins (%d)"), len(detected))
+			hint = fmt.Sprintf(localized("Local sign-ins (%d)"), len(detected))
 		case showCodexSetup:
-			hint = localized("Existing subscription or API Key")
+			hint = localized("Subscription or API key")
 		}
-		addBtn := ui.ButtonBase(c.Key("add")).Role(ui.RoleButton).Label(localized("Add Another Connection")).
+		addBtn := ui.ButtonBase(c.Key("add")).Role(ui.RoleButton).Label(localized("Add Connection")).
 			Height(38).Padding(0, 14).Gap(8).Radius(dsRadiusMD).FillWidth().MinWidth(0).
 			Justify(ui.Start).AlignItems(ui.Center).
 			Border(1, p.borderControl).BorderStyle(ui.BorderDashed).
@@ -744,7 +744,7 @@ func (a *snipTick) aiSettingsView(c *ui.Context) {
 			bg = p.surfaceRecessed
 		}
 		addBtn.Background(bg).Children(func() {
-			ui.Text(c, "+ "+localized("Add Another Connection")).Grow(1).MinWidth(0).
+			ui.Text(c, "+ "+localized("Add Connection")).Grow(1).MinWidth(0).
 				FontSize(dsTypeControl).FontWeight(500).TextColor(p.textPrimary).SingleLine()
 			ui.Text(c, hint).FontSize(dsTypeCaption).TextColor(p.textTertiary).SingleLine().Shrink(1)
 		})
@@ -813,7 +813,7 @@ func (a *snipTick) aiSubscriptionView(c *ui.Context, detected []detectedAISubscr
 	authorizing := a.ai.browserAuthPending()
 	title := "Existing Subscription"
 	if saved {
-		title = "Add Connection · Existing Subscription"
+		title = "Connect a Subscription"
 	}
 	aiSettingsGroup(c.Key("subscription"), title, len(detected) > 0, func() {
 		dsMetaTag(c, localized("Subscription"), true)
@@ -823,7 +823,7 @@ func (a *snipTick) aiSubscriptionView(c *ui.Context, detected []detectedAISubscr
 		}
 	}, func() {
 		if len(detected) > 0 {
-			ui.Text(c, fmt.Sprintf(localized("Detected local sign-ins (%d)"), len(detected))).
+			ui.Text(c, fmt.Sprintf(localized("Local sign-ins (%d)"), len(detected))).
 				FontSize(dsTypeCaption).TextColor(p.textTertiary).Padding(10, 14, 0)
 		}
 		for i, sub := range detected {
@@ -843,8 +843,8 @@ func (a *snipTick) aiSubscriptionView(c *ui.Context, detected []detectedAISubscr
 					return
 				}
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-					dsCompactPrimaryButton(c, localized("Use This Login")).
-						Label(localized("Use This Login") + " " + sub.name + " " + maskedAIAccount(sub.account)).
+					dsCompactPrimaryButton(c, localized("Use Account")).
+						Label(localized("Use Account") + " " + sub.name + " " + maskedAIAccount(sub.account)).
 						OnClick(func() { a.connectAISubscription(sub) })
 					if sub.protocol == aiCodex {
 						dsGhostButton(c, dsCompactControlHeight, 0).Size(dsCompactControlHeight, dsCompactControlHeight).
@@ -871,7 +871,7 @@ func (a *snipTick) aiSubscriptionView(c *ui.Context, detected []detectedAISubscr
 				dsProviderIcon(c, "codex", 28, 18)
 				ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
 					ui.Text(c, "Codex").FontSize(dsTypeLabel).FontWeight(600).TextColor(p.textPrimary).SingleLine()
-					ui.Text(c, localized("Sign in through the local Codex client")).FontSize(dsTypeMeta).
+					ui.Text(c, localized("Sign in with Codex")).FontSize(dsTypeMeta).
 						TextColor(p.textSecondary).SingleLine()
 				})
 				switch {
@@ -887,7 +887,7 @@ func (a *snipTick) aiSubscriptionView(c *ui.Context, detected []detectedAISubscr
 		if authorizing {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Padding(0, 14, 12).Children(func() {
 				aiProgressIndicator(c)
-				ui.Text(c, localized("Waiting for OpenAI authorization in the browser…")).Role(ui.RoleStatus).Grow(1).MinWidth(0).
+				ui.Text(c, localized("Continue in your browser…")).Role(ui.RoleStatus).Grow(1).MinWidth(0).
 					FontSize(dsTypeMeta).TextColor(p.accent).Wrap()
 				dsCompactButton(c, localized("Cancel Authorization")).Label(localized("Cancel Codex Sign-In")).OnClick(a.cancelCodexAuthorization)
 			})
@@ -986,9 +986,9 @@ func aiFormRow(c *ui.Context, label string, controls func(string)) {
 
 func (a *snipTick) aiAPIKeyView(c *ui.Context, saved, canCollapse bool) {
 	p := snipTickPalette(c)
-	title := "Bring Your Own API Key"
+	title := "API Keys"
 	if saved {
-		title = "Add Connection · Bring Your Own API Key"
+		title = "Add an API Key"
 	}
 	aiSettingsGroup(c.Key("api"), title, false, func() {
 		dsMetaTag(c, localized("Provider Billing"), false)
@@ -1029,7 +1029,7 @@ func (a *snipTick) aiAPIKeyView(c *ui.Context, saved, canCollapse bool) {
 func (a *snipTick) aiPresetTile(c *ui.Context, preset aiPreset) {
 	p := snipTickPalette(c)
 	open := a.ai.preset == preset.name && a.ai.editID == ""
-	subtitle := localized("Chat Completions compatible · Enter an API address")
+	subtitle := localized("Compatible with Chat Completions")
 	exists := false
 	isHost := false
 	if preset.endpoint != "" {
@@ -1132,7 +1132,7 @@ func (a *snipTick) aiKeyFields(c *ui.Context, preset aiPreset, editing bool) {
 	if a.ai.formError != "" {
 		ui.Text(c, localized(a.ai.formError)).Role(ui.RoleStatus).FontSize(dsTypeCaption).TextColor(p.danger).Wrap()
 	}
-	ui.Text(c, localized("Keys are stored in Keychain. A sample image verifies the connection.")).FontSize(dsTypeCaption).
+	ui.Text(c, localized("Keychain stores your API key. Verification sends a test image.")).FontSize(dsTypeCaption).
 		TextColor(p.textTertiary).Wrap()
 }
 
@@ -1513,7 +1513,7 @@ func (a *snipTick) aiSavedConnectionsView(c *ui.Context) {
 
 	// Section 1: Pinned Current Connection (or No-Active prompt banner).
 	ui.Column(c.Key("saved-current")).Gap(6).Children(func() {
-		aiSavedSectionHeader(c, localized("Saved Connections · Current"), fmt.Sprintf(localized("%d connections"), saved))
+		aiSavedSectionHeader(c, localized("Current Connection"), fmt.Sprintf(localized("%d connections"), saved))
 		if hasActive {
 			a.aiCurrentConnectionCard(c.Key("current"), activeConn, disambigs[activeConn.ID], narrow)
 		} else {
@@ -1521,9 +1521,9 @@ func (a *snipTick) aiSavedConnectionsView(c *ui.Context) {
 			if c.Preferences().HighContrast {
 				border = p.warning
 			}
-			msg := localized("No connection selected · Verify a connection below to use it as current.")
+			msg := localized("Verify a connection below to use it.")
 			if slices.ContainsFunc(a.prefs.AIConnections, aiConnection.verified) {
-				msg = localized("No connection selected · Choose a ready connection below as current.")
+				msg = localized("Choose a verified connection below.")
 			}
 			ui.Row(c.Key("no-active")).Padding(9, 12).Gap(8).Radius(dsRadiusMD).
 				AlignItems(ui.Center).Background(p.warningSoft).Border(1, border).Children(func() {
@@ -1538,10 +1538,10 @@ func (a *snipTick) aiSavedConnectionsView(c *ui.Context) {
 	if len(others) > 0 {
 		othersTitle := localized("Available Connections")
 		if hasActive {
-			othersTitle = localized("Other Saved Connections")
+			othersTitle = localized("Other Connections")
 		}
 		ui.Column(c.Key("saved-others")).Gap(6).Children(func() {
-			aiSavedSectionHeader(c, othersTitle, localized("Click a row for details"))
+			aiSavedSectionHeader(c, othersTitle, localized("Click for details"))
 			ui.Column(c).Radius(dsRadiusMD).Background(p.surfaceCard).Border(1, p.hairline).Clip().Children(func() {
 				for i, conn := range others {
 					if i > 0 {
@@ -1614,7 +1614,7 @@ func (a *snipTick) aiCurrentConnectionCard(c *ui.Context, conn aiConnection, dis
 				Background(p.accentSoft).BorderWidth(1, 0, 0, 0).BorderColor(p.hairline).Children(func() {
 				ui.Row(c).Grow(1).MinWidth(140).Gap(6).AlignItems(ui.Center).Children(func() {
 					aiProgressIndicator(c)
-					ui.Text(c, localized("Authorized · Verifying with a sample image…")).Role(ui.RoleStatus).
+					ui.Text(c, localized("Verifying with a test image…")).Role(ui.RoleStatus).
 						Grow(1).MinWidth(0).FontSize(dsTypeMeta).FontWeight(550).TextColor(p.accent).Wrap()
 				})
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
@@ -1711,7 +1711,7 @@ func (a *snipTick) aiOtherConnectionRow(c *ui.Context, conn aiConnection, disamb
 			// Left interactive area toggles disclosure details ONLY — never activates!
 			mainBtn := ui.ButtonBase(c.Key("toggle-row")).Role(ui.RoleButton).
 				Label(localized("Inspect Details") + " " + accessName).
-				Tooltip(localized("View details without switching current")).
+				Tooltip(localized("View connection details")).
 				Expanded(expanded).Grow(1).MinWidth(0).Gap(rowGap).Radius(6).
 				Justify(ui.Start).AlignItems(ui.Center).Cursor(ui.CursorPointer).
 				OnClick(func() { a.toggleAIConnectionDetails(conn.ID) })
@@ -1731,7 +1731,7 @@ func (a *snipTick) aiOtherConnectionRow(c *ui.Context, conn aiConnection, disamb
 					case probing:
 						ui.Row(c).MinWidth(0).Gap(5).AlignItems(ui.Center).Children(func() {
 							aiProgressIndicator(c)
-							ui.Text(c, localized("Verifying with a sample image…")).Role(ui.RoleStatus).
+							ui.Text(c, localized("Verifying…")).Role(ui.RoleStatus).
 								FontSize(11).FontWeight(500).TextColor(p.accent).
 								SingleLine().MinWidth(0).Shrink(1)
 						})
@@ -1820,7 +1820,7 @@ func (a *snipTick) aiOtherConnectionRow(c *ui.Context, conn aiConnection, disamb
 								a.aiModelSelect(c.Key("model-select"), conn, "Model")
 							}
 							if probing {
-								ui.Text(c, localized("Authorized · Verifying with a sample image…")).Role(ui.RoleStatus).
+								ui.Text(c, localized("Verifying with a test image…")).Role(ui.RoleStatus).
 									FontSize(dsTypeMeta).TextColor(p.accent).MinWidth(0).Wrap()
 							} else if !ready {
 								ui.Text(c, localized(rec.status)).Role(ui.RoleStatus).

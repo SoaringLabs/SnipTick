@@ -25,8 +25,6 @@ const (
 	recentGridGap          float32 = 8
 	recentTileTargetWidth  float32 = 170
 	recentGridViewportPad  float32 = 9
-	recentPanePadTop       float32 = 12
-	recentPanePadX         float32 = 14
 	recentPanePadBottom    float32 = 10
 	recentTileFootHeight   float32 = 22
 	recentTileBorderWidth  float32 = 1.5
@@ -1406,7 +1404,7 @@ func (a *snipTick) recentCapturesView(c *ui.Context) {
 	winW, _ := c.Size()
 	paneW := max(float32(240), winW-settingsSidebarWidth)
 	// Inner width of the grid viewport inside gallery-card (1px border + 9px viewport padding each side).
-	gridW := max(float32(180), paneW-2*recentPanePadX-2-2*recentGridViewportPad)
+	gridW := max(float32(180), paneW-2*settingsContentInset-2-2*recentGridViewportPad)
 	cols := recentGridColumns(gridW)
 	r.lastCols = cols
 	tileW := (gridW - float32(cols-1)*recentGridGap) / float32(cols)
@@ -1444,12 +1442,13 @@ func (a *snipTick) recentCapturesView(c *ui.Context) {
 		})
 	}
 
-	ui.Column(c).Fill().Padding(recentPanePadTop, recentPanePadX, recentPanePadBottom, recentPanePadX).Gap(8).Children(func() {
+	ui.Column(c).Fill().Padding(settingsContentTopInset, settingsContentInset, recentPanePadBottom).
+		Gap(settingsSectionGap).Children(func() {
 		// Header: Title + count/position on left, retention policy note on right.
-		ui.Row(c).Shrink(0).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
+		ui.Row(c).Shrink(0).Padding(0, settingsSectionHeaderInset).
+			AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
 			ui.Row(c).AlignItems(ui.Baseline).Gap(8).MinWidth(0).Children(func() {
-				ui.Text(c, localized("Recent Captures")).FontSize(15).FontWeight(650).
-					TextColor(p.textPrimary).SingleLine()
+				settingsSectionTitle(c, localized("Recent Captures")).SingleLine()
 				if len(r.items) > 0 && selectedIdx >= 0 {
 					ui.Text(c, fmt.Sprintf(localized("%d / %d"), selectedIdx+1, len(r.items))).
 						FontSize(dsTypeMeta).FontWeight(500).FontFeatures("tnum").
@@ -1458,7 +1457,7 @@ func (a *snipTick) recentCapturesView(c *ui.Context) {
 			})
 			ui.Row(c).AlignItems(ui.Center).Gap(5).Shrink(0).Children(func() {
 				ui.Icon(c, iconRecentClock).Size(12, 12).Shrink(0).TextColor(p.textTertiary).AccessHidden(true)
-				ui.Text(c, localized("Saved locally only, cleared daily at 00:00")).
+				ui.Text(c, localized("Cleared daily at midnight")).
 					FontSize(dsTypeMeta).TextColor(p.textTertiary).SingleLine()
 			})
 		})
@@ -1695,7 +1694,7 @@ func (a *snipTick) recentSelectionFooter(c *ui.Context, p dsPalette, item *recen
 func (a *snipTick) recentLoadingState(c *ui.Context, p dsPalette) {
 	ui.Column(c).Fill().Center().Padding(24).Gap(8).Background(p.surfaceRecessed).Children(func() {
 		ui.Spinner(c).Size(18, 18).TextColor(p.accent)
-		ui.Text(c, localized("Loading recent captures…")).FontSize(dsTypeLabel).
+		ui.Text(c, localized("Loading screenshots…")).FontSize(dsTypeLabel).
 			FontWeight(500).TextColor(p.textSecondary)
 	})
 }
@@ -1716,9 +1715,9 @@ func (a *snipTick) recentEmptyState(c *ui.Context, p dsPalette) {
 			AccessHidden(true).Children(func() {
 			ui.Icon(c, iconImagePlaceholder).Size(22, 22).TextColor(p.textTertiary).AccessHidden(true)
 		})
-		ui.Text(c, localized("No Captures Today")).FontSize(14).FontWeight(600).TextColor(p.textPrimary)
+		ui.Text(c, localized("No Screenshots Yet")).FontSize(14).FontWeight(600).TextColor(p.textPrimary)
 		ui.Text(c, fmt.Sprintf(
-			localized("Confirmed screenshots appear here and stay on this Mac until 00:00. Press %s to take one."),
+			localized("Press %s to take a screenshot."),
 			a.prefs.selectedShortcut().displayLabel(),
 		)).MaxWidth(320).TextAlign(ui.Center).FontSize(12).TextColor(p.textSecondary).Wrap()
 	})

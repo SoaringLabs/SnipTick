@@ -118,7 +118,7 @@ func TestSettingsFooterRendersLogo(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			view := ui.NewTesterWith(a.settingsView, settingsWindowWidth, settingsWindowHeight(), ui.TesterOptions{Dark: tc.dark})
 			logo, found := view.Find(localized("SnipTick Logo"))
-			permission, _ := view.Find(localized("Screen Recording Permission"))
+			permission, _ := view.Find(localized("Screen Recording"))
 			if !found || logo.Y <= permission.Y || logo.Y+logo.H > float32(settingsWindowHeight()) {
 				t.Fatalf("expected the logo in the visible settings footer, got %+v", logo)
 			}
@@ -162,13 +162,13 @@ func TestSettingsPermissionAndShortcutFeedback(t *testing.T) {
 				bounds, found := view.Find(localized(label))
 				return found && bounds.Y >= 0 && bounds.Y+bounds.H <= float32(height)
 			}
-			for _, label := range []string{"Screenshot Shortcut", "Play Capture Sound"} {
+			for _, label := range []string{"Screenshot Shortcut", "Capture Sound"} {
 				if !visible(label) {
 					t.Errorf("expected %q in the visible settings", label)
 				}
 			}
 			shortcutRow, _ := view.Find(localized("Screenshot Shortcut"))
-			soundRow, _ := view.Find(localized("Play Capture Sound"))
+			soundRow, _ := view.Find(localized("Capture Sound"))
 			if distance := soundRow.Y - shortcutRow.Y; math.Abs(float64(distance-45)) > 1 {
 				t.Errorf("expected 44-point rows with a divider, got %.1f points between labels", distance)
 			}
@@ -215,7 +215,7 @@ func TestSettingsPermissionAndShortcutFeedback(t *testing.T) {
 				t.Errorf("unexpected Dev channel badge visibility: got %v, want %v", devBadge, isDevelopmentBuild())
 			}
 
-			permission, _ := view.Find(localized("Screen Recording Permission"))
+			permission, _ := view.Find(localized("Screen Recording"))
 			application, found := view.Find(localized("Application"))
 			if !found || application.Y <= permission.Y || logo.Y <= application.Y {
 				t.Error("expected the Application group after system permissions")
@@ -242,7 +242,7 @@ func TestSettingsPermissionAndShortcutFeedback(t *testing.T) {
 				t.Fatal(err)
 			}
 			shortcut, _ := view.Find(localized("Record Screenshot Shortcut"))
-			sound, _ := view.Find(localized("Play Capture Sound"))
+			sound, _ := view.Find(localized("Capture Sound"))
 			feedback, found := view.Find(a.shortcutError)
 			if !found || feedback.Y <= shortcut.Y || feedback.Y >= sound.Y {
 				t.Error("shortcut error should appear between the shortcut and sound rows")
@@ -319,7 +319,7 @@ func TestSettingsDoubleTapUsesShortcutRow(t *testing.T) {
 	a := snipTick{prefs: prefs, permission: true, registered: true}
 	view := ui.NewTester(a.settingsView, settingsWindowWidth, settingsWindowHeight())
 	shortcutRow, _ := view.Find(localized("Screenshot Shortcut"))
-	soundRow, _ := view.Find(localized("Play Capture Sound"))
+	soundRow, _ := view.Find(localized("Capture Sound"))
 	if distance := soundRow.Y - shortcutRow.Y; math.Abs(float64(distance-45)) > 1 {
 		t.Errorf("double tap should use the ordinary shortcut row, got %.1f points between labels", distance)
 	}
@@ -349,13 +349,66 @@ func TestSettingsLightSurfaces(t *testing.T) {
 	}
 }
 
+func TestSettingsSidebarSelectionHighlight(t *testing.T) {
+	for _, reduceMotion := range []bool{false, true} {
+		t.Run(fmt.Sprintf("reduceMotion=%t", reduceMotion), func(t *testing.T) {
+			a := snipTick{prefs: defaultPreferences(), permission: true, settingsPage: settingsRecent}
+			view := ui.NewTesterWith(a.settingsView, settingsWindowWidth, settingsWindowHeight(), ui.TesterOptions{
+				Preferences: ui.Preferences{ReduceMotion: reduceMotion},
+			})
+			from, fromFound := view.AccessByRole(ui.RoleTab, localized("Recents"))
+			to, toFound := view.AccessByRole(ui.RoleTab, localized("AI"))
+			if !fromFound || !toFound {
+				t.Fatal("missing sidebar tabs")
+			}
+			x := int(from.Bounds.X + from.Bounds.W - 24)
+			startY := int(from.Bounds.Y + from.Bounds.H/2)
+			endY := int(to.Bounds.Y + to.Bounds.H/2)
+			initial := view.Image()
+			fill := initial.RGBAAt(x, startY)
+			if fill == initial.RGBAAt(x, endY) {
+				t.Fatal("initial tab has no visible selection highlight")
+			}
+			if err := view.Click(localized("AI")); err != nil {
+				t.Fatal(err)
+			}
+			if reduceMotion {
+				if frame := view.Image(); frame.RGBAAt(x, endY) != fill || frame.RGBAAt(x, startY) == fill {
+					t.Fatal("reduced motion should switch the highlight immediately")
+				}
+				return
+			}
+			view.Advance(dsDurBase / 3)
+			frame := view.Image()
+			movingY := -1
+			for y := startY; y <= endY; y++ {
+				if frame.RGBAAt(x, y) == fill {
+					movingY = y
+					break
+				}
+			}
+			if movingY <= startY || movingY >= int(to.Bounds.Y) || frame.RGBAAt(x, endY) == fill {
+				t.Fatalf("highlight did not slide between the two tabs: fill starts at y=%d", movingY)
+			}
+			view.Key(0, ui.KeyDown)
+			if a.settingsPage != settingsRecent || view.Image().RGBAAt(x, movingY) != fill {
+				t.Fatal("keyboard selection interrupted the slide instead of retargeting it")
+			}
+			view.Advance(dsDurBase + time.Millisecond)
+			if frame := view.Image(); frame.RGBAAt(x, startY) != fill || frame.RGBAAt(x, endY) == fill {
+				t.Fatal("highlight did not settle on the keyboard-selected tab")
+			}
+		})
+	}
+}
+
 func TestAISettingsSidebarAndConnectionForm(t *testing.T) {
 	a := snipTick{prefs: defaultPreferences(), permission: true}
 	view := ui.NewTester(a.settingsView, settingsWindowWidth, settingsWindowHeight())
-	if err := view.Click(localized("AI Connections")); err != nil {
+	if err := view.Click(localized("AI")); err != nil {
 		t.Fatal(err)
 	}
-	tab, found := view.AccessByRole(ui.RoleTab, localized("AI Connections"))
+	tab, found := view.AccessByRole(ui.RoleTab, localized("AI"))
 	if !found || !tab.Selected {
 		t.Fatal("expected the AI sidebar item to be selected")
 	}
@@ -435,8 +488,8 @@ func TestAIQuickSetupLayoutAndKeyVisibility(t *testing.T) {
 		}
 		return item
 	}
-	local := bounds(ui.RoleButton, "Use This Login"+" Codex "+maskedAIAccount("alex@example.com"))
-	second := bounds(ui.RoleButton, "Use This Login"+" Codex "+maskedAIAccount("work@example.com"))
+	local := bounds(ui.RoleButton, "Use Account"+" Codex "+maskedAIAccount("alex@example.com"))
+	second := bounds(ui.RoleButton, "Use Account"+" Codex "+maskedAIAccount("work@example.com"))
 	openAI := bounds(ui.RoleButton, "OpenAI")
 	gemini := bounds(ui.RoleButton, "Google Gemini")
 	if local.Bounds.Y >= second.Bounds.Y || second.Bounds.Y >= openAI.Bounds.Y {
@@ -475,7 +528,7 @@ func TestAIQuickSetupLayoutAndKeyVisibility(t *testing.T) {
 	if err := view.Click(localized("Screenshot")); err != nil {
 		t.Fatal(err)
 	}
-	if err := view.Click(localized("AI Connections")); err != nil {
+	if err := view.Click(localized("AI")); err != nil {
 		t.Fatal(err)
 	}
 	view.Advance(200 * time.Millisecond)
@@ -491,10 +544,10 @@ func TestAISettingsOmitSavedCodexFromAddConnection(t *testing.T) {
 	a := snipTick{prefs: prefs, permission: true, settingsPage: settingsAI}
 	a.ai.setCodexAccount("alex@example.com")
 	view := ui.NewTester(a.settingsView, settingsWindowWidth, settingsWindowHeight())
-	if err := view.Click(localized("Add Another Connection")); err != nil {
+	if err := view.Click(localized("Add Connection")); err != nil {
 		t.Fatal(err)
 	}
-	if view.HasText(localized("Add Connection · Existing Subscription")) {
+	if view.HasText(localized("Connect a Subscription")) {
 		t.Fatal("adding a connection should omit the subscription group when Codex is already saved")
 	}
 	if _, found := view.AccessByRole(ui.RoleButton, localized("OpenAI")); !found {
@@ -503,12 +556,12 @@ func TestAISettingsOmitSavedCodexFromAddConnection(t *testing.T) {
 	if err := view.Click(localized("Collapse")); err != nil {
 		t.Fatal(err)
 	}
-	if err := view.Click(localized("Add Another Connection")); err != nil {
+	if err := view.Click(localized("Add Connection")); err != nil {
 		t.Fatal(err)
 	}
 	a.ai.setCodexAccount("work@example.com")
 	view.Frame()
-	if _, found := view.AccessByRole(ui.RoleButton, localized("Use This Login")+" Codex "+maskedAIAccount("work@example.com")); !found {
+	if _, found := view.AccessByRole(ui.RoleButton, localized("Use Account")+" Codex "+maskedAIAccount("work@example.com")); !found {
 		t.Fatal("a different detected Codex account should still be available to add")
 	}
 	if _, found := view.AccessByRole(ui.RoleButton, localized("Sign In…")); found {
@@ -532,7 +585,7 @@ func TestAISettingsCancelsPendingCodexSignIn(t *testing.T) {
 	if ctx.Err() != context.Canceled || a.ai.codexJob != nil {
 		t.Fatal("cancel left the browser sign-in running")
 	}
-	if _, found := view.AccessByRole(ui.RoleButton, localized("Use This Login")+" Codex "+maskedAIAccount("alex@example.com")); !found {
+	if _, found := view.AccessByRole(ui.RoleButton, localized("Use Account")+" Codex "+maskedAIAccount("alex@example.com")); !found {
 		t.Fatal("after cancellation, the original local login should be available again")
 	}
 	a.finishCodexAccountJob(job, "other@example.com", nil)
@@ -635,14 +688,14 @@ func TestScreenshotSettingsShowsAIRedactionToggleAndDisclosure(t *testing.T) {
 		registered: true,
 	}
 	view := ui.NewTester(a.settingsView, settingsWindowWidth, settingsWindowHeight())
-	toggle, found := view.AccessByRole(ui.RoleSwitch, localized("AI Auto-Redaction"))
+	toggle, found := view.AccessByRole(ui.RoleSwitch, localized("AI Redaction"))
 	if !found || toggle.Offscreen || toggle.Disabled {
 		t.Fatalf("expected visible enabled AI Auto-Redaction switch, got found=%v info=%+v", found, toggle)
 	}
 	if !a.prefs.AIRedaction {
 		t.Fatal("AI Auto-Redaction should default on")
 	}
-	disclosure := localized("When using Redact, sends the current selection to your configured AI to find additional sensitive areas. Local detection still runs when off or without a verified AI connection.")
+	disclosure := localized("Redact sends the selection to your verified AI provider to find more sensitive areas. Local detection always runs.")
 	if !view.HasText(disclosure) {
 		t.Fatalf("expected AI Auto-Redaction disclosure text %q in Screenshot settings", disclosure)
 	}
