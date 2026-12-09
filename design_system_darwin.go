@@ -36,6 +36,9 @@ const (
 
 	dsControlHeight        float32 = 28
 	dsCompactControlHeight float32 = 26
+	dsSelectMinWidth       float32 = 132
+	dsPopoverItemGap       float32 = 10
+	dsPopoverItemIconSize  float32 = 12
 	dsMetaTagHeight        float32 = 20
 	dsStatusPillHeight     float32 = 22
 	dsAppRowMinHeight      float32 = 58
@@ -470,7 +473,7 @@ func dsProviderIcon(c *ui.Context, id string, boxSize, iconSize float32) ui.Elem
 }
 
 func dsSelectTrigger(trigger ui.Element, p dsPalette, open bool) ui.Element {
-	trigger.Height(dsControlHeight).MinWidth(132).Padding(0, 9, 0, 10).Gap(8).
+	trigger.Height(dsControlHeight).MinWidth(dsSelectMinWidth).Padding(0, 9, 0, 10).Gap(8).
 		Radius(dsRadiusSM).Shrink(0).Justify(ui.SpaceBetween).AlignItems(ui.Center).
 		Cursor(ui.CursorPointer).Transition(dsColorTransition(dsDurMicro))
 
@@ -499,16 +502,24 @@ func dsSelectChevron(c *ui.Context, trigger ui.Element, p dsPalette, open bool) 
 
 func dsSelectPanel(c *ui.Context, panel, trigger ui.Element, p dsPalette) {
 	panel.AttachTo(trigger, ui.AnchorBottomEnd, ui.AnchorTopEnd).AttachedOrigin().AttachEdgeMargin(8).
-		MarginTop(5).Padding(4).Radius(9).
+		MarginTop(5).Transition(dsPopoverTransition(c.Preferences().ReduceMotion))
+	dsPopoverSurface(panel, p)
+}
+
+func dsPopoverSurface(panel ui.Element, p dsPalette) {
+	panel.Padding(4).Radius(9).
 		Background(p.surfacePopover).Border(1, p.hairlineStrong).
 		Shadow(0, 1, 2, 0, p.shadowContact).
-		Shadow(0, 10, 26, -6, p.shadowPopover).
-		Transition(dsPopoverTransition(c.Preferences().ReduceMotion))
+		Shadow(0, 10, 26, -6, p.shadowPopover)
+}
+
+func dsPopoverItemLayout(item ui.Element) {
+	item.Padding(6, 8).Gap(dsPopoverItemGap).Radius(6).AlignItems(ui.Center).FontSize(dsTypeControl)
 }
 
 func dsSelectItem(item ui.Element, p dsPalette) ui.Color {
-	item.Padding(6, 8).Gap(10).Radius(6).
-		AlignItems(ui.Center).Justify(ui.SpaceBetween).Cursor(ui.CursorPointer)
+	dsPopoverItemLayout(item)
+	item.Justify(ui.SpaceBetween).Cursor(ui.CursorPointer)
 	if item.Highlighted() {
 		item.Background(p.accentSoft)
 		return p.accent
@@ -555,9 +566,9 @@ func dsSelectLabeled(c *ui.Context, selected *string, options []string, labels d
 					ui.Text(c, text).MinWidth(0).Shrink(1).TruncateMiddle().Tooltip(text).
 						FontSize(dsTypeControl).FontWeight(weight).TextColor(fg).SingleLine()
 					if opt == *selected {
-						ui.Icon(c, iconCheck).Size(12, 12).Shrink(0).TextColor(p.accent).AccessHidden(true)
+						ui.Icon(c, iconCheck).Size(dsPopoverItemIconSize, dsPopoverItemIconSize).Shrink(0).TextColor(p.accent).AccessHidden(true)
 					} else {
-						ui.Box(c).Size(12, 12).Shrink(0).AccessHidden(true)
+						ui.Box(c).Size(dsPopoverItemIconSize, dsPopoverItemIconSize).Shrink(0).AccessHidden(true)
 					}
 				})
 			}
@@ -574,6 +585,43 @@ type dsMenuAction struct {
 	label           string
 	run             func()
 	separatorBefore bool
+}
+
+func dsContextMenuItem(menu *ui.Menu, label string, icon *ui.SVG, iconColor ui.Color) *ui.MenuItem {
+	return menu.Item(label).Content(func(content ui.MenuItemContent) {
+		c := content.Context
+		ui.Row(c).AlignItems(ui.Center).Gap(dsPopoverItemGap).MinWidth(0).Children(func() {
+			color := iconColor
+			if content.Disabled {
+				color = content.Muted
+			}
+			ui.Icon(c, icon).Size(dsPopoverItemIconSize, dsPopoverItemIconSize).Shrink(0).
+				TextColor(color).AccessHidden(true)
+			ui.Text(c, label).Grow(1).MinWidth(0).FontSize(dsTypeControl).FontWeight(450).
+				TextColor(content.Text).SingleLine().TruncateMiddle().AccessHidden(true)
+		})
+	})
+}
+
+func dsContextMenu(c *ui.Context, target ui.Element, build func(*ui.Menu)) {
+	p := snipTickPalette(c)
+	theme := c.Theme()
+	menuTheme := *theme
+	menuTheme.Accent = p.surfaceControlHover
+	menuTheme.AccentText = p.textPrimary
+	menuTheme.FontSize = dsTypeControl
+	c.SetTheme(&menuTheme)
+	target.PopoverMenu(build, ui.PopoverMenuOptions{
+		Panel: func(panel ui.Element) {
+			panel.MinWidth(dsSelectMinWidth)
+			dsPopoverSurface(panel, p)
+			if !c.Preferences().ReduceMotion {
+				panel.Transition(dsPopoverTransition(false))
+			}
+		},
+		Item: dsPopoverItemLayout,
+	})
+	c.SetTheme(theme)
 }
 
 func dsActionMenu(c *ui.Context, label, tooltip string, icon *ui.SVG, disabled bool, actions ...dsMenuAction) {

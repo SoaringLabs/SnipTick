@@ -74,6 +74,17 @@ func (a *snipTick) setScreenshotSaveFolder(folder string) {
 	a.savePreferences()
 }
 
+func saveScreenshotDialogOptions(configured string, capturedAt time.Time, parent *mygo.Window) mygo.SaveDialogOptions {
+	return mygo.SaveDialogOptions{
+		Parent:            parent,
+		Title:             localized("Save Screenshot as PNG"),
+		ButtonLabel:       localized("Save"),
+		DefaultPath:       filepath.Join(screenshotSaveFolder(configured), screenshotFilename(capturedAt)),
+		Filters:           []mygo.FileFilter{{Extensions: []string{"png"}}},
+		CreateDirectories: true,
+	}
+}
+
 func (s *previewStack) save(a *snipTick, item *previewItem) {
 	if s.saving != nil || a.capturing || !item.leaveAt.IsZero() || len(item.png) == 0 {
 		return
@@ -85,14 +96,9 @@ func (s *previewStack) save(a *snipTick, item *previewItem) {
 	a.preview.Invalidate()
 
 	configured := a.prefs.ScreenshotSaveFolder
-	options := mygo.SaveDialogOptions{
-		Title:             localized("Save Screenshot as PNG"),
-		ButtonLabel:       localized("Save"),
-		Filters:           []mygo.FileFilter{{Extensions: []string{"png"}}},
-		CreateDirectories: true,
-	}
+	capturedAt := item.created
 	go func() {
-		options.DefaultPath = filepath.Join(screenshotSaveFolder(configured), screenshotFilename(item.created))
+		options := saveScreenshotDialogOptions(configured, capturedAt, nil)
 		path, err := mygo.Dialog.Save(options)
 		if err == nil && path != "" {
 			err = writeScreenshotPNG(path, item.png)

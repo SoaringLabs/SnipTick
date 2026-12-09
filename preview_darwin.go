@@ -321,7 +321,7 @@ func (s *previewStack) layout(next []*previewItem, limit int, followBottom bool,
 }
 
 func (s *previewStack) syncWindow(a *snipTick) {
-	if a.capturing {
+	if a.capturing || a.preview == nil {
 		return
 	}
 	if len(s.items) == 0 {
@@ -476,6 +476,7 @@ func SNPLargePreviewClosed() {
 		app.preview.Invalidate()
 		s.schedule(&app, now)
 	}
+	app.recentLargePreviewClosed()
 }
 
 func easeOut(now, start time.Time, duration time.Duration) float32 {

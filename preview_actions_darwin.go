@@ -33,7 +33,7 @@ type screenshotSystemAction struct {
 }
 
 func (s *previewStack) canUseScreenshot(a *snipTick, item *previewItem) bool {
-	return !a.quitting && !a.capturing && s.viewing == nil && s.saving == nil &&
+	return !a.quitting && !a.capturing && s.viewing == nil && a.recent.viewingID == "" && s.saving == nil &&
 		s.exporting == nil && s.systemAction == nil && item.leaveAt.IsZero() && len(item.png) > 0
 }
 

@@ -19,9 +19,9 @@ import (
 )
 
 const (
-	settingsWindowWidth    = 640
+	settingsWindowWidth    = 688
 	settingsTitleBarHeight = 38
-	settingsBodyHeight     = 462
+	settingsBodyHeight     = 472
 	settingsSidebarWidth   = 136
 	settingsContentInset   = 18
 	settingsRowHeight      = 44
@@ -51,6 +51,7 @@ type settingsPage int
 
 const (
 	settingsScreenshot settingsPage = iota
+	settingsRecent
 	settingsAI
 	settingsSystem
 )
@@ -63,9 +64,15 @@ func (a *snipTick) selectSettingsPage(page settingsPage) {
 	if a.settingsPage == page {
 		return
 	}
+	if a.settingsPage == settingsRecent && a.recent.viewingID != "" {
+		C.SNPHideLargePreview()
+	}
 	a.stopRecording()
 	a.ai.keyVisible = false
 	a.settingsPage = page
+	if page == settingsRecent {
+		a.reconcileRecentCaptures(a.currentLocalTime())
+	}
 	if page == settingsAI && a.settings != nil {
 		a.findCodexAccount()
 	}
@@ -98,12 +105,12 @@ func (a *snipTick) settingsBody(c *ui.Context) {
 		ui.Column(c).Width(settingsSidebarWidth).Shrink(0).Padding(14, 10).Gap(2).Background(sidebar).
 			BorderWidth(0, 1, 0, 0).BorderColor(p.hairline).
 			Role(ui.RoleTabList).Label(localized("Settings Sections")).FocusGroup(ui.Vertical).Children(func() {
-			sections := []string{"Screenshot", "AI Connections", "System"}
+			sections := []string{"Screenshot", "Recent Captures", "AI Connections", "System"}
 			for page, label := range sections {
 				pSection := settingsPage(page)
 				selected := a.settingsPage == pSection
 				tab := ui.ButtonBase(c.Key(label)).Role(ui.RoleTab).Label(localized(label)).AccessSelected(selected).
-					FillWidth().MinHeight(30).Padding(4, 8).Gap(7).Radius(dsRadiusSM).
+					FillWidth().MinHeight(30).Padding(4, 8).Gap(6).Radius(dsRadiusSM).
 					Justify(ui.Start).AlignItems(ui.Center).
 					Transition(dsColorTransition(dsDurFast)).
 					OnClick(func() { a.selectSettingsPage(pSection) }).
@@ -128,6 +135,17 @@ func (a *snipTick) settingsBody(c *ui.Context) {
 				}
 				tab.Background(bg).Children(func() {
 					ui.Text(c, localized(label)).Grow(1).MinWidth(0).FontSize(dsTypeLabel).FontWeight(weight).TextColor(fg).Wrap()
+					if pSection == settingsRecent && len(a.recent.items) > 0 {
+						badgeBg, badgeFg := p.surfaceMeta, p.textSecondary
+						if selected {
+							badgeBg, badgeFg = p.accentSoft, p.accent
+						}
+						ui.Row(c).MinWidth(18).Height(17).Shrink(0).Padding(0, 5).Radius(dsRadiusPill).
+							Center().Background(badgeBg).AccessHidden(true).Children(func() {
+							ui.Text(c, fmt.Sprintf("%d", len(a.recent.items))).FontSize(11).FontWeight(600).
+								FontFeatures("tnum").TextColor(badgeFg).SingleLine().AccessHidden(true)
+						})
+					}
 					if pSection == settingsAI {
 						dot := a.aiStatusColor(t)
 						if dot == t.Accent && !c.Preferences().ReduceMotion {
@@ -141,6 +159,16 @@ func (a *snipTick) settingsBody(c *ui.Context) {
 				})
 			}
 		})
+		if a.settingsPage == settingsRecent {
+			pane := ui.Column(c.Key(a.settingsPage)).Grow(1).MinWidth(0).FillHeight().Role(ui.RoleTabPanel)
+			if !c.Preferences().ReduceMotion {
+				pane.Transition(dsTabPaneTransition(false))
+			}
+			pane.Children(func() {
+				a.recentCapturesView(c)
+			})
+			return
+		}
 		pane := ui.Scroll(c.Key(a.settingsPage)).Grow(1).MinWidth(0).Role(ui.RoleTabPanel)
 		if !c.Preferences().ReduceMotion {
 			pane.Transition(dsTabPaneTransition(false))

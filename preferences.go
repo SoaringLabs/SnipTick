@@ -110,6 +110,14 @@ func preferencesPath() (string, error) {
 	return filepath.Join(base, appDisplayName(), "preferences.json"), nil
 }
 
+func recentCapturesDirectory() (string, error) {
+	base, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(base, appDisplayName(), "RecentCaptures"), nil
+}
+
 func loadPreferences(path string) (preferences, error) {
 	prefs := defaultPreferences()
 	data, err := os.ReadFile(path)

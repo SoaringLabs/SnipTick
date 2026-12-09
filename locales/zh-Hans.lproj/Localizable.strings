@@ -285,3 +285,29 @@
 "Manual %d" = "手动 %d";
 "Auto %d · Manual %d" = "自动 %d · 手动 %d";
 "Auto cleared" = "已撤回自动";
+
+/* Recent Captures */
+"Recent Captures" = "最近截图";
+"Saved locally only, cleared daily at 00:00" = "仅保存在本机，每天 00:00 清空";
+"%d / %d" = "第 %d / %d 张";
+"Latest" = "最新";
+"Just now" = "刚刚";
+"%d min ago" = "%d 分钟前";
+"%d hr ago" = "%d 小时前";
+"Earlier today" = "今天早些时候";
+"Save PNG" = "保存 PNG";
+"Saving…" = "正在保存…";
+"Copy Image" = "复制图片";
+"Delete" = "删除";
+"Couldn’t delete all screenshot files." = "未能删除这张截图的全部文件。";
+"Loading recent captures…" = "正在加载最近截图…";
+"Couldn’t load recent captures." = "无法加载最近截图。";
+"Couldn’t access recent captures storage." = "无法访问最近截图存储目录。";
+"Couldn’t open screenshot." = "无法打开截图。";
+"No Captures Today" = "今天还没有截图";
+"Confirmed screenshots appear here and stay on this Mac until 00:00. Press %s to take one." = "确认后的截图会显示在这里，并仅保存在本机至 00:00。按 %s 开始截图。";
+"Screenshot at %s" = "%s 的截图";
+"Zoom Mode" = "缩放模式";
+"Previous Capture (Newer)" = "上一张（更新）";
+"Next Capture (Older)" = "下一张（更早）";
+"← → Navigate · Click image to zoom · Esc to close" = "← → 切换 · 点击图片缩放 · Esc 关闭";
