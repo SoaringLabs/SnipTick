@@ -38,7 +38,7 @@ func TestSelectUpdateAsset(t *testing.T) {
 		{"unsupported architecture", "unsupported", []releaseAsset{universal}, releaseAsset{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			release := githubRelease{Tag: tag, Assets: tc.assets}
+			release := releaseManifest{Tag: tag, Assets: tc.assets}
 			if got, ok := release.macOSAsset(tc.architecture); got != tc.want || ok != (tc.want != (releaseAsset{})) {
 				t.Fatalf("selected %v, available %t, want %v", got, ok, tc.want)
 			}

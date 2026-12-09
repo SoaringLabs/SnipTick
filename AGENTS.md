@@ -2,6 +2,8 @@
 
 ## GitHub Release Notes
 
+For every stable macOS release, follow the [release procedure](docs/releasing.md) to generate `update.json`, include it in the release, and verify the public copy after publication.
+
 Start every app release or release-note edit from [the release body template](docs/release-notes-template.md). Use the corresponding entries in [CHANGELOG.en.md](CHANGELOG.en.md) and [CHANGELOG.md](CHANGELOG.md) for the version's changes.
 
 1. Fill every placeholder. Verify the DMG download URL, minimum macOS version, supported architectures, and installation instructions against the release assets.

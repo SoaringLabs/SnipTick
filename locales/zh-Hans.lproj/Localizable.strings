@@ -29,7 +29,7 @@
 "Couldn’t Open Share Menu" = "无法打开分享菜单";
 "Couldn’t Recognize Text" = "文字识别失败";
 "Couldn’t change the login item. Try again." = "无法更改登录时启动设置，请重试。";
-"Couldn’t check for updates. Check your connection and try again." = "检查更新失败，请检查网络后重试。";
+"Couldn’t check for updates. Try again later." = "暂时无法检查更新，请稍后重试。";
 "Couldn’t choose a save folder. Try again." = "无法选择保存文件夹，请重试。";
 "Couldn’t create a PNG screenshot." = "无法生成 PNG 截图。";
 "Couldn’t open the release page. Try again." = "无法打开发布页，请重试。";

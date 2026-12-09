@@ -11,7 +11,7 @@ func TestReleaseNotesSelectMarkedLanguage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	release := githubRelease{
+	release := releaseManifest{
 		Tag:  "v0.4.0",
 		Body: strings.ReplaceAll(string(body)+"\n## English\nLegacy notes.\n", "\n", "\r\n"),
 	}
@@ -36,7 +36,7 @@ func TestReleaseNotesSelectMarkedLanguage(t *testing.T) {
 }
 
 func TestReleaseNotesRequiresCompleteLanguageBlock(t *testing.T) {
-	release := githubRelease{Tag: "v999.0.0", Body: `~~~md
+	release := releaseManifest{Tag: "v999.0.0", Body: `~~~md
 <!-- sniptick-release-notes:en -->
 An example inside a code fence.
 <!-- sniptick-release-notes:end -->
@@ -74,7 +74,7 @@ func TestReleaseNotesSelectLanguage(t *testing.T) {
 		"## Downloads",
 		"ZIP",
 	}, "\r\n")
-	release := githubRelease{Tag: "v0.4.0", Body: body}
+	release := releaseManifest{Tag: "v0.4.0", Body: body}
 
 	wantEnglish := "### Updates\r\n- Better screenshots.\r\n```text\r\n## 简体中文\r\n```"
 	for _, tc := range []struct {
@@ -103,7 +103,7 @@ func TestReleaseNotesUsesMatchingHistoricalEntry(t *testing.T) {
 		{tag: "v0.3.0", locale: "en", contains: "first open-source release"},
 		{tag: "0.2.0", locale: "zh-Hans", contains: "首个 GitHub Release"},
 	} {
-		notes := releaseNotes(githubRelease{Tag: tc.tag, Body: "Old unmarked notes"}, tc.locale)
+		notes := releaseNotes(releaseManifest{Tag: tc.tag, Body: "Old unmarked notes"}, tc.locale)
 		if !strings.Contains(notes, tc.contains) || strings.Contains(notes, "Old unmarked notes") ||
 			strings.Contains(notes, "## v0.") {
 			t.Errorf("%s %s: unexpected historical notes %q", tc.tag, tc.locale, notes)
@@ -112,7 +112,7 @@ func TestReleaseNotesUsesMatchingHistoricalEntry(t *testing.T) {
 }
 
 func TestReleaseNotesDoesNotUseOtherLanguageOrVersion(t *testing.T) {
-	release := githubRelease{Tag: "v999.0.0", Body: "## English\nEnglish only."}
+	release := releaseManifest{Tag: "v999.0.0", Body: "## English\nEnglish only."}
 	if got := releaseNotes(release, "zh-Hans"); got != "" {
 		t.Errorf("got notes in another language or version: %q", got)
 	}
