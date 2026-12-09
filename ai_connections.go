@@ -484,6 +484,17 @@ func aiModelRank(m aiModel) int {
 	return rank
 }
 
+func aiSelectableModelIDs(models []aiModel) []string {
+	var ids []string
+	for _, model := range models {
+		if aiModelRank(model) >= 0 && model.ID != aiEndpointDefault {
+			ids = append(ids, model.ID)
+		}
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids)
+}
+
 func aiSample() ([]byte, image.Rectangle, error) {
 	const w, h = 720, 320
 	im := image.NewRGBA(image.Rect(0, 0, w, h))
@@ -547,6 +558,18 @@ func chooseAIModel(ctx context.Context, backend aiBackend, manual string) (aiMod
 	var models []aiModel
 	if manual != "" {
 		models = []aiModel{{ID: manual}}
+		if _, ok := backend.(aiCodexBackend); ok {
+			// Codex supplies the supported reasoning efforts with each model.
+			catalog, err := backend.models(ctx)
+			if err != nil {
+				return aiModel{}, err
+			}
+			i := slices.IndexFunc(catalog, func(model aiModel) bool { return model.ID == manual })
+			if i < 0 {
+				return aiModel{}, errAIModel
+			}
+			models[0] = catalog[i]
+		}
 	} else {
 		var err error
 		models, err = backend.models(ctx)

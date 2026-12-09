@@ -193,6 +193,11 @@
 "Continue Verification" = "继续验证";
 "Automatic Model" = "自动选模型";
 "Specified Model" = "手动指定模型";
+"Choose Model" = "选择模型";
+"Loading models…" = "正在加载可选模型…";
+"Couldn’t load available models." = "无法加载可选模型。";
+"No selectable models returned." = "服务未返回可选模型。";
+"Couldn’t verify the selected model." = "所选模型未能通过验证。";
 "Ready" = "已就绪";
 "Needs verification" = "待验证";
 "Codex authorization needs attention." = "Codex 登录授权需处理。";

@@ -127,6 +127,22 @@ func TestAISelectionWithoutDiscovery(t *testing.T) {
 	}
 }
 
+func TestAISelectableModelIDs(t *testing.T) {
+	models := []aiModel{
+		{ID: "vision-pro", CapabilityKnown: true, Image: true},
+		{ID: "text-fast", CapabilityKnown: true},
+		{ID: "gateway-model"},
+		{ID: "vision-pro"},
+		{ID: "embedding-v2"},
+		{ID: aiEndpointDefault},
+		{},
+	}
+	want := []string{"gateway-model", "vision-pro"}
+	if got := aiSelectableModelIDs(models); !slices.Equal(got, want) {
+		t.Fatalf("selectable model IDs = %v, want %v", got, want)
+	}
+}
+
 func TestAIResponseValidationAndCredentialRedirect(t *testing.T) {
 	for _, raw := range []string{
 		`{}`, `{"regions":null}`, `{"regions":[{"label":"email","box":[48,1,1001,4]}]}`,

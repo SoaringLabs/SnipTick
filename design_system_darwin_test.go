@@ -106,6 +106,97 @@ func TestDSSelectKeyboardSemanticsAndInterruptibility(t *testing.T) {
 	}
 }
 
+func TestDSSelectLabeledChoosesFromScrollableModelList(t *testing.T) {
+	options := []string{""}
+	for i := range 40 {
+		options = append(options, fmt.Sprintf("vision-%02d", i))
+	}
+	selected := ""
+	view := ui.NewTesterWith(func(c *ui.Context) {
+		choice := selected
+		trigger, _ := dsSelectLabeled(c, &choice, options, dsSelectLabels{
+			label: "Model", value: "Recommended",
+			option: func(id string) string {
+				if id == "" {
+					return "Automatic"
+				}
+				return id
+			},
+		})
+		if trigger.Changed() {
+			selected = choice
+		}
+	}, 400, 400, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+
+	if err := view.Click("Model"); err != nil {
+		t.Fatal(err)
+	}
+	if err := view.Click("vision-01"); err != nil {
+		t.Fatal(err)
+	}
+	if selected != "vision-01" {
+		t.Fatalf("clicked model = %q, want vision-01", selected)
+	}
+	view.Key(0, ui.KeyDown)
+	view.Key(0, ui.KeyEnd)
+	view.Key(0, ui.KeyEnter)
+	if selected != "vision-39" {
+		t.Fatalf("keyboard-selected model = %q, want vision-39", selected)
+	}
+	view.Key(0, ui.KeyDown)
+	view.Key(0, ui.KeyHome)
+	view.Key(0, ui.KeyEnter)
+	if selected != "" {
+		t.Fatalf("automatic selection = %q, want empty manual model", selected)
+	}
+}
+
+func TestAIModelSwitchKeepsVerifiedModelUntilSuccess(t *testing.T) {
+	conn := aiConnection{ID: "codex", Name: "Codex", Protocol: aiCodex, Model: "vision-auto", Effort: "low"}
+	prefs := defaultPreferences()
+	prefs.AIConnections = []aiConnection{conn}
+	prefs.ActiveAIConnection = conn.ID
+	a := snipTick{prefs: prefs, prefsPath: filepath.Join(t.TempDir(), "preferences.json")}
+	newJob := func(manual string) *aiJob {
+		job := &aiJob{cancel: func() {}, keepVerified: true, manualModel: manual}
+		a.ai.jobs = map[string]*aiJob{conn.ID: job}
+		return job
+	}
+
+	failed := newJob("vision-unavailable")
+	if current, ready := a.readyAIConnection(); !ready || current != conn {
+		t.Fatalf("current connection during switch = %+v, ready=%v", current, ready)
+	}
+	a.finishAIProbe(conn.ID, failed, aiModel{}, errAIModel)
+	if current, ready := a.readyAIConnection(); !ready || current != conn || a.ai.notice == "" {
+		t.Fatalf("current connection after failure = %+v, ready=%v, notice=%q", current, ready, a.ai.notice)
+	}
+	cancelled := newJob("vision-canceled")
+	a.cancelAIProbe(conn.ID)
+	a.finishAIProbe(conn.ID, cancelled, aiModel{ID: "vision-canceled"}, nil)
+	if current, ready := a.readyAIConnection(); !ready || current != conn {
+		t.Fatalf("current connection after cancellation = %+v, ready=%v", current, ready)
+	}
+
+	a.finishAIProbe(conn.ID, newJob("vision-manual"), aiModel{ID: "vision-manual", Effort: "minimal"}, nil)
+	saved, err := loadPreferences(a.prefsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current := saved.AIConnections[0]; current.Model != "vision-manual" || current.ManualModel != "vision-manual" || current.Effort != "minimal" {
+		t.Fatalf("saved manual connection = %+v", current)
+	}
+
+	a.finishAIProbe(conn.ID, newJob(""), aiModel{ID: "vision-auto-new", Effort: "low"}, nil)
+	saved, err = loadPreferences(a.prefsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current := saved.AIConnections[0]; current.Model != "vision-auto-new" || current.ManualModel != "" || saved.ActiveAIConnection != conn.ID {
+		t.Fatalf("saved automatic connection = %+v, active=%q", current, saved.ActiveAIConnection)
+	}
+}
+
 func TestAIConnectionOptionAStructureDisclosureSwapAndFocus(t *testing.T) {
 	prefs := defaultPreferences()
 	prefs.AIConnections = []aiConnection{
@@ -119,6 +210,10 @@ func TestAIConnectionOptionAStructureDisclosureSwapAndFocus(t *testing.T) {
 		prefsPath:    filepath.Join(t.TempDir(), "preferences.json"),
 		permission:   true,
 		settingsPage: settingsAI,
+		ai: aiSettings{modelCatalogs: map[string]*aiModelCatalog{
+			"codex":  {ids: []string{"codex-alternate"}},
+			"openai": {ids: []string{"openai-alternate"}},
+		}},
 	}
 	view := ui.NewTester(a.settingsView, settingsWindowWidth, 640)
 
@@ -143,6 +238,17 @@ func TestAIConnectionOptionAStructureDisclosureSwapAndFocus(t *testing.T) {
 		t.Fatalf("menu buttons should share trailing axis: codex=%.1f openai=%.1f gemini=%.1f",
 			menuCodex.Bounds.X, menuOpenAI.Bounds.X, menuGemini.Bounds.X)
 	}
+	currentPicker, found := view.AccessByRole(ui.RolePopUpButton, localized("Current Model"))
+	if !found || currentPicker.Offscreen || currentPicker.Value != "gpt-5.4" {
+		t.Fatalf("current model select = %+v, found=%v", currentPicker, found)
+	}
+	view.ClickAt(currentPicker.Bounds.X+currentPicker.Bounds.W/2, currentPicker.Bounds.Y+currentPicker.Bounds.H/2)
+	view.Advance(dsDurSelectOpen)
+	if !view.HasText(localized("Automatic Model")) || !view.HasText("codex-alternate") || view.HasText("openai-alternate") {
+		t.Fatalf("current model select should list options from the current connection, got %v", view.Texts())
+	}
+	view.Key(0, ui.KeyEscape)
+	view.Advance(dsDurSelectClose)
 
 	// Inactive non-ready row shows concise warning recovery without Set as Current or false ready.
 	if _, found := view.AccessByRole(ui.RoleButton, localized("Set as Current")+" Google Gemini"); found {
@@ -165,9 +271,17 @@ func TestAIConnectionOptionAStructureDisclosureSwapAndFocus(t *testing.T) {
 	if a.prefs.ActiveAIConnection != "codex" {
 		t.Fatalf("inspecting details must never switch current connection, got active=%q", a.prefs.ActiveAIConnection)
 	}
-	if !view.HasText("https://api.openai.com/v1") || !view.HasText("gpt-5-mini · "+localized("Automatic Model")) {
+	picker, hasPicker := view.AccessByRole(ui.RolePopUpButton, localized("Model"))
+	if !view.HasText("https://api.openai.com/v1") || !hasPicker || picker.Value != "gpt-5-mini" || !view.HasText(localized("Automatic Model")) {
 		t.Fatal("disclosure drawer should reveal safe endpoint and model mode")
 	}
+	view.ClickAt(picker.Bounds.X+picker.Bounds.W/2, picker.Bounds.Y+picker.Bounds.H/2)
+	view.Advance(dsDurSelectOpen)
+	if !view.HasText("openai-alternate") || view.HasText("codex-alternate") {
+		t.Fatal("inspected connection should show its own catalog")
+	}
+	view.Key(0, ui.KeyEscape)
+	view.Advance(dsDurSelectClose)
 
 	// Nested Escape semantics: open Specify Model inside drawer -> first Escape closes form, second closes drawer & restores focus.
 	if err := view.Click(localized("Specify Model")); err != nil {
