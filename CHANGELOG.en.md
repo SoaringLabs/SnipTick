@@ -2,7 +2,7 @@
 
 [简体中文更新记录](CHANGELOG.md)
 
-In the GitHub release description, put the current version's notes under the level-two headings `## English` and `## 简体中文`. SnipTick reads the section that matches its interface language. Use level-three or deeper headings inside each section.
+For the GitHub release description, use the [release body template](docs/release-notes-template.md) and take the English notes from the matching version below.
 
 ## v0.4.0 (Build 6) · 2026-12-08
 
