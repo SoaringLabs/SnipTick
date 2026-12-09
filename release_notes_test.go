@@ -1,9 +1,64 @@
 package main
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
+
+func TestReleaseNotesSelectMarkedLanguage(t *testing.T) {
+	body, err := os.ReadFile("testdata/update-preview.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := githubRelease{
+		Tag:  "v0.4.0",
+		Body: strings.ReplaceAll(string(body)+"\n## English\nLegacy notes.\n", "\n", "\r\n"),
+	}
+	for _, tc := range []struct {
+		locale, intro, headings, otherLanguage string
+	}{
+		{"en-GB", "SnipTick 0.4.0 adds", "### New\r\n\r\n- **Screenshot redaction.**", "截图打码"},
+		{"zh-CN", "SnipTick 0.4.0 新增", "### 新增\r\n\r\n- **截图打码。**", "Screenshot redaction"},
+	} {
+		t.Run(tc.locale, func(t *testing.T) {
+			notes := releaseNotes(release, tc.locale)
+			if !strings.HasPrefix(notes, tc.intro) || !strings.Contains(notes, tc.headings) {
+				t.Fatalf("notes did not preserve localized Markdown: %q", notes)
+			}
+			for _, excluded := range []string{tc.otherLanguage, "Download for Mac", "Install / 安装", "sniptick-release-notes:", "Legacy notes."} {
+				if strings.Contains(notes, excluded) {
+					t.Errorf("notes include %q: %q", excluded, notes)
+				}
+			}
+		})
+	}
+}
+
+func TestReleaseNotesRequiresCompleteLanguageBlock(t *testing.T) {
+	release := githubRelease{Tag: "v999.0.0", Body: `~~~md
+<!-- sniptick-release-notes:en -->
+An example inside a code fence.
+<!-- sniptick-release-notes:end -->
+~~~
+
+<!-- sniptick-release-notes:en -->
+Unfinished English notes.
+
+<!-- sniptick-release-notes:zh-Hans -->
+中文说明。
+<!-- sniptick-release-notes:end -->
+
+## English
+Legacy English notes.
+`}
+	if got := releaseNotes(release, "en"); got != "Legacy English notes." {
+		t.Errorf("English notes = %q, want legacy notes", got)
+	}
+	if got := releaseNotes(release, "zh-Hans"); got != "中文说明。" {
+		t.Errorf("Chinese notes = %q, want marked notes", got)
+	}
+}
 
 func TestReleaseNotesSelectLanguage(t *testing.T) {
 	body := strings.Join([]string{
