@@ -9,6 +9,13 @@
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#ifdef SNP_ENABLE_TEST_SUPPORT
+#include <libproc.h>
+#include <malloc/malloc.h>
+#include <time.h>
+#endif
 #include "native.h"
 #include "redaction.h"
 #include "screenshot_text.h"
@@ -989,24 +996,52 @@ static int WritePNGDataToClipboard(NSData *png) {
     return [board writeObjects:@[item]] ? 1 : 0;
 }
 
-static void AppendBE32(NSMutableData *data, uint32_t value) {
-    uint8_t bytes[4] = {
-        (uint8_t)((value >> 24) & 0xFF),
-        (uint8_t)((value >> 16) & 0xFF),
-        (uint8_t)((value >> 8) & 0xFF),
-        (uint8_t)(value & 0xFF),
-    };
-    [data appendBytes:bytes length:4];
+static size_t SNPPageSize(void) {
+    static size_t pageSize = 0;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        long ps = sysconf(_SC_PAGESIZE);
+        pageSize = (ps > 0) ? (size_t)ps : 16384;
+    });
+    return pageSize;
 }
 
-static void AppendPNGChunk(NSMutableData *data, const char type[4], const void *payload, uint32_t length) {
-    AppendBE32(data, length);
-    [data appendBytes:type length:4];
-    if (length > 0) [data appendBytes:payload length:length];
+static size_t SNPRoundUpPage(size_t n) {
+    size_t ps = SNPPageSize();
+    if (n == 0 || n > SIZE_MAX - (ps - 1)) return 0;
+    return (n + ps - 1) & ~(ps - 1);
+}
+
+static void SNPUnmapDataProvider(void *info, const void *data, size_t size) {
+    (void)size;
+    if (data && info) {
+        munmap((void *)data, (size_t)info);
+    }
+}
+
+static inline void WriteBE32(uint8_t *dst, uint32_t value) {
+    dst[0] = (uint8_t)((value >> 24) & 0xFF);
+    dst[1] = (uint8_t)((value >> 16) & 0xFF);
+    dst[2] = (uint8_t)((value >> 8) & 0xFF);
+    dst[3] = (uint8_t)(value & 0xFF);
+}
+
+static void WritePNGChunk(uint8_t **cursor, const char type[4], const void *payload, uint32_t length) {
+    uint8_t *p = *cursor;
+    WriteBE32(p, length);
+    p += 4;
+    memcpy(p, type, 4);
+    p += 4;
+    if (length > 0) {
+        memcpy(p, payload, length);
+        p += length;
+    }
     uLong crc = crc32(0L, Z_NULL, 0);
     crc = crc32(crc, (const Bytef *)type, 4);
     if (length > 0) crc = crc32(crc, (const Bytef *)payload, length);
-    AppendBE32(data, (uint32_t)crc);
+    WriteBE32(p, (uint32_t)crc);
+    p += 4;
+    *cursor = p;
 }
 
 static NSData *ImageIOPNGData(CGImageRef image) {
@@ -1069,13 +1104,178 @@ static BOOL Resolve32BitPixelLayout(CGBitmapInfo bitmapInfo, SNPPixelLayout *out
     return NO;
 }
 
+static inline uint8_t UnpremultiplyChannel(uint8_t c, uint8_t a) {
+    uint32_t v = ((uint32_t)c * 255u + (uint32_t)(a >> 1)) / (uint32_t)a;
+    return (uint8_t)(v > 255u ? 255u : v);
+}
+
+static void FilterSubRows(const uint8_t *base, size_t srcBpr, size_t yStart, size_t rows,
+                          size_t width, size_t rowBytes, SNPPixelLayout layout,
+                          BOOL fastBGRAOpaque, BOOL fastBGRAPremul, uint8_t *dstBuf) {
+    if (fastBGRAOpaque) {
+        for (size_t i = 0; i < rows; i++) {
+            const uint8_t *src = base + (yStart + i) * srcBpr;
+            uint8_t *f = dstBuf + i * rowBytes;
+            f[0] = 1; // Sub filter
+            uint8_t *dst = f + 1;
+            uint8_t pr = 0, pg = 0, pb = 0;
+            for (size_t x = 0; x < width; x++) {
+                uint8_t b = src[0], g = src[1], r = src[2];
+                dst[0] = (uint8_t)(r - pr);
+                dst[1] = (uint8_t)(g - pg);
+                dst[2] = (uint8_t)(b - pb);
+                pr = r; pg = g; pb = b;
+                src += 4;
+                dst += 3;
+            }
+        }
+    } else if (fastBGRAPremul) {
+        for (size_t i = 0; i < rows; i++) {
+            const uint8_t *src = base + (yStart + i) * srcBpr;
+            uint8_t *f = dstBuf + i * rowBytes;
+            f[0] = 1; // Sub filter
+            uint8_t *dst = f + 1;
+            uint8_t pr = 0, pg = 0, pb = 0, pa = 0;
+            for (size_t x = 0; x < width; x++) {
+                uint8_t b = src[0], g = src[1], r = src[2], a = src[3];
+                if (a == 0) {
+                    r = 0; g = 0; b = 0;
+                } else if (a < 255) {
+                    r = UnpremultiplyChannel(r, a);
+                    g = UnpremultiplyChannel(g, a);
+                    b = UnpremultiplyChannel(b, a);
+                }
+                dst[0] = (uint8_t)(r - pr);
+                dst[1] = (uint8_t)(g - pg);
+                dst[2] = (uint8_t)(b - pb);
+                dst[3] = (uint8_t)(a - pa);
+                pr = r; pg = g; pb = b; pa = a;
+                src += 4;
+                dst += 4;
+            }
+        }
+    } else if (layout.isOpaque) {
+        for (size_t i = 0; i < rows; i++) {
+            const uint8_t *src = base + (yStart + i) * srcBpr;
+            uint8_t *f = dstBuf + i * rowBytes;
+            f[0] = 1;
+            uint8_t *dst = f + 1;
+            uint8_t pr = 0, pg = 0, pb = 0;
+            for (size_t x = 0; x < width; x++) {
+                uint8_t r = src[layout.rOff], g = src[layout.gOff], b = src[layout.bOff];
+                dst[0] = (uint8_t)(r - pr);
+                dst[1] = (uint8_t)(g - pg);
+                dst[2] = (uint8_t)(b - pb);
+                pr = r; pg = g; pb = b;
+                src += 4;
+                dst += 3;
+            }
+        }
+    } else {
+        for (size_t i = 0; i < rows; i++) {
+            const uint8_t *src = base + (yStart + i) * srcBpr;
+            uint8_t *f = dstBuf + i * rowBytes;
+            f[0] = 1;
+            uint8_t *dst = f + 1;
+            uint8_t pr = 0, pg = 0, pb = 0, pa = 0;
+            for (size_t x = 0; x < width; x++) {
+                uint8_t r = src[layout.rOff], g = src[layout.gOff], b = src[layout.bOff], a = src[layout.aOff];
+                if (layout.isPremultiplied) {
+                    if (a == 0) {
+                        r = 0; g = 0; b = 0;
+                    } else if (a < 255) {
+                        r = UnpremultiplyChannel(r, a);
+                        g = UnpremultiplyChannel(g, a);
+                        b = UnpremultiplyChannel(b, a);
+                    }
+                }
+                dst[0] = (uint8_t)(r - pr);
+                dst[1] = (uint8_t)(g - pg);
+                dst[2] = (uint8_t)(b - pb);
+                dst[3] = (uint8_t)(a - pa);
+                pr = r; pg = g; pb = b; pa = a;
+                src += 4;
+                dst += 4;
+            }
+        }
+    }
+}
+
+#define SNP_PNG_MMAP_THRESHOLD ((size_t)(256 * 1024))
+#define SNP_PNG_OVERFLOW_CHUNK ((size_t)(256 * 1024))
+#define SNP_PNG_FILTER_BATCH   ((size_t)(64 * 1024))
+
 typedef struct {
-    uint8_t *buf;
+    uint8_t *data;
     size_t len;
+    size_t allocSize;
+    BOOL isMapped;
+} SNPPNGChunk;
+
+typedef struct {
+    SNPPNGChunk *chunks;
+    size_t chunkCount;
+    size_t chunkCap;
+    size_t totalLen;
     uLong adler;
+    uLong crc;
     size_t rawLen;
     BOOL ok;
 } SNPPNGStripe;
+
+static void SNPFreeChunk(SNPPNGChunk *chunk) {
+    if (!chunk || !chunk->data) return;
+    if (chunk->isMapped) {
+        munmap(chunk->data, chunk->allocSize);
+    } else {
+        free(chunk->data);
+    }
+    chunk->data = NULL;
+    chunk->len = 0;
+    chunk->allocSize = 0;
+    chunk->isMapped = NO;
+}
+
+static void SNPFreeStripe(SNPPNGStripe *stripe) {
+    if (!stripe) return;
+    for (size_t i = 0; i < stripe->chunkCount; i++) {
+        SNPFreeChunk(&stripe->chunks[i]);
+    }
+    free(stripe->chunks);
+    stripe->chunks = NULL;
+    stripe->chunkCount = 0;
+    stripe->chunkCap = 0;
+    stripe->totalLen = 0;
+}
+
+static SNPPNGChunk *SNPStripeAllocChunk(SNPPNGStripe *stripe, size_t minCap) {
+    if (stripe->chunkCount == stripe->chunkCap) {
+        size_t nextCap = stripe->chunkCap ? stripe->chunkCap * 2 : 8;
+        SNPPNGChunk *grown = realloc(stripe->chunks, nextCap * sizeof(SNPPNGChunk));
+        if (!grown) return NULL;
+        stripe->chunks = grown;
+        stripe->chunkCap = nextCap;
+    }
+    uint8_t *mem = NULL;
+    size_t allocSize = 0;
+    BOOL isMapped = NO;
+    if (stripe->chunkCount == 0 && minCap < SNP_PNG_MMAP_THRESHOLD) {
+        allocSize = minCap;
+        mem = malloc(allocSize);
+        if (!mem) return NULL;
+    } else {
+        size_t req = MAX(minCap, SNP_PNG_OVERFLOW_CHUNK);
+        allocSize = SNPRoundUpPage(req);
+        if (allocSize == 0) return NULL;
+        void *mapped = mmap(NULL, allocSize, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+        if (mapped == MAP_FAILED) return NULL;
+        mem = (uint8_t *)mapped;
+        isMapped = YES;
+    }
+    SNPPNGChunk *chunk = &stripe->chunks[stripe->chunkCount++];
+    *chunk = (SNPPNGChunk){mem, 0, allocSize, isMapped};
+    return chunk;
+}
 
 static NSData *FastPNGData(CGImageRef image) {
     size_t width = CGImageGetWidth(image);
@@ -1097,7 +1297,8 @@ static NSData *FastPNGData(CGImageRef image) {
     CFDataRef rawData = CGDataProviderCopyData(provider);
     if (!rawData) return nil;
     size_t requiredBytes = (height - 1) * srcBpr + width * 4;
-    if ((size_t)CFDataGetLength(rawData) < requiredBytes) {
+    CFIndex rawDataLen = CFDataGetLength(rawData);
+    if (rawDataLen < 0 || (size_t)rawDataLen < requiredBytes) {
         CFRelease(rawData);
         return nil;
     }
@@ -1128,128 +1329,97 @@ static NSData *FastPNGData(CGImageRef image) {
         size_t rows = y1 - y0;
         size_t rawLen = rowBytes * rows;
         if (rawLen > (size_t)UINT32_MAX) return;
-        uint8_t *filtered = malloc(rawLen);
-        if (!filtered) return;
 
-        if (fastBGRAOpaque) {
-            for (size_t i = 0; i < rows; i++) {
-                const uint8_t *src = base + (y0 + i) * srcBpr;
-                uint8_t *f = filtered + i * rowBytes;
-                f[0] = 1; // Sub filter
-                uint8_t *dst = f + 1;
-                uint8_t pr = 0, pg = 0, pb = 0;
-                for (size_t x = 0; x < width; x++) {
-                    uint8_t b = src[0], g = src[1], r = src[2];
-                    dst[0] = (uint8_t)(r - pr);
-                    dst[1] = (uint8_t)(g - pg);
-                    dst[2] = (uint8_t)(b - pb);
-                    pr = r; pg = g; pb = b;
-                    src += 4;
-                    dst += 3;
-                }
-            }
-        } else if (fastBGRAPremul) {
-            for (size_t i = 0; i < rows; i++) {
-                const uint8_t *src = base + (y0 + i) * srcBpr;
-                uint8_t *f = filtered + i * rowBytes;
-                f[0] = 1; // Sub filter
-                uint8_t *dst = f + 1;
-                uint8_t pr = 0, pg = 0, pb = 0, pa = 0;
-                for (size_t x = 0; x < width; x++) {
-                    uint8_t b = src[0], g = src[1], r = src[2], a = src[3];
-                    if (a == 0) {
-                        r = 0; g = 0; b = 0;
-                    } else if (a < 255) {
-                        uint32_t half = a >> 1;
-                        r = (uint8_t)MIN(255u, ((uint32_t)r * 255u + half) / a);
-                        g = (uint8_t)MIN(255u, ((uint32_t)g * 255u + half) / a);
-                        b = (uint8_t)MIN(255u, ((uint32_t)b * 255u + half) / a);
-                    }
-                    dst[0] = (uint8_t)(r - pr);
-                    dst[1] = (uint8_t)(g - pg);
-                    dst[2] = (uint8_t)(b - pb);
-                    dst[3] = (uint8_t)(a - pa);
-                    pr = r; pg = g; pb = b; pa = a;
-                    src += 4;
-                    dst += 4;
-                }
-            }
-        } else if (layout.isOpaque) {
-            for (size_t i = 0; i < rows; i++) {
-                const uint8_t *src = base + (y0 + i) * srcBpr;
-                uint8_t *f = filtered + i * rowBytes;
-                f[0] = 1;
-                uint8_t *dst = f + 1;
-                uint8_t pr = 0, pg = 0, pb = 0;
-                for (size_t x = 0; x < width; x++) {
-                    uint8_t r = src[layout.rOff], g = src[layout.gOff], b = src[layout.bOff];
-                    dst[0] = (uint8_t)(r - pr);
-                    dst[1] = (uint8_t)(g - pg);
-                    dst[2] = (uint8_t)(b - pb);
-                    pr = r; pg = g; pb = b;
-                    src += 4;
-                    dst += 3;
-                }
-            }
-        } else {
-            for (size_t i = 0; i < rows; i++) {
-                const uint8_t *src = base + (y0 + i) * srcBpr;
-                uint8_t *f = filtered + i * rowBytes;
-                f[0] = 1;
-                uint8_t *dst = f + 1;
-                uint8_t pr = 0, pg = 0, pb = 0, pa = 0;
-                for (size_t x = 0; x < width; x++) {
-                    uint8_t r = src[layout.rOff], g = src[layout.gOff], b = src[layout.bOff], a = src[layout.aOff];
-                    if (layout.isPremultiplied) {
-                        if (a == 0) {
-                            r = 0; g = 0; b = 0;
-                        } else if (a < 255) {
-                            uint32_t half = a >> 1;
-                            r = (uint8_t)MIN(255u, ((uint32_t)r * 255u + half) / a);
-                            g = (uint8_t)MIN(255u, ((uint32_t)g * 255u + half) / a);
-                            b = (uint8_t)MIN(255u, ((uint32_t)b * 255u + half) / a);
-                        }
-                    }
-                    dst[0] = (uint8_t)(r - pr);
-                    dst[1] = (uint8_t)(g - pg);
-                    dst[2] = (uint8_t)(b - pb);
-                    dst[3] = (uint8_t)(a - pa);
-                    pr = r; pg = g; pb = b; pa = a;
-                    src += 4;
-                    dst += 4;
-                }
-            }
-        }
+        // Stream rows through an L1/L2-resident filter batch buffer instead of allocating
+        // a full-stripe filtered buffer and a full deflateBound output buffer up front.
+        size_t batchRows = MAX((size_t)1, SNP_PNG_FILTER_BATCH / rowBytes);
+        if (batchRows > rows) batchRows = rows;
+        uint8_t *batchBuf = malloc(batchRows * rowBytes);
+        if (!batchBuf) return;
 
-        uLong adler = adler32(1L, filtered, (uInt)rawLen);
         z_stream zs;
         memset(&zs, 0, sizeof(zs));
         if (deflateInit2(&zs, 2, Z_DEFLATED, -15, 8, Z_DEFAULT_STRATEGY) != Z_OK) {
-            free(filtered);
+            free(batchBuf);
             return;
         }
-        uLong bound = deflateBound(&zs, (uLong)rawLen) + 16;
-        uint8_t *comp = malloc(bound);
-        if (!comp) {
+
+        SNPPNGStripe st = {0};
+        st.adler = 1L;
+        st.crc = 0L;
+        st.rawLen = rawLen;
+        size_t firstCap = MIN((size_t)(64 * 1024), MAX((size_t)4096, rawLen / 8 + 128));
+        SNPPNGChunk *cur = SNPStripeAllocChunk(&st, firstCap);
+        if (!cur) {
             deflateEnd(&zs);
-            free(filtered);
+            free(batchBuf);
+            SNPFreeStripe(&st);
             return;
         }
-        zs.next_in = filtered;
-        zs.avail_in = (uInt)rawLen;
-        zs.next_out = comp;
-        zs.avail_out = (uInt)bound;
+
         BOOL isLast = (s == stripes - 1);
-        int zret = deflate(&zs, isLast ? Z_FINISH : Z_SYNC_FLUSH);
-        BOOL ok = (isLast ? (zret == Z_STREAM_END) : (zret == Z_OK)) && zs.avail_in == 0;
-        size_t compLen = zs.total_out;
+        BOOL failed = NO;
+        for (size_t rowOff = 0; rowOff < rows && !failed; ) {
+            size_t n = MIN(batchRows, rows - rowOff);
+            size_t inLen = n * rowBytes;
+            FilterSubRows(base, srcBpr, y0 + rowOff, n, width, rowBytes,
+                          layout, fastBGRAOpaque, fastBGRAPremul, batchBuf);
+            st.adler = adler32(st.adler, batchBuf, (uInt)inLen);
+            rowOff += n;
+
+            BOOL lastBatch = (rowOff == rows);
+            int flush = lastBatch ? (isLast ? Z_FINISH : Z_SYNC_FLUSH) : Z_NO_FLUSH;
+            zs.next_in = batchBuf;
+            zs.avail_in = (uInt)inLen;
+
+            for (;;) {
+                if (cur->len == cur->allocSize) {
+                    if (cur->len > 0) {
+                        st.crc = crc32(st.crc, cur->data, (uInt)cur->len);
+                        st.totalLen += cur->len;
+                    }
+                    cur = SNPStripeAllocChunk(&st, SNP_PNG_OVERFLOW_CHUNK);
+                    if (!cur) {
+                        failed = YES;
+                        break;
+                    }
+                }
+                size_t avail = cur->allocSize - cur->len;
+                zs.next_out = cur->data + cur->len;
+                zs.avail_out = (uInt)MIN(avail, (size_t)UINT_MAX);
+                uInt beforeOut = zs.avail_out;
+                int zret = deflate(&zs, flush);
+                cur->len += (size_t)(beforeOut - zs.avail_out);
+
+                if (flush == Z_FINISH) {
+                    if (zret == Z_STREAM_END) break;
+                    if (zret != Z_OK && zret != Z_BUF_ERROR) { failed = YES; break; }
+                    if (zret == Z_BUF_ERROR && cur->len < cur->allocSize) { failed = YES; break; }
+                } else if (flush == Z_SYNC_FLUSH) {
+                    if (zret != Z_OK && zret != Z_BUF_ERROR) { failed = YES; break; }
+                    if (zs.avail_in == 0 && zs.avail_out > 0) break;
+                    if (zret == Z_BUF_ERROR && zs.avail_in == 0 && cur->len < cur->allocSize) { failed = YES; break; }
+                } else {
+                    if (zret != Z_OK && zret != Z_BUF_ERROR) { failed = YES; break; }
+                    if (zs.avail_in == 0) break;
+                    if (zret == Z_BUF_ERROR && cur->len < cur->allocSize) { failed = YES; break; }
+                }
+            }
+        }
+
+        if (!failed && cur->len > 0) {
+            st.crc = crc32(st.crc, cur->data, (uInt)cur->len);
+            st.totalLen += cur->len;
+        }
+        BOOL totalMatches = (!failed && zs.avail_in == 0 && st.totalLen == (size_t)zs.total_out);
         deflateEnd(&zs);
-        free(filtered);
-        if (!ok) {
-            free(comp);
+        free(batchBuf);
+        if (!totalMatches) {
+            SNPFreeStripe(&st);
             return;
         }
-        outs[s] = (SNPPNGStripe){comp, compLen, adler, rawLen, YES};
+        st.ok = YES;
+        outs[s] = st;
     };
 
     if (stripes == 1) {
@@ -1259,40 +1429,40 @@ static NSData *FastPNGData(CGImageRef image) {
     }
     CFRelease(rawData);
 
+    // Standard zlib header for deflate, 32K window, fast compression (0x785E % 31 == 0).
+    static const uint8_t zlibHeader[2] = {0x78, 0x5E};
     BOOL allOK = YES;
     size_t idatLen = 2 + 4; // zlib header + Adler-32 trailer
     uLong totalAdler = 1L;
+    uLong idatCRC = crc32(0L, Z_NULL, 0);
+    idatCRC = crc32(idatCRC, (const Bytef *)"IDAT", 4);
+    idatCRC = crc32(idatCRC, zlibHeader, 2);
     for (size_t s = 0; s < stripes; s++) {
-        if (!outs[s].ok) {
+        if (!outs[s].ok || outs[s].totalLen > (size_t)INT32_MAX - idatLen) {
             allOK = NO;
             break;
         }
-        idatLen += outs[s].len;
+        idatLen += outs[s].totalLen;
         totalAdler = adler32_combine(totalAdler, outs[s].adler, (z_off_t)outs[s].rawLen);
+        idatCRC = crc32_combine(idatCRC, outs[s].crc, (z_off_t)outs[s].totalLen);
     }
-    if (!allOK || idatLen > (size_t)UINT32_MAX) {
-        for (size_t s = 0; s < stripes; s++) free(outs[s].buf);
+    if (!allOK) {
+        for (size_t s = 0; s < stripes; s++) SNPFreeStripe(&outs[s]);
         free(outs);
         return nil;
     }
 
-    NSMutableData *png = [NSMutableData dataWithCapacity:idatLen + 256];
-    static const uint8_t signature[8] = {137, 80, 78, 71, 13, 10, 26, 10};
-    [png appendBytes:signature length:8];
-    uint8_t ihdr[13] = {
-        (uint8_t)((width >> 24) & 0xFF), (uint8_t)((width >> 16) & 0xFF),
-        (uint8_t)((width >> 8) & 0xFF), (uint8_t)(width & 0xFF),
-        (uint8_t)((height >> 24) & 0xFF), (uint8_t)((height >> 16) & 0xFF),
-        (uint8_t)((height >> 8) & 0xFF), (uint8_t)(height & 0xFF),
-        8, (uint8_t)(layout.isOpaque ? 2 : 6), 0, 0, 0
-    };
-    AppendPNGChunk(png, "IHDR", ihdr, 13);
-
+    // Prepare sRGB or iCCP chunk before allocating the output buffer so we size it
+    // once to the exact PNG length (avoiding NSMutableData reallocations on wide-gamut ICC).
+    BOOL hasSRGB = NO;
+    uint8_t *iccpPayload = NULL;
+    uint32_t iccpPayloadLen = 0;
+    size_t colorChunkTotal = 0;
     if (colorSpace) {
         CFStringRef csName = CGColorSpaceGetName(colorSpace);
         if (csName && CFEqual(csName, kCGColorSpaceSRGB)) {
-            uint8_t intent = 0;
-            AppendPNGChunk(png, "sRGB", &intent, 1);
+            hasSRGB = YES;
+            colorChunkTotal = 12 + 1;
         } else {
             CFDataRef icc = CGColorSpaceCopyICCData(colorSpace);
             if (icc) {
@@ -1301,14 +1471,17 @@ static NSData *FastPNGData(CGImageRef image) {
                     uLongf zLen = compressBound((uLong)iccLen);
                     static const char profileName[] = "ICC Profile";
                     size_t headerLen = sizeof(profileName) + 1; // name + NUL + compression method 0
-                    uint8_t *iccp = malloc(headerLen + zLen);
-                    if (iccp) {
-                        memcpy(iccp, profileName, sizeof(profileName));
-                        iccp[sizeof(profileName)] = 0;
-                        if (compress2(iccp + headerLen, &zLen, CFDataGetBytePtr(icc), (uLong)iccLen, 6) == Z_OK) {
-                            AppendPNGChunk(png, "iCCP", iccp, (uint32_t)(headerLen + zLen));
+                    iccpPayload = malloc(headerLen + zLen);
+                    if (iccpPayload) {
+                        memcpy(iccpPayload, profileName, sizeof(profileName));
+                        iccpPayload[sizeof(profileName)] = 0;
+                        if (compress2(iccpPayload + headerLen, &zLen, CFDataGetBytePtr(icc), (uLong)iccLen, 6) == Z_OK) {
+                            iccpPayloadLen = (uint32_t)(headerLen + zLen);
+                            colorChunkTotal = 12 + (size_t)iccpPayloadLen;
+                        } else {
+                            free(iccpPayload);
+                            iccpPayload = NULL;
                         }
-                        free(iccp);
                     }
                 }
                 CFRelease(icc);
@@ -1316,31 +1489,101 @@ static NSData *FastPNGData(CGImageRef image) {
         }
     }
 
-    AppendBE32(png, (uint32_t)idatLen);
-    [png appendBytes:"IDAT" length:4];
-    uLong idatCRC = crc32(0L, Z_NULL, 0);
-    idatCRC = crc32(idatCRC, (const Bytef *)"IDAT", 4);
-    // Standard zlib header for deflate, 32K window, fast compression (0x785E % 31 == 0).
-    static const uint8_t zlibHeader[2] = {0x78, 0x5E};
-    [png appendBytes:zlibHeader length:2];
-    idatCRC = crc32(idatCRC, zlibHeader, 2);
+    // Signature (8) + IHDR (25) + color chunk + IDAT (12 + idatLen) + IEND (12).
+    size_t overhead = 8 + 25 + colorChunkTotal + 12 + 12;
+    if (idatLen > (size_t)INT_MAX - overhead) {
+        free(iccpPayload);
+        for (size_t s = 0; s < stripes; s++) SNPFreeStripe(&outs[s]);
+        free(outs);
+        return nil;
+    }
+    size_t totalLen = overhead + idatLen;
+
+    uint8_t *pngBuf = NULL;
+    size_t mappedLen = 0;
+    BOOL outputMapped = (totalLen >= SNP_PNG_MMAP_THRESHOLD);
+    if (outputMapped) {
+        mappedLen = SNPRoundUpPage(totalLen);
+        if (mappedLen > 0) {
+            void *mapped = mmap(NULL, mappedLen, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+            if (mapped != MAP_FAILED) pngBuf = (uint8_t *)mapped;
+        }
+    } else {
+        pngBuf = malloc(totalLen);
+    }
+    if (!pngBuf) {
+        free(iccpPayload);
+        for (size_t s = 0; s < stripes; s++) SNPFreeStripe(&outs[s]);
+        free(outs);
+        return nil;
+    }
+
+    uint8_t *p = pngBuf;
+    static const uint8_t signature[8] = {137, 80, 78, 71, 13, 10, 26, 10};
+    memcpy(p, signature, 8);
+    p += 8;
+
+    uint8_t ihdr[13] = {
+        (uint8_t)((width >> 24) & 0xFF), (uint8_t)((width >> 16) & 0xFF),
+        (uint8_t)((width >> 8) & 0xFF), (uint8_t)(width & 0xFF),
+        (uint8_t)((height >> 24) & 0xFF), (uint8_t)((height >> 16) & 0xFF),
+        (uint8_t)((height >> 8) & 0xFF), (uint8_t)(height & 0xFF),
+        8, (uint8_t)(layout.isOpaque ? 2 : 6), 0, 0, 0
+    };
+    WritePNGChunk(&p, "IHDR", ihdr, 13);
+
+    if (hasSRGB) {
+        uint8_t intent = 0;
+        WritePNGChunk(&p, "sRGB", &intent, 1);
+    } else if (iccpPayload) {
+        WritePNGChunk(&p, "iCCP", iccpPayload, iccpPayloadLen);
+        free(iccpPayload);
+        iccpPayload = NULL;
+    }
+
+    WriteBE32(p, (uint32_t)idatLen);
+    p += 4;
+    memcpy(p, "IDAT", 4);
+    p += 4;
+    memcpy(p, zlibHeader, 2);
+    p += 2;
     for (size_t s = 0; s < stripes; s++) {
-        [png appendBytes:outs[s].buf length:outs[s].len];
-        idatCRC = crc32(idatCRC, outs[s].buf, (uInt)outs[s].len);
-        free(outs[s].buf);
+        for (size_t c = 0; c < outs[s].chunkCount; c++) {
+            SNPPNGChunk *chunk = &outs[s].chunks[c];
+            if (chunk->len > 0) {
+                memcpy(p, chunk->data, chunk->len);
+                p += chunk->len;
+            }
+            // Immediately release each chunk as its bytes are copied into the
+            // demand-paged output buffer so at most one chunk overlaps in RAM.
+            SNPFreeChunk(chunk);
+        }
+        free(outs[s].chunks);
     }
     free(outs);
+
     uint8_t adlerBytes[4] = {
         (uint8_t)((totalAdler >> 24) & 0xFF),
         (uint8_t)((totalAdler >> 16) & 0xFF),
         (uint8_t)((totalAdler >> 8) & 0xFF),
         (uint8_t)(totalAdler & 0xFF),
     };
-    [png appendBytes:adlerBytes length:4];
+    memcpy(p, adlerBytes, 4);
+    p += 4;
     idatCRC = crc32(idatCRC, adlerBytes, 4);
-    AppendBE32(png, (uint32_t)idatCRC);
-    AppendPNGChunk(png, "IEND", NULL, 0);
-    return png;
+    WriteBE32(p, (uint32_t)idatCRC);
+    p += 4;
+    WritePNGChunk(&p, "IEND", NULL, 0);
+
+    if (outputMapped) {
+        return [[NSData alloc] initWithBytesNoCopy:pngBuf
+                                            length:totalLen
+                                       deallocator:^(void *bytes, NSUInteger length) {
+                                           (void)length;
+                                           munmap(bytes, mappedLen);
+                                       }];
+    }
+    return [[NSData alloc] initWithBytesNoCopy:pngBuf length:totalLen freeWhenDone:YES];
 }
 
 static NSData *PNGData(CGImageRef image) {
@@ -1394,14 +1637,46 @@ static CGImageRef CopyImageWithMarkupAndRedactions(CGImageRef original,
     if (outlines.count > 0 && (!isfinite(imageShortSide) || imageShortSide <= 0)) return NULL;
     size_t width = CGImageGetWidth(original);
     size_t height = CGImageGetHeight(original);
+    if (width == 0 || height == 0) return NULL;
     CGColorSpaceRef sRGB = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     if (!sRGB) return NULL;
     CGColorSpaceRef space = CGImageGetColorSpace(original);
     if (!space || CGColorSpaceGetModel(space) != kCGColorSpaceModelRGB) space = sRGB;
     size_t depth = CGImageGetBitsPerComponent(original) > 8 ? 16 : 8;
-    CGContextRef context = CGBitmapContextCreate(NULL, width, height, depth, 0, space,
-        (CGBitmapInfo)(kCGImageAlphaPremultipliedLast | (depth == 16 ? kCGBitmapByteOrder16Host : kCGBitmapByteOrder32Big)));
+    // Outlines and redactions are fully opaque; preserve opacity on 8-bit opaque sources
+    // so FastPNGData keeps 3-channel RGB encoding instead of bloating to 4-channel RGBA.
+    CGImageAlphaInfo origAlpha = CGImageGetAlphaInfo(original);
+    BOOL isOpaque8 = (depth == 8) &&
+        (origAlpha == kCGImageAlphaNone ||
+         origAlpha == kCGImageAlphaNoneSkipFirst ||
+         origAlpha == kCGImageAlphaNoneSkipLast);
+    CGBitmapInfo bitmapInfo = isOpaque8
+        ? (CGBitmapInfo)(kCGImageAlphaNoneSkipFirst | kCGBitmapByteOrder32Little)
+        : (CGBitmapInfo)(kCGImageAlphaPremultipliedLast | (depth == 16 ? kCGBitmapByteOrder16Host : kCGBitmapByteOrder32Big));
+
+    size_t bytesPerPixel = (depth == 16) ? 8 : 4;
+    size_t bpr = 0;
+    size_t byteCount = 0;
+    if (width <= (SIZE_MAX - 15) / bytesPerPixel) {
+        bpr = (width * bytesPerPixel + 15) & ~(size_t)15;
+        if (bpr > 0 && height <= SIZE_MAX / bpr) {
+            byteCount = bpr * height;
+        }
+    }
+
+    void *mappedBuf = NULL;
+    size_t mappedLen = 0;
+    if (byteCount >= SNP_PNG_MMAP_THRESHOLD) {
+        mappedLen = SNPRoundUpPage(byteCount);
+        if (mappedLen > 0) {
+            void *mapped = mmap(NULL, mappedLen, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+            if (mapped != MAP_FAILED) mappedBuf = mapped;
+        }
+    }
+
+    CGContextRef context = CGBitmapContextCreate(mappedBuf, width, height, depth, mappedBuf ? bpr : 0, space, bitmapInfo);
     if (!context) {
+        if (mappedBuf) munmap(mappedBuf, mappedLen);
         CGColorSpaceRelease(sRGB);
         return NULL;
     }
@@ -1416,6 +1691,7 @@ static CGImageRef CopyImageWithMarkupAndRedactions(CGImageRef original,
         for (SNPMarkupOutline *outline in outlines) {
             if (!DrawMarkupOutline(context, sRGB, imageSize, pixelsPerPoint, outline)) {
                 CGContextRelease(context);
+                if (mappedBuf) munmap(mappedBuf, mappedLen);
                 CGColorSpaceRelease(sRGB);
                 return NULL;
             }
@@ -1424,12 +1700,26 @@ static CGImageRef CopyImageWithMarkupAndRedactions(CGImageRef original,
 
     if (redactions.count > 0 && !SNPDrawRedactionMarks(context, original, sRGB, imageSize, redactions)) {
         CGContextRelease(context);
+        if (mappedBuf) munmap(mappedBuf, mappedLen);
         CGColorSpaceRelease(sRGB);
         return NULL;
     }
 
-    CGImageRef marked = CGBitmapContextCreateImage(context);
-    CGContextRelease(context);
+    CGImageRef marked = NULL;
+    if (mappedBuf) {
+        CGContextRelease(context);
+        CGDataProviderRef provider = CGDataProviderCreateWithData((void *)mappedLen, mappedBuf, byteCount, SNPUnmapDataProvider);
+        if (provider) {
+            marked = CGImageCreate(width, height, depth, bytesPerPixel * 8, bpr, space, bitmapInfo,
+                                   provider, NULL, false, kCGRenderingIntentDefault);
+            CGDataProviderRelease(provider);
+        } else {
+            munmap(mappedBuf, mappedLen);
+        }
+    } else {
+        marked = CGBitmapContextCreateImage(context);
+        CGContextRelease(context);
+    }
     CGColorSpaceRelease(sRGB);
     return marked;
 }
@@ -1671,6 +1961,267 @@ int SNPVerifyImageIODecodesPNG(const void *bytes, size_t len, int wantWidth, int
     CGImageRelease(img);
     return ok;
 }
+
+void *SNPCopyCustomTestPNG(const void *pixels, size_t pixelLen,
+                           int width, int height, int bytesPerRow,
+                           uint32_t bitmapInfo, int colorSpaceKind,
+                           int cropX, int cropY, int cropW, int cropH,
+                           bool allowImageIOFallback, size_t *outLen) {
+    if (outLen) *outLen = 0;
+    if (!pixels || pixelLen == 0 || width <= 0 || height <= 0 || bytesPerRow <= 0) return NULL;
+    @autoreleasepool {
+        CGColorSpaceRef cs = NULL;
+        size_t bpc = 8;
+        size_t bpp = 32;
+        switch (colorSpaceKind) {
+            case 0:
+                cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+                break;
+            case 1:
+                cs = CGColorSpaceCreateWithName(kCGColorSpaceDisplayP3);
+                break;
+            case 2:
+                cs = CGColorSpaceCreateWithName(kCGColorSpaceGenericRGBLinear);
+                break;
+            case 3:
+                cs = CGColorSpaceCreateDeviceRGB();
+                break;
+            case 4:
+                cs = CGColorSpaceCreateWithName(kCGColorSpaceGenericGrayGamma2_2);
+                bpc = 8;
+                bpp = 8;
+                break;
+            case 5:
+                cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+                bpc = 16;
+                bpp = 64;
+                break;
+            case 6:
+                cs = CGColorSpaceCreateWithName(kCGColorSpaceExtendedSRGB);
+                bpc = 32;
+                bpp = 128;
+                break;
+            case 7:
+                cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+                bpc = 8;
+                bpp = 24;
+                break;
+            default:
+                return NULL;
+        }
+        CFDataRef data = CFDataCreate(NULL, (const UInt8 *)pixels, (CFIndex)pixelLen);
+        if (!data) {
+            if (cs) CGColorSpaceRelease(cs);
+            return NULL;
+        }
+        CGDataProviderRef provider = CGDataProviderCreateWithCFData(data);
+        CFRelease(data);
+        if (!provider) {
+            if (cs) CGColorSpaceRelease(cs);
+            return NULL;
+        }
+        CGImageRef img = CGImageCreate((size_t)width, (size_t)height, bpc, bpp, (size_t)bytesPerRow,
+                                       cs, (CGBitmapInfo)bitmapInfo, provider, NULL, false, kCGRenderingIntentDefault);
+        CGDataProviderRelease(provider);
+        if (cs) CGColorSpaceRelease(cs);
+        if (!img) return NULL;
+
+        if (cropW > 0 && cropH > 0) {
+            CGImageRef cropped = CGImageCreateWithImageInRect(img, CGRectMake(cropX, cropY, cropW, cropH));
+            CGImageRelease(img);
+            if (!cropped) return NULL;
+            img = cropped;
+        }
+
+        NSData *png = allowImageIOFallback ? PNGData(img) : FastPNGData(img);
+        CGImageRelease(img);
+        if (png.length == 0) return NULL;
+        void *copy = malloc(png.length);
+        if (!copy) return NULL;
+        memcpy(copy, png.bytes, png.length);
+        if (outLen) *outLen = png.length;
+        return copy;
+    }
+}
+
+static CGImageRef CreateBenchmarkCGImage(int pattern, size_t w, size_t h) {
+    BOOL premul = (pattern == 3 || pattern == 4);
+    BOOL displayP3 = (pattern == 1 || pattern == 3 || pattern == 4);
+    CGColorSpaceRef cs = CGColorSpaceCreateWithName(displayP3 ? kCGColorSpaceDisplayP3 : kCGColorSpaceSRGB);
+    CGBitmapInfo info = (premul ? kCGImageAlphaPremultipliedFirst : kCGImageAlphaNoneSkipFirst) | kCGBitmapByteOrder32Little;
+    CGContextRef ctx = CGBitmapContextCreate(NULL, w, h, 8, w * 4, cs, info);
+    CGColorSpaceRelease(cs);
+    if (!ctx) return NULL;
+    uint8_t *buf = (uint8_t *)CGBitmapContextGetData(ctx);
+    uint64_t rng = 0x9E3779B97F4A7C15ULL ^ ((uint64_t)w << 16) ^ (uint64_t)h ^ ((uint64_t)pattern << 48);
+
+    for (size_t y = 0; y < h; y++) {
+        uint8_t *row = buf + y * w * 4;
+        if (pattern == 0 || pattern == 3) {
+            // Synthetic UI-like desktop: solid panels, subtle header gradient, thin text-like bands.
+            uint8_t bg = (y < 64) ? (uint8_t)(240 - y / 4) : 246;
+            for (size_t x = 0; x < w; x++) {
+                uint8_t r = bg, g = bg, b = (uint8_t)(bg + 2), a = 255;
+                if (x >= w / 8 && x < w * 7 / 8 && y >= h / 8 && y < h * 7 / 8) {
+                    r = 255; g = 255; b = 255;
+                    if (((y % 28) >= 10 && (y % 28) <= 13) && ((x % 17) < 11)) {
+                        r = 34; g = 38; b = 46;
+                    }
+                }
+                if (premul) {
+                    if (x < 32 || y < 32 || x >= w - 32 || y >= h - 32) {
+                        a = (uint8_t)(((x + y) & 0x7F) + 64);
+                    }
+                    row[x * 4 + 0] = (uint8_t)((b * a + 127) / 255);
+                    row[x * 4 + 1] = (uint8_t)((g * a + 127) / 255);
+                    row[x * 4 + 2] = (uint8_t)((r * a + 127) / 255);
+                    row[x * 4 + 3] = a;
+                } else {
+                    row[x * 4 + 0] = b;
+                    row[x * 4 + 1] = g;
+                    row[x * 4 + 2] = r;
+                    row[x * 4 + 3] = 255;
+                }
+            }
+        } else if (pattern == 1) {
+            // Nontrivial photo-like: smooth multi-frequency gradients + fine texture.
+            for (size_t x = 0; x < w; x++) {
+                uint32_t hval = (uint32_t)((x * 2654435761u) ^ (y * 2246822519u));
+                uint8_t grain = (uint8_t)((hval >> 24) & 0x0F);
+                uint8_t r = (uint8_t)(((x * 255) / w + grain) & 0xFF);
+                uint8_t g = (uint8_t)(((y * 255) / h + ((x ^ y) & 0x1F)) & 0xFF);
+                uint8_t b = (uint8_t)((((x + y) * 127) / (w + h) + grain * 3) & 0xFF);
+                row[x * 4 + 0] = b;
+                row[x * 4 + 1] = g;
+                row[x * 4 + 2] = r;
+                row[x * 4 + 3] = 255;
+            }
+        } else {
+            // High-entropy deterministic PRNG noise (xorshift64*).
+            for (size_t x = 0; x < w; x++) {
+                rng ^= rng >> 12;
+                rng ^= rng << 25;
+                rng ^= rng >> 27;
+                uint64_t v = rng * 2685821657736338717ULL;
+                uint8_t b = (uint8_t)(v & 0xFF);
+                uint8_t g = (uint8_t)((v >> 8) & 0xFF);
+                uint8_t r = (uint8_t)((v >> 16) & 0xFF);
+                if (premul) {
+                    uint8_t a = (uint8_t)((v >> 24) & 0xFF);
+                    row[x * 4 + 0] = (uint8_t)((b * a + 127) / 255);
+                    row[x * 4 + 1] = (uint8_t)((g * a + 127) / 255);
+                    row[x * 4 + 2] = (uint8_t)((r * a + 127) / 255);
+                    row[x * 4 + 3] = a;
+                } else {
+                    row[x * 4 + 0] = b;
+                    row[x * 4 + 1] = g;
+                    row[x * 4 + 2] = r;
+                    row[x * 4 + 3] = 255;
+                }
+            }
+        }
+    }
+    CGImageRef img = CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    return img;
+}
+
+static void ReadProcessMemoryMetrics(uint64_t *physNow, uint64_t *physPeak) {
+    struct rusage_info_v4 ri;
+    memset(&ri, 0, sizeof(ri));
+    if (proc_pid_rusage(getpid(), RUSAGE_INFO_V4, (rusage_info_t *)&ri) == 0) {
+        if (physNow) *physNow = ri.ri_phys_footprint;
+        if (physPeak) *physPeak = ri.ri_lifetime_max_phys_footprint;
+    }
+}
+
+bool SNPBenchmarkPNGEncode(int pattern, int width, int height, int iterations, bool withMarkupRect, SNPPNGBenchmarkResult *out) {
+    if (!out || width <= 0 || height <= 0 || iterations <= 0) return false;
+    memset(out, 0, sizeof(*out));
+    out->minIterNanos = UINT64_MAX;
+    NSData *sampleForVerify = nil;
+    @autoreleasepool {
+        CGImageRef img = CreateBenchmarkCGImage(pattern, (size_t)width, (size_t)height);
+        if (!img) return false;
+        NSArray<SNPMarkupOutline *> *outlines = nil;
+        if (withMarkupRect) {
+            SNPMarkupOutline *rect = [[SNPMarkupOutline alloc]
+                initWithBounds:CGRectMake(0.15, 0.15, 0.5, 0.5)
+                   strokeWidth:4.0 / (CGFloat)MIN(width, height)
+                           rgb:0xeb3741
+                         shape:SNPMarkupShapeRectangle];
+            outlines = @[rect];
+        }
+
+        ReadProcessMemoryMetrics(&out->prePhysBytes, NULL);
+
+        size_t lastLen = 0;
+        for (int i = 0; i < iterations; i++) {
+            @autoreleasepool {
+                uint64_t t0 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+                CGImageRef target = img;
+                if (withMarkupRect) {
+                    target = CopyImageWithMarkupAndRedactions(img, outlines, nil, 1.0);
+                    if (!target) {
+                        CGImageRelease(img);
+                        return false;
+                    }
+                }
+                NSData *png = FastPNGData(target);
+                if (withMarkupRect) {
+                    CGImageRelease(target);
+                }
+                uint64_t t1 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+                if (!png || png.length == 0) {
+                    CGImageRelease(img);
+                    return false;
+                }
+                uint64_t dt = t1 - t0;
+                out->totalNanos += dt;
+                if (dt < out->minIterNanos) out->minIterNanos = dt;
+                if (dt > out->maxIterNanos) out->maxIterNanos = dt;
+                lastLen = png.length;
+            }
+        }
+        CGImageRelease(img);
+        out->pngBytes = lastLen;
+    }
+
+    // Record memory metrics BEFORE running ImageIO verification so verification
+    // allocations do not pollute the encode-only footprint numbers.
+    ReadProcessMemoryMetrics(&out->postPhysBytes, &out->peakPhysBytes);
+    malloc_statistics_t mstats;
+    memset(&mstats, 0, sizeof(mstats));
+    malloc_zone_statistics(NULL, &mstats);
+    out->mallocMaxInUseBytes = mstats.max_size_in_use;
+    out->mallocAllocatedAfterBytes = mstats.size_allocated;
+    out->mallocInUseAfterBytes = mstats.size_in_use;
+
+    // Verify correctness on a separate fresh encode after metrics are recorded.
+    @autoreleasepool {
+        CGImageRef img = CreateBenchmarkCGImage(pattern, (size_t)width, (size_t)height);
+        if (img) {
+            CGImageRef target = img;
+            if (withMarkupRect) {
+                SNPMarkupOutline *rect = [[SNPMarkupOutline alloc]
+                    initWithBounds:CGRectMake(0.15, 0.15, 0.5, 0.5)
+                       strokeWidth:4.0 / (CGFloat)MIN(width, height)
+                               rgb:0xeb3741
+                             shape:SNPMarkupShapeRectangle];
+                target = CopyImageWithMarkupAndRedactions(img, @[rect], nil, 1.0);
+            }
+            if (target) {
+                sampleForVerify = FastPNGData(target);
+                if (withMarkupRect) CGImageRelease(target);
+            }
+            CGImageRelease(img);
+        }
+        if (sampleForVerify.length > 0) {
+            out->verified = SNPVerifyImageIODecodesPNG(sampleForVerify.bytes, sampleForVerify.length, width, height) != 0;
+        }
+    }
+    return true;
+}
 #endif
 
 static void ReturnCapture(NSData *png, NSData *thumbnail, int thumbW, int thumbH,
@@ -1698,29 +2249,33 @@ static void EncodeCapture(CGImageRef image,
     CGImageRetain(image);
     dispatch_queue_t queue = dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0);
     dispatch_async(queue, ^{
-        CGImageRef output = image;
-        if (outlines.count || redactions.count) {
-            output = CopyImageWithMarkupAndRedactions(image, outlines, redactions, imageShortSide);
-            CGImageRelease(image);
-            if (!output) {
-                ReturnCapture(nil, nil, 0, 0, 0, 0, displayID, 0, SNPLocalized(@"Couldn’t create a PNG screenshot."));
-                return;
+        @autoreleasepool {
+            CGImageRef output = image;
+            if (outlines.count || redactions.count) {
+                output = CopyImageWithMarkupAndRedactions(image, outlines, redactions, imageShortSide);
+                CGImageRelease(image);
+                if (!output) {
+                    ReturnCapture(nil, nil, 0, 0, 0, 0, displayID, 0, SNPLocalized(@"Couldn’t create a PNG screenshot."));
+                    return;
+                }
             }
+            __block NSData *thumbnail = nil;
+            __block int thumbW = 0, thumbH = 0;
+            dispatch_group_t group = dispatch_group_create();
+            dispatch_group_async(group, queue, ^{
+                @autoreleasepool {
+                    thumbnail = ThumbnailRGBA(output, &thumbW, &thumbH);
+                }
+            });
+            NSData *png = PNGData(output);
+            dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
+            size_t width = CGImageGetWidth(output);
+            size_t height = CGImageGetHeight(output);
+            CGImageRelease(output);
+            ReturnCapture(png, png ? thumbnail : nil, thumbW, thumbH,
+                          width, height, displayID, clipboardChangeCount,
+                          png ? nil : SNPLocalized(@"Couldn’t create a PNG screenshot."));
         }
-        __block NSData *thumbnail = nil;
-        __block int thumbW = 0, thumbH = 0;
-        dispatch_group_t group = dispatch_group_create();
-        dispatch_group_async(group, queue, ^{
-            thumbnail = ThumbnailRGBA(output, &thumbW, &thumbH);
-        });
-        NSData *png = PNGData(output);
-        dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
-        size_t width = CGImageGetWidth(output);
-        size_t height = CGImageGetHeight(output);
-        CGImageRelease(output);
-        ReturnCapture(png, png ? thumbnail : nil, thumbW, thumbH,
-                      width, height, displayID, clipboardChangeCount,
-                      png ? nil : SNPLocalized(@"Couldn’t create a PNG screenshot."));
     });
 }
 

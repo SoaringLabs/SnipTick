@@ -89,6 +89,82 @@ func testVerifyImageIODecodesPNG(data []byte, wantWidth, wantHeight int) bool {
 	return C.SNPVerifyImageIODecodesPNG(unsafe.Pointer(unsafe.SliceData(data)), C.size_t(len(data)), C.int(wantWidth), C.int(wantHeight)) != 0
 }
 
+type customPNGSpec struct {
+	pixels               []byte
+	width                int
+	height               int
+	bytesPerRow          int
+	bitmapInfo           uint32
+	colorSpaceKind       int
+	cropX                int
+	cropY                int
+	cropW                int
+	cropH                int
+	allowImageIOFallback bool
+}
+
+func testCopyCustomPNG(spec customPNGSpec) []byte {
+	if len(spec.pixels) == 0 {
+		return nil
+	}
+	var n C.size_t
+	ptr := C.SNPCopyCustomTestPNG(
+		unsafe.Pointer(unsafe.SliceData(spec.pixels)),
+		C.size_t(len(spec.pixels)),
+		C.int(spec.width),
+		C.int(spec.height),
+		C.int(spec.bytesPerRow),
+		C.uint32_t(spec.bitmapInfo),
+		C.int(spec.colorSpaceKind),
+		C.int(spec.cropX),
+		C.int(spec.cropY),
+		C.int(spec.cropW),
+		C.int(spec.cropH),
+		C.bool(spec.allowImageIOFallback),
+		&n,
+	)
+	if ptr == nil || n == 0 {
+		return nil
+	}
+	defer C.free(ptr)
+	return C.GoBytes(ptr, C.int(n))
+}
+
+type pngEncodeBenchResult struct {
+	PrePhysBytes              uint64 `json:"pre_phys_bytes"`
+	PeakPhysBytes             uint64 `json:"peak_phys_bytes"`
+	PostPhysBytes             uint64 `json:"post_phys_bytes"`
+	MallocMaxInUseBytes       uint64 `json:"malloc_max_in_use_bytes"`
+	MallocAllocatedAfterBytes uint64 `json:"malloc_allocated_after_bytes"`
+	MallocInUseAfterBytes     uint64 `json:"malloc_in_use_after_bytes"`
+	TotalNanos                uint64 `json:"total_nanos"`
+	MinIterNanos              uint64 `json:"min_iter_nanos"`
+	MaxIterNanos              uint64 `json:"max_iter_nanos"`
+	PNGBytes                  uint64 `json:"png_bytes"`
+	Verified                  bool   `json:"verified"`
+}
+
+func testBenchmarkPNGEncode(pattern, width, height, iterations int, withMarkupRect bool) (pngEncodeBenchResult, bool) {
+	var raw C.SNPPNGBenchmarkResult
+	ok := bool(C.SNPBenchmarkPNGEncode(C.int(pattern), C.int(width), C.int(height), C.int(iterations), C.bool(withMarkupRect), &raw))
+	if !ok {
+		return pngEncodeBenchResult{}, false
+	}
+	return pngEncodeBenchResult{
+		PrePhysBytes:              uint64(raw.prePhysBytes),
+		PeakPhysBytes:             uint64(raw.peakPhysBytes),
+		PostPhysBytes:             uint64(raw.postPhysBytes),
+		MallocMaxInUseBytes:       uint64(raw.mallocMaxInUseBytes),
+		MallocAllocatedAfterBytes: uint64(raw.mallocAllocatedAfterBytes),
+		MallocInUseAfterBytes:     uint64(raw.mallocInUseAfterBytes),
+		TotalNanos:                uint64(raw.totalNanos),
+		MinIterNanos:              uint64(raw.minIterNanos),
+		MaxIterNanos:              uint64(raw.maxIterNanos),
+		PNGBytes:                  uint64(raw.pngBytes),
+		Verified:                  bool(raw.verified),
+	}, true
+}
+
 const (
 	markupRectangleRed   = 235
 	markupRectangleGreen = 55

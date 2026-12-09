@@ -105,6 +105,27 @@ void *SNPCopyComposedPNG(const void *bytes, size_t len,
 void *SNPCopyLocalRedactionRectsFromPNG(const void *bytes, size_t len, size_t *outCount, bool *outFailed);
 void *SNPCopyTestCloudPNGFromPNG(const void *bytes, size_t len, size_t *outLen);
 void *SNPCopyTestPNG(int kind, int width, int height, size_t *outLen);
+void *SNPCopyCustomTestPNG(const void *pixels, size_t pixelLen,
+                           int width, int height, int bytesPerRow,
+                           uint32_t bitmapInfo, int colorSpaceKind,
+                           int cropX, int cropY, int cropW, int cropH,
+                           bool allowImageIOFallback, size_t *outLen);
 void *SNPCopyTestThumbnailRGBA(int width, int height, int *outWidth, int *outHeight, size_t *outLen);
 int SNPVerifyImageIODecodesPNG(const void *bytes, size_t len, int wantWidth, int wantHeight);
+
+typedef struct {
+    uint64_t prePhysBytes;
+    uint64_t peakPhysBytes;
+    uint64_t postPhysBytes;
+    uint64_t mallocMaxInUseBytes;
+    uint64_t mallocAllocatedAfterBytes;
+    uint64_t mallocInUseAfterBytes;
+    uint64_t totalNanos;
+    uint64_t minIterNanos;
+    uint64_t maxIterNanos;
+    size_t pngBytes;
+    bool verified;
+} SNPPNGBenchmarkResult;
+
+bool SNPBenchmarkPNGEncode(int pattern, int width, int height, int iterations, bool withMarkupRect, SNPPNGBenchmarkResult *out);
 #endif

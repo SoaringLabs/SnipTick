@@ -183,6 +183,58 @@ func TestComposedPNGRedactionPreservesDisplayP3AlphaSixteenBitAndRejectsInvalid(
 	})
 }
 
+func TestComposedPNGLargeDisplayP3PreservesPixelsAndProfile(t *testing.T) {
+	// The odd width requires padded rows, and the canvas exceeds the 256 KiB mapping threshold.
+	const width, height = 507, 407
+	source := testCopyPNG(1, width, height)
+	original, err := png.Decode(bytes.NewReader(source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sourceInfo := verifyPNGStructure(t, source, width, height)
+	if len(sourceInfo.iccProfile) == 0 {
+		t.Fatal("Display P3 fixture has no ICC profile")
+	}
+
+	outline := markupTestOutline{
+		bounds:         markupRectangle{left: 0.20, top: 0.20, right: 0.80, bottom: 0.80},
+		strokeFraction: 4.0 / height,
+		rgb:            testMarkupRed,
+		shape:          markupShapeRectangle,
+	}
+	mark := redactionTestMark{
+		bounds: normalizedRect{Left: 0.10, Top: 0.10, Right: 0.50, Bottom: 0.50},
+		style:  redactionTestStyleSolid,
+	}
+	composed := testComposedPNG(source, []markupTestOutline{outline}, []redactionTestMark{mark})
+	resultInfo := verifyPNGStructure(t, composed, width, height)
+	if resultInfo.colorType != 6 || !bytes.Equal(resultInfo.iccProfile, sourceInfo.iccProfile) {
+		t.Fatal("large composition changed the RGBA format or Display P3 ICC profile")
+	}
+	result, err := png.Decode(bytes.NewReader(composed))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// These rows include fully transparent, translucent and opaque pixels.
+	for _, y := range []int{0, 5, 32, height - 1} {
+		for x := 0; x < width; x++ {
+			if got, want := result.At(x, y), original.At(x, y); got != want {
+				t.Fatalf("untouched pixel (%d,%d) = %v; want %v", x, y, got, want)
+			}
+		}
+	}
+	// The horizontal stroke crosses the mask on the left and stays visible on the right.
+	ink := color.NRGBAModel.Convert(result.At(350, 83)).(color.NRGBA)
+	if ink.A != 255 || ink.R <= ink.G || ink.R <= ink.B || ink == original.At(350, 83) {
+		t.Fatalf("visible annotation pixel = %v; want an opaque red stroke", ink)
+	}
+	solid := color.NRGBAModel.Convert(result.At(150, 120)).(color.NRGBA)
+	if solid.A != 255 || solid == ink || solid == original.At(150, 120) || result.At(150, 83) != solid {
+		t.Fatalf("redaction did not cover the stroke: overlap=%v, mask interior=%v", result.At(150, 83), solid)
+	}
+}
+
 func TestMosaicSamplesOriginalPixelsWhereAnAnnotationCrossesIt(t *testing.T) {
 	const width, height = 240, 180
 	source := testCopyPNG(0, width, height)
