@@ -324,6 +324,14 @@ func TestAIConnectionOptionAStructureDisclosureSwapAndFocus(t *testing.T) {
 	if !view.HasText("https://api.openai.com/v1") || !hasPicker || picker.Value != fmt.Sprintf(localized("Automatic · %s"), "gpt-5-mini") {
 		t.Fatal("disclosure drawer should reveal safe endpoint and model mode")
 	}
+	modelLabel, foundLabel := view.Find(localized("Model"))
+	if !foundLabel || math.Abs(float64(modelLabel.Y+modelLabel.H/2-picker.Bounds.Y-picker.Bounds.H/2)) > 1 {
+		t.Fatalf("model label should be centered against its dropdown, label=%+v dropdown=%+v", modelLabel, picker.Bounds)
+	}
+	remove, foundRemove := view.AccessByRole(ui.RoleButton, localized("Remove Connection")+" OpenAI")
+	if !foundRemove || remove.Bounds.Y-picker.Bounds.Y-picker.Bounds.H < 20 {
+		t.Fatalf("footer should be separated from the dropdown, dropdown=%+v footer=%+v", picker.Bounds, remove.Bounds)
+	}
 	view.ClickAt(picker.Bounds.X+picker.Bounds.W/2, picker.Bounds.Y+picker.Bounds.H/2)
 	view.Advance(dsDurSelectOpen)
 	if !view.HasText("openai-alternate") || view.HasText("codex-alternate") {

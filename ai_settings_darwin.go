@@ -1795,9 +1795,10 @@ func (a *snipTick) aiOtherConnectionRow(c *ui.Context, conn aiConnection, disamb
 		if expanded {
 			ui.Column(c.Key("drawer-"+conn.ID)).Padding(0, rowPadX, 10, drawerLeft).Gap(8).
 				Transition(aiDrawerTransition(c.Preferences().ReduceMotion)).Children(func() {
-				ui.Column(c).Padding(9, 11).Gap(8).Radius(8).
+				ui.Column(c).Padding(13, 16).Gap(13).Radius(8).
 					Background(p.surfaceRecessed).Border(1, p.hairline).Children(func() {
-					ui.Grid(c).ColumnTracks(ui.FitContent(), ui.Fr(1)).GapX(12).GapY(5).Children(func() {
+					ui.Grid(c).ColumnTracks(ui.FitContent(), ui.Fr(1)).GapX(12).GapY(10).
+						AlignItems(ui.Center).Children(func() {
 						// Row 1: Billing
 						ui.Text(c, localized("Billing")).FontSize(dsTypeMeta).TextColor(p.textTertiary).SingleLine()
 						ui.Row(c).MinWidth(0).AlignItems(ui.Center).Children(func() {
@@ -1829,7 +1830,7 @@ func (a *snipTick) aiOtherConnectionRow(c *ui.Context, conn aiConnection, disamb
 					})
 
 					// Contextual footer actions: Verify / Edit / Specify Model + Remove.
-					ui.Row(c).Padding(7, 0, 0, 0).GapX(6).GapY(6).AlignItems(ui.Center).
+					ui.Row(c).Padding(10, 0, 0, 0).GapX(6).GapY(6).AlignItems(ui.Center).
 						Justify(ui.SpaceBetween).Wrap().
 						BorderWidth(1, 0, 0, 0).BorderColor(p.hairline).Children(func() {
 						ui.Row(c).Gap(5).AlignItems(ui.Center).Wrap().Children(func() {
