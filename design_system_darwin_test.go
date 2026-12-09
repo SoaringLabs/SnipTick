@@ -151,49 +151,81 @@ func TestDSSelectLabeledChoosesFromScrollableModelList(t *testing.T) {
 	}
 }
 
-func TestAIModelSwitchKeepsVerifiedModelUntilSuccess(t *testing.T) {
-	conn := aiConnection{ID: "codex", Name: "Codex", Protocol: aiCodex, Model: "vision-auto", Effort: "low"}
+func TestAIModelPickerAppliesChoiceWithoutVerification(t *testing.T) {
+	conn := aiConnection{ID: "codex", Name: "Codex", Protocol: aiCodex}
+	job := &aiJob{}
 	prefs := defaultPreferences()
 	prefs.AIConnections = []aiConnection{conn}
-	prefs.ActiveAIConnection = conn.ID
-	a := snipTick{prefs: prefs, prefsPath: filepath.Join(t.TempDir(), "preferences.json")}
-	newJob := func(manual string) *aiJob {
-		job := &aiJob{cancel: func() {}, keepVerified: true, manualModel: manual}
-		a.ai.jobs = map[string]*aiJob{conn.ID: job}
-		return job
+	a := snipTick{
+		prefs: prefs, prefsPath: filepath.Join(t.TempDir(), "preferences.json"),
+		permission: true, settingsPage: settingsAI,
+		ai: aiSettings{
+			jobs: map[string]*aiJob{conn.ID: job},
+			modelCatalogs: map[string]*aiModelCatalog{
+				conn.ID: {models: []aiModel{{ID: "vision-manual", Effort: "minimal"}}},
+			},
+		},
+	}
+	a.finishAIProbe(conn.ID, job, aiModel{ID: "vision-auto", Effort: "low"}, nil)
+	if current, ready := a.readyAIConnection(); !ready || current.AutomaticModel != "vision-auto" || current.ManualModel != "" {
+		t.Fatalf("initial automatic selection = %+v, ready=%v", current, ready)
 	}
 
-	failed := newJob("vision-unavailable")
-	if current, ready := a.readyAIConnection(); !ready || current != conn {
-		t.Fatalf("current connection during switch = %+v, ready=%v", current, ready)
-	}
-	a.finishAIProbe(conn.ID, failed, aiModel{}, errAIModel)
-	if current, ready := a.readyAIConnection(); !ready || current != conn || a.ai.notice == "" {
-		t.Fatalf("current connection after failure = %+v, ready=%v, notice=%q", current, ready, a.ai.notice)
-	}
-	cancelled := newJob("vision-canceled")
-	a.cancelAIProbe(conn.ID)
-	a.finishAIProbe(conn.ID, cancelled, aiModel{ID: "vision-canceled"}, nil)
-	if current, ready := a.readyAIConnection(); !ready || current != conn {
-		t.Fatalf("current connection after cancellation = %+v, ready=%v", current, ready)
+	view := ui.NewTesterWith(a.settingsView, settingsWindowWidth, 640, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	choose := func(option string) {
+		t.Helper()
+		picker, found := view.AccessByRole(ui.RolePopUpButton, localized("Current Model"))
+		if !found || picker.Disabled || picker.Offscreen {
+			t.Fatalf("model picker unavailable: %+v", picker)
+		}
+		view.ClickAt(picker.Bounds.X+picker.Bounds.W/2, picker.Bounds.Y+picker.Bounds.H/2)
+		if err := view.Click(option); err != nil {
+			t.Fatal(err)
+		}
+		if len(a.ai.jobs) != 0 {
+			t.Fatalf("choosing %q started a verification job", option)
+		}
 	}
 
-	a.finishAIProbe(conn.ID, newJob("vision-manual"), aiModel{ID: "vision-manual", Effort: "minimal"}, nil)
+	choose("vision-manual")
+	if current, ready := a.readyAIConnection(); !ready || current.Model != "vision-manual" || current.Effort != "minimal" {
+		t.Fatalf("effective model immediately after picking = %+v, ready=%v", current, ready)
+	}
 	saved, err := loadPreferences(a.prefsPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if current := saved.AIConnections[0]; current.Model != "vision-manual" || current.ManualModel != "vision-manual" || current.Effort != "minimal" {
+	if current := saved.AIConnections[0]; current.Model != "vision-manual" || current.ManualModel != "vision-manual" || current.AutomaticModel != "vision-auto" {
 		t.Fatalf("saved manual connection = %+v", current)
 	}
 
-	a.finishAIProbe(conn.ID, newJob(""), aiModel{ID: "vision-auto-new", Effort: "low"}, nil)
+	choose(localized("Automatic Model"))
 	saved, err = loadPreferences(a.prefsPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if current := saved.AIConnections[0]; current.Model != "vision-auto-new" || current.ManualModel != "" || saved.ActiveAIConnection != conn.ID {
+	if current := saved.AIConnections[0]; current.Model != "vision-auto" || current.ManualModel != "" || current.Effort != "low" || saved.ActiveAIConnection != conn.ID {
 		t.Fatalf("saved automatic connection = %+v, active=%q", current, saved.ActiveAIConnection)
+	}
+}
+
+func TestAIModelPickerPreservesLegacySelectionOnSaveFailure(t *testing.T) {
+	conn := aiConnection{ID: "codex", Protocol: aiCodex, Model: "vision-auto", Effort: "low"}
+	prefs := defaultPreferences()
+	prefs.AIConnections = []aiConnection{conn}
+	prefs.ActiveAIConnection = conn.ID
+	a := snipTick{prefs: prefs, prefsPath: t.TempDir()}
+	manual := aiModel{ID: "vision-manual", Effort: "minimal"}
+
+	a.selectAIModel(conn.ID, manual)
+	if current, ready := a.readyAIConnection(); !ready || current != conn || a.ai.notice == "" {
+		t.Fatalf("effective connection after failed save = %+v, ready=%v, notice=%q", current, ready, a.ai.notice)
+	}
+
+	a.prefsPath = filepath.Join(a.prefsPath, "preferences.json")
+	a.selectAIModel(conn.ID, manual)
+	if current, ready := a.readyAIConnection(); !ready || current.Model != manual.ID || current.AutomaticModel != conn.Model || current.AutomaticEffort != conn.Effort {
+		t.Fatalf("effective connection after save = %+v, ready=%v", current, ready)
 	}
 }
 
@@ -211,8 +243,8 @@ func TestAIConnectionOptionAStructureDisclosureSwapAndFocus(t *testing.T) {
 		permission:   true,
 		settingsPage: settingsAI,
 		ai: aiSettings{modelCatalogs: map[string]*aiModelCatalog{
-			"codex":  {ids: []string{"codex-alternate"}},
-			"openai": {ids: []string{"openai-alternate"}},
+			"codex":  {models: []aiModel{{ID: "codex-alternate"}}},
+			"openai": {models: []aiModel{{ID: "openai-alternate"}}},
 		}},
 	}
 	view := ui.NewTester(a.settingsView, settingsWindowWidth, 640)

@@ -61,18 +61,28 @@ const (
 )
 
 type aiConnection struct {
-	ID          string       `json:"id"`
-	Name        string       `json:"name"`
-	Protocol    aiProtocol   `json:"protocol"`
-	Endpoint    string       `json:"endpoint,omitempty"`
-	Account     string       `json:"account,omitempty"`
-	Model       string       `json:"model,omitempty"`
-	ManualModel string       `json:"manual_model,omitempty"`
-	Effort      string       `json:"effort,omitempty"`
-	CheckIssue  aiCheckIssue `json:"check_issue,omitempty"`
+	ID              string       `json:"id"`
+	Name            string       `json:"name"`
+	Protocol        aiProtocol   `json:"protocol"`
+	Endpoint        string       `json:"endpoint,omitempty"`
+	Account         string       `json:"account,omitempty"`
+	Model           string       `json:"model,omitempty"`
+	ManualModel     string       `json:"manual_model,omitempty"`
+	Effort          string       `json:"effort,omitempty"`
+	AutomaticModel  string       `json:"automatic_model,omitempty"`
+	AutomaticEffort string       `json:"automatic_effort,omitempty"`
+	CheckIssue      aiCheckIssue `json:"check_issue,omitempty"`
 }
 
 func (c aiConnection) verified() bool { return c.Model != "" && c.CheckIssue == "" }
+
+func (c aiConnection) automaticSelection() aiModel {
+	if c.AutomaticModel == "" && c.ManualModel == "" && c.verified() {
+		// Older connections stored only the effective model.
+		return aiModel{ID: c.Model, Effort: c.Effort}
+	}
+	return aiModel{ID: c.AutomaticModel, Effort: c.AutomaticEffort}
+}
 
 type aiRegion struct {
 	Label string `json:"label"`
@@ -484,15 +494,15 @@ func aiModelRank(m aiModel) int {
 	return rank
 }
 
-func aiSelectableModelIDs(models []aiModel) []string {
-	var ids []string
+func aiSelectableModels(models []aiModel) []aiModel {
+	var selectable []aiModel
 	for _, model := range models {
 		if aiModelRank(model) >= 0 && model.ID != aiEndpointDefault {
-			ids = append(ids, model.ID)
+			selectable = append(selectable, model)
 		}
 	}
-	slices.Sort(ids)
-	return slices.Compact(ids)
+	slices.SortStableFunc(selectable, func(a, b aiModel) int { return cmp.Compare(a.ID, b.ID) })
+	return slices.CompactFunc(selectable, func(a, b aiModel) bool { return a.ID == b.ID })
 }
 
 func aiSample() ([]byte, image.Rectangle, error) {

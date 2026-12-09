@@ -209,6 +209,7 @@
 "Model ID" = "模型 ID";
 "Specify Model" = "指定模型";
 "Verify Connection" = "验证连接";
+"Use Model" = "使用此模型";
 "Verify With Automatic Model" = "重新选模验证";
 "Sign In Again" = "重新授权";
 "Paste an API key…" = "粘贴 API Key…";

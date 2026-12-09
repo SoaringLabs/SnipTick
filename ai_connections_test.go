@@ -127,9 +127,10 @@ func TestAISelectionWithoutDiscovery(t *testing.T) {
 	}
 }
 
-func TestAISelectableModelIDs(t *testing.T) {
+func TestAISelectableModels(t *testing.T) {
+	vision := aiModel{ID: "vision-pro", CapabilityKnown: true, Image: true, Effort: "minimal"}
 	models := []aiModel{
-		{ID: "vision-pro", CapabilityKnown: true, Image: true},
+		vision,
 		{ID: "text-fast", CapabilityKnown: true},
 		{ID: "gateway-model"},
 		{ID: "vision-pro"},
@@ -137,9 +138,9 @@ func TestAISelectableModelIDs(t *testing.T) {
 		{ID: aiEndpointDefault},
 		{},
 	}
-	want := []string{"gateway-model", "vision-pro"}
-	if got := aiSelectableModelIDs(models); !slices.Equal(got, want) {
-		t.Fatalf("selectable model IDs = %v, want %v", got, want)
+	want := []aiModel{{ID: "gateway-model"}, vision}
+	if got := aiSelectableModels(models); !slices.Equal(got, want) {
+		t.Fatalf("selectable models = %v, want %v", got, want)
 	}
 }
 
