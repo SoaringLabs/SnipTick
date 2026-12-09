@@ -598,10 +598,13 @@ func TestRecentCapturesUIGrid4x3AndDockedFooter(t *testing.T) {
 	})
 
 	previousY := float32(-1)
-	for i, label := range []string{"Recent Captures", "General", "Screenshot", "AI Connections"} {
+	for i, label := range []string{"Recents", "General", "Screenshot", "AI"} {
 		tab, found := view.AccessByRole(ui.RoleTab, localized(label))
 		if !found || tab.Bounds.Y <= previousY || tab.Selected != (i == 0) {
 			t.Fatalf("unexpected sidebar tab %q: %+v", label, tab)
+		}
+		if tab.Bounds.H > 30 {
+			t.Errorf("sidebar tab %q wraps: height is %g pt", label, tab.Bounds.H)
 		}
 		previousY = tab.Bounds.Y
 	}
@@ -610,7 +613,7 @@ func TestRecentCapturesUIGrid4x3AndDockedFooter(t *testing.T) {
 	if !view.HasText(fmt.Sprintf(localized("%d / %d"), 1, 14)) {
 		t.Fatalf("missing count header %q", fmt.Sprintf(localized("%d / %d"), 1, 14))
 	}
-	if !view.HasText(localized("Saved locally only, cleared daily at 00:00")) {
+	if !view.HasText(localized("Cleared daily at midnight")) {
 		t.Fatal("missing retention policy text in header")
 	}
 
@@ -797,13 +800,13 @@ func TestRecentCapturesEmptyLoadingAndErrorStatesAndThemes(t *testing.T) {
 			Dark:        dark,
 			Preferences: ui.Preferences{ReduceMotion: true},
 		})
-		if !view.HasText(localized("No Captures Today")) {
+		if !view.HasText(localized("No Screenshots Yet")) {
 			t.Fatalf("dark=%v: expected empty state heading", dark)
 		}
 
 		a.recent.loading = true
 		view.Frame()
-		if !view.HasText(localized("Loading recent captures…")) {
+		if !view.HasText(localized("Loading screenshots…")) {
 			t.Fatalf("dark=%v: expected loading state", dark)
 		}
 
@@ -886,7 +889,7 @@ func TestRecentCapturesReconcileBeforeUseAndErrorFeedbackOnMissingFile(t *testin
 	now = time.Date(2026, time.December, 10, 0, 0, 2, 0, loc)
 	a.recent.store = nil // avoid spawning async goroutine during headless Tester frame
 	view.Frame()
-	if len(a.recent.items) != 0 || a.recent.selectedID != "" || !view.HasText(localized("No Captures Today")) {
+	if len(a.recent.items) != 0 || a.recent.selectedID != "" || !view.HasText(localized("No Screenshots Yet")) {
 		t.Fatalf("expected midnight reconcile to clear items and show empty state: items=%d selected=%q", len(a.recent.items), a.recent.selectedID)
 	}
 }
@@ -1086,14 +1089,16 @@ func TestRecentCapturesZhHansLocalizationStrings(t *testing.T) {
 	}
 	content := string(raw)
 	required := map[string]string{
-		"Recent Captures": "最近截图",
-		"Saved locally only, cleared daily at 00:00": "仅保存在本机，每天 00:00 清空",
+		"Recent Captures":                "最近截图",
+		"Recents":                        "最近截图",
+		"AI":                             "AI 连接",
+		"Cleared daily at midnight":      "每天 0 点清空",
 		"%d / %d":                        "第 %d / %d 张",
 		"Latest":                         "最新",
 		"Save PNG":                       "保存 PNG",
 		"Copy Image":                     "复制图片",
-		"No Captures Today":              "今天还没有截图",
-		"Loading recent captures…":       "正在加载最近截图…",
+		"No Screenshots Yet":             "今天还没有截图",
+		"Loading screenshots…":           "正在加载最近截图…",
 		"Couldn’t load recent captures.": "无法加载最近截图。",
 		"Screenshot at %s":               "%s 的截图",
 		"Fit to Window":                  "适应窗口",

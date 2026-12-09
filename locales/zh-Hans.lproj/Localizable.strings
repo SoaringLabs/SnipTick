@@ -78,7 +78,7 @@
 "Open Login Items" = "打开登录项";
 "Open Large Screenshot Preview" = "查看截图大图";
 "Open System Settings" = "打开系统设置";
-"Play Capture Sound" = "截图成功提示音";
+"Capture Sound" = "截图成功提示音";
 "Pin" = "固定";
 "Pinned" = "已固定";
 "Pin Screenshot Preview" = "固定这张截图预览";
@@ -104,7 +104,7 @@
 "Saved" = "已保存";
 "Save Failed" = "保存失败";
 "Save Screenshot as PNG" = "将截图保存为 PNG";
-"Screen Recording Permission" = "屏幕截图权限";
+"Screen Recording" = "屏幕截图权限";
 "Screenshot" = "截图";
 "Screenshot Markup" = "截图标注";
 "Screenshot Shortcut" = "截图快捷键";
@@ -156,15 +156,15 @@
 
 /* AI Connections */
 "Settings Sections" = "设置分类";
-"AI Connections" = "AI 连接";
+"AI" = "AI 连接";
 "Application" = "应用";
 "Existing Subscription" = "已有订阅";
-"Add Connection · Existing Subscription" = "添加连接 · 已有订阅";
+"Connect a Subscription" = "添加连接 · 已有订阅";
 "Detected" = "已检测";
-"Detected local sign-ins (%d)" = "检测到 %d 个本机登录";
-"Sign in through the local Codex client" = "经本机 Codex 客户端发起网页登录";
-"Use This Login" = "使用此登录";
-"Waiting for OpenAI authorization in the browser…" = "等待浏览器完成 OpenAI 授权…";
+"Local sign-ins (%d)" = "检测到 %d 个本机登录";
+"Sign in with Codex" = "经本机 Codex 客户端发起网页登录";
+"Use Account" = "使用此登录";
+"Continue in your browser…" = "等待浏览器完成 OpenAI 授权…";
 "Cancel Authorization" = "取消授权";
 "Cancel Codex Sign-In" = "取消 Codex 登录";
 "Codex sign-in timed out. Try again." = "Codex 登录已超时，请重试。";
@@ -175,18 +175,18 @@
 "Open Setup Guide ↗" = "打开安装指引 ↗";
 "Sign In…" = "浏览器登录…";
 "Sign In With Another Account…" = "登录其他账号…";
-"Bring Your Own API Key" = "自有 API Key";
-"Add Connection · Bring Your Own API Key" = "添加连接 · 自有 API Key";
+"API Keys" = "自有 API Key";
+"Add an API Key" = "添加连接 · 自有 API Key";
 "Show API Key" = "显示 API Key";
 "Hide API Key" = "隐藏 API Key";
 "API Address" = "API 地址";
 "Connect" = "连接";
 "Custom API" = "自定义兼容接口";
-"Chat Completions compatible · Enter an API address" = "Chat Completions 兼容 · 需填接口地址";
+"Compatible with Chat Completions" = "Chat Completions 兼容 · 需填接口地址";
 "Saved Connections" = "已接入";
 "%d connections" = "%d 个连接";
-"Add Another Connection" = "添加其他连接";
-"Existing subscription or API Key" = "已有订阅 / 自有 API Key";
+"Add Connection" = "添加其他连接";
+"Subscription or API key" = "已有订阅 / 自有 API Key";
 "Choose a ready connection to use for analysis." = "当前未选定连接，请选择一条就绪的连接。";
 "Collapse" = "收起";
 "Current" = "当前使用";
@@ -195,7 +195,7 @@
 "Set as Current" = "设为当前";
 "Provider Billing" = "按量计费";
 "Subscription" = "订阅额度";
-"Authorized · Verifying with a sample image…" = "已授权 · 后台选模与样图检验中…";
+"Verifying with a test image…" = "已授权 · 后台选模与样图检验中…";
 "Authorized · Verification canceled" = "已授权 · 已取消验证（暂不可用）";
 "Cancel Verification" = "取消验证";
 "Continue Verification" = "继续验证";
@@ -232,23 +232,23 @@
 "Couldn’t access the API key in Keychain." = "无法访问钥匙串中的 API Key。";
 "Enter an API key." = "请输入 API Key。";
 "Enter a valid HTTPS API address. HTTP is allowed for loopback only." = "请输入有效的 HTTPS 接口地址，本地回环地址可使用 HTTP。";
-"Keys are stored in Keychain. A sample image verifies the connection." = "凭据仅存本机钥匙串 · 回车保存后用内置样图验证";
+"Keychain stores your API key. Verification sends a test image." = "凭据仅存本机钥匙串 · 回车保存后用内置样图验证";
 "Couldn’t open the Codex setup page." = "无法打开 Codex 安装页面。";
 "Model" = "模型";
 "Provider Default Model" = "服务商默认模型";
-"Saved Connections · Current" = "已接入 · 当前使用";
-"Other Saved Connections" = "其他已接入连接";
+"Current Connection" = "已接入 · 当前使用";
+"Other Connections" = "其他已接入连接";
 "Available Connections" = "可用连接";
-"Click a row for details" = "点击行查看详情";
-"No connection selected · Choose a ready connection below as current." = "当前未选定连接 · 请从下方选择一条已就绪的连接设为当前。";
-"No connection selected · Verify a connection below to use it as current." = "当前未选定连接 · 请先完成下方连接验证再设为当前。";
+"Click for details" = "点击行查看详情";
+"Choose a verified connection below." = "当前未选定连接 · 请从下方选择一条已就绪的连接设为当前。";
+"Verify a connection below to use it." = "当前未选定连接 · 请先完成下方连接验证再设为当前。";
 "Current Model" = "当前模型";
 "Billing" = "计费方式";
 "Unavailable" = "暂不可用";
 "Subscription Account" = "订阅账号";
 "API Endpoint" = "接口地址";
 "Model Status" = "模型状态";
-"Verifying with a sample image…" = "后台选模与样图检验中…";
+"Verifying…" = "后台选模与样图检验中…";
 "Verification canceled" = "已取消验证";
 "Authorization needed" = "授权需处理";
 "Key unavailable" = "Key 不可用";
@@ -259,7 +259,7 @@
 "Connection %d" = "连接 %d";
 "View details" = "查看详情";
 "Collapse details" = "收起详情";
-"View details without switching current" = "查看详情（不切换当前连接）";
+"View connection details" = "查看详情（不切换当前连接）";
 "Inspect Details" = "查看详情";
 "Expand Details" = "展开详情";
 "Collapse Details" = "收起详情";
@@ -269,8 +269,8 @@
 
 /* Redaction */
 "Redaction" = "隐私打码";
-"AI Auto-Redaction" = "AI 自动打码";
-"When using Redact, sends the current selection to your configured AI to find additional sensitive areas. Local detection still runs when off or without a verified AI connection." = "使用打码时，会将当前截图选区发送到已配置的 AI 以补充识别敏感信息。关闭或未配置已验证的 AI 连接时，仅在本地识别。";
+"AI Redaction" = "AI 自动打码";
+"Redact sends the selection to your verified AI provider to find more sensitive areas. Local detection always runs." = "使用打码时，会将当前截图选区发送到已配置的 AI 以补充识别敏感信息。关闭或未配置已验证的 AI 连接时，仅在本地识别。";
 "Redact" = "打码";
 "Stop Redacting" = "退出打码";
 "Redact Screenshot" = "在截图上打码";
@@ -296,7 +296,8 @@
 
 /* Recent Captures */
 "Recent Captures" = "最近截图";
-"Saved locally only, cleared daily at 00:00" = "仅保存在本机，每天 00:00 清空";
+"Recents" = "最近截图";
+"Cleared daily at midnight" = "每天 0 点清空";
 "%d / %d" = "第 %d / %d 张";
 "Latest" = "最新";
 "Just now" = "刚刚";
@@ -308,12 +309,12 @@
 "Copy Image" = "复制图片";
 "Delete" = "删除";
 "Couldn’t delete all screenshot files." = "未能删除这张截图的全部文件。";
-"Loading recent captures…" = "正在加载最近截图…";
+"Loading screenshots…" = "正在加载最近截图…";
 "Couldn’t load recent captures." = "无法加载最近截图。";
 "Couldn’t access recent captures storage." = "无法访问最近截图存储目录。";
 "Couldn’t open screenshot." = "无法打开截图。";
-"No Captures Today" = "今天还没有截图";
-"Confirmed screenshots appear here and stay on this Mac until 00:00. Press %s to take one." = "确认后的截图会显示在这里，并仅保存在本机至 00:00。按 %s 开始截图。";
+"No Screenshots Yet" = "今天还没有截图";
+"Press %s to take a screenshot." = "确认后的截图会显示在这里，并仅保存在本机至 00:00。按 %s 开始截图。";
 "Screenshot at %s" = "%s 的截图";
 "Zoom Mode" = "缩放模式";
 "Previous Capture (Newer)" = "上一张（更新）";

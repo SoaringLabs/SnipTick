@@ -267,8 +267,8 @@ func TestAIConnectionOptionAStructureDisclosureSwapAndFocus(t *testing.T) {
 	view := ui.NewTester(a.settingsView, settingsWindowWidth, 640)
 
 	// Current pinned card sits above Other Saved Connections, with aligned trailing menu buttons.
-	currentHead, okHead1 := view.Find(localized("Saved Connections · Current"))
-	othersHead, okHead2 := view.Find(localized("Other Saved Connections"))
+	currentHead, okHead1 := view.Find(localized("Current Connection"))
+	othersHead, okHead2 := view.Find(localized("Other Connections"))
 	menuCodex, okMenu1 := view.AccessByRole(ui.RoleMenuButton, localized("Connection Actions")+" Codex")
 	menuOpenAI, okMenu2 := view.AccessByRole(ui.RoleMenuButton, localized("Connection Actions")+" OpenAI")
 	menuGemini, okMenu3 := view.AccessByRole(ui.RoleMenuButton, localized("Connection Actions")+" Google Gemini")
@@ -383,11 +383,11 @@ func TestAIConnectionOptionAStructureDisclosureSwapAndFocus(t *testing.T) {
 	}
 
 	// Add Another Connection Escape focus restoration.
-	if err := view.Click(localized("Add Another Connection")); err != nil {
+	if err := view.Click(localized("Add Connection")); err != nil {
 		t.Fatal(err)
 	}
 	view.Key(0, ui.KeyEscape)
-	if !view.Focused(localized("Add Another Connection")) {
+	if !view.Focused(localized("Add Connection")) {
 		t.Fatal("closing Add Connection catalog with Escape should return focus to Add Another Connection")
 	}
 }
@@ -413,7 +413,7 @@ func TestAIConnectionOptionAVerificationCancelRecoveryNoCurrentAndSingle(t *test
 	if _, found := view.Find(localized("Current · Verifying")); !found {
 		t.Fatal("active connection must report Current · Verifying while probing")
 	}
-	if !view.HasText(localized("Unavailable")) || !view.HasText(localized("Authorized · Verifying with a sample image…")) {
+	if !view.HasText(localized("Unavailable")) || !view.HasText(localized("Verifying with a test image…")) {
 		t.Fatal("verifying active card must not show false ready model state")
 	}
 	if err := view.Click(localized("Cancel Verification") + " OpenAI"); err != nil {
@@ -450,7 +450,7 @@ func TestAIConnectionOptionAVerificationCancelRecoveryNoCurrentAndSingle(t *test
 		t.Fatalf("removing active connection should not silently fall back: active=%q required=%v",
 			a.prefs.ActiveAIConnection, a.prefs.AISelectionRequired)
 	}
-	if !view.HasText(localized("No connection selected · Choose a ready connection below as current.")) {
+	if !view.HasText(localized("Choose a verified connection below.")) {
 		t.Fatal("no-current state should render explicit warning prompt")
 	}
 	if !view.HasText(localized("Available Connections")) {
@@ -461,7 +461,7 @@ func TestAIConnectionOptionAVerificationCancelRecoveryNoCurrentAndSingle(t *test
 	if err := view.Click(localized("Set as Current") + " Codex"); err != nil {
 		t.Fatal(err)
 	}
-	if view.HasText(localized("Other Saved Connections")) || view.HasText(localized("Available Connections")) {
+	if view.HasText(localized("Other Connections")) || view.HasText(localized("Available Connections")) {
 		t.Fatal("single active connection should omit the Other/Available Connections list")
 	}
 }

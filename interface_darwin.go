@@ -19,13 +19,16 @@ import (
 )
 
 const (
-	settingsWindowWidth    = 880
-	settingsTitleBarHeight = 38
-	settingsBodyHeight     = 582
-	settingsSidebarWidth   = 136
-	settingsContentInset   = 18
-	settingsRowHeight      = 44
-	snipTickWebsiteURL     = "https://sniptick.soaring-labs.com/"
+	settingsWindowWidth        = 880
+	settingsTitleBarHeight     = 38
+	settingsBodyHeight         = 582
+	settingsSidebarWidth       = 144
+	settingsContentTopInset    = 16
+	settingsContentInset       = 18
+	settingsSectionHeaderInset = 10
+	settingsSectionGap         = 6
+	settingsRowHeight          = 44
+	snipTickWebsiteURL         = "https://sniptick.soaring-labs.com/"
 )
 
 var settingsLanguageTags = [...]string{"", "zh-Hans", "en"}
@@ -56,14 +59,27 @@ const (
 	settingsGeneral
 )
 
+var (
+	iconSettingsGeneral = ui.MustParseSVG([]byte(
+		`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg"><path d="M6.75 2h2.5l.45 1.8.92.53 1.79-.52 1.25 2.17-1.35 1.28v1.48l1.35 1.28-1.25 2.17-1.79-.52-.92.53-.45 1.8h-2.5l-.45-1.8-.92-.53-1.79.52-1.25-2.17 1.35-1.28V7.26L2.34 5.98l1.25-2.17 1.79.52.92-.53L6.75 2Z"/><circle cx="8" cy="8" r="2"/></svg>`,
+	))
+	iconSettingsScreenshot = ui.MustParseSVG([]byte(
+		`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg"><path d="M5.5 2.5h-3v3m8-3h3v3m0 5v3h-3m-8-3v3h3"/><circle cx="8" cy="8" r="1.7"/></svg>`,
+	))
+	iconSettingsAI = ui.MustParseSVG([]byte(
+		`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg"><path d="M9 2.2l1.3 3.5L13.8 7l-3.5 1.3L9 11.8 7.7 8.3 4.2 7l3.5-1.3L9 2.2ZM3.7 9.8v4.4m-2.2-2.2h4.4"/></svg>`,
+	))
+)
+
 var settingsSections = [...]struct {
 	page  settingsPage
 	label string
+	icon  *ui.SVG
 }{
-	{settingsRecent, "Recent Captures"},
-	{settingsGeneral, "General"},
-	{settingsScreenshot, "Screenshot"},
-	{settingsAI, "AI Connections"},
+	{settingsRecent, "Recents", iconRecentClock},
+	{settingsGeneral, "General", iconSettingsGeneral},
+	{settingsScreenshot, "Screenshot", iconSettingsScreenshot},
+	{settingsAI, "AI", iconSettingsAI},
 }
 
 func settingsWindowHeight() int {
@@ -108,6 +124,8 @@ func (a *snipTick) settingsView(c *ui.Context) {
 }
 
 func (a *snipTick) settingsBody(c *ui.Context) {
+	type sidebarSelection struct{}
+
 	t := c.Theme()
 	p := snipTickPalette(c)
 	ui.Row(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
@@ -124,7 +142,7 @@ func (a *snipTick) settingsBody(c *ui.Context) {
 				label := localized(section.label)
 				selected := a.settingsPage == section.page
 				tab := ui.ButtonBase(c.Key(section.page)).Role(ui.RoleTab).Label(label).AccessSelected(selected).
-					FillWidth().MinHeight(30).Padding(4, 8).Gap(6).Radius(dsRadiusSM).
+					FillWidth().MinHeight(30).Padding(4, 6).Gap(4).Radius(dsRadiusSM).
 					Justify(ui.Start).AlignItems(ui.Center).
 					Transition(dsColorTransition(dsDurFast)).
 					OnClick(func() { a.selectSettingsPage(section.page) }).
@@ -136,24 +154,30 @@ func (a *snipTick) settingsBody(c *ui.Context) {
 						a.settingsPageFocus = true
 						a.selectSettingsPage(settingsSections[(index+1)%len(settingsSections)].page)
 					})
-				if section.page == settingsRecent {
-					tab.Padding(4, 6).Gap(4)
-				}
 				if selected && a.settingsPageFocus {
 					tab.Focus()
 					a.settingsPageFocus = false
 				}
-				fg, bg, weight := p.textPrimary, sidebar, 500
+				fg, bg, weight := p.textPrimary, ui.Transparent, 500
 				switch {
 				case selected:
-					fg, bg, weight = p.accent, p.accentSoft, 600
+					fg, weight = p.accent, 600
+					// Keep the traveling background behind the other tabs' contents.
+					tab.ZIndex(-1)
 				case tab.Hovered():
 					bg = p.surfaceMeta
 				}
 				tab.Background(bg).Children(func() {
-					if section.page == settingsRecent {
-						ui.Icon(c, iconRecentClock).Size(13, 13).Shrink(0).TextColor(fg).AccessHidden(true)
+					if selected {
+						highlight := ui.Box(c.Key("selection-background")).Absolute().Top(0).Right(0).Bottom(0).Left(0).
+							ZIndex(-1).Radius(dsRadiusSM).Background(p.accentSoft).IgnoreInput(true).AccessHidden(true)
+						if !c.Preferences().ReduceMotion {
+							highlight.Transition(ui.ElementTransition{
+								Match: sidebarSelection{}, Duration: dsDurBase, Ease: dsEaseOut,
+							})
+						}
 					}
+					ui.Icon(c, section.icon).Size(13, 13).Shrink(0).TextColor(fg).AccessHidden(true)
 					ui.Text(c, label).Grow(1).MinWidth(0).FontSize(dsTypeLabel).FontWeight(weight).TextColor(fg).Wrap()
 					if section.page == settingsRecent && len(a.recent.items) > 0 {
 						badgeBg, badgeFg := p.surfaceMeta, p.textSecondary
@@ -194,7 +218,8 @@ func (a *snipTick) settingsBody(c *ui.Context) {
 			pane.Transition(dsTabPaneTransition(false))
 		}
 		pane.Children(func() {
-			content := ui.Column(c).AlignSelf(ui.Stretch).Shrink(0).Padding(16, settingsContentInset, 18).Gap(10)
+			content := ui.Column(c).AlignSelf(ui.Stretch).Shrink(0).
+				Padding(settingsContentTopInset, settingsContentInset, 18).Gap(10)
 			if a.settingsPage == settingsGeneral {
 				content.Gap(12)
 			}
@@ -219,7 +244,7 @@ func (a *snipTick) screenshotSettingsView(c *ui.Context) {
 	settingsGroup(c, localized("Screenshot"), func() {
 		a.shortcutSettingsRow(c)
 		ui.Divider(c).Background(settingsHairline(c))
-		settingsRow(c, localized("Play Capture Sound"), func(label string) {
+		settingsRow(c, localized("Capture Sound"), func(label string) {
 			if ui.Switch(c, &a.prefs.CaptureSound).Label(label).Changed() {
 				a.status = ""
 				a.savePreferences()
@@ -236,13 +261,13 @@ func (a *snipTick) screenshotSettingsView(c *ui.Context) {
 func (a *snipTick) aiRedactionSettingsRow(c *ui.Context) {
 	p := snipTickPalette(c)
 	ui.Column(c).Children(func() {
-		settingsRow(c, localized("AI Auto-Redaction"), func(label string) {
+		settingsRow(c, localized("AI Redaction"), func(label string) {
 			if ui.Switch(c, &a.prefs.AIRedaction).Label(label).Changed() {
 				a.status = ""
 				a.savePreferences()
 			}
 		})
-		ui.Text(c, localized("When using Redact, sends the current selection to your configured AI to find additional sensitive areas. Local detection still runs when off or without a verified AI connection.")).
+		ui.Text(c, localized("Redact sends the selection to your verified AI provider to find more sensitive areas. Local detection always runs.")).
 			Padding(0, 0, 10).FontSize(dsTypeCaption).TextColor(p.textSecondary).Wrap()
 	})
 }
@@ -286,7 +311,7 @@ func (a *snipTick) generalSettingsView(c *ui.Context) {
 			a.loginItemView(c)
 		}
 		ui.Divider(c).Background(settingsHairline(c))
-		settingsRow(c, localized("Screen Recording Permission"), func(string) {
+		settingsRow(c, localized("Screen Recording"), func(string) {
 			label, tone := localized("Not Authorized"), dsToneWarning
 			if a.permission {
 				label, tone = localized("Allowed"), dsToneSuccess
@@ -299,10 +324,14 @@ func (a *snipTick) generalSettingsView(c *ui.Context) {
 
 func settingsGroup(c *ui.Context, label string, content func()) {
 	p := snipTickPalette(c)
-	ui.Column(c).Gap(6).Children(func() {
-		ui.Text(c, label).Padding(0, 10).FontSize(dsTypeSection).FontWeight(600).TextColor(p.textTertiary)
+	ui.Column(c).Gap(settingsSectionGap).Children(func() {
+		settingsSectionTitle(c, label).Padding(0, settingsSectionHeaderInset)
 		ui.Column(c).Padding(0, 14).Radius(dsRadiusMD).Background(p.surfaceCard).Border(1, p.hairline).Children(content)
 	})
+}
+
+func settingsSectionTitle(c *ui.Context, label string) ui.Element {
+	return ui.Text(c, label).FontSize(dsTypeSection).FontWeight(600).TextColor(snipTickPalette(c).textTertiary)
 }
 
 func settingsHairline(c *ui.Context) ui.Color {
@@ -466,7 +495,7 @@ func (a *snipTick) capturePermissionNotice(c *ui.Context) {
 		Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Icon(c, iconAlert).Size(13, 13).TextColor(p.warning)
-				ui.Text(c, localized("Screen Recording Permission")).FontSize(dsTypeLabel).FontWeight(600).TextColor(p.textPrimary)
+				ui.Text(c, localized("Screen Recording")).FontSize(dsTypeLabel).FontWeight(600).TextColor(p.textPrimary)
 			})
 			ui.Text(c, fmt.Sprintf(localized("Allow %s to record your screen in System Settings. Reopen the app if prompted."), appDisplayName())).
 				FontSize(12).TextColor(p.textSecondary).Wrap()
