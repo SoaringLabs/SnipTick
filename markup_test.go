@@ -471,6 +471,33 @@ func TestComposedPNGTextRespectsRedactionPrivacyAndOCR(t *testing.T) {
 	}
 }
 
+func TestMarkupToolbarRightAlignment(t *testing.T) {
+	screen := image.Pt(1440, 900)
+	toolbar := image.Pt(400, 44)
+	visible := image.Rect(0, 24, 1440, 850)
+	cases := []struct {
+		name      string
+		visible   image.Rectangle
+		selection image.Rectangle
+		want      image.Point
+	}{
+		{"below selection", visible, image.Rect(300, 120, 900, 440), image.Pt(500, 448)},
+		{"narrow selection with room", visible, image.Rect(800, 120, 900, 440), image.Pt(500, 448)},
+		{"narrow selection near left edge", visible, image.Rect(70, 120, 170, 440), image.Pt(12, 448)},
+		{"left Dock", image.Rect(80, 24, 1440, 900), image.Rect(100, 120, 380, 440), image.Pt(92, 448)},
+		{"above selection near bottom and right Dock", image.Rect(0, 24, 1320, 900), image.Rect(760, 600, 1360, 885), image.Pt(908, 548)},
+		{"inside fullscreen selection", visible, image.Rect(0, 0, 1440, 900), image.Pt(1028, 790)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			x, y := testMarkupToolbarOrigin(screen, tc.visible, tc.selection, toolbar)
+			if x != float64(tc.want.X) || y != float64(tc.want.Y) {
+				t.Errorf("toolbar origin = (%g, %g), want %v", x, y, tc.want)
+			}
+		})
+	}
+}
+
 func TestFontPickerPlacementPrefersOutsideSelectionAndClampsFullscreen(t *testing.T) {
 	// Centered selection with room below the text strip -> popup must open outside selection.
 	x, y, w, h, ok := testFontPickerPlacement(

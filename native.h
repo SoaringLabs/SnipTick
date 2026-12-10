@@ -115,6 +115,10 @@ void *SNPCopyComposedPNGWithText(const void *bytes, size_t len,
                                  const SNPRedactionTestMark *redactions, size_t redactionCount,
                                  const SNPMarkupTestText *texts, size_t textCount,
                                  int *outLen);
+void SNPTestMarkupToolbarOrigin(double screenW, double screenH,
+                                double visibleX, double visibleY, double visibleW, double visibleH,
+                                double selectionX, double selectionY, double selectionW, double selectionH,
+                                double toolbarW, double toolbarH, double *outX, double *outY);
 bool SNPTestFontPickerPlacement(double screenW, double screenH,
                                 double selX, double selY, double selW, double selH,
                                 double stripX, double stripY, double stripW, double stripH,
