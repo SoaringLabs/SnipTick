@@ -34,7 +34,7 @@
 "Couldn’t create a PNG screenshot." = "无法生成 PNG 截图。";
 "Couldn’t open the release page. Try again." = "无法打开发布页，请重试。";
 "Couldn’t open the website. Try again." = "无法打开官网，请重试。";
-"Couldn’t preserve the open menu." = "无法保留展开的菜单画面。";
+"Couldn’t freeze the screen." = "无法定格屏幕画面。";
 "Couldn’t read settings. Defaults are in use." = "无法读取设置，已使用默认值。";
 "Couldn’t read the display’s pixel scale." = "无法读取显示器的像素比例。";
 "Couldn’t read the login item status. Try turning it on again." = "暂时无法读取系统登录项。可尝试重新开启。";
