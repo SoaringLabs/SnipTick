@@ -11,6 +11,7 @@ package main
 import "C"
 
 import (
+	"image"
 	"time"
 	"unsafe"
 )
@@ -404,6 +405,17 @@ func testComposedPNGWithText(source []byte, imageShortSide float64, outlines []m
 	}
 	defer C.free(data)
 	return C.GoBytes(data, size)
+}
+
+func testMarkupToolbarOrigin(screen image.Point, visible, selection image.Rectangle, toolbar image.Point) (x, y float64) {
+	var cx, cy C.double
+	C.SNPTestMarkupToolbarOrigin(
+		C.double(screen.X), C.double(screen.Y),
+		C.double(visible.Min.X), C.double(visible.Min.Y), C.double(visible.Dx()), C.double(visible.Dy()),
+		C.double(selection.Min.X), C.double(selection.Min.Y), C.double(selection.Dx()), C.double(selection.Dy()),
+		C.double(toolbar.X), C.double(toolbar.Y), &cx, &cy,
+	)
+	return float64(cx), float64(cy)
 }
 
 func testFontPickerPlacement(screenW, screenH, selX, selY, selW, selH, stripX, stripY, stripW, stripH, anchorX, anchorY, anchorW, anchorH, popupW, popupH float64) (x, y, w, h float64, ok bool) {

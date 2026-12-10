@@ -244,18 +244,18 @@ static CGRect SNPMarkupComputeImageRect(CGRect panelFrame, CGFloat scale, CGRect
 }
 
 // Compute floating toolbar origin in flipped (top-left origin) target-screen coordinates.
-// Priority: below selection -> above selection -> inside near a safe edge (fullscreen/tall).
+// Right-align to the selection. Prefer below, then above, then inside near the bottom.
 static CGPoint SNPMarkupComputeToolbarOrigin(CGRect screenBounds, CGRect visibleFlipped,
                                              CGRect imageRect, CGSize toolbarSize) {
-    CGFloat sw = CGRectGetWidth(screenBounds);
     CGFloat sh = CGRectGetHeight(screenBounds);
     CGFloat tw = toolbarSize.width;
     CGFloat th = toolbarSize.height;
 
-    CGFloat marginX = MIN(SNPMarkupScreenMargin, MAX(0.0, (sw - tw) * 0.5));
-    CGFloat minX = marginX;
-    CGFloat maxX = MAX(minX, sw - marginX - tw);
-    CGFloat preferredX = round(CGRectGetMidX(imageRect) - tw * 0.5);
+    CGRect horizontalBounds = CGRectGetWidth(visibleFlipped) >= tw ? visibleFlipped : screenBounds;
+    CGFloat marginX = MIN(SNPMarkupScreenMargin, MAX(0.0, (CGRectGetWidth(horizontalBounds) - tw) * 0.5));
+    CGFloat minX = CGRectGetMinX(horizontalBounds) + marginX;
+    CGFloat maxX = MAX(minX, CGRectGetMaxX(horizontalBounds) - marginX - tw);
+    CGFloat preferredX = round(CGRectGetMaxX(imageRect) - tw);
     CGFloat x = MAX(minX, MIN(maxX, preferredX));
 
     CGFloat topInset = MAX(SNPMarkupScreenMargin, CGRectGetMinY(visibleFlipped));
@@ -6561,6 +6561,18 @@ void SNPCancelMarkupEditor(void) {
 
 #ifdef SNP_ENABLE_TEST_SUPPORT
 #include <stdio.h>
+
+void SNPTestMarkupToolbarOrigin(double screenW, double screenH,
+                                double visibleX, double visibleY, double visibleW, double visibleH,
+                                double selectionX, double selectionY, double selectionW, double selectionH,
+                                double toolbarW, double toolbarH, double *outX, double *outY) {
+    CGPoint origin = SNPMarkupComputeToolbarOrigin(CGRectMake(0, 0, screenW, screenH),
+                                                   CGRectMake(visibleX, visibleY, visibleW, visibleH),
+                                                   CGRectMake(selectionX, selectionY, selectionW, selectionH),
+                                                   CGSizeMake(toolbarW, toolbarH));
+    *outX = origin.x;
+    *outY = origin.y;
+}
 
 @interface SNPMarkupCanvasView (SNPTestHelpers)
 - (void)snpTestAppendOutline:(SNPMarkupOutline *)outline;
