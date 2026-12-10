@@ -320,3 +320,18 @@
 "Previous Capture (Newer)" = "上一张（更新）";
 "Next Capture (Older)" = "下一张（更早）";
 "← → Navigate · Click image to zoom · Esc to close" = "← → 切换 · 点击图片缩放 · Esc 关闭";
+
+/* Text Markup */
+"Text" = "文字";
+"Add Text" = "添加文字";
+"Stop Adding Text" = "退出文字";
+"Add Text on Screenshot" = "在截图上添加文字";
+"Text Style" = "文字样式";
+"Font Family" = "字体";
+"Font Size" = "字号";
+"System Font" = "系统字体";
+"Search local fonts" = "搜索本机字体";
+"Recently Used" = "最近使用";
+"All Fonts" = "全部字体";
+"No Matching Fonts" = "未找到匹配字体";
+"Indigo" = "靛蓝色";

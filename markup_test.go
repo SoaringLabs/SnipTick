@@ -6,10 +6,44 @@ import (
 	"bytes"
 	"image"
 	"image/color"
+	"image/draw"
 	"image/png"
 	"math"
+	"os"
+	"runtime"
+	"strings"
 	"testing"
 )
+
+var mainThreadTasks = make(chan func())
+
+func init() {
+	runtime.LockOSThread()
+}
+
+func TestMain(m *testing.M) {
+	exitCode := make(chan int, 1)
+	go func() {
+		exitCode <- m.Run()
+	}()
+	for {
+		select {
+		case fn := <-mainThreadTasks:
+			fn()
+		case code := <-exitCode:
+			os.Exit(code)
+		}
+	}
+}
+
+func runOnMainThread(fn func()) {
+	done := make(chan struct{})
+	mainThreadTasks <- func() {
+		defer close(done)
+		fn()
+	}
+	<-done
+}
 
 const testMarkupRed = 0xeb3741
 
@@ -253,5 +287,247 @@ func TestMarkedPNGCompositesMixedOutlinesInDrawingOrder(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func makeWhiteTestPNG(t *testing.T, width, height int) []byte {
+	t.Helper()
+	canvas := image.NewRGBA(image.Rect(0, 0, width, height))
+	draw.Draw(canvas, canvas.Bounds(), image.White, image.Point{}, draw.Src)
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, canvas); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func countNonWhitePixelsInRect(img image.Image, rect image.Rectangle) int {
+	b := img.Bounds().Intersect(rect)
+	count := 0
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			c := color.NRGBAModel.Convert(img.At(x, y)).(color.NRGBA)
+			if c.R < 245 || c.G < 245 || c.B < 245 {
+				count++
+			}
+		}
+	}
+	return count
+}
+
+func TestComposedPNGTextDrawsAtRetinaScaleAndClipsToBounds(t *testing.T) {
+	// 800x400 Retina pixels displayed at 400x200 points (pixelsPerPoint = 2.0).
+	const width, height = 800, 400
+	const displayedShortSide = 200.0
+	source := makeWhiteTestPNG(t, width, height)
+
+	text := markupTestText{
+		text:       "SNIPTICK 24PT",
+		fontFamily: "",
+		originX:    0.10,
+		originY:    0.15,
+		fontSize:   24.0,
+		rgb:        0x20232A,
+	}
+	composed := testComposedPNGWithText(source, displayedShortSide, nil, nil, []markupTestText{text})
+	if len(composed) == 0 {
+		t.Fatal("testComposedPNGWithText returned nil")
+	}
+	img, err := png.Decode(bytes.NewReader(composed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if img.Bounds() != image.Rect(0, 0, width, height) {
+		t.Fatalf("bounds = %v; want %dx%d", img.Bounds(), width, height)
+	}
+
+	// Text starts at (80, 60) in pixels; at 24pt * 2x = 48px tall it must render ink in top-left band
+	// and leave the bottom half completely untouched (verifying top-left origin, not flipped bottom-left).
+	topInk := countNonWhitePixelsInRect(img, image.Rect(70, 50, 520, 140))
+	if topInk < 400 {
+		t.Fatalf("expected substantial rendered text ink in top band, got %d pixels", topInk)
+	}
+	bottomInk := countNonWhitePixelsInRect(img, image.Rect(0, 220, width, height))
+	if bottomInk != 0 {
+		t.Fatalf("unexpected ink in lower half (possible Y-origin inversion): %d pixels", bottomInk)
+	}
+
+	// Double font size (48pt) should cover significantly more ink pixels than 24pt.
+	bigText := text
+	bigText.fontSize = 48.0
+	bigComposed := testComposedPNGWithText(source, displayedShortSide, nil, nil, []markupTestText{bigText})
+	bigImg, err := png.Decode(bytes.NewReader(bigComposed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bigInk := countNonWhitePixelsInRect(bigImg, image.Rect(70, 50, width, 260))
+	if bigInk <= topInk*2 {
+		t.Fatalf("expected 48pt text (%d px) to scale visibly larger than 24pt (%d px)", bigInk, topInk)
+	}
+
+	// Clipping near bottom-right corner must succeed without failing or corrupting unrelated corners.
+	edgeText := markupTestText{
+		text:       "Clipped Edge Label 文字裁剪",
+		fontFamily: "",
+		originX:    0.85,
+		originY:    0.90,
+		fontSize:   28.0,
+		rgb:        0x5145CD,
+	}
+	edgeComposed := testComposedPNGWithText(source, displayedShortSide, nil, nil, []markupTestText{edgeText})
+	if len(edgeComposed) == 0 || !testVerifyImageIODecodesPNG(edgeComposed, width, height) {
+		t.Fatal("edge-clipped text export failed or produced invalid PNG")
+	}
+	edgeImg, err := png.Decode(bytes.NewReader(edgeComposed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := countNonWhitePixelsInRect(edgeImg, image.Rect(0, 0, 200, 200)); got != 0 {
+		t.Fatalf("edge-clipped text leaked into top-left region: %d pixels", got)
+	}
+
+	// Invalid coordinates / font size / short side must be rejected cleanly.
+	for _, bad := range []markupTestText{
+		{text: "", originX: 0.1, originY: 0.1, fontSize: 24, rgb: 0x20232A},
+		{text: "bad", originX: -0.1, originY: 0.1, fontSize: 24, rgb: 0x20232A},
+		{text: "bad", originX: 1.2, originY: 0.1, fontSize: 24, rgb: 0x20232A},
+		{text: "bad", originX: 0.1, originY: 0.1, fontSize: 0, rgb: 0x20232A},
+	} {
+		if got := testComposedPNGWithText(source, displayedShortSide, nil, nil, []markupTestText{bad}); got != nil {
+			t.Errorf("accepted invalid text annotation %+v", bad)
+		}
+	}
+}
+
+func TestComposedPNGTextFallbackRendersMixedLatinAndCJK(t *testing.T) {
+	const width, height = 800, 240
+	const displayedShortSide = 120.0
+	source := makeWhiteTestPNG(t, width, height)
+
+	// Helvetica lacks CJK glyphs; CoreText font fallback must still render both Latin and CJK runs cleanly.
+	mixed := markupTestText{
+		text:       "Hello 世界标注",
+		fontFamily: "Helvetica",
+		originX:    0.05,
+		originY:    0.20,
+		fontSize:   28.0,
+		rgb:        0x20232A,
+	}
+	composed := testComposedPNGWithText(source, displayedShortSide, nil, nil, []markupTestText{mixed})
+	if len(composed) == 0 {
+		t.Fatal("failed to compose mixed Latin+CJK text with Helvetica")
+	}
+	img, err := png.Decode(bytes.NewReader(composed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Left band covers "Hello", right band covers "世界标注".
+	latinInk := countNonWhitePixelsInRect(img, image.Rect(35, 30, 180, 140))
+	cjkInk := countNonWhitePixelsInRect(img, image.Rect(180, 30, 520, 140))
+	if latinInk < 150 {
+		t.Fatalf("expected Latin ink pixels in left band, got %d", latinInk)
+	}
+	if cjkInk < 300 {
+		t.Fatalf("expected CJK fallback ink pixels in right band, got %d", cjkInk)
+	}
+
+	// Verify Display P3 + alpha preservation with text compositing.
+	p3 := testCopyPNG(1, 320, 200)
+	p3Composed := testComposedPNGWithText(p3, 100.0, nil, nil, []markupTestText{
+		{text: "P3 中文", fontFamily: "", originX: 0.2, originY: 0.3, fontSize: 20, rgb: 0x5145CD},
+	})
+	if !hasPNGChunk(p3Composed, "iCCP") || !testVerifyImageIODecodesPNG(p3Composed, 320, 200) {
+		t.Fatal("text compositing lost Display P3 profile or failed ImageIO decode")
+	}
+}
+
+func TestComposedPNGTextRespectsRedactionPrivacyAndOCR(t *testing.T) {
+	const width, height = 900, 320
+	const displayedShortSide = 160.0
+	source := makeWhiteTestPNG(t, width, height)
+
+	// Place visible public text at top and redacted text at bottom.
+	texts := []markupTestText{
+		{text: "VISIBLE LABEL 42", fontFamily: "", originX: 0.08, originY: 0.12, fontSize: 26.0, rgb: 0x20232A},
+		{text: "SECRET TOKEN 99", fontFamily: "", originX: 0.08, originY: 0.58, fontSize: 26.0, rgb: 0x20232A},
+	}
+	redactions := []redactionTestMark{
+		{bounds: normalizedRect{Left: 0.05, Top: 0.50, Right: 0.90, Bottom: 0.92}, style: redactionTestStyleSolid},
+	}
+	composed := testComposedPNGWithText(source, displayedShortSide, nil, redactions, texts)
+	if len(composed) == 0 {
+		t.Fatal("failed to compose text with redaction")
+	}
+
+	ocrText, ok := recognizeScreenshotText(composed)
+	if !ok {
+		t.Fatal("OCR failed on flattened text+redaction PNG")
+	}
+	if !strings.Contains(ocrText, "VISIBLE") {
+		t.Errorf("OCR did not read unredacted typed text: %q", ocrText)
+	}
+	if strings.Contains(ocrText, "SECRET") || strings.Contains(ocrText, "TOKEN") {
+		t.Errorf("OCR leaked text covered by solid redaction: %q", ocrText)
+	}
+}
+
+func TestFontPickerPlacementPrefersOutsideSelectionAndClampsFullscreen(t *testing.T) {
+	// Centered selection with room below the text strip -> popup must open outside selection.
+	x, y, w, h, ok := testFontPickerPlacement(
+		1440, 900,
+		300, 120, 600, 320, // selection
+		420, 486, 320, 32,  // text strip below toolbar
+		425, 490, 104, 24,  // family button anchor
+		236, 288,           // popup size
+	)
+	if !ok {
+		t.Fatal("font picker placement returned empty frame")
+	}
+	if y < 440 {
+		t.Fatalf("expected popup outside below selection (y>=440), got rect (%.1f, %.1f, %.1f, %.1f)", x, y, w, h)
+	}
+	if x < 12 || x+w > 1440-12 || y < 12 || y+h > 900-12 {
+		t.Fatalf("popup exceeded screen margins: (%.1f, %.1f, %.1f, %.1f)", x, y, w, h)
+	}
+
+	// Selection near bottom with toolbar+strip above selection -> popup should open above or beside, outside selection.
+	x2, y2, w2, h2, ok := testFontPickerPlacement(
+		1440, 900,
+		300, 450, 600, 420, // selection near bottom
+		420, 360, 320, 32,  // text strip above toolbar
+		425, 364, 104, 24,
+		236, 288,
+	)
+	if !ok {
+		t.Fatal("font picker placement returned empty frame for bottom selection")
+	}
+	if y2+h2 > 450.5 && x2+w2 > 300.5 && x2 < 899.5 {
+		t.Fatalf("expected popup outside bottom selection, got (%.1f, %.1f, %.1f, %.1f)", x2, y2, w2, h2)
+	}
+
+	// Fullscreen selection -> popup must still clamp safely within visible screen bounds.
+	x3, y3, w3, h3, ok := testFontPickerPlacement(
+		1280, 720,
+		0, 0, 1280, 720,
+		460, 660, 320, 32,
+		465, 664, 104, 24,
+		236, 288,
+	)
+	if !ok {
+		t.Fatal("font picker placement returned empty frame for fullscreen")
+	}
+	if x3 < 12 || x3+w3 > 1280-12 || y3 < 12 || y3+h3 > 720-12 {
+		t.Fatalf("fullscreen popup exceeded screen bounds: (%.1f, %.1f, %.1f, %.1f)", x3, y3, w3, h3)
+	}
+}
+
+func TestNativeTextMarkupInteractionsKeyRoutingAndChronologicalUndo(t *testing.T) {
+	var msg string
+	var ok bool
+	runOnMainThread(func() {
+		msg, ok = testTextMarkupInteractions()
+	})
+	if !ok {
+		t.Fatalf("native text markup interaction checks failed: %s", msg)
 	}
 }

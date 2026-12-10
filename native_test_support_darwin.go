@@ -323,3 +323,107 @@ func testCloudPNGFromPNG(source []byte) []byte {
 	defer C.free(ptr)
 	return C.GoBytes(ptr, C.int(size))
 }
+
+type markupTestText struct {
+	text       string
+	fontFamily string
+	originX    float64
+	originY    float64
+	fontSize   float64
+	rgb        uint32
+}
+
+func testComposedPNGWithText(source []byte, imageShortSide float64, outlines []markupTestOutline, redactions []redactionTestMark, texts []markupTestText) []byte {
+	if len(source) == 0 {
+		return nil
+	}
+	var cOutlines *C.SNPMarkupTestOutline
+	if len(outlines) > 0 {
+		marks := make([]C.SNPMarkupTestOutline, len(outlines))
+		for i, outline := range outlines {
+			bounds := outline.bounds
+			if bounds.empty() {
+				return nil
+			}
+			marks[i] = C.SNPMarkupTestOutline{
+				left: C.double(bounds.left), top: C.double(bounds.top),
+				right: C.double(bounds.right), bottom: C.double(bounds.bottom),
+				strokeFraction: C.double(outline.strokeFraction), rgb: C.uint32_t(outline.rgb), shape: C.int(outline.shape),
+			}
+		}
+		cOutlines = unsafe.SliceData(marks)
+	}
+	var cRedactions *C.SNPRedactionTestMark
+	if len(redactions) > 0 {
+		rmarks := make([]C.SNPRedactionTestMark, len(redactions))
+		for i, rm := range redactions {
+			rmarks[i] = C.SNPRedactionTestMark{
+				left: C.double(rm.bounds.Left), top: C.double(rm.bounds.Top),
+				right: C.double(rm.bounds.Right), bottom: C.double(rm.bounds.Bottom),
+				style: C.int(rm.style),
+			}
+		}
+		cRedactions = unsafe.SliceData(rmarks)
+	}
+	var cTexts *C.SNPMarkupTestText
+	var cStrings []*C.char
+	if len(texts) > 0 {
+		tmarks := make([]C.SNPMarkupTestText, len(texts))
+		for i, tm := range texts {
+			cText := C.CString(tm.text)
+			cFamily := C.CString(tm.fontFamily)
+			cStrings = append(cStrings, cText, cFamily)
+			tmarks[i] = C.SNPMarkupTestText{
+				text:       cText,
+				fontFamily: cFamily,
+				originX:    C.double(tm.originX),
+				originY:    C.double(tm.originY),
+				fontSize:   C.double(tm.fontSize),
+				rgb:        C.uint32_t(tm.rgb),
+			}
+		}
+		cTexts = unsafe.SliceData(tmarks)
+	}
+	defer func() {
+		for _, s := range cStrings {
+			C.free(unsafe.Pointer(s))
+		}
+	}()
+
+	var size C.int
+	data := C.SNPCopyComposedPNGWithText(
+		unsafe.Pointer(unsafe.SliceData(source)), C.size_t(len(source)),
+		C.double(imageShortSide),
+		cOutlines, C.size_t(len(outlines)),
+		cRedactions, C.size_t(len(redactions)),
+		cTexts, C.size_t(len(texts)),
+		&size,
+	)
+	if data == nil {
+		return nil
+	}
+	defer C.free(data)
+	return C.GoBytes(data, size)
+}
+
+func testFontPickerPlacement(screenW, screenH, selX, selY, selW, selH, stripX, stripY, stripW, stripH, anchorX, anchorY, anchorW, anchorH, popupW, popupH float64) (x, y, w, h float64, ok bool) {
+	var cx, cy, cw, ch C.double
+	ok = bool(C.SNPTestFontPickerPlacement(
+		C.double(screenW), C.double(screenH),
+		C.double(selX), C.double(selY), C.double(selW), C.double(selH),
+		C.double(stripX), C.double(stripY), C.double(stripW), C.double(stripH),
+		C.double(anchorX), C.double(anchorY), C.double(anchorW), C.double(anchorH),
+		C.double(popupW), C.double(popupH),
+		&cx, &cy, &cw, &ch,
+	))
+	return float64(cx), float64(cy), float64(cw), float64(ch), ok
+}
+
+func testTextMarkupInteractions() (string, bool) {
+	buf := make([]C.char, 512)
+	rc := C.SNPTestTextMarkupInteractions(unsafe.SliceData(buf), C.size_t(len(buf)))
+	if rc == 0 {
+		return "", true
+	}
+	return C.GoString(unsafe.SliceData(buf)), false
+}
