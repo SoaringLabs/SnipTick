@@ -68,6 +68,7 @@ CGRect SNPMarkupComputeFontPickerFrame(CGRect screenBounds,
 @property (nonatomic, copy) void (^onCommitRequest)(void);
 @property (nonatomic, copy) void (^onCancelRequest)(void);
 - (void)applyFontFamily:(NSString *)fontFamily fontSize:(CGFloat)fontSize rgb:(uint32_t)rgb;
+- (NSRect)focusOutlineRect;
 @end
 
 typedef NS_ENUM(NSInteger, SNPMarkupAction) {

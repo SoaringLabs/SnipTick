@@ -4747,7 +4747,7 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
     // Thin indigo focus/selection outline for text (no resize handles).
     CGRect textOutlineTarget = CGRectZero;
     if (_editingTextID != 0 && _textEditor && !_textEditor.hidden) {
-        textOutlineTarget = _textEditor.frame;
+        textOutlineTarget = [self convertRect:[_textEditor focusOutlineRect] fromView:_textEditor];
     } else if (!CGRectIsEmpty(selectedTextOutlineRect)) {
         textOutlineTarget = selectedTextOutlineRect;
     }
@@ -6720,6 +6720,14 @@ int SNPTestTextMarkupInteractions(char *errBuf, size_t errBufSize) {
                 fabs(NSHeight(editor.frame) - NSMaxY(inkLayout)) > 2.0 ||
                 NSWidth(editor.frame) - NSMaxX(inkLayout) > 4.0) {
                 return SNPTestFail(errBuf, errBufSize, "editor outline has asymmetric slack around a CJK line");
+            }
+            if ([NSFontManager.sharedFontManager.availableFontFamilies containsObject:@"Hiragino Sans"]) {
+                [editor applyFontFamily:@"Hiragino Sans" fontSize:72.0 rgb:0x20232A];
+                [editor didChangeText];
+                NSRect outline = [editor focusOutlineRect];
+                if (NSMidY(outline) >= NSMidY(editor.bounds) - 5.0) {
+                    return SNPTestFail(errBuf, errBufSize, "outline remains centered on font metrics instead of CJK glyphs");
+                }
             }
             [canvas applyTextFontSizeChoice:24.0];
             editor.string = @"Hello 世界";

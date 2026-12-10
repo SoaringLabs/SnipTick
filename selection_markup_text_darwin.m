@@ -553,6 +553,43 @@ CGRect SNPMarkupComputeFontPickerFrame(CGRect screenBounds,
     self.needsDisplay = YES;
 }
 
+- (NSRect)focusOutlineRect {
+    NSRect outline = self.bounds;
+    NSTextStorage *storage = self.textStorage;
+    if (storage.length == 0 || [storage.string hasSuffix:@"\n"]) return outline;
+
+    NSLayoutManager *layout = self.layoutManager;
+    NSTextContainer *container = self.textContainer;
+    NSPoint containerOrigin = self.textContainerOrigin;
+    NSRange glyphs = [layout glyphRangeForTextContainer:container];
+    __block CGFloat inkTop = CGFLOAT_MAX;
+    __block CGFloat inkBottom = -CGFLOAT_MAX;
+    [layout enumerateLineFragmentsForGlyphRange:glyphs
+                                     usingBlock:^(NSRect lineRect, NSRect usedRect,
+                                                  NSTextContainer *lineContainer, NSRange lineGlyphs, BOOL *stop) {
+        NSRange characters = [layout characterRangeForGlyphRange:lineGlyphs actualGlyphRange:NULL];
+        if (characters.length == 0 || NSMaxRange(characters) > storage.length) return;
+
+        NSAttributedString *text = [storage attributedSubstringFromRange:characters];
+        CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)text);
+        if (!line) return;
+        CGRect ink = CTLineGetImageBounds(line, NULL);
+        CFRelease(line);
+        if (CGRectIsEmpty(ink)) return;
+
+        CGFloat baseline = containerOrigin.y + NSMinY(lineRect) + [layout locationForGlyphAtIndex:lineGlyphs.location].y;
+        inkTop = MIN(inkTop, baseline - CGRectGetMaxY(ink));
+        inkBottom = MAX(inkBottom, baseline - CGRectGetMinY(ink));
+    }];
+    inkTop = MAX(inkTop, NSMinY(outline));
+    inkBottom = MIN(inkBottom, NSMaxY(outline));
+    if (inkTop < inkBottom) {
+        // Keep the native caret and text positions stable while centering the frame on the visible letters.
+        outline.origin.y += (inkTop + inkBottom) * 0.5 - NSMidY(outline);
+    }
+    return outline;
+}
+
 - (void)didChangeText {
     [super didChangeText];
     if (self.onTextDidChange) self.onTextDidChange();
