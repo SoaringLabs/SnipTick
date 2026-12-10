@@ -509,7 +509,7 @@ CGRect SNPMarkupComputeFontPickerFrame(CGRect screenBounds,
     self.usesInspectorBar = NO;
     self.textContainerInset = NSZeroSize;
     self.textContainer.lineFragmentPadding = 0.0;
-    self.textContainer.widthTracksTextView = YES;
+    self.textContainer.widthTracksTextView = NO;
     self.textContainer.heightTracksTextView = NO;
     self.horizontallyResizable = NO;
     self.verticallyResizable = NO;

@@ -3908,18 +3908,25 @@ typedef NS_OPTIONS(NSUInteger, SNPRedactionResizeEdges) {
 
 - (void)layoutActiveTextEditor {
     if (_editingTextID == 0 || !_textEditor || CGRectIsEmpty(_imageRect)) return;
-    NSString *family = [self currentDisplayTextFontFamily];
-    CGFloat size = [self currentDisplayTextFontSize];
     CGPoint origin = [self viewPointFromNormalizedPoint:_editingOrigin];
-    CGFloat availW = MAX(24.0, CGRectGetMaxX(_imageRect) - origin.x);
-    CGFloat availH = MAX(18.0, CGRectGetMaxY(_imageRect) - origin.y);
-    NSString *liveText = _textEditor.string ?: @"";
-    CGSize measured = SNPMarkupMeasureTextSize(liveText, family, size, availW);
-    CGFloat minW = MIN(availW, MAX(32.0, ceil(size * 0.8)));
-    CGFloat w = MIN(availW, MAX(minW, measured.width + 10.0));
-    CGFloat h = MIN(availH, MAX(measured.height + 2.0, ceil(size * 1.25)));
-    _textEditor.frame = NSMakeRect(origin.x, origin.y, w, h);
-    _textEditor.textContainer.containerSize = NSMakeSize(w, CGFLOAT_MAX);
+    CGFloat availW = MAX(1.0, CGRectGetMaxX(_imageRect) - origin.x);
+    CGFloat availH = MAX(1.0, CGRectGetMaxY(_imageRect) - origin.y);
+    NSTextContainer *container = _textEditor.textContainer;
+    NSLayoutManager *layout = _textEditor.layoutManager;
+
+    // Size the focus box from the same layout that draws characters and the caret.
+    // Fallback fonts can use a shorter line than the selected font's default metrics.
+    container.containerSize = NSMakeSize(availW, CGFLOAT_MAX);
+    [layout ensureLayoutForTextContainer:container];
+    NSRect used = [layout usedRectForTextContainer:container];
+    CGFloat contentWidth = ceil(NSMaxX(used)) + 2.0;
+    CGFloat contentHeight = ceil(NSMaxY(used));
+    if (_textEditor.string.length == 0) {
+        contentWidth = MAX(32.0, ceil([self currentDisplayTextFontSize] * 0.8));
+        contentHeight = ceil([layout defaultLineHeightForFont:_textEditor.font]);
+    }
+    _textEditor.frame = NSMakeRect(origin.x, origin.y,
+                                   MIN(availW, contentWidth), MIN(availH, MAX(1.0, contentHeight)));
 }
 
 - (void)beginNewTextEditingAtViewPoint:(CGPoint)point {
@@ -5518,6 +5525,7 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
         if (!strongSelf || strongSelf->_finished) return;
         [strongSelf closeTextPopups];
         [strongSelf->_canvasView applyTextColorChoice:rgb];
+        [strongSelf refreshTextStyleStrip];
         [strongSelf refreshPendingPayload];
     };
     [rootView addSubview:_textStyleStripView];
@@ -5932,7 +5940,7 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
 
 - (void)refreshTextStyleStrip {
     if (_finished || !_textStyleStripView) return;
-    if (!_canvasView.hasSelectedText) {
+    if (_canvasView.activeTool != SNPMarkupToolText && !_canvasView.hasSelectedText) {
         [self closeTextPopups];
         if (!_textStyleStripView.hidden) {
             if (_tooltipButton && [_tooltipButton isDescendantOf:_textStyleStripView]) {
@@ -6701,6 +6709,19 @@ int SNPTestTextMarkupInteractions(char *errBuf, size_t errBufSize) {
                 }
             }
             if (!editor) return SNPTestFail(errBuf, errBufSize, "inline text editor subview missing");
+            // A large CJK-only line uses the fallback font's native line metrics.
+            // Keep the visible edit outline snug around that line and its caret.
+            [canvas applyTextFontSizeChoice:72.0];
+            editor.string = @"啊舒服撒发";
+            [editor didChangeText];
+            [editor.layoutManager ensureLayoutForTextContainer:editor.textContainer];
+            NSRect inkLayout = [editor.layoutManager usedRectForTextContainer:editor.textContainer];
+            if (NSHeight(inkLayout) <= 0.0 ||
+                fabs(NSHeight(editor.frame) - NSMaxY(inkLayout)) > 2.0 ||
+                NSWidth(editor.frame) - NSMaxX(inkLayout) > 4.0) {
+                return SNPTestFail(errBuf, errBufSize, "editor outline has asymmetric slack around a CJK line");
+            }
+            [canvas applyTextFontSizeChoice:24.0];
             editor.string = @"Hello 世界";
             canvas.activeTool = SNPMarkupToolRectangle; // Switch tools while typing!
             if (canvas.isEditingText) return SNPTestFail(errBuf, errBufSize, "tool switch did not close inline text editing");
