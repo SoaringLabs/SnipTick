@@ -3419,7 +3419,6 @@ typedef NS_OPTIONS(NSUInteger, SNPRedactionResizeEdges) {
 @property (nonatomic, readonly) BOOL hasSelectedRedaction;
 @property (nonatomic, readonly) BOOL isEditingText;
 @property (nonatomic, readonly) BOOL hasSelectedText;
-@property (nonatomic, readonly) BOOL hasSelectedOrEditingText;
 @property (nonatomic, readonly) BOOL activeTextHasMarkedText;
 @property (nonatomic, readonly) NSUInteger autoRedactionCount;
 @property (nonatomic, readonly) NSUInteger manualRedactionCount;
@@ -3618,7 +3617,6 @@ typedef NS_OPTIONS(NSUInteger, SNPRedactionResizeEdges) {
 - (BOOL)hasSelectedRedaction { return [self selectedRedactionItem] != nil; }
 - (BOOL)isEditingText { return _editingTextID != 0; }
 - (BOOL)hasSelectedText { return [self selectedTextItem] != nil; }
-- (BOOL)hasSelectedOrEditingText { return _editingTextID != 0 || [self selectedTextItem] != nil; }
 - (BOOL)activeTextHasMarkedText { return _editingTextID != 0 && _textEditor != nil && _textEditor.hasMarkedText; }
 - (BOOL)autoRedactionsCleared { return _clearedAutoRedactions.count > 0; }
 - (BOOL)hasDeferredAutoRedactions { return _deferredAutoBatches.count > 0; }
@@ -5703,7 +5701,7 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
 
 - (SNPMarkupFloatingSurfaceView *)activeSecondaryStrip {
     if (_canvasView.activeTool == SNPMarkupToolRedact) return _redactionStripView;
-    if (_canvasView.activeTool == SNPMarkupToolText || _canvasView.hasSelectedOrEditingText) return _textStyleStripView;
+    if (_textStyleStripView && !_textStyleStripView.hidden) return _textStyleStripView;
     if (_canvasView.activeTool == SNPMarkupToolRectangle || _canvasView.activeTool == SNPMarkupToolCircle) {
         return _styleStripView;
     }
@@ -5934,8 +5932,7 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
 
 - (void)refreshTextStyleStrip {
     if (_finished || !_textStyleStripView) return;
-    BOOL shouldShow = (_canvasView.activeTool == SNPMarkupToolText) || _canvasView.hasSelectedOrEditingText;
-    if (!shouldShow) {
+    if (!_canvasView.hasSelectedText) {
         [self closeTextPopups];
         if (!_textStyleStripView.hidden) {
             if (_tooltipButton && [_tooltipButton isDescendantOf:_textStyleStripView]) {
@@ -6151,7 +6148,7 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
     BOOL nextIsShape = (nextTool == SNPMarkupToolRectangle || nextTool == SNPMarkupToolCircle);
     BOOL nextIsRedact = (nextTool == SNPMarkupToolRedact);
     BOOL nextIsText = (nextTool == SNPMarkupToolText);
-    BOOL prevHadStrip = (previousTool != SNPMarkupToolNone) || (_textStyleStripView && !_textStyleStripView.hidden);
+    BOOL prevHadStrip = [self activeSecondaryStrip] != nil;
 
     BOOL focusInStrip = NO;
     if (nextTool == SNPMarkupToolNone && [_selectionPanel.firstResponder isKindOfClass:[NSView class]]) {
@@ -6178,7 +6175,7 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
     }
     _styleStripView.hidden = !nextIsShape;
     _redactionStripView.hidden = !nextIsRedact;
-    _textStyleStripView.hidden = !nextIsText;
+    if (!nextIsText) _textStyleStripView.hidden = YES;
 
     CGRect screenBounds = CGRectZero;
     CGRect visibleFlipped = CGRectZero;
@@ -6203,12 +6200,7 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
         [self layoutSecondaryStrip:_redactionStripView screenBounds:screenBounds visibleFlipped:visibleFlipped];
         if (!prevHadStrip) [self animateSecondaryStripOpening:_redactionStripView];
     } else if (nextIsText) {
-        _textStyleStripView.selectedFontFamily = [_canvasView currentDisplayTextFontFamily];
-        _textStyleStripView.selectedFontSize = [_canvasView currentDisplayTextFontSize];
-        _textStyleStripView.selectedColorRGB = [_canvasView currentDisplayTextColorRGB];
-        [self layoutSecondaryStrip:_textStyleStripView screenBounds:screenBounds visibleFlipped:visibleFlipped];
-        [_textStyleStripView refreshAppearance];
-        if (!prevHadStrip) [self animateSecondaryStripOpening:_textStyleStripView];
+        [self refreshTextStyleStrip];
     } else if (focusInStrip) {
         NSView *fallbackButton = _toolbarView.rectangleButton;
         if (previousTool == SNPMarkupToolCircle) fallbackButton = _toolbarView.circleButton;
