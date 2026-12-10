@@ -35,7 +35,6 @@ typedef struct {
 
 @interface SNPMarkupCapture : NSObject
 @property (nonatomic) CGDirectDisplayID displayID;
-@property (nonatomic, strong) id image;
 @property (nonatomic, copy) NSString *error;
 @end
 
@@ -150,7 +149,7 @@ static NSColor *SelectionAccent(NSAppearance *appearance) {
 static NSMutableDictionary<NSNumber *, SNPSelectionPanel *> *panels;
 static void FinishSelection(void);
 static void FinishRegionSelection(NSScreen *screen, CGRect region);
-static SNPMarkupCapture *BeginMarkupCapture(NSScreen *screen, CGRect selectionFrame);
+static SNPMarkupCapture *BeginMarkupCapture(NSScreen *screen, CGRect selectionFrame, BOOL regionSelection);
 static void CaptureWindow(CGWindowID windowID, SNPMarkupCapture *capture, SNPShareablePrefetch *prefetch);
 static void SetSelectionMode(SNPSelectionMode mode);
 static void SetSelectionModeWithCatalog(SNPSelectionMode mode, SNPWindowCatalog *preloadedCatalog);
@@ -518,7 +517,7 @@ static NSDictionary *SizeBadgeAttributes(void) {
         } else if (highlightedWindow != kCGNullWindowID) {
             CGWindowID target = highlightedWindow;
             SNPShareablePrefetch *prefetch = activePrefetch;
-            SNPMarkupCapture *capture = BeginMarkupCapture(self.window.screen, highlightedFrame);
+            SNPMarkupCapture *capture = BeginMarkupCapture(self.window.screen, highlightedFrame, NO);
             if (capture) CaptureWindow(target, capture, prefetch);
         } else {
             HighlightWindowAt(releasePoint);
@@ -1708,7 +1707,7 @@ static void EncodeCapture(CGImageRef image,
     });
 }
 
-static SNPMarkupCapture *BeginMarkupCapture(NSScreen *screen, CGRect selectionFrame) {
+static SNPMarkupCapture *BeginMarkupCapture(NSScreen *screen, CGRect selectionFrame, BOOL regionSelection) {
     NSNumber *display = screen ? DisplayID(screen) : nil;
     SNPSelectionPanel *panel = display ? panels[display] : nil;
     if (!panel) {
@@ -1730,15 +1729,17 @@ static SNPMarkupCapture *BeginMarkupCapture(NSScreen *screen, CGRect selectionFr
         if (candidate != panel) [otherPanels addObject:candidate];
     }
     // Swap the contents of the visible panels synchronously. The capture source is supplied separately.
-    if (!SNPShowMarkupEditor(panel, otherPanels, selectionFrame, ^(SNPMarkupAction action,
+    if (!SNPShowMarkupEditor(panel, otherPanels, selectionFrame, regionSelection, ^(SNPMarkupAction action,
+                                                                   CGImageRef image,
                                                                    NSArray<SNPMarkupOutline *> *outlines,
                                                                    NSArray<SNPRedactionMark *> *redactions,
                                                                    CGFloat imageShortSide) {
         if (activeMarkupCapture != capture) return;
         activeMarkupCapture = nil;
-        if (action == SNPMarkupActionRecognizeText && capture.image) {
+        id snapshot = (__bridge id)image;
+        if (action == SNPMarkupActionRecognizeText && image) {
             if (outlines.count > 0 || redactions.count > 0) {
-                CGImageRef sourceImage = (__bridge CGImageRef)capture.image;
+                CGImageRef sourceImage = image;
                 CGImageRetain(sourceImage);
                 dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
                     CGImageRef flattened = CopyImageWithMarkupAndRedactions(sourceImage, outlines, redactions, imageShortSide);
@@ -1761,11 +1762,11 @@ static SNPMarkupCapture *BeginMarkupCapture(NSScreen *screen, CGRect selectionFr
                 dispatch_async(dispatch_get_main_queue(), ^{
                     capturing = NO;
                     SNPSelectionCompletedForText();
-                    SNPShowScreenshotTextWindow((__bridge CGImageRef)capture.image, screen);
+                    SNPShowScreenshotTextWindow((__bridge CGImageRef)snapshot, screen);
                 });
             }
-        } else if (action == SNPMarkupActionCopyImage && capture.image) {
-            EncodeCapture((__bridge CGImageRef)capture.image, outlines, redactions, imageShortSide, capture.displayID);
+        } else if (action == SNPMarkupActionCopyImage && image) {
+            EncodeCapture(image, outlines, redactions, imageShortSide, capture.displayID);
         } else if (capture.error) {
             ReturnCapture(nil, nil, 0, 0, 0, 0, capture.displayID, 0, capture.error);
         } else {
@@ -1792,7 +1793,6 @@ static void SupplyMarkupCapture(SNPMarkupCapture *capture, CGImageRef image, NSS
             SNPCancelMarkupEditor();
             return;
         }
-        capture.image = snapshot;
         SNPSetMarkupImage((__bridge CGImageRef)snapshot);
     };
     if (NSThread.isMainThread) deliver();
@@ -2070,18 +2070,16 @@ static void FinishRegionSelection(NSScreen *screen, CGRect region) {
     region = CGRectApplyAffineTransform(pixels, CGAffineTransformInvert(toPixels));
     CGRect screenFrame = CGRectOffset(region, CGRectGetMinX(displayFrame), 0);
     screenFrame.origin.y = CGRectGetMaxY(displayFrame) - CGRectGetMaxY(region);
-    SNPMarkupCapture *capture = BeginMarkupCapture(screen, screenFrame);
+    SNPMarkupCapture *capture = BeginMarkupCapture(screen, screenFrame, YES);
     if (!capture) return;
     if (frozenImage) {
-        CGImageRef selection = CGImageCreateWithImageInRect((__bridge CGImageRef)frozenImage, pixels);
-        SupplyMarkupCapture(capture, selection, nil);
-        if (selection) CGImageRelease(selection);
+        SupplyMarkupCapture(capture, (__bridge CGImageRef)frozenImage, nil);
         return;
     }
     // Give the toolbar a frame to appear. The display filter excludes these visible panels.
     dispatch_async(dispatch_get_main_queue(), ^{
         if (activeMarkupCapture != capture) return;
-        CaptureDisplayRegion(screen, region, NO, ^(CGImageRef image, NSError *error) {
+        CaptureDisplayRegion(screen, CGRectMake(0, 0, screenWidth, screenHeight), NO, ^(CGImageRef image, NSError *error) {
             SupplyMarkupCapture(capture, image, error.localizedDescription);
         });
     });

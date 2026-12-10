@@ -27,10 +27,12 @@ typedef NS_ENUM(NSInteger, SNPMarkupAction) {
 };
 
 typedef void (^SNPMarkupCompletion)(SNPMarkupAction action,
+                                    CGImageRef image,
                                     NSArray<SNPMarkupOutline *> *outlines,
                                     NSArray<SNPRedactionMark *> *redactions,
                                     CGFloat imageShortSide);
 
-BOOL SNPShowMarkupEditor(NSPanel *selectionPanel, NSArray<NSPanel *> *otherPanels, CGRect selectionFrame, SNPMarkupCompletion completion);
+// Region captures supply the full display image so the crop can move before markup is added.
+BOOL SNPShowMarkupEditor(NSPanel *selectionPanel, NSArray<NSPanel *> *otherPanels, CGRect selectionFrame, BOOL regionSelection, SNPMarkupCompletion completion);
 void SNPSetMarkupImage(CGImageRef image);
 void SNPCancelMarkupEditor(void);

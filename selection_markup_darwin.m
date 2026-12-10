@@ -965,12 +965,14 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
 @end
 
 @interface SNPMarkupBackdropView : NSView
+- (void)setDisplayImage:(CGImageRef)image;
 - (void)configureWithImage:(CGImageRef)image imageRectInParent:(CGRect)imageRect parentView:(NSView *)parentView scale:(CGFloat)scale;
 - (void)refreshAppearance;
 - (void)clearImage;
 @end
 
 @implementation SNPMarkupBackdropView {
+    CALayer *_displayLayer;
     CALayer *_shade[4];
     CALayer *_imageLayer;
     CALayer *_shadowOutline;
@@ -986,6 +988,10 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
     root.masksToBounds = YES;
     self.layer = root;
     self.wantsLayer = YES;
+
+    _displayLayer = [CALayer layer];
+    _displayLayer.contentsGravity = kCAGravityResize;
+    [root addSublayer:_displayLayer];
 
     CGColorRef shadeColor = [NSColor colorWithWhite:0 alpha:SNPMarkupShadeOpacity].CGColor;
     for (NSUInteger i = 0; i < 4; i++) {
@@ -1041,16 +1047,25 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
     [CATransaction commit];
 }
 
+- (void)setDisplayImage:(CGImageRef)image {
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _displayLayer.contents = (__bridge id)image;
+    [CATransaction commit];
+}
+
 - (void)clearImage {
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     _imageLayer.contents = nil;
+    _displayLayer.contents = nil;
     _imageLayer.hidden = YES;
     [CATransaction commit];
 }
 
 - (void)layoutLayers {
     NSRect bounds = self.bounds;
+    _displayLayer.frame = bounds;
     CGRect hole = CGRectIntersection(bounds, [self backingAlignedRect:_imageRect options:NSAlignAllEdgesNearest]);
     if (CGRectIsEmpty(hole)) {
         _shade[0].frame = bounds;
@@ -2177,9 +2192,14 @@ typedef NS_OPTIONS(NSUInteger, SNPRedactionResizeEdges) {
 - (instancetype)initWithSelectionPanel:(NSPanel *)selectionPanel
                            otherPanels:(NSArray<NSPanel *> *)otherPanels
                         selectionFrame:(CGRect)selectionFrame
+                       regionSelection:(BOOL)regionSelection
                             completion:(SNPMarkupCompletion)completion;
 - (void)show;
 - (void)setImage:(CGImageRef)image;
+- (BOOL)canMoveSelection;
+- (void)beginSelectionMove;
+- (void)moveSelectionToRect:(CGRect)rect;
+- (void)endSelectionMove;
 - (void)confirm;
 - (void)cancel;
 - (void)focusPrimaryPanel;
@@ -2193,6 +2213,9 @@ typedef NS_OPTIONS(NSUInteger, SNPRedactionResizeEdges) {
 @end
 
 @implementation SNPMarkupCanvasView {
+    BOOL _movingSelection;
+    CGPoint _selectionDragAnchor;
+    CGRect _selectionDragRect;
     BOOL _dragging;
     BOOL _hasDraft;
     BOOL _draftConstrained;
@@ -2710,6 +2733,9 @@ typedef NS_OPTIONS(NSUInteger, SNPRedactionResizeEdges) {
 - (void)resetCursorRects {
     [super resetCursorRects];
     [self addCursorRect:self.bounds cursor:NSCursor.arrowCursor];
+    if (_activeTool == SNPMarkupToolNone && [self.controller canMoveSelection]) {
+        [self addCursorRect:_imageRect cursor:NSCursor.openHandCursor];
+    }
     if (_activeTool != SNPMarkupToolNone && !CGRectIsEmpty(_imageRect)) {
         [self addCursorRect:_imageRect cursor:NSCursor.crosshairCursor];
         if (_activeTool == SNPMarkupToolRedact) {
@@ -2954,8 +2980,17 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
 - (void)mouseDown:(NSEvent *)event {
     [self.window makeKeyWindow];
     [self.window makeFirstResponder:self];
-    if (_activeTool == SNPMarkupToolNone) return;
     CGPoint point = [self convertPoint:event.locationInWindow fromView:nil];
+    if (_activeTool == SNPMarkupToolNone) {
+        if (CGRectContainsPoint(_imageRect, point) && [self.controller canMoveSelection]) {
+            _movingSelection = YES;
+            _selectionDragAnchor = point;
+            _selectionDragRect = _imageRect;
+            [self.controller beginSelectionMove];
+            [NSCursor.closedHandCursor set];
+        }
+        return;
+    }
 
     if (_activeTool == SNPMarkupToolRedact) {
         // 1. Check resize handles of currently selected redaction first (handles extend slightly past edges).
@@ -3025,6 +3060,13 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
 }
 
 - (void)mouseDragged:(NSEvent *)event {
+    if (_movingSelection) {
+        CGPoint point = [self convertPoint:event.locationInWindow fromView:nil];
+        [self.controller moveSelectionToRect:CGRectOffset(_selectionDragRect,
+            point.x - _selectionDragAnchor.x, point.y - _selectionDragAnchor.y)];
+        [NSCursor.closedHandCursor set];
+        return;
+    }
     if (_redactionDragMode != SNPRedactionDragNone) {
         CGPoint point = [self clampPointToImage:[self convertPoint:event.locationInWindow fromView:nil]];
         if (_redactionDragMode == SNPRedactionDragDraw) {
@@ -3104,6 +3146,14 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
 }
 
 - (void)mouseUp:(NSEvent *)event {
+    if (_movingSelection) {
+        [self mouseDragged:event];
+        _movingSelection = NO;
+        [self.controller endSelectionMove];
+        [self.window invalidateCursorRectsForView:self];
+        [NSCursor.openHandCursor set];
+        return;
+    }
     if (_redactionDragMode != SNPRedactionDragNone) {
         SNPRedactionDragMode mode = _redactionDragMode;
         if (mode == SNPRedactionDragDraw) {
@@ -3246,6 +3296,10 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     NSArray<NSPanel *> *_otherPanels;
     CGRect _selectionFrame;
     CGImageRef _image;
+    CGImageRef _displayImage;
+    BOOL _regionSelection;
+    BOOL _selectionLocked;
+    BOOL _selectionMoving;
     SNPMarkupCompletion _completion;
     BOOL _finished;
     SNPMarkupAction _pendingAction;
@@ -3278,12 +3332,14 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
 - (instancetype)initWithSelectionPanel:(NSPanel *)selectionPanel
                            otherPanels:(NSArray<NSPanel *> *)otherPanels
                         selectionFrame:(CGRect)selectionFrame
+                       regionSelection:(BOOL)regionSelection
                             completion:(SNPMarkupCompletion)completion {
     self = [super init];
     if (!self) return nil;
     _selectionPanel = selectionPanel;
     _otherPanels = [otherPanels copy] ?: @[];
     _selectionFrame = selectionFrame;
+    _regionSelection = regionSelection;
     _completion = [completion copy];
     _savedOtherPanels = [NSMutableArray array];
     return self;
@@ -3307,6 +3363,7 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
         CGImageRelease(_image);
         _image = NULL;
     }
+    if (_displayImage) CGImageRelease(_displayImage);
 }
 
 - (CGFloat)backingScale {
@@ -3508,7 +3565,7 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
 }
 
 - (void)startRedactionScanIfNeeded {
-    if (_finished || _redactionStarted || !_redactionRequested || !_image) return;
+    if (_finished || _selectionMoving || _redactionStarted || !_redactionRequested || !_image) return;
     _redactionStarted = YES;
     _redactionSessionID = ++nextRedactionSessionID;
     _localScanning = YES;
@@ -3541,6 +3598,78 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     if (_finished || !image || CGImageGetWidth(image) == 0 || CGImageGetHeight(image) == 0) {
         return;
     }
+    if (_regionSelection) {
+        CGImageRef retained = CGImageRetain(image);
+        if (_displayImage) CGImageRelease(_displayImage);
+        _displayImage = retained;
+        [_backdropView setDisplayImage:_displayImage];
+        [self updateRegionImage];
+    } else {
+        [self setSelectedImage:image];
+    }
+}
+
+- (BOOL)canMoveSelection {
+    return _regionSelection && !_finished && !_selectionLocked &&
+           !_canvasView.hasCommittedMarkup && _pendingAction == SNPMarkupActionCancel;
+}
+
+- (void)beginSelectionMove {
+    _selectionMoving = YES;
+    // Results from the previous crop must not add masks to the new crop.
+    [self cancelRedactionSession];
+    _redactionStarted = NO;
+    [self hideTooltip];
+}
+
+- (void)moveSelectionToRect:(CGRect)rect {
+    if (![self canMoveSelection] || !SNPMarkupRectIsFinite(rect)) return;
+    CGRect bounds = _canvasView.bounds;
+    CGFloat sx = _displayImage ? CGImageGetWidth(_displayImage) / CGRectGetWidth(bounds) : [self backingScale];
+    CGFloat sy = _displayImage ? CGImageGetHeight(_displayImage) / CGRectGetHeight(bounds) : [self backingScale];
+    // Keep the original size and snap the origin to capture pixels, including on Retina displays.
+    rect.size = _imageRect.size;
+    rect.origin.x = MAX(0.0, MIN(CGRectGetWidth(bounds) - rect.size.width, round(rect.origin.x * sx) / sx));
+    rect.origin.y = MAX(0.0, MIN(CGRectGetHeight(bounds) - rect.size.height, round(rect.origin.y * sy) / sy));
+    if (CGRectEqualToRect(rect, _imageRect)) return;
+    _imageRect = rect;
+    CGRect panelFrame = _selectionPanel.frame;
+    _selectionFrame = CGRectMake(CGRectGetMinX(panelFrame) + rect.origin.x,
+                                CGRectGetMaxY(panelFrame) - CGRectGetMaxY(rect),
+                                rect.size.width, rect.size.height);
+
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _canvasView.imageRect = rect;
+    [self updateRegionImage];
+    [_backdropView configureWithImage:_image imageRectInParent:rect
+                         parentView:_canvasView scale:[self backingScale]];
+    [self layoutToolbarAndKeyLoop];
+    [CATransaction commit];
+}
+
+- (void)endSelectionMove {
+    _selectionMoving = NO;
+    [self startRedactionScanIfNeeded];
+}
+
+- (void)updateRegionImage {
+    if (!_displayImage) return;
+    CGRect bounds = _canvasView.bounds;
+    CGFloat sx = CGImageGetWidth(_displayImage) / CGRectGetWidth(bounds);
+    CGFloat sy = CGImageGetHeight(_displayImage) / CGRectGetHeight(bounds);
+    CGRect pixels = CGRectMake(round(_imageRect.origin.x * sx), round(_imageRect.origin.y * sy),
+                               round(_imageRect.size.width * sx), round(_imageRect.size.height * sy));
+    CGImageRef crop = CGImageCreateWithImageInRect(_displayImage, pixels);
+    if (!crop) {
+        [self cancel];
+        return;
+    }
+    [self setSelectedImage:crop];
+    CGImageRelease(crop);
+}
+
+- (void)setSelectedImage:(CGImageRef)image {
     CGImageRef retained = CGImageRetain(image);
     if (_image) CGImageRelease(_image);
     _image = retained;
@@ -3997,6 +4126,8 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
 
 - (void)markupStateDidChange {
     if (_finished) return;
+    if (_canvasView.hasCommittedMarkup) _selectionLocked = YES;
+    [_selectionPanel invalidateCursorRectsForView:_canvasView];
     [self refreshPendingPayload];
     [_toolbarView updateForActiveTool:_canvasView.activeTool hasMarkup:_canvasView.hasCommittedMarkup];
     [self refreshRedactionStrip];
@@ -4058,6 +4189,10 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
         CGImageRelease(_image);
         _image = NULL;
     }
+    if (_displayImage) {
+        CGImageRelease(_displayImage);
+        _displayImage = NULL;
+    }
 
     // Order out shared panels before restoring their original selection views.
     for (SNPMarkupSavedPanel *saved in _savedOtherPanels) {
@@ -4103,13 +4238,15 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     CGFloat imageShortSide = MIN(CGRectGetWidth(_imageRect), CGRectGetHeight(_imageRect));
     SNPMarkupCompletion completion = _completion;
     _completion = nil;
+    // Keep the final crop alive while disposing the overlay and delivering it to the caller.
+    id snapshot = (__bridge id)_image;
     [self disposeOverlay];
     if (activeMarkupController == self) {
         activeMarkupController = nil;
     }
 
     if (completion) {
-        completion(action, outlines ?: @[], redactions ?: @[], imageShortSide);
+        completion(action, (__bridge CGImageRef)snapshot, outlines ?: @[], redactions ?: @[], imageShortSide);
     }
 }
 
@@ -4154,7 +4291,7 @@ void SNPReceiveRedactionResultsOnMain(uint64_t sessionID,
                                            failed:failed];
 }
 
-BOOL SNPShowMarkupEditor(NSPanel *selectionPanel, NSArray<NSPanel *> *otherPanels, CGRect selectionFrame, SNPMarkupCompletion completion) {
+BOOL SNPShowMarkupEditor(NSPanel *selectionPanel, NSArray<NSPanel *> *otherPanels, CGRect selectionFrame, BOOL regionSelection, SNPMarkupCompletion completion) {
     if (!NSThread.isMainThread) return NO;
     if (!selectionPanel || ![selectionPanel isKindOfClass:[NSPanel class]] || CGRectIsEmpty(selectionPanel.frame) || !completion) {
         return NO;
@@ -4167,6 +4304,7 @@ BOOL SNPShowMarkupEditor(NSPanel *selectionPanel, NSArray<NSPanel *> *otherPanel
     SNPMarkupController *controller = [[SNPMarkupController alloc] initWithSelectionPanel:selectionPanel
                                                                               otherPanels:otherPanels
                                                                            selectionFrame:selectionFrame
+                                                                          regionSelection:regionSelection
                                                                                completion:completion];
     if (!controller) return NO;
     activeMarkupController = controller;
