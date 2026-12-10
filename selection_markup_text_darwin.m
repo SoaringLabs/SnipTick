@@ -185,97 +185,183 @@ NSImage *SNPMarkupTextToolGlyphImage(void) {
     return image;
 }
 
-static CTParagraphStyleRef SNPMarkupCreateParagraphStyle(void) CF_RETURNS_RETAINED {
-    CTTextAlignment alignment = kCTTextAlignmentLeft;
-    CTLineBreakMode lineBreak = kCTLineBreakByWordWrapping;
-    CTParagraphStyleSetting settings[] = {
-        { kCTParagraphStyleSpecifierAlignment, sizeof(alignment), &alignment },
-        { kCTParagraphStyleSpecifierLineBreakMode, sizeof(lineBreak), &lineBreak },
-    };
-    return CTParagraphStyleCreate(settings, sizeof(settings) / sizeof(settings[0]));
+@interface SNPMarkupTextLayoutDelegate : NSObject <NSLayoutManagerDelegate>
+@end
+
+@implementation SNPMarkupTextLayoutDelegate
+
+- (BOOL)layoutManager:(NSLayoutManager *)layoutManager
+shouldSetLineFragmentRect:(inout NSRect *)lineFragmentRect
+     lineFragmentUsedRect:(inout NSRect *)lineFragmentUsedRect
+           baselineOffset:(inout CGFloat *)baselineOffset
+          inTextContainer:(NSTextContainer *)textContainer
+            forGlyphRange:(NSRange)glyphRange {
+    (void)textContainer;
+    NSTextStorage *storage = layoutManager.textStorage;
+    NSRange charRange = [layoutManager characterRangeForGlyphRange:glyphRange actualGlyphRange:NULL];
+    if (charRange.length == 0 || NSMaxRange(charRange) > storage.length) return NO;
+
+    // Exclude trailing line breaks so CTLineGetImageBounds measures visible glyphs on this line only.
+    NSRange visibleRange = charRange;
+    while (visibleRange.length > 0) {
+        unichar ch = [storage.string characterAtIndex:NSMaxRange(visibleRange) - 1];
+        if (ch == '\n' || ch == '\r') {
+            visibleRange.length -= 1;
+        } else {
+            break;
+        }
+    }
+    if (visibleRange.length == 0) return NO;
+
+    NSAttributedString *sub = [storage attributedSubstringFromRange:visibleRange];
+    CTLineRef ctLine = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)sub);
+    if (!ctLine) return NO;
+    CGRect ink = CTLineGetImageBounds(ctLine, NULL);
+    CFRelease(ctLine);
+    if (CGRectIsEmpty(ink)) return NO;
+
+    // Ensure tall ascenders and deep descenders (e.g. Latin g/y/p in CJK fonts whose typographic
+    // descent is tighter than their Latin glyph bounds) remain strictly inside the line fragment
+    // so glyphs, selection highlights, carets, and the focus border stay in geometric agreement.
+    CGFloat inkTop = *baselineOffset - CGRectGetMaxY(ink);
+    CGFloat topPad = (inkTop < 0.0) ? ceil(-inkTop) : 0.0;
+    CGFloat adjustedBaseline = *baselineOffset + topPad;
+    CGFloat inkBottom = adjustedBaseline - CGRectGetMinY(ink);
+    CGFloat minHeight = ceil(inkBottom + 1.0);
+    CGFloat newHeight = MAX(lineFragmentRect->size.height + topPad, minHeight);
+
+    if (topPad > 0.0 || newHeight > lineFragmentRect->size.height + 0.01) {
+        *baselineOffset = adjustedBaseline;
+        lineFragmentRect->size.height = newHeight;
+        lineFragmentUsedRect->size.height = newHeight;
+        return YES;
+    }
+    return NO;
 }
 
-static NSAttributedString *SNPMarkupCreateCoreTextAttributedString(NSString *text,
-                                                                   NSString *fontFamily,
-                                                                   CGFloat fontSize,
-                                                                   CGColorRef inkColor) {
-    NSString *safeText = text ?: @"";
-    NSFont *font = SNPMarkupResolveTextFont(fontFamily, fontSize);
-    CTParagraphStyleRef paragraph = SNPMarkupCreateParagraphStyle();
+@end
 
-    NSMutableDictionary *attrs = [NSMutableDictionary dictionaryWithCapacity:3];
-    if (font) {
-        attrs[(__bridge NSString *)kCTFontAttributeName] = font;
-    }
-    if (paragraph) {
-        attrs[(__bridge NSString *)kCTParagraphStyleAttributeName] = (__bridge id)paragraph;
-        CFRelease(paragraph);
-    }
-    if (inkColor) {
-        attrs[(__bridge NSString *)kCTForegroundColorAttributeName] = (__bridge id)inkColor;
-    }
-    return [[NSAttributedString alloc] initWithString:safeText attributes:attrs];
+static SNPMarkupTextLayoutDelegate *SNPMarkupSharedTextLayoutDelegate(void) {
+    static SNPMarkupTextLayoutDelegate *shared = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        shared = [[SNPMarkupTextLayoutDelegate alloc] init];
+    });
+    return shared;
 }
 
-static CGFloat SNPMarkupSingleLineHeight(NSString *fontFamily, CGFloat fontSize) {
-    NSFont *font = SNPMarkupResolveTextFont(fontFamily, fontSize);
-    CGFloat h = ceil(font.ascender - font.descender + MAX(0.0, font.leading));
-    return MAX(ceil(SNPMarkupClampTextFontSize(fontSize) * 1.2), h);
+static NSParagraphStyle *SNPMarkupCreateTextParagraphStyle(NSFont *font) {
+    NSMutableParagraphStyle *para = [[NSMutableParagraphStyle alloc] init];
+    para.alignment = NSTextAlignmentLeft;
+    para.lineBreakMode = NSLineBreakByWordWrapping;
+    // NSLayoutManager.usesFontLeading is disabled so font leading never inflates single-line or
+    // last-line selection/caret/outline geometry; retain proportional inter-line spacing for fonts
+    // with intrinsic leading (e.g. Hiragino Sans) between lines only.
+    if (font && font.leading > 0.5) {
+        para.lineSpacing = ceil(font.leading * 0.35);
+    }
+    return para;
+}
+
+static void SNPMarkupConfigureTextLayout(NSLayoutManager *layout, NSTextContainer *container) {
+    layout.usesFontLeading = NO;
+    layout.backgroundLayoutEnabled = NO;
+    layout.delegate = SNPMarkupSharedTextLayoutDelegate();
+    container.lineFragmentPadding = 0.0;
+}
+
+static void SNPMarkupWithTextLayout(NSString *text,
+                                    NSString *fontFamily,
+                                    CGFloat fontSize,
+                                    uint32_t rgb,
+                                    CGFloat maxWidth,
+                                    void (^block)(NSLayoutManager *layout,
+                                                  NSTextContainer *container,
+                                                  NSFont *font,
+                                                  CGFloat clampedSize)) {
+    static NSObject *layoutLock = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        layoutLock = [[NSObject alloc] init];
+    });
+
+    @synchronized(layoutLock) {
+        CGFloat clampedSize = SNPMarkupClampTextFontSize(fontSize);
+        NSFont *font = SNPMarkupResolveTextFont(fontFamily, clampedSize);
+        NSColor *ink = SNPMarkupTextColorFromRGB(rgb, 1.0);
+        NSParagraphStyle *para = SNPMarkupCreateTextParagraphStyle(font);
+        NSMutableDictionary<NSAttributedStringKey, id> *attrs = [NSMutableDictionary dictionaryWithCapacity:3];
+        if (font) attrs[NSFontAttributeName] = font;
+        if (ink) attrs[NSForegroundColorAttributeName] = ink;
+        if (para) attrs[NSParagraphStyleAttributeName] = para;
+
+        CGFloat constraintWidth = (isfinite(maxWidth) && maxWidth > 1.0) ? maxWidth : CGFLOAT_MAX;
+        NSTextStorage *storage = [[NSTextStorage alloc] initWithString:(text ?: @"") attributes:attrs];
+        NSLayoutManager *layout = [[NSLayoutManager alloc] init];
+        NSTextContainer *container = [[NSTextContainer alloc] initWithContainerSize:NSMakeSize(constraintWidth, CGFLOAT_MAX)];
+        SNPMarkupConfigureTextLayout(layout, container);
+        [layout addTextContainer:container];
+        [storage addLayoutManager:layout];
+
+        block(layout, container, font, clampedSize);
+    }
+}
+
+CGSize SNPMarkupLayoutUsedSize(NSLayoutManager *layout,
+                               NSTextContainer *container,
+                               NSFont *font,
+                               CGFloat fontSize) {
+    CGFloat clampedSize = SNPMarkupClampTextFontSize(fontSize);
+    CGFloat maxWidth = container.containerSize.width;
+    CGFloat defaultHeight = font ? ceil([layout defaultLineHeightForFont:font]) : ceil(clampedSize * 1.2);
+    defaultHeight = MAX(1.0, defaultHeight);
+
+    [layout ensureLayoutForTextContainer:container];
+    NSRange glyphs = [layout glyphRangeForTextContainer:container];
+    if (glyphs.length == 0) {
+        CGFloat emptyW = MAX(32.0, ceil(clampedSize * 0.8));
+        if (isfinite(maxWidth) && maxWidth > 0.0 && maxWidth < CGFLOAT_MAX) {
+            emptyW = MIN(maxWidth, emptyW);
+        }
+        return CGSizeMake(MAX(1.0, emptyW), defaultHeight);
+    }
+
+    __block CGFloat maxX = 0.0;
+    __block CGFloat maxY = 0.0;
+    [layout enumerateLineFragmentsForGlyphRange:glyphs
+                                     usingBlock:^(NSRect lineRect, NSRect usedRect,
+                                                  NSTextContainer *lineContainer, NSRange lineGlyphs, BOOL *stop) {
+        (void)lineRect;
+        (void)lineContainer;
+        (void)lineGlyphs;
+        (void)stop;
+        maxX = MAX(maxX, NSMaxX(usedRect));
+        maxY = MAX(maxY, NSMaxY(usedRect));
+    }];
+
+    // Account for trailing newline caret line without adopting extraLineFragmentRect's full container width.
+    NSRect extraRect = [layout extraLineFragmentRect];
+    if (!NSIsEmptyRect(extraRect)) {
+        maxY = MAX(maxY, NSMaxY(extraRect));
+        NSRect extraUsed = [layout extraLineFragmentUsedRect];
+        maxX = MAX(maxX, NSMaxX(extraUsed) + 2.0);
+    }
+
+    CGFloat w = (maxX < 1.0) ? MAX(12.0, ceil(clampedSize * 0.4)) : (ceil(maxX) + 2.0);
+    CGFloat h = ceil(MAX(1.0, maxY));
+    if (isfinite(maxWidth) && maxWidth > 0.0 && maxWidth < CGFLOAT_MAX) {
+        w = MIN(maxWidth, w);
+    }
+    return CGSizeMake(MAX(1.0, w), h);
 }
 
 CGSize SNPMarkupMeasureTextSize(NSString *text, NSString *fontFamily, CGFloat fontSize, CGFloat maxWidth) {
-    CGFloat clampedSize = SNPMarkupClampTextFontSize(fontSize);
-    CGFloat lineHeight = SNPMarkupSingleLineHeight(fontFamily, clampedSize);
-    CGFloat constraintWidth = (isfinite(maxWidth) && maxWidth > 1.0) ? maxWidth : CGFLOAT_MAX;
-
-    if (text.length == 0) {
-        return CGSizeMake(MIN(constraintWidth, MAX(12.0, ceil(clampedSize * 0.6))), lineHeight);
-    }
-
-    NSAttributedString *attributed = SNPMarkupCreateCoreTextAttributedString(text, fontFamily, clampedSize, NULL);
-    CTFramesetterRef framesetter = CTFramesetterCreateWithAttributedString((__bridge CFAttributedStringRef)attributed);
-    if (!framesetter) {
-        return CGSizeMake(MIN(constraintWidth, 24.0), lineHeight);
-    }
-
-    CGSize constraints = CGSizeMake(constraintWidth, CGFLOAT_MAX);
-    CGSize suggested = CTFramesetterSuggestFrameSizeWithConstraints(framesetter,
-                                                                    CFRangeMake(0, 0),
-                                                                    NULL,
-                                                                    constraints,
-                                                                    NULL);
-    CFRelease(framesetter);
-
-    CGFloat w = ceil(MAX(1.0, suggested.width));
-    CGFloat h = ceil(MAX(lineHeight, suggested.height));
-    // Account for an explicit trailing newline which CoreText's suggest helper omits from height.
-    if ([text hasSuffix:@"\n"]) {
-        h += lineHeight;
-    }
-    if (constraintWidth < CGFLOAT_MAX) {
-        w = MIN(ceil(constraintWidth), w);
-    }
-    return CGSizeMake(w, h);
-}
-
-static void SNPMarkupDrawCoreTextInRect(CGContextRef context,
-                                        NSAttributedString *attributed,
-                                        CGRect yUpRect) {
-    if (!context || attributed.length == 0 || CGRectIsEmpty(yUpRect)) return;
-    CTFramesetterRef framesetter = CTFramesetterCreateWithAttributedString((__bridge CFAttributedStringRef)attributed);
-    if (!framesetter) return;
-
-    CGPathRef path = CGPathCreateWithRect(yUpRect, NULL);
-    if (path) {
-        CTFrameRef frame = CTFramesetterCreateFrame(framesetter, CFRangeMake(0, 0), path, NULL);
-        if (frame) {
-            CGContextSetTextMatrix(context, CGAffineTransformIdentity);
-            CTFrameDraw(frame, context);
-            CFRelease(frame);
-        }
-        CGPathRelease(path);
-    }
-    CFRelease(framesetter);
+    __block CGSize result = CGSizeZero;
+    SNPMarkupWithTextLayout(text, fontFamily, fontSize, SNPMarkupDefaultTextColorRGB, maxWidth,
+                            ^(NSLayoutManager *layout, NSTextContainer *container, NSFont *font, CGFloat clampedSize) {
+        result = SNPMarkupLayoutUsedSize(layout, container, font, clampedSize);
+    });
+    return result;
 }
 
 void SNPMarkupDrawTextInFlippedContext(CGContextRef context,
@@ -286,34 +372,26 @@ void SNPMarkupDrawTextInFlippedContext(CGContextRef context,
                                        CGRect textRect) {
     if (!context || text.length == 0 || CGRectIsEmpty(textRect)) return;
 
-    CGColorSpaceRef sRGB = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    if (!sRGB) return;
-    CGFloat components[] = {
-        ((rgb >> 16) & 255) / 255.0,
-        ((rgb >> 8) & 255) / 255.0,
-        (rgb & 255) / 255.0,
-        1.0,
-    };
-    CGColorRef ink = CGColorCreate(sRGB, components);
-    CGColorSpaceRelease(sRGB);
-    if (!ink) return;
+    SNPMarkupWithTextLayout(text, fontFamily, fontSize, rgb, CGRectGetWidth(textRect),
+                            ^(NSLayoutManager *layout, NSTextContainer *container, NSFont *font, CGFloat clampedSize) {
+        (void)font;
+        (void)clampedSize;
+        [layout ensureLayoutForTextContainer:container];
+        NSRange glyphs = [layout glyphRangeForTextContainer:container];
+        if (glyphs.length == 0) return;
 
-    NSAttributedString *attributed = SNPMarkupCreateCoreTextAttributedString(text, fontFamily, fontSize, ink);
-    CGColorRelease(ink);
-
-    CGFloat drawW = ceil(CGRectGetWidth(textRect)) + 2.0;
-    CGFloat drawH = ceil(CGRectGetHeight(textRect)) + 4.0;
-
-    CGContextSaveGState(context);
-    CGContextSetAllowsAntialiasing(context, true);
-    CGContextSetShouldAntialias(context, true);
-    CGContextSetAllowsFontSubpixelPositioning(context, true);
-    CGContextSetShouldSubpixelPositionFonts(context, true);
-    // Flip locally around the top-left of textRect so CoreText draws Y-up starting at textRect.origin.
-    CGContextTranslateCTM(context, CGRectGetMinX(textRect), CGRectGetMinY(textRect) + drawH);
-    CGContextScaleCTM(context, 1.0, -1.0);
-    SNPMarkupDrawCoreTextInRect(context, attributed, CGRectMake(0.0, 0.0, drawW, drawH));
-    CGContextRestoreGState(context);
+        CGContextSaveGState(context);
+        CGContextSetAllowsAntialiasing(context, true);
+        CGContextSetShouldAntialias(context, true);
+        CGContextSetAllowsFontSubpixelPositioning(context, true);
+        CGContextSetShouldSubpixelPositionFonts(context, true);
+        NSGraphicsContext *ngc = [NSGraphicsContext graphicsContextWithCGContext:context flipped:YES];
+        [NSGraphicsContext saveGraphicsState];
+        [NSGraphicsContext setCurrentContext:ngc];
+        [layout drawGlyphsForGlyphRange:glyphs atPoint:textRect.origin];
+        [NSGraphicsContext restoreGraphicsState];
+        CGContextRestoreGState(context);
+    });
 }
 
 static BOOL SNPMarkupTextAnnotationIsValid(SNPMarkupTextAnnotation *annotation) {
@@ -346,42 +424,37 @@ BOOL SNPDrawMarkupTextAnnotations(CGContextRef context,
         CGFloat originX = annotation.origin.x * displayW;
         CGFloat originY = annotation.origin.y * displayH;
         CGFloat availW = MAX(1.0, displayW - originX);
-        CGSize measured = SNPMarkupMeasureTextSize(annotation.text,
-                                                   annotation.fontFamily,
-                                                   annotation.fontSize,
-                                                   availW);
-        CGFloat drawW = ceil(MAX(measured.width, MIN(availW, measured.width))) + 2.0;
-        CGFloat drawH = ceil(measured.height) + 4.0;
-        CGFloat topY = displayH - originY;
-        CGFloat bottomY = topY - drawH;
 
-        uint32_t rgb = annotation.rgb;
-        CGFloat components[] = {
-            ((rgb >> 16) & 255) / 255.0,
-            ((rgb >> 8) & 255) / 255.0,
-            (rgb & 255) / 255.0,
-            1.0,
-        };
-        CGColorRef ink = CGColorCreate(sRGB, components);
-        if (!ink) return NO;
+        SNPMarkupWithTextLayout(annotation.text,
+                                annotation.fontFamily,
+                                annotation.fontSize,
+                                annotation.rgb,
+                                availW,
+                                ^(NSLayoutManager *layout, NSTextContainer *container, NSFont *font, CGFloat clampedSize) {
+            (void)font;
+            (void)clampedSize;
+            [layout ensureLayoutForTextContainer:container];
+            NSRange glyphs = [layout glyphRangeForTextContainer:container];
+            if (glyphs.length == 0) return;
 
-        NSAttributedString *attributed = SNPMarkupCreateCoreTextAttributedString(annotation.text,
-                                                                                 annotation.fontFamily,
-                                                                                 annotation.fontSize,
-                                                                                 ink);
-        CGColorRelease(ink);
-
-        CGContextSaveGState(context);
-        CGContextClipToRect(context, CGRectMake(0.0, 0.0, imageSize.width, imageSize.height));
-        CGContextScaleCTM(context, pixelsPerPoint, pixelsPerPoint);
-        CGContextSetAllowsAntialiasing(context, true);
-        CGContextSetShouldAntialias(context, true);
-        CGContextSetAllowsFontSmoothing(context, false);
-        CGContextSetShouldSmoothFonts(context, false);
-        CGContextSetAllowsFontSubpixelPositioning(context, true);
-        CGContextSetShouldSubpixelPositionFonts(context, true);
-        SNPMarkupDrawCoreTextInRect(context, attributed, CGRectMake(originX, bottomY, drawW, drawH));
-        CGContextRestoreGState(context);
+            CGContextSaveGState(context);
+            CGContextClipToRect(context, CGRectMake(0.0, 0.0, imageSize.width, imageSize.height));
+            // Flip from Y-up bitmap pixels to top-left display points matching SNPMarkupCanvasView.
+            CGContextTranslateCTM(context, 0.0, imageSize.height);
+            CGContextScaleCTM(context, pixelsPerPoint, -pixelsPerPoint);
+            CGContextSetAllowsAntialiasing(context, true);
+            CGContextSetShouldAntialias(context, true);
+            CGContextSetAllowsFontSmoothing(context, false);
+            CGContextSetShouldSmoothFonts(context, false);
+            CGContextSetAllowsFontSubpixelPositioning(context, true);
+            CGContextSetShouldSubpixelPositionFonts(context, true);
+            NSGraphicsContext *ngc = [NSGraphicsContext graphicsContextWithCGContext:context flipped:YES];
+            [NSGraphicsContext saveGraphicsState];
+            [NSGraphicsContext setCurrentContext:ngc];
+            [layout drawGlyphsForGlyphRange:glyphs atPoint:NSMakePoint(originX, originY)];
+            [NSGraphicsContext restoreGraphicsState];
+            CGContextRestoreGState(context);
+        });
     }
     return YES;
 }
@@ -508,12 +581,15 @@ CGRect SNPMarkupComputeFontPickerFrame(CGRect screenBounds,
     self.usesFindPanel = NO;
     self.usesInspectorBar = NO;
     self.textContainerInset = NSZeroSize;
-    self.textContainer.lineFragmentPadding = 0.0;
     self.textContainer.widthTracksTextView = NO;
     self.textContainer.heightTracksTextView = NO;
+    SNPMarkupConfigureTextLayout(self.layoutManager, self.textContainer);
     self.horizontallyResizable = NO;
     self.verticallyResizable = NO;
     self.focusRingType = NSFocusRingTypeNone;
+    if (@available(macOS 14.0, *)) {
+        self.clipsToBounds = YES;
+    }
 
     [self applyFontFamily:_fontFamily fontSize:_fontSize rgb:_rgb];
     return self;
@@ -529,9 +605,7 @@ CGRect SNPMarkupComputeFontPickerFrame(CGRect screenBounds,
 
     NSFont *font = SNPMarkupResolveTextFont(_fontFamily, _fontSize);
     NSColor *ink = SNPMarkupTextColorFromRGB(_rgb, 1.0);
-    NSMutableParagraphStyle *para = [[NSMutableParagraphStyle alloc] init];
-    para.alignment = NSTextAlignmentLeft;
-    para.lineBreakMode = NSLineBreakByWordWrapping;
+    NSParagraphStyle *para = SNPMarkupCreateTextParagraphStyle(font);
 
     NSDictionary<NSAttributedStringKey, id> *attrs = @{
         NSFontAttributeName: font,
@@ -547,47 +621,18 @@ CGRect SNPMarkupComputeFontPickerFrame(CGRect screenBounds,
     if (self.textStorage.length > 0) {
         NSRange fullRange = NSMakeRange(0, self.textStorage.length);
         [self.textStorage beginEditing];
-        [self.textStorage setAttributes:attrs range:fullRange];
+        if (self.hasMarkedText) {
+            [self.textStorage addAttributes:attrs range:fullRange];
+        } else {
+            [self.textStorage setAttributes:attrs range:fullRange];
+        }
         [self.textStorage endEditing];
     }
     self.needsDisplay = YES;
 }
 
 - (NSRect)focusOutlineRect {
-    NSRect outline = self.bounds;
-    NSTextStorage *storage = self.textStorage;
-    if (storage.length == 0 || [storage.string hasSuffix:@"\n"]) return outline;
-
-    NSLayoutManager *layout = self.layoutManager;
-    NSTextContainer *container = self.textContainer;
-    NSPoint containerOrigin = self.textContainerOrigin;
-    NSRange glyphs = [layout glyphRangeForTextContainer:container];
-    __block CGFloat inkTop = CGFLOAT_MAX;
-    __block CGFloat inkBottom = -CGFLOAT_MAX;
-    [layout enumerateLineFragmentsForGlyphRange:glyphs
-                                     usingBlock:^(NSRect lineRect, NSRect usedRect,
-                                                  NSTextContainer *lineContainer, NSRange lineGlyphs, BOOL *stop) {
-        NSRange characters = [layout characterRangeForGlyphRange:lineGlyphs actualGlyphRange:NULL];
-        if (characters.length == 0 || NSMaxRange(characters) > storage.length) return;
-
-        NSAttributedString *text = [storage attributedSubstringFromRange:characters];
-        CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)text);
-        if (!line) return;
-        CGRect ink = CTLineGetImageBounds(line, NULL);
-        CFRelease(line);
-        if (CGRectIsEmpty(ink)) return;
-
-        CGFloat baseline = containerOrigin.y + NSMinY(lineRect) + [layout locationForGlyphAtIndex:lineGlyphs.location].y;
-        inkTop = MIN(inkTop, baseline - CGRectGetMaxY(ink));
-        inkBottom = MAX(inkBottom, baseline - CGRectGetMinY(ink));
-    }];
-    inkTop = MAX(inkTop, NSMinY(outline));
-    inkBottom = MIN(inkBottom, NSMaxY(outline));
-    if (inkTop < inkBottom) {
-        // Keep the native caret and text positions stable while centering the frame on the visible letters.
-        outline.origin.y += (inkTop + inkBottom) * 0.5 - NSMidY(outline);
-    }
-    return outline;
+    return self.bounds;
 }
 
 - (void)didChangeText {

@@ -3914,19 +3914,12 @@ typedef NS_OPTIONS(NSUInteger, SNPRedactionResizeEdges) {
     NSTextContainer *container = _textEditor.textContainer;
     NSLayoutManager *layout = _textEditor.layoutManager;
 
-    // Size the focus box from the same layout that draws characters and the caret.
-    // Fallback fonts can use a shorter line than the selected font's default metrics.
+    // Size the active editor from the shared TextKit layout used for glyphs, caret, selection,
+    // committed canvas drawing, and flattened export.
     container.containerSize = NSMakeSize(availW, CGFLOAT_MAX);
-    [layout ensureLayoutForTextContainer:container];
-    NSRect used = [layout usedRectForTextContainer:container];
-    CGFloat contentWidth = ceil(NSMaxX(used)) + 2.0;
-    CGFloat contentHeight = ceil(NSMaxY(used));
-    if (_textEditor.string.length == 0) {
-        contentWidth = MAX(32.0, ceil([self currentDisplayTextFontSize] * 0.8));
-        contentHeight = ceil([layout defaultLineHeightForFont:_textEditor.font]);
-    }
+    CGSize used = SNPMarkupLayoutUsedSize(layout, container, _textEditor.font, [self currentDisplayTextFontSize]);
     _textEditor.frame = NSMakeRect(origin.x, origin.y,
-                                   MIN(availW, contentWidth), MIN(availH, MAX(1.0, contentHeight)));
+                                   MIN(availW, used.width), MIN(availH, MAX(1.0, used.height)));
 }
 
 - (void)beginNewTextEditingAtViewPoint:(CGPoint)point {
@@ -4705,9 +4698,12 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
         if (item.itemID == _editingTextID) continue;
         CGRect vr = [self viewRectForTextItem:item];
         if (CGRectIsEmpty(vr)) continue;
-        SNPMarkupDrawTextInFlippedContext(context, item.text, item.fontFamily, item.fontSize, item.rgb, vr);
+        CGFloat availW = MAX(1.0, CGRectGetMaxX(_imageRect) - CGRectGetMinX(vr));
+        CGRect drawRect = CGRectMake(CGRectGetMinX(vr), CGRectGetMinY(vr), availW, CGRectGetHeight(vr));
+        SNPMarkupDrawTextInFlippedContext(context, item.text, item.fontFamily, item.fontSize, item.rgb, drawRect);
         if (item.itemID == _selectedTextID && _editingTextID == 0) {
-            selectedTextOutlineRect = vr;
+            CGRect clipped = CGRectIntersection(vr, _imageRect);
+            selectedTextOutlineRect = CGRectIsEmpty(clipped) ? vr : clipped;
         }
     }
 
@@ -4752,7 +4748,7 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
         textOutlineTarget = selectedTextOutlineRect;
     }
     if (!CGRectIsEmpty(textOutlineTarget)) {
-        CGRect box = CGRectInset(textOutlineTarget, -4.0, -2.0);
+        CGRect box = CGRectInset(textOutlineTarget, -4.0, -3.0);
         BOOL highContrast = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast;
         NSColor *borderColor = SNPMarkupAccentColor(self.effectiveAppearance, _editingTextID != 0 ? 0.90 : 0.85);
         NSBezierPath *outline = [NSBezierPath bezierPathWithRoundedRect:box xRadius:4.0 yRadius:4.0];
@@ -6595,6 +6591,482 @@ static int SNPTestFail(char *errBuf, size_t errBufSize, const char *msg) {
     return 1;
 }
 
+@interface SNPTestKeyWindow : NSWindow
+@end
+
+@implementation SNPTestKeyWindow
+- (BOOL)canBecomeKeyWindow { return YES; }
+@end
+
+typedef struct {
+    BOOL valid;
+    int minX;
+    int maxX;
+    int minY;
+    int maxY;
+    int pixelCount;
+} SNPTestPixelBounds;
+
+static SNPTestPixelBounds SNPTestEmptyPixelBounds(void) {
+    SNPTestPixelBounds b = { NO, INT_MAX, -1, INT_MAX, -1, 0 };
+    return b;
+}
+
+static void SNPTestIncludePixel(SNPTestPixelBounds *b, int x, int y) {
+    b->valid = YES;
+    if (x < b->minX) b->minX = x;
+    if (x > b->maxX) b->maxX = x;
+    if (y < b->minY) b->minY = y;
+    if (y > b->maxY) b->maxY = y;
+    b->pixelCount++;
+}
+
+static NSBitmapImageRep *SNPTestRenderViewToWhiteBitmap(NSView *view, NSSize size) {
+    NSInteger w = (NSInteger)ceil(size.width);
+    NSInteger h = (NSInteger)ceil(size.height);
+    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
+                                                                    pixelsWide:w
+                                                                    pixelsHigh:h
+                                                                 bitsPerSample:8
+                                                               samplesPerPixel:4
+                                                                      hasAlpha:YES
+                                                                      isPlanar:NO
+                                                                colorSpaceName:NSCalibratedRGBColorSpace
+                                                                   bytesPerRow:0
+                                                                  bitsPerPixel:0];
+    rep.size = NSMakeSize(w, h);
+    NSGraphicsContext *ctx = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
+    [NSGraphicsContext saveGraphicsState];
+    [NSGraphicsContext setCurrentContext:ctx];
+    [[NSColor whiteColor] setFill];
+    NSRectFill(NSMakeRect(0, 0, w, h));
+    [NSGraphicsContext restoreGraphicsState];
+    [view cacheDisplayInRect:NSMakeRect(0, 0, w, h) toBitmapImageRep:rep];
+    return rep;
+}
+
+static NSBitmapImageRep *SNPTestRenderEditorAtCanvasOrigin(SNPMarkupTextEditorView *editor, NSSize canvasSize) {
+    NSInteger w = (NSInteger)ceil(canvasSize.width);
+    NSInteger h = (NSInteger)ceil(canvasSize.height);
+    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
+                                                                    pixelsWide:w
+                                                                    pixelsHigh:h
+                                                                 bitsPerSample:8
+                                                               samplesPerPixel:4
+                                                                      hasAlpha:YES
+                                                                      isPlanar:NO
+                                                                colorSpaceName:NSCalibratedRGBColorSpace
+                                                                   bytesPerRow:0
+                                                                  bitsPerPixel:0];
+    rep.size = NSMakeSize(w, h);
+    NSGraphicsContext *ctx = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
+    [NSGraphicsContext saveGraphicsState];
+    [NSGraphicsContext setCurrentContext:ctx];
+    [[NSColor whiteColor] setFill];
+    NSRectFill(NSMakeRect(0, 0, w, h));
+    [NSGraphicsContext restoreGraphicsState];
+
+    NSRect frame = editor.frame;
+    NSBitmapImageRep *editorRep = SNPTestRenderViewToWhiteBitmap(editor, frame.size);
+    [NSGraphicsContext saveGraphicsState];
+    [NSGraphicsContext setCurrentContext:ctx];
+    // Draw editorRep into flipped top-left position inside unflipped bitmap context.
+    NSRect dst = NSMakeRect(NSMinX(frame), (CGFloat)h - NSMaxY(frame), NSWidth(frame), NSHeight(frame));
+    [editorRep drawInRect:dst];
+    [NSGraphicsContext restoreGraphicsState];
+    return rep;
+}
+
+static void SNPTestMeasureActiveCanvasPixels(NSBitmapImageRep *fullRep,
+                                             NSBitmapImageRep *editorOnlyRep,
+                                             SNPTestPixelBounds *outBorder,
+                                             SNPTestPixelBounds *outSelection,
+                                             SNPTestPixelBounds *outInk) {
+    SNPTestPixelBounds border = SNPTestEmptyPixelBounds();
+    SNPTestPixelBounds sel = SNPTestEmptyPixelBounds();
+    SNPTestPixelBounds ink = SNPTestEmptyPixelBounds();
+    NSInteger w = fullRep.pixelsWide;
+    NSInteger h = fullRep.pixelsHigh;
+    const uint8_t *fullData = fullRep.bitmapData;
+    const uint8_t *edData = editorOnlyRep.bitmapData;
+    NSInteger fullBpr = fullRep.bytesPerRow;
+    NSInteger edBpr = editorOnlyRep.bytesPerRow;
+    for (NSInteger y = 0; y < h; y++) {
+        const uint8_t *fpRow = fullData + y * fullBpr;
+        const uint8_t *epRow = edData + y * edBpr;
+        for (NSInteger x = 0; x < w; x++) {
+            const uint8_t *fp = fpRow + x * 4;
+            const uint8_t *ep = epRow + x * 4;
+            int dr = abs((int)fp[0] - (int)ep[0]);
+            int dg = abs((int)fp[1] - (int)ep[1]);
+            int db = abs((int)fp[2] - (int)ep[2]);
+            if (dr > 12 || dg > 12 || db > 12) {
+                SNPTestIncludePixel(&border, (int)x, (int)y);
+            }
+            int er = ep[0], eg = ep[1], eb = ep[2];
+            BOOL isWhite = (er > 246 && eg > 246 && eb > 246);
+            BOOL isRedInk = (er > 165 && (er - eg) > 55 && (er - eb) > 45);
+            if (isRedInk) {
+                SNPTestIncludePixel(&ink, (int)x, (int)y);
+            } else if (!isWhite) {
+                // Any non-white, non-red-ink pixel painted by NSTextView during selectAll is selection highlight
+                // (ignoring faint pink antialiased edge pixels of red ink on white).
+                BOOL isPinkAntiAlias = (er >= eg + 8 && er >= eb + 8 && er > 180);
+                if (!isPinkAntiAlias) {
+                    SNPTestIncludePixel(&sel, (int)x, (int)y);
+                }
+            }
+        }
+    }
+    if (outBorder) *outBorder = border;
+    if (outSelection) *outSelection = sel;
+    if (outInk) *outInk = ink;
+}
+
+static void SNPTestMeasureCommittedCanvasPixels(NSBitmapImageRep *rep,
+                                                SNPTestPixelBounds *outBorder,
+                                                SNPTestPixelBounds *outInk) {
+    SNPTestPixelBounds border = SNPTestEmptyPixelBounds();
+    SNPTestPixelBounds ink = SNPTestEmptyPixelBounds();
+    NSInteger w = rep.pixelsWide;
+    NSInteger h = rep.pixelsHigh;
+    const uint8_t *data = rep.bitmapData;
+    NSInteger bpr = rep.bytesPerRow;
+    for (NSInteger y = 0; y < h; y++) {
+        const uint8_t *row = data + y * bpr;
+        for (NSInteger x = 0; x < w; x++) {
+            const uint8_t *p = row + x * 4;
+            int r = p[0], g = p[1], b = p[2];
+            if (r > 246 && g > 246 && b > 246) continue;
+            BOOL isRedInk = (r > 165 && (r - g) > 55 && (r - b) > 45);
+            BOOL isIndigoBorder = (b > r + 15 && b > g + 15);
+            if (isRedInk) {
+                SNPTestIncludePixel(&ink, (int)x, (int)y);
+            } else if (isIndigoBorder) {
+                SNPTestIncludePixel(&border, (int)x, (int)y);
+            }
+        }
+    }
+    if (outBorder) *outBorder = border;
+    if (outInk) *outInk = ink;
+}
+
+static int SNPTestTextPresentationGeometry(char *errBuf, size_t errBufSize) {
+    NSSize canvasSize = NSMakeSize(760.0, 420.0);
+    SNPTestKeyWindow *win = [[SNPTestKeyWindow alloc] initWithContentRect:NSMakeRect(-2400.0, -2400.0, canvasSize.width, canvasSize.height)
+                                                                styleMask:NSWindowStyleMaskBorderless
+                                                                  backing:NSBackingStoreBuffered
+                                                                    defer:NO];
+    win.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+    SNPMarkupCanvasView *canvas = [[SNPMarkupCanvasView alloc] initWithFrame:NSMakeRect(0, 0, canvasSize.width, canvasSize.height)];
+    canvas.appearance = win.appearance;
+    canvas.imageRect = CGRectMake(30.0, 30.0, 700.0, 360.0);
+    win.contentView = canvas;
+    canvas.activeTool = SNPMarkupToolText;
+
+    NSMutableArray<NSString *> *families = [NSMutableArray arrayWithObject:@""];
+    NSArray<NSString *> *available = NSFontManager.sharedFontManager.availableFontFamilies;
+    if ([available containsObject:@"Hiragino Sans"]) {
+        [families addObject:@"Hiragino Sans"];
+    }
+    if ([available containsObject:@"PingFang SC"]) {
+        [families addObject:@"PingFang SC"];
+    }
+
+    NSArray<NSNumber *> *sizes = @[@24.0, @72.0];
+    NSArray<NSString *> *samples = @[@"啊舒服 12412", @"啊舒服撒发", @"Hello 世界\n第二行 gyp"];
+
+    for (NSString *family in families) {
+        for (NSNumber *sizeNum in sizes) {
+            CGFloat fontSize = sizeNum.doubleValue;
+            for (NSString *sample in samples) {
+                [canvas applyTextFontFamilyChoice:family];
+                [canvas applyTextFontSizeChoice:fontSize];
+                [canvas applyTextColorChoice:0xEB3741];
+                [canvas beginNewTextEditingAtViewPoint:CGPointMake(80.0, 120.0)];
+
+                SNPMarkupTextEditorView *editor = nil;
+                for (NSView *sub in canvas.subviews) {
+                    if ([sub isKindOfClass:[SNPMarkupTextEditorView class]]) {
+                        editor = (SNPMarkupTextEditorView *)sub;
+                        break;
+                    }
+                }
+                if (!editor) return SNPTestFail(errBuf, errBufSize, "text editor missing during geometry test");
+
+                // Use a deterministic high-contrast blue selection color in offscreen non-active window
+                // while still exercising NSTextView's native selection layout and painting pipeline.
+                editor.selectedTextAttributes = @{
+                    NSBackgroundColorAttributeName: [NSColor colorWithSRGBRed:0.40 green:0.70 blue:0.98 alpha:1.0],
+                    NSForegroundColorAttributeName: [NSColor colorWithSRGBRed:0xEB / 255.0 green:0x37 / 255.0 blue:0x41 / 255.0 alpha:1.0],
+                };
+                // 1. Active edit (unselected, caret at end): verify caret & glyph containment.
+                editor.string = sample;
+                [editor didChangeText];
+                [win makeFirstResponder:editor];
+                editor.selectedRange = NSMakeRange(editor.string.length, 0);
+
+                NSBitmapImageRep *unselectedFullRep = SNPTestRenderViewToWhiteBitmap(canvas, canvasSize);
+                NSBitmapImageRep *unselectedEdRep = SNPTestRenderEditorAtCanvasOrigin(editor, canvasSize);
+                SNPTestPixelBounds unselBorder, unselSel, unselInk;
+                SNPTestMeasureActiveCanvasPixels(unselectedFullRep, unselectedEdRep, &unselBorder, &unselSel, &unselInk);
+                (void)unselSel;
+
+                // 2. Active edit (Select All): exercise native TextKit selection painting under border.
+                [editor selectAll:nil];
+
+                NSBitmapImageRep *fullRep = SNPTestRenderViewToWhiteBitmap(canvas, canvasSize);
+                NSBitmapImageRep *edRep = SNPTestRenderEditorAtCanvasOrigin(editor, canvasSize);
+                SNPTestPixelBounds border, sel, editInk;
+                SNPTestMeasureActiveCanvasPixels(fullRep, edRep, &border, &sel, &editInk);
+
+                const char *famName = family.length ? family.UTF8String : "System";
+                const char *txtName = [sample stringByReplacingOccurrencesOfString:@"\n" withString:@"\\n"].UTF8String;
+
+                if (!unselBorder.valid || !unselInk.valid || !border.valid || !sel.valid || !editInk.valid) {
+                    char msg[256];
+                    snprintf(msg, sizeof(msg), "missing rendered pixels for %s %.0f '%s' (uB=%d uI=%d border=%d sel=%d ink=%d)",
+                             famName, fontSize, txtName, unselBorder.valid, unselInk.valid, border.valid, sel.valid, editInk.valid);
+                    return SNPTestFail(errBuf, errBufSize, msg);
+                }
+                if (abs(editInk.minY - unselInk.minY) > 1 || abs(editInk.maxY - unselInk.maxY) > 1 ||
+                    abs(editInk.minX - unselInk.minX) > 1 || abs(editInk.maxX - unselInk.maxX) > 1 ||
+                    abs(border.minY - unselBorder.minY) > 1 || abs(border.maxY - unselBorder.maxY) > 1) {
+                    char msg[256];
+                    snprintf(msg, sizeof(msg),
+                             "text or outline shifted when toggling select-all for %s %.0f '%s'",
+                             famName, fontSize, txtName);
+                    return SNPTestFail(errBuf, errBufSize, msg);
+                }
+                if (sel.minY <= border.minY || sel.maxY >= border.maxY ||
+                    sel.minX <= border.minX || sel.maxX >= border.maxX) {
+                    char msg[256];
+                    snprintf(msg, sizeof(msg),
+                             "selection highlight [%d..%d, %d..%d] escapes focus border [%d..%d, %d..%d] for %s %.0f '%s'",
+                             sel.minX, sel.maxX, sel.minY, sel.maxY,
+                             border.minX, border.maxX, border.minY, border.maxY,
+                             famName, fontSize, txtName);
+                    return SNPTestFail(errBuf, errBufSize, msg);
+                }
+                int topSelGap = sel.minY - border.minY;
+                int botSelGap = border.maxY - sel.maxY;
+                if (abs(topSelGap - botSelGap) > 2) {
+                    char msg[256];
+                    snprintf(msg, sizeof(msg),
+                             "asymmetric selection-to-border vertical padding (top=%d bot=%d) for %s %.0f '%s'",
+                             topSelGap, botSelGap, famName, fontSize, txtName);
+                    return SNPTestFail(errBuf, errBufSize, msg);
+                }
+                if (editInk.minY < border.minY + 1 || editInk.maxY > border.maxY - 1) {
+                    char msg[256];
+                    snprintf(msg, sizeof(msg),
+                             "glyph ink [%d..%d] touches/escapes focus border [%d..%d] for %s %.0f '%s'",
+                             editInk.minY, editInk.maxY, border.minY, border.maxY,
+                             famName, fontSize, txtName);
+                    return SNPTestFail(errBuf, errBufSize, msg);
+                }
+                // Single-line mixed CJK+digits should sit intuitively centered inside the selection highlight and border.
+                if ([sample isEqualToString:@"啊舒服 12412"]) {
+                    int topInkGap = editInk.minY - border.minY;
+                    int botInkGap = border.maxY - editInk.maxY;
+                    int maxSkew = MAX(4, (int)ceil((border.maxY - border.minY) * 0.12));
+                    if (abs(topInkGap - botInkGap) > maxSkew) {
+                        char msg[256];
+                        snprintf(msg, sizeof(msg),
+                                 "glyphs poorly centered inside border (top=%d bot=%d, maxSkew=%d) for %s %.0f '%s'",
+                                 topInkGap, botInkGap, maxSkew, famName, fontSize, txtName);
+                        return SNPTestFail(errBuf, errBufSize, msg);
+                    }
+                }
+
+                // Verify native caret / line fragment geometry (start & end) agrees with outline and stays contained.
+                NSLayoutManager *lm = editor.layoutManager;
+                [lm ensureLayoutForTextContainer:editor.textContainer];
+                NSRange allGlyphs = [lm glyphRangeForTextContainer:editor.textContainer];
+                NSRect startCaretRect = [lm boundingRectForGlyphRange:NSMakeRange(0, 1) inTextContainer:editor.textContainer];
+                NSRect endCaretRect = [lm boundingRectForGlyphRange:NSMakeRange(NSMaxRange(allGlyphs) - 1, 1) inTextContainer:editor.textContainer];
+                NSRect startCaretCanvas = [canvas convertRect:startCaretRect fromView:editor];
+                NSRect endCaretCanvas = [canvas convertRect:endCaretRect fromView:editor];
+                NSRect outlineInCanvas = [canvas convertRect:[editor focusOutlineRect] fromView:editor];
+                if (NSMinY(startCaretCanvas) < NSMinY(outlineInCanvas) - 0.5 ||
+                    NSMaxY(startCaretCanvas) > NSMaxY(outlineInCanvas) + 0.5 ||
+                    NSMinY(endCaretCanvas) < NSMinY(outlineInCanvas) - 0.5 ||
+                    NSMaxY(endCaretCanvas) > NSMaxY(outlineInCanvas) + 0.5) {
+                    char msg[256];
+                    snprintf(msg, sizeof(msg),
+                             "caret/line rect [%.1f..%.1f]/[%.1f..%.1f] disagrees with focus outline [%.1f..%.1f] for %s %.0f '%s'",
+                             NSMinY(startCaretCanvas), NSMaxY(startCaretCanvas),
+                             NSMinY(endCaretCanvas), NSMaxY(endCaretCanvas),
+                             NSMinY(outlineInCanvas), NSMaxY(outlineInCanvas),
+                             famName, fontSize, txtName);
+                    return SNPTestFail(errBuf, errBufSize, msg);
+                }
+
+                // Commit with Return and verify zero visible text jump & outline jump!
+                [canvas commitActiveTextEditing];
+                NSBitmapImageRep *commitRep = SNPTestRenderViewToWhiteBitmap(canvas, canvasSize);
+                SNPTestPixelBounds commitBorder, commitInk;
+                SNPTestMeasureCommittedCanvasPixels(commitRep, &commitBorder, &commitInk);
+                if (!commitBorder.valid || !commitInk.valid) {
+                    char msg[256];
+                    snprintf(msg, sizeof(msg), "committed render missing pixels for %s %.0f '%s'",
+                             famName, fontSize, txtName);
+                    return SNPTestFail(errBuf, errBufSize, msg);
+                }
+                if (abs(commitInk.minY - editInk.minY) > 1 || abs(commitInk.maxY - editInk.maxY) > 1 ||
+                    abs(commitInk.minX - editInk.minX) > 1 || abs(commitInk.maxX - editInk.maxX) > 1) {
+                    char msg[256];
+                    snprintf(msg, sizeof(msg),
+                             "text jumped on commit: edit=[%d..%d, %d..%d] commit=[%d..%d, %d..%d] for %s %.0f '%s'",
+                             editInk.minX, editInk.maxX, editInk.minY, editInk.maxY,
+                             commitInk.minX, commitInk.maxX, commitInk.minY, commitInk.maxY,
+                             famName, fontSize, txtName);
+                    return SNPTestFail(errBuf, errBufSize, msg);
+                }
+                if (abs(commitBorder.minY - border.minY) > 1 || abs(commitBorder.maxY - border.maxY) > 1 ||
+                    abs(commitBorder.minX - border.minX) > 1 || abs(commitBorder.maxX - border.maxX) > 1) {
+                    char msg[256];
+                    snprintf(msg, sizeof(msg),
+                             "outline jumped on commit: edit=[%d..%d, %d..%d] commit=[%d..%d, %d..%d] for %s %.0f '%s'",
+                             border.minX, border.maxX, border.minY, border.maxY,
+                             commitBorder.minX, commitBorder.maxX, commitBorder.minY, commitBorder.maxY,
+                             famName, fontSize, txtName);
+                    return SNPTestFail(errBuf, errBufSize, msg);
+                }
+
+                // Verify flattened 2x Retina export aligns with committed canvas overlay.
+                NSArray<SNPMarkupTextAnnotation *> *annotations = [canvas textAnnotationsForConfirmation];
+                if (annotations.count != 1) {
+                    return SNPTestFail(errBuf, errBufSize, "expected 1 committed annotation during geometry test");
+                }
+                size_t expW = (size_t)(CGRectGetWidth(canvas.imageRect) * 2.0);
+                size_t expH = (size_t)(CGRectGetHeight(canvas.imageRect) * 2.0);
+                CGColorSpaceRef sRGB = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+                CGContextRef expCtx = CGBitmapContextCreate(NULL, expW, expH, 8, 0, sRGB,
+                                                            kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+                CGContextSetRGBFillColor(expCtx, 1.0, 1.0, 1.0, 1.0);
+                CGContextFillRect(expCtx, CGRectMake(0, 0, expW, expH));
+                BOOL drewExport = SNPDrawMarkupTextAnnotations(expCtx, sRGB, CGSizeMake(expW, expH), 2.0, annotations);
+                CGColorSpaceRelease(sRGB);
+                if (!drewExport) {
+                    CGContextRelease(expCtx);
+                    return SNPTestFail(errBuf, errBufSize, "SNPDrawMarkupTextAnnotations failed during geometry test");
+                }
+                const uint8_t *expData = CGBitmapContextGetData(expCtx);
+                size_t expBpr = CGBitmapContextGetBytesPerRow(expCtx);
+                SNPTestPixelBounds expInk = SNPTestEmptyPixelBounds();
+                for (size_t y = 0; y < expH; y++) {
+                    const uint8_t *row = expData + y * expBpr;
+                    for (size_t x = 0; x < expW; x++) {
+                        const uint8_t *p = row + x * 4;
+                        if (p[0] > 165 && ((int)p[0] - (int)p[1]) > 55 && ((int)p[0] - (int)p[2]) > 45) {
+                            SNPTestIncludePixel(&expInk, (int)x, (int)y);
+                        }
+                    }
+                }
+                CGContextRelease(expCtx);
+                if (!expInk.valid) {
+                    return SNPTestFail(errBuf, errBufSize, "flattened export produced no red ink pixels");
+                }
+                // Convert 2x export coords back to canvas point coords (+imageRect.origin).
+                double expMinX = expInk.minX / 2.0 + CGRectGetMinX(canvas.imageRect);
+                double expMaxX = expInk.maxX / 2.0 + CGRectGetMinX(canvas.imageRect);
+                double expMinY = expInk.minY / 2.0 + CGRectGetMinY(canvas.imageRect);
+                double expMaxY = expInk.maxY / 2.0 + CGRectGetMinY(canvas.imageRect);
+                if (fabs(expMinY - commitInk.minY) > 1.5 || fabs(expMaxY - commitInk.maxY) > 1.5 ||
+                    fabs(expMinX - commitInk.minX) > 1.5 || fabs(expMaxX - commitInk.maxX) > 1.5) {
+                    char msg[256];
+                    snprintf(msg, sizeof(msg),
+                             "export misaligned with committed overlay: exp=[%.1f..%.1f, %.1f..%.1f] commit=[%d..%d, %d..%d] for %s %.0f '%s'",
+                             expMinX, expMaxX, expMinY, expMaxY,
+                             commitInk.minX, commitInk.maxX, commitInk.minY, commitInk.maxY,
+                             famName, fontSize, txtName);
+                    return SNPTestFail(errBuf, errBufSize, msg);
+                }
+
+                // Re-enter edit mode on the committed annotation and verify zero jump.
+                [canvas snpTestBeginReEditSelectedText];
+                NSBitmapImageRep *reeditFullRep = SNPTestRenderViewToWhiteBitmap(canvas, canvasSize);
+                NSBitmapImageRep *reeditEdRep = SNPTestRenderEditorAtCanvasOrigin(editor, canvasSize);
+                SNPTestPixelBounds reeditBorder, reeditSel, reeditInk;
+                SNPTestMeasureActiveCanvasPixels(reeditFullRep, reeditEdRep, &reeditBorder, &reeditSel, &reeditInk);
+                (void)reeditSel;
+                if (!reeditBorder.valid || !reeditInk.valid ||
+                    abs(reeditInk.minY - commitInk.minY) > 1 || abs(reeditInk.maxY - commitInk.maxY) > 1 ||
+                    abs(reeditBorder.minY - commitBorder.minY) > 1 || abs(reeditBorder.maxY - commitBorder.maxY) > 1) {
+                    char msg[256];
+                    snprintf(msg, sizeof(msg),
+                             "re-edit shifted text or outline for %s %.0f '%s'",
+                             famName, fontSize, txtName);
+                    return SNPTestFail(errBuf, errBufSize, msg);
+                }
+                [canvas cancelActiveTextEditing];
+                [canvas deleteSelectedText];
+            }
+        }
+    }
+
+    // Trailing newline must stay horizontally snug (never exploding to full image width) while expanding height for line 2.
+    [canvas applyTextFontFamilyChoice:[available containsObject:@"Hiragino Sans"] ? @"Hiragino Sans" : @""];
+    [canvas applyTextFontSizeChoice:72.0];
+    [canvas applyTextColorChoice:0xEB3741];
+    [canvas beginNewTextEditingAtViewPoint:CGPointMake(80.0, 120.0)];
+    SNPMarkupTextEditorView *editor = nil;
+    for (NSView *sub in canvas.subviews) {
+        if ([sub isKindOfClass:[SNPMarkupTextEditorView class]]) {
+            editor = (SNPMarkupTextEditorView *)sub;
+            break;
+        }
+    }
+    editor.string = @"啊舒服";
+    [editor didChangeText];
+    CGFloat singleLineW = NSWidth(editor.frame);
+    CGFloat singleLineH = NSHeight(editor.frame);
+    editor.string = @"啊舒服\n";
+    [editor didChangeText];
+    if (NSWidth(editor.frame) > singleLineW + 4.0) {
+        char msg[256];
+        snprintf(msg, sizeof(msg), "trailing newline exploded editor width from %.1f to %.1f", singleLineW, NSWidth(editor.frame));
+        return SNPTestFail(errBuf, errBufSize, msg);
+    }
+    if (NSHeight(editor.frame) < singleLineH * 1.8) {
+        char msg[256];
+        snprintf(msg, sizeof(msg), "trailing newline failed to grow editor height (single=%.1f trailing=%.1f)", singleLineH, NSHeight(editor.frame));
+        return SNPTestFail(errBuf, errBufSize, msg);
+    }
+    // IME marked text must also stay contained inside focus outline.
+    [editor setMarkedText:@"ashufu" selectedRange:NSMakeRange(6, 0) replacementRange:NSMakeRange(NSNotFound, 0)];
+    [editor.layoutManager ensureLayoutForTextContainer:editor.textContainer];
+    NSRect imeRect = [editor.layoutManager boundingRectForGlyphRange:[editor.layoutManager glyphRangeForTextContainer:editor.textContainer]
+                                                     inTextContainer:editor.textContainer];
+    NSRect imeOutline = [editor focusOutlineRect];
+    if (NSMinY(imeRect) < NSMinY(imeOutline) - 0.5 || NSMaxY(imeRect) > NSMaxY(imeOutline) + 0.5) {
+        return SNPTestFail(errBuf, errBufSize, "IME marked text rect escapes focus outline");
+    }
+    [editor unmarkText];
+    [canvas cancelActiveTextEditing];
+
+    // Clipping near bottom-right corner must keep editor bounds inside imageRect and match committed outline.
+    [canvas applyTextFontFamilyChoice:[available containsObject:@"Hiragino Sans"] ? @"Hiragino Sans" : @""];
+    [canvas applyTextFontSizeChoice:72.0];
+    [canvas applyTextColorChoice:0xEB3741];
+    [canvas beginNewTextEditingAtViewPoint:CGPointMake(CGRectGetMaxX(canvas.imageRect) - 100.0,
+                                                       CGRectGetMaxY(canvas.imageRect) - 40.0)];
+    editor.string = @"裁剪\n第二行\n第三行";
+    [editor didChangeText];
+    NSRect clippedEditFrame = editor.frame;
+    if (NSMaxX(clippedEditFrame) > CGRectGetMaxX(canvas.imageRect) + 0.5 ||
+        NSMaxY(clippedEditFrame) > CGRectGetMaxY(canvas.imageRect) + 0.5) {
+        return SNPTestFail(errBuf, errBufSize, "clipped active text editor overflowed imageRect");
+    }
+    [canvas commitActiveTextEditing];
+    [canvas deleteSelectedText];
+
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:SNPMarkupTextStyleKey];
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:@"SnipTickRecentTextFontFamilies"];
+    return 0;
+}
+
 int SNPTestTextMarkupInteractions(char *errBuf, size_t errBufSize) {
     @autoreleasepool {
         NSString *const recentKey = @"SnipTickRecentTextFontFamilies";
@@ -6603,6 +7075,8 @@ int SNPTestTextMarkupInteractions(char *errBuf, size_t errBufSize) {
         [NSUserDefaults.standardUserDefaults removeObjectForKey:SNPMarkupTextStyleKey];
         [NSUserDefaults.standardUserDefaults removeObjectForKey:recentKey];
         @try {
+            int geoRC = SNPTestTextPresentationGeometry(errBuf, errBufSize);
+            if (geoRC != 0) return geoRC;
             // 1. Key routing during CJK IME composition (inline text & font picker search).
             if (SNPMarkupResolveKeyAction(kVK_Return, 0, @"\r", YES, YES, NO, NO, NO, NO, NO) != SNPMarkupKeyPassThrough) {
                 return SNPTestFail(errBuf, errBufSize, "Return during IME composition must pass through");
@@ -6723,10 +7197,14 @@ int SNPTestTextMarkupInteractions(char *errBuf, size_t errBufSize) {
             }
             if ([NSFontManager.sharedFontManager.availableFontFamilies containsObject:@"Hiragino Sans"]) {
                 [editor applyFontFamily:@"Hiragino Sans" fontSize:72.0 rgb:0x20232A];
+                editor.string = @"啊舒服 12";
                 [editor didChangeText];
                 NSRect outline = [editor focusOutlineRect];
-                if (NSMidY(outline) >= NSMidY(editor.bounds) - 5.0) {
-                    return SNPTestFail(errBuf, errBufSize, "outline remains centered on font metrics instead of CJK glyphs");
+                if (!NSEqualRects(outline, editor.bounds)) {
+                    return SNPTestFail(errBuf, errBufSize, "focus outline diverged from authoritative editor layout bounds");
+                }
+                if (NSHeight(editor.bounds) > 76.0) {
+                    return SNPTestFail(errBuf, errBufSize, "Hiragino Sans single line still inflated by trailing font leading");
                 }
             }
             [canvas applyTextFontSizeChoice:24.0];

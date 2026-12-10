@@ -45,6 +45,10 @@ void SNPMarkupRecordRecentTextFontFamily(NSString *fontFamily);
 NSArray<NSNumber *> *SNPMarkupTextFontSizePresets(void);
 NSImage *SNPMarkupTextToolGlyphImage(void);
 CGSize SNPMarkupMeasureTextSize(NSString *text, NSString *fontFamily, CGFloat fontSize, CGFloat maxWidth);
+CGSize SNPMarkupLayoutUsedSize(NSLayoutManager *layout,
+                               NSTextContainer *container,
+                               NSFont *font,
+                               CGFloat fontSize);
 void SNPMarkupDrawTextInFlippedContext(CGContextRef context,
                                        NSString *text,
                                        NSString *fontFamily,
