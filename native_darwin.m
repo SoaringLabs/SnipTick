@@ -7,6 +7,7 @@
 #import <zlib.h>
 #include <dlfcn.h>
 #include <limits.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -74,14 +75,80 @@ typedef struct {
 }
 @end
 
-@interface SNPShareablePrefetch : NSObject
-@property (nonatomic, strong) SCShareableContent *content;
-@property (nonatomic, strong) NSError *error;
-@property (nonatomic) BOOL done;
-@property (nonatomic, strong) NSMutableArray<void (^)(SCShareableContent *, NSError *)> *waiters;
+// Each independent window is requested at the trigger. A click may wait for
+// that request, but never starts a new capture of a window that has since changed.
+typedef void (^SNPWindowSnapshotCompletion)(CGImageRef, NSString *);
+
+@interface SNPWindowSnapshot : NSObject {
+    _Atomic(BOOL) _cancelled;
+}
+@property (nonatomic, strong, readonly) dispatch_group_t pending;
+@property (nonatomic, strong) id image;
+@property (nonatomic, copy) NSString *error;
+- (BOOL)isCancelled;
+- (void)cancel;
+- (SNPWindowSnapshotCompletion)beginRequest;
 @end
 
-@implementation SNPShareablePrefetch
+@implementation SNPWindowSnapshot
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        _pending = dispatch_group_create();
+        atomic_init(&_cancelled, NO);
+    }
+    return self;
+}
+
+- (BOOL)isCancelled {
+    return atomic_load_explicit(&_cancelled, memory_order_acquire);
+}
+
+- (void)cancel {
+    atomic_store_explicit(&_cancelled, YES, memory_order_release);
+}
+
+- (SNPWindowSnapshotCompletion)beginRequest {
+    dispatch_group_t pending = _pending;
+    dispatch_group_enter(pending);
+    __weak SNPWindowSnapshot *target = self;
+    return ^(CGImageRef image, NSString *error) {
+        SNPWindowSnapshot *snapshot = target;
+        if (snapshot && !snapshot.isCancelled) {
+            snapshot.image = (__bridge id)image;
+            snapshot.error = error;
+        }
+        // The request owns the group even when the selection has discarded this window.
+        dispatch_group_leave(pending);
+    };
+}
+@end
+
+@interface SNPSelectionSnapshot : NSObject {
+    _Atomic(BOOL) _cancelled;
+}
+@property (nonatomic, strong) SNPWindowCatalog *catalog;
+@property (nonatomic, copy) NSDictionary<NSNumber *, SNPWindowSnapshot *> *windows;
+@property (nonatomic, strong) NSMutableDictionary<NSNumber *, id> *displays;
+@property (nonatomic, strong) NSError *displayError;
+- (BOOL)isCancelled;
+- (void)cancel;
+@end
+
+@implementation SNPSelectionSnapshot
+- (instancetype)init {
+    self = [super init];
+    if (self) atomic_init(&_cancelled, NO);
+    return self;
+}
+
+- (BOOL)isCancelled {
+    return atomic_load_explicit(&_cancelled, memory_order_acquire);
+}
+
+- (void)cancel {
+    atomic_store_explicit(&_cancelled, YES, memory_order_release);
+}
 @end
 
 static BOOL selecting;
@@ -92,14 +159,12 @@ static BOOL windowPressed;
 static CGPoint windowPressPoint;
 static const CGFloat regionDragThreshold = 3;
 static CGWindowID settingsWindowID;
-static uint64_t windowCatalogVersion;
 static SNPMarkupCapture *activeMarkupCapture;
-static SNPWindowCatalog *windowCatalog;
+static SNPSelectionSnapshot *selectionSnapshot;
 static CGFloat cachedDesktopTop;
-static SNPShareablePrefetch *activePrefetch;
-static NSArray<NSDictionary *> *frozenMenus;
-static NSDictionary<NSNumber *, id> *frozenDisplays;
-static NSMenu *trackingMenu;
+static NSMutableArray<NSMenu *> *trackedMenus;
+static BOOL shortcutSuspendedForMenu;
+static BOOL menuKeyObserverInstalled;
 static CGWindowID highlightedWindow;
 static CGRect highlightedFrame;
 static BOOL highlightedMenu;
@@ -155,18 +220,14 @@ static NSColor *SelectionAccent(NSAppearance *appearance) {
 @end
 
 static NSMutableDictionary<NSNumber *, SNPSelectionPanel *> *panels;
-static void FinishSelection(void);
+static void CancelSelection(void);
 static void FinishRegionSelection(NSScreen *screen, CGRect region);
-static SNPMarkupCapture *BeginMarkupCapture(NSScreen *screen, CGRect selectionFrame);
-static void CaptureWindow(CGWindowID windowID, SNPMarkupCapture *capture, SNPShareablePrefetch *prefetch);
+static void FinishWindowSelection(NSScreen *screen);
 static void SetSelectionMode(SNPSelectionMode mode);
-static void SetSelectionModeWithCatalog(SNPSelectionMode mode, SNPWindowCatalog *preloadedCatalog);
-static void PrefetchShareableContent(void);
-static SNPWindowCatalog *ReadWindowCatalog(NSArray<NSDictionary *> *menus, CGFloat desktopTop, CGWindowID settingsID);
 static void HighlightWindowAt(CGPoint mouse);
 static void ObserveMenuShortcuts(void);
-static void FreezeMenuDisplays(SNPSelectionMode mode, NSArray<NSDictionary *> *menus, NSArray<NSScreen *> *screens,
-                               SNPWindowCatalog *initialCatalog);
+static void FreezeSelection(SNPSelectionMode mode, NSArray<NSScreen *> *screens, NSArray<NSDictionary *> *windows,
+                            NSArray<NSDictionary *> *menus, BOOL preserveMenus);
 
 static NSDictionary *GuideTitleAttributes(void) {
     static NSDictionary *attrs;
@@ -517,16 +578,11 @@ static NSDictionary *SizeBadgeAttributes(void) {
         CGPoint releasePoint = [self.window convertPointToScreen:event.locationInWindow];
         CGPoint targetPoint = windowPressed ? windowPressPoint : releasePoint;
         windowPressed = NO;
-        // An immediate click can beat the background catalog. Dragging never waits for it.
-        if (!windowCatalog) windowCatalog = ReadWindowCatalog(frozenMenus, cachedDesktopTop, settingsWindowID);
         HighlightWindowAt(targetPoint);
         if (highlightedMenu) {
             FinishRegionSelection(self.window.screen, self.selection);
         } else if (highlightedWindow != kCGNullWindowID) {
-            CGWindowID target = highlightedWindow;
-            SNPShareablePrefetch *prefetch = activePrefetch;
-            SNPMarkupCapture *capture = BeginMarkupCapture(self.window.screen, highlightedFrame);
-            if (capture) CaptureWindow(target, capture, prefetch);
+            FinishWindowSelection(self.window.screen);
         } else {
             HighlightWindowAt(releasePoint);
         }
@@ -538,8 +594,7 @@ static NSDictionary *SizeBadgeAttributes(void) {
 
 - (void)rightMouseDown:(NSEvent *)event {
     if (!selecting) return;
-    FinishSelection();
-    SNPSelectionCancelled();
+    CancelSelection();
 }
 
 - (void)keyDown:(NSEvent *)event {
@@ -576,10 +631,7 @@ static void RefreshDesktopTop(void) {
 
 static void RebuildPanels(void) {
     SNPCancelMarkupEditor();
-    if (selecting) {
-        FinishSelection();
-        SNPSelectionCancelled();
-    }
+    if (selectionSnapshot) CancelSelection();
     RefreshDesktopTop();
     NSMutableDictionary *updated = [NSMutableDictionary dictionary];
     for (NSScreen *screen in NSScreen.screens) {
@@ -655,10 +707,7 @@ void SNPPrepare(void) {
                                                                  usingBlock:^(NSNotification *note) {
         SNPHideLargePreview();
         SNPCancelMarkupEditor();
-        if (selecting) {
-            FinishSelection();
-            SNPSelectionCancelled();
-        }
+        if (selectionSnapshot) CancelSelection();
     }];
     void (^calendarOrWakeChanged)(NSNotification *) = ^(NSNotification *note) {
         [NSTimeZone resetSystemTimeZone];
@@ -740,10 +789,88 @@ static SNPWindowCatalog *BuildWindowCatalog(NSArray<NSDictionary *> *windows, NS
     return [[SNPWindowCatalog alloc] initWithEntries:entries count:count];
 }
 
-static SNPWindowCatalog *ReadWindowCatalog(NSArray<NSDictionary *> *menus, CGFloat desktopTop, CGWindowID settingsID) {
-    NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly |
-                                      kCGWindowListExcludeDesktopElements, kCGNullWindowID));
-    return BuildWindowCatalog(windows, menus, desktopTop, settingsID);
+typedef struct {
+    CGFloat minX;
+    CGFloat minY;
+    CGFloat maxX;
+    CGFloat maxY;
+} SNPBox;
+
+#define SNP_MAX_VISIBILITY_PIECES 128
+
+static BOOL BoxFromCGRect(CGRect rect, SNPBox *out) {
+    if (CGRectIsNull(rect) || CGRectIsEmpty(rect)) return NO;
+    CGFloat minX = CGRectGetMinX(rect);
+    CGFloat minY = CGRectGetMinY(rect);
+    CGFloat maxX = CGRectGetMaxX(rect);
+    CGFloat maxY = CGRectGetMaxY(rect);
+    if (!(minX < maxX && minY < maxY)) return NO;
+    *out = (SNPBox){minX, minY, maxX, maxY};
+    return YES;
+}
+
+// Conservative exact hit-test reachability against LookupWindowAt's Quartz z-order
+// and active display rects. Any overflow returns YES so selectable windows are never skipped.
+static BOOL WindowCatalogEntryIsReachable(const SNPWindowEntry *entries, size_t index,
+                                          const SNPBox *displayBoxes, size_t displayBoxCount) {
+    if (!displayBoxes || displayBoxCount == 0) return YES;
+    SNPBox target;
+    if (!BoxFromCGRect(entries[index].quartzBounds, &target)) return NO;
+
+    SNPBox pieces[SNP_MAX_VISIBILITY_PIECES];
+    SNPBox nextPieces[SNP_MAX_VISIBILITY_PIECES];
+    size_t pieceCount = 0;
+
+    for (size_t d = 0; d < displayBoxCount; d++) {
+        SNPBox inter = {
+            MAX(target.minX, displayBoxes[d].minX),
+            MAX(target.minY, displayBoxes[d].minY),
+            MIN(target.maxX, displayBoxes[d].maxX),
+            MIN(target.maxY, displayBoxes[d].maxY),
+        };
+        if (inter.minX < inter.maxX && inter.minY < inter.maxY) {
+            if (pieceCount >= SNP_MAX_VISIBILITY_PIECES) return YES;
+            pieces[pieceCount++] = inter;
+        }
+    }
+    if (pieceCount == 0) return NO;
+
+    for (size_t k = 0; k < index && pieceCount > 0; k++) {
+        SNPBox occ;
+        if (!BoxFromCGRect(entries[k].quartzBounds, &occ)) continue;
+        size_t nextCount = 0;
+        for (size_t p = 0; p < pieceCount; p++) {
+            SNPBox r = pieces[p];
+            CGFloat ix0 = MAX(r.minX, occ.minX);
+            CGFloat iy0 = MAX(r.minY, occ.minY);
+            CGFloat ix1 = MIN(r.maxX, occ.maxX);
+            CGFloat iy1 = MIN(r.maxY, occ.maxY);
+            if (!(ix0 < ix1 && iy0 < iy1)) {
+                if (nextCount >= SNP_MAX_VISIBILITY_PIECES) return YES;
+                nextPieces[nextCount++] = r;
+                continue;
+            }
+            if (iy0 > r.minY) {
+                if (nextCount >= SNP_MAX_VISIBILITY_PIECES) return YES;
+                nextPieces[nextCount++] = (SNPBox){r.minX, r.minY, r.maxX, iy0};
+            }
+            if (iy1 < r.maxY) {
+                if (nextCount >= SNP_MAX_VISIBILITY_PIECES) return YES;
+                nextPieces[nextCount++] = (SNPBox){r.minX, iy1, r.maxX, r.maxY};
+            }
+            if (ix0 > r.minX) {
+                if (nextCount >= SNP_MAX_VISIBILITY_PIECES) return YES;
+                nextPieces[nextCount++] = (SNPBox){r.minX, iy0, ix0, iy1};
+            }
+            if (ix1 < r.maxX) {
+                if (nextCount >= SNP_MAX_VISIBILITY_PIECES) return YES;
+                nextPieces[nextCount++] = (SNPBox){ix1, iy0, r.maxX, iy1};
+            }
+        }
+        memcpy(pieces, nextPieces, sizeof(SNPBox) * nextCount);
+        pieceCount = nextCount;
+    }
+    return pieceCount > 0;
 }
 
 #ifdef SNP_ENABLE_TEST_SUPPORT
@@ -766,29 +893,7 @@ uint32_t SNPTestFrontWindow(const SNPWindowCatalogTestWindow *windows, size_t co
 }
 #endif
 
-static void PrefetchShareableContent(void) {
-    if (!@available(macOS 14.0, *)) return;
-    if (!selecting || activePrefetch || !CGPreflightScreenCaptureAccess()) return;
-    SNPShareablePrefetch *prefetch = [[SNPShareablePrefetch alloc] init];
-    prefetch.waiters = [NSMutableArray array];
-    activePrefetch = prefetch;
-    [SCShareableContent getShareableContentExcludingDesktopWindows:YES onScreenWindowsOnly:YES
-        completionHandler:^(SCShareableContent *content, NSError *error) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            prefetch.content = content;
-            prefetch.error = error;
-            prefetch.done = YES;
-            NSArray<void (^)(SCShareableContent *, NSError *)> *waiters = [prefetch.waiters copy];
-            [prefetch.waiters removeAllObjects];
-            for (void (^waiter)(SCShareableContent *, NSError *) in waiters) {
-                waiter(content, error);
-            }
-        });
-    }];
-}
-
-static void ShowSelection(SNPSelectionMode mode, SNPWindowCatalog *initialCatalog) {
-    RefreshDesktopTop();
+static void ShowSelection(SNPSelectionMode mode) {
     hoverMode = mode == SNPSelectionModeAutomatic ? SNPSelectionModeAutomatic : SNPSelectionModeWindow;
     selecting = YES;
     CGPoint pointer = NSEvent.mouseLocation;
@@ -801,16 +906,15 @@ static void ShowSelection(SNPSelectionMode mode, SNPWindowCatalog *initialCatalo
     for (NSNumber *display in panels) {
         SNPSelectionPanel *panel = panels[display];
         SNPSelectionView *view = (SNPSelectionView *)panel.contentView;
-        [view setFrozenImage:frozenDisplays[display]];
+        [view setFrozenImage:selectionSnapshot.displays[display]];
         view.dragging = NO;
         view.moving = NO;
         view.showsModeGuide = panel == active;
     }
-    SetSelectionModeWithCatalog(mode, initialCatalog);
+    SetSelectionMode(mode);
     for (SNPSelectionPanel *panel in visiblePanels) [panel orderFrontRegardless];
     [active makeKeyWindow];
     [active makeFirstResponder:active.contentView];
-    if (SelectsWindows()) PrefetchShareableContent();
 }
 
 void SNPBeginSelection(bool fromShortcut, SNPSelectionMode mode, uintptr_t settingsHandle) {
@@ -819,72 +923,43 @@ void SNPBeginSelection(bool fromShortcut, SNPSelectionMode mode, uintptr_t setti
         return;
     }
 
-    // Resolve Settings before the shortcut path takes its first window snapshot.
     NSWindow *settingsWindow = (__bridge NSWindow *)(void *)settingsHandle;
     NSInteger number = settingsWindow.windowNumber;
     settingsWindowID = number > 0 ? (CGWindowID)number : kCGNullWindowID;
 
+    RefreshDesktopTop();
+    NSArray<NSDictionary *> *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(
+        kCGWindowListOptionOnScreenOnly, kCGNullWindowID));
+    NSMutableArray<NSDictionary *> *menus = [NSMutableArray array];
     if (fromShortcut) {
-        RefreshDesktopTop();
-        NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly |
-                                            kCGWindowListExcludeDesktopElements, kCGNullWindowID));
-        NSMutableArray<NSDictionary *> *menus = [NSMutableArray array];
-        NSMutableOrderedSet<NSScreen *> *screens = [NSMutableOrderedSet orderedSet];
-        NSArray<NSScreen *> *activeScreens = nil;
-        CGRect *displayBounds = NULL;
         for (NSDictionary *window in windows) {
-            if ([window[(id)kCGWindowLayer] intValue] != NSPopUpMenuWindowLevel ||
-                [window[(id)kCGWindowAlpha] doubleValue] <= 0) continue;
-            CGRect bounds = WindowBounds(window);
-            if (CGRectIsEmpty(bounds)) continue;
-            [menus addObject:window];
-            if (!activeScreens) {
-                activeScreens = NSScreen.screens;
-                displayBounds = activeScreens.count ? malloc(sizeof(CGRect) * activeScreens.count) : NULL;
-                for (NSUInteger i = 0; i < activeScreens.count && displayBounds; i++) {
-                    displayBounds[i] = CGDisplayBounds(DisplayID(activeScreens[i]).unsignedIntValue);
-                }
-            }
-            for (NSUInteger i = 0; i < activeScreens.count && displayBounds; i++) {
-                if (CGRectIntersectsRect(bounds, displayBounds[i])) {
-                    [screens addObject:activeScreens[i]];
-                }
+            if ([window[(id)kCGWindowLayer] intValue] == NSPopUpMenuWindowLevel &&
+                [window[(id)kCGWindowAlpha] doubleValue] > 0 && !CGRectIsEmpty(WindowBounds(window))) {
+                [menus addObject:window];
             }
         }
-        free(displayBounds);
-        if (trackingMenu && !screens.count) {
-            // AppKit can begin tracking before the menu window appears in the window list.
-            if (!activeScreens) activeScreens = NSScreen.screens;
-            CGPoint pointer = NSEvent.mouseLocation;
-            for (NSScreen *screen in activeScreens) {
-                if (CGRectContainsPoint(screen.frame, pointer)) {
-                    [screens addObject:screen];
-                    break;
-                }
-            }
-            if (!screens.count && NSScreen.mainScreen) [screens addObject:NSScreen.mainScreen];
-        }
-        SNPWindowCatalog *initialCatalog = BuildWindowCatalog(windows, menus, cachedDesktopTop, settingsWindowID);
-        if (screens.count) {
-            FreezeMenuDisplays(mode, menus, screens.array, initialCatalog);
-            return;
-        }
-        ShowSelection(mode, initialCatalog);
-        return;
     }
-    ShowSelection(mode, nil);
+    BOOL preserveMenus = fromShortcut && (trackedMenus.count > 0 || menus.count > 0);
+    FreezeSelection(mode, NSScreen.screens, windows, menus, preserveMenus);
 }
 
-static void ResetSelectionState(void) {
+static void ResetSelectionStateKeepingWindow(SNPWindowSnapshot *keptWindow) {
     selecting = NO;
     selectionMode = SNPSelectionModeRegion;
     windowPressed = NO;
-    windowCatalogVersion++;
-    windowCatalog = nil;
-    activePrefetch = nil;
-    frozenMenus = nil;
-    frozenDisplays = nil;
+    SNPSelectionSnapshot *discarded = selectionSnapshot;
+    selectionSnapshot = nil;
+    if (discarded) {
+        [discarded cancel];
+        [discarded.windows enumerateKeysAndObjectsUsingBlock:^(NSNumber *windowID, SNPWindowSnapshot *target, BOOL *stop) {
+            if (target != keptWindow) [target cancel];
+        }];
+    }
     highlightedWindow = kCGNullWindowID;
+}
+
+static void ResetSelectionState(void) {
+    ResetSelectionStateKeepingWindow(nil);
 }
 
 static void FinishSelection(void) {
@@ -898,11 +973,18 @@ static void FinishSelection(void) {
     [NSCursor.arrowCursor set];
 }
 
+static void CancelSelection(void) {
+    capturing = NO;
+    FinishSelection();
+    SNPSelectionCancelled();
+}
+
 static BOOL LookupWindowAt(CGPoint mouse, CGWindowID *outWindow, CGRect *outFrame, BOOL *outIsMenu) {
     *outWindow = kCGNullWindowID;
     *outFrame = CGRectZero;
     *outIsMenu = NO;
-    if (!windowCatalog || windowCatalog->count == 0) return NO;
+    SNPWindowCatalog *windowCatalog = selectionSnapshot.catalog;
+    if (!windowCatalog) return NO;
     CGPoint quartzPoint = CGPointMake(mouse.x, cachedDesktopTop - mouse.y);
     const SNPWindowEntry *entries = windowCatalog->entries;
     size_t count = windowCatalog->count;
@@ -924,7 +1006,6 @@ static CGRect PanelSelectionForFrame(CGRect frame, CGRect panelFrame) {
 }
 
 static void HighlightWindowAt(CGPoint mouse) {
-    if (!windowCatalog) return;
     CGWindowID candidate = kCGNullWindowID;
     CGRect frame = CGRectZero;
     BOOL isMenu = NO;
@@ -945,15 +1026,13 @@ static void HighlightWindowAt(CGPoint mouse) {
     }
 }
 
-static void SetSelectionModeWithCatalog(SNPSelectionMode mode, SNPWindowCatalog *preloadedCatalog) {
+static void SetSelectionMode(SNPSelectionMode mode) {
     selectionMode = mode;
     windowPressed = NO;
-    uint64_t version = ++windowCatalogVersion;
-    windowCatalog = SelectsWindows() ? preloadedCatalog : nil;
     highlightedWindow = kCGNullWindowID;
     highlightedFrame = CGRectZero;
     highlightedMenu = NO;
-    if (SelectsWindows() && windowCatalog) {
+    if (SelectsWindows()) {
         LookupWindowAt(NSEvent.mouseLocation, &highlightedWindow, &highlightedFrame, &highlightedMenu);
     }
     for (NSNumber *display in panels) {
@@ -964,27 +1043,6 @@ static void SetSelectionModeWithCatalog(SNPSelectionMode mode, SNPWindowCatalog 
         [panel invalidateCursorRectsForView:view];
     }
     [SelectionCursor() set];
-    if (!SelectsWindows()) return;
-    if (windowCatalog) return;
-
-    // CGWindowList is in front-to-back order. Read it only in window mode
-    // and off the main queue so the first selection frame stays fast.
-    NSArray<NSDictionary *> *menus = frozenMenus;
-    CGFloat desktopTop = cachedDesktopTop;
-    CGWindowID settingsID = settingsWindowID;
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
-        SNPWindowCatalog *eligible = ReadWindowCatalog(menus, desktopTop, settingsID);
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (!selecting || version != windowCatalogVersion || windowCatalog) return;
-            windowCatalog = eligible;
-            HighlightWindowAt(windowPressed ? windowPressPoint : NSEvent.mouseLocation);
-        });
-    });
-}
-
-static void SetSelectionMode(SNPSelectionMode mode) {
-    SetSelectionModeWithCatalog(mode, nil);
-    if (SelectsWindows()) PrefetchShareableContent();
 }
 
 static int WritePNGDataToClipboard(NSData *png) {
@@ -2279,7 +2337,7 @@ static void EncodeCapture(CGImageRef image,
     });
 }
 
-static SNPMarkupCapture *BeginMarkupCapture(NSScreen *screen, CGRect selectionFrame) {
+static SNPMarkupCapture *BeginMarkupCapture(NSScreen *screen, CGRect selectionFrame, SNPWindowSnapshot *keptWindow) {
     NSNumber *display = screen ? DisplayID(screen) : nil;
     SNPSelectionPanel *panel = display ? panels[display] : nil;
     if (!panel) {
@@ -2292,7 +2350,7 @@ static SNPMarkupCapture *BeginMarkupCapture(NSScreen *screen, CGRect selectionFr
     capture.displayID = display.unsignedIntValue;
     activeMarkupCapture = capture;
     capturing = YES;
-    ResetSelectionState();
+    ResetSelectionStateKeepingWindow(keptWindow);
 
     NSMutableArray<NSPanel *> *otherPanels = [NSMutableArray array];
     NSMutableArray<SNPSelectionView *> *selectionViews = [NSMutableArray array];
@@ -2338,12 +2396,15 @@ static SNPMarkupCapture *BeginMarkupCapture(NSScreen *screen, CGRect selectionFr
         } else if (action == SNPMarkupActionCopyImage && capture.image) {
             EncodeCapture((__bridge CGImageRef)capture.image, outlines, redactions, imageShortSide, capture.displayID);
         } else if (capture.error) {
+            [keptWindow cancel];
             ReturnCapture(nil, nil, 0, 0, 0, 0, capture.displayID, 0, capture.error);
         } else {
+            [keptWindow cancel];
             capturing = NO;
             SNPSelectionCancelled();
         }
     })) {
+        [keptWindow cancel];
         activeMarkupCapture = nil;
         capturing = NO;
         FinishSelection();
@@ -2383,20 +2444,23 @@ static CGImageRef CreateVenturaCapture(CGRect bounds, CFArrayRef windowIDs, CGWi
     return capture && CFArrayGetCount(windowIDs) > 0 ? capture(bounds, windowIDs, options) : NULL;
 }
 
-static void CaptureVenturaRegion(CGDirectDisplayID displayID, CGRect region, BOOL preserveMenus,
-                                 CGWindowID visibleSettings,
-                                 void (^completion)(CGImageRef, NSError *)) {
+static void CaptureVenturaDisplay(CGDirectDisplayID displayID, NSArray<NSDictionary *> *windows,
+                                  BOOL preserveMenus, CGWindowID visibleSettings,
+                                  SNPSelectionSnapshot *snapshot,
+                                  void (^completion)(CGImageRef, NSError *)) {
+    __weak SNPSelectionSnapshot *pending = snapshot;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
-        CGRect display = CGDisplayBounds(displayID);
-        CGRect displayLocalBounds = CGRectMake(0, 0, CGRectGetWidth(display), CGRectGetHeight(display));
-        CGRect captureRegion = CGRectIntersection(CGRectIntegral(region), displayLocalBounds);
-        if (!CGDisplayIsOnline(displayID) || CGRectIsEmpty(captureRegion)) {
-            completion(NULL, DisplayCaptureError(SNPLocalized(@"The selected display disconnected or the selection is empty.")));
+        SNPSelectionSnapshot *current = pending;
+        if (!current || current.isCancelled) {
+            completion(NULL, nil);
+            return;
+        }
+        CGRect bounds = CGDisplayBounds(displayID);
+        if (!CGDisplayIsOnline(displayID) || CGRectIsEmpty(bounds)) {
+            completion(NULL, DisplayCaptureError(SNPLocalized(@"The selected display disconnected.")));
             return;
         }
 
-        NSArray<NSDictionary *> *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(
-            kCGWindowListOptionOnScreenOnly, kCGNullWindowID));
         // Quartz expects raw window IDs, in front-to-back order.
         CFMutableArrayRef windowIDs = CFArrayCreateMutable(kCFAllocatorDefault, 0, NULL);
         pid_t pid = getpid();
@@ -2406,219 +2470,448 @@ static void CaptureVenturaRegion(CGDirectDisplayID displayID, CGRect region, BOO
             if (!preserveMenus && [window[(id)kCGWindowOwnerPID] intValue] == pid && windowID != visibleSettings) continue;
             CFArrayAppendValue(windowIDs, (const void *)(uintptr_t)windowID);
         }
-        CGRect bounds = CGRectOffset(captureRegion, CGRectGetMinX(display), CGRectGetMinY(display));
         CGImageRef image = CreateVenturaCapture(bounds, windowIDs, kCGWindowImageBestResolution);
         CFRelease(windowIDs);
-        if (image && !CGRectEqualToRect(captureRegion, region)) {
-            CGRect localRegion = CGRectOffset(region, -CGRectGetMinX(captureRegion), -CGRectGetMinY(captureRegion));
-            CGAffineTransform toPixels = CGAffineTransformMakeScale(CGImageGetWidth(image) / CGRectGetWidth(captureRegion),
-                                                                   CGImageGetHeight(image) / CGRectGetHeight(captureRegion));
-            CGImageRef cropped = CGImageCreateWithImageInRect(image, CGRectIntegral(CGRectApplyAffineTransform(localRegion, toPixels)));
-            CGImageRelease(image);
-            image = cropped;
-        }
-        completion(image, image ? nil : DisplayCaptureError(SNPLocalized(@"The system didn’t return a screenshot.")));
+        completion(image, nil);
         if (image) CGImageRelease(image);
     });
 }
 
-static void CaptureVenturaWindow(CGWindowID windowID, SNPMarkupCapture *capture) {
+static void CaptureVenturaWindow(CGWindowID windowID, SNPWindowSnapshot *snapshot) {
+    SNPWindowSnapshotCompletion complete = [snapshot beginRequest];
+    __weak SNPWindowSnapshot *pending = snapshot;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
-        CFArrayRef windowIDs = CGWindowListCreate(kCGWindowListOptionIncludingWindow, windowID);
-        CGImageRef image = windowIDs ? CreateVenturaCapture(CGRectNull, windowIDs,
-            kCGWindowImageBoundsIgnoreFraming | kCGWindowImageBestResolution) : NULL;
-        if (windowIDs) CFRelease(windowIDs);
-        // Quartz can return an empty placeholder if the window closed during capture.
-        BOOL hasWindow = image && CGImageGetWidth(image) > 1 && CGImageGetHeight(image) > 1;
-        SupplyMarkupCapture(capture, hasWindow ? image : NULL,
-                            hasWindow ? nil : SNPLocalized(@"The selected window closed or couldn’t be captured."));
+        SNPWindowSnapshot *current = pending;
+        if (!current || current.isCancelled) {
+            complete(NULL, nil);
+            return;
+        }
+        const void *window = (const void *)(uintptr_t)windowID;
+        CFArrayRef windowIDs = CFArrayCreate(kCFAllocatorDefault, &window, 1, NULL);
+        CGImageRef image = CreateVenturaCapture(CGRectNull, windowIDs,
+            kCGWindowImageBoundsIgnoreFraming | kCGWindowImageBestResolution);
+        CFRelease(windowIDs);
+        // Quartz can return a 1 px placeholder if the window closed during capture.
+        BOOL valid = image && CGImageGetWidth(image) > 1 && CGImageGetHeight(image) > 1;
+        complete(valid ? image : NULL, valid ? nil : SNPLocalized(@"The selected window closed or couldn’t be captured."));
         if (image) CGImageRelease(image);
     });
 }
 
-static void CaptureSonomaDisplayRegion(NSScreen *screen, CGRect region, BOOL preserveMenus,
-                                       void (^completion)(CGImageRef, NSError *)) API_AVAILABLE(macos(14.0));
+static void CaptureFilteredDisplay(CGDirectDisplayID displayID, SCShareableContent *content, BOOL preserveMenus,
+                                   CGWindowID visibleSettings,
+                                   void (^completion)(CGImageRef, NSError *)) API_AVAILABLE(macos(14.0));
 
-static void CaptureSonomaDisplayRegion(NSScreen *screen, CGRect region, BOOL preserveMenus,
-                                       void (^completion)(CGImageRef, NSError *)) {
-    CGDirectDisplayID displayID = DisplayID(screen).unsignedIntValue;
-    if (preserveMenus) {
-        if (@available(macOS 15.2, *)) {
-            // Freeze menus before the selection panels are visible, using the composited desktop.
-            CGRect display = CGDisplayBounds(displayID);
-            CGFloat scale = screen.backingScaleFactor;
-            CGAffineTransform toPixels = CGAffineTransformMakeScale(scale, scale);
-            CGRect bounds = CGRectMake(0, 0, CGRectGetWidth(display), CGRectGetHeight(display));
-            CGRect pixels = CGRectIntersection(CGRectIntegral(CGRectApplyAffineTransform(region, toPixels)),
-                                               CGRectIntegral(CGRectApplyAffineTransform(bounds, toPixels)));
-            if (CGRectIsEmpty(pixels)) {
-                completion(NULL, DisplayCaptureError(SNPLocalized(@"The selected display disconnected or the selection is empty.")));
-                return;
-            }
-            CGRect rect = CGRectApplyAffineTransform(pixels, CGAffineTransformMakeScale(1 / scale, 1 / scale));
-            rect = CGRectOffset(rect, CGRectGetMinX(display), CGRectGetMinY(display));
-            [SCScreenshotManager captureImageInRect:rect completionHandler:completion];
-            return;
+static void CaptureFilteredDisplay(CGDirectDisplayID displayID, SCShareableContent *content, BOOL preserveMenus,
+                                   CGWindowID visibleSettings,
+                                   void (^completion)(CGImageRef, NSError *)) {
+    SCDisplay *display = nil;
+    for (SCDisplay *candidate in content.displays) {
+        if (candidate.displayID == displayID) {
+            display = candidate;
+            break;
         }
     }
+    if (!display) {
+        completion(NULL, DisplayCaptureError(SNPLocalized(@"The selected display disconnected.")));
+        return;
+    }
 
-    CGWindowID visibleSettingsCandidate = settingsWindowID;
-    [SCShareableContent getShareableContentExcludingDesktopWindows:NO onScreenWindowsOnly:YES
-        completionHandler:^(SCShareableContent *content, NSError *error) {
-        if (error) {
-            completion(NULL, error);
-            return;
+    NSMutableArray<SCRunningApplication *> *excluded = [NSMutableArray array];
+    NSArray<SCWindow *> *exceptions = @[];
+    if (!preserveMenus) {
+        pid_t pid = getpid();
+        for (SCRunningApplication *app in content.applications) {
+            if (app.processID == pid) [excluded addObject:app];
         }
-
-        SCDisplay *display = nil;
-        for (SCDisplay *candidate in content.displays) {
-            if (candidate.displayID == displayID) {
-                display = candidate;
+        // Keep SnipTick's overlays out, while preserving a visible Settings window.
+        for (SCWindow *window in content.windows) {
+            if (window.windowID == visibleSettings && window.owningApplication.processID == pid && window.isOnScreen) {
+                exceptions = @[window];
                 break;
             }
         }
-        if (!display) {
-            completion(NULL, DisplayCaptureError(SNPLocalized(@"The selected display disconnected.")));
-            return;
-        }
-
-        NSMutableArray<SCRunningApplication *> *excluded = [NSMutableArray array];
-        NSArray<SCWindow *> *exceptions = @[];
-        if (!preserveMenus) {
-            pid_t pid = getpid();
-            for (SCRunningApplication *app in content.applications) {
-                if (app.processID == pid) [excluded addObject:app];
-            }
-            // Keep capture UI out of the image, but include a visible Settings window.
-            if (visibleSettingsCandidate != kCGNullWindowID) {
-                for (SCWindow *window in content.windows) {
-                    if (window.windowID != visibleSettingsCandidate || window.owningApplication.processID != pid ||
-                        !window.isOnScreen) continue;
-                    exceptions = @[window];
-                    break;
-                }
-            }
-        }
-        SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:display
-                                                     excludingApplications:excluded exceptingWindows:exceptions];
-        if (@available(macOS 14.2, *)) filter.includeMenuBar = YES;
-        CGFloat scale = filter.pointPixelScale;
-        if (scale <= 0) {
-            completion(NULL, DisplayCaptureError(SNPLocalized(@"Couldn’t read the display’s pixel scale.")));
-            return;
-        }
-        // ScreenCaptureKit resamples regions with fractional point edges even when
-        // they align to backing pixels. Grab whole points and crop the extra pixels.
-        CGRect captureRegion = CGRectIntegral(region);
-        long width = lround(CGRectGetWidth(captureRegion) * scale);
-        long height = lround(CGRectGetHeight(captureRegion) * scale);
-        if (width <= 0 || height <= 0) {
-            completion(NULL, DisplayCaptureError(SNPLocalized(@"The selected display disconnected or the selection is empty.")));
-            return;
-        }
-        void (^finish)(CGImageRef, NSError *) = completion;
-        if (!CGRectEqualToRect(captureRegion, region)) {
-            CGRect localRegion = CGRectOffset(region, -CGRectGetMinX(captureRegion), -CGRectGetMinY(captureRegion));
-            CGRect crop = CGRectIntegral(CGRectApplyAffineTransform(localRegion, CGAffineTransformMakeScale(scale, scale)));
-            finish = ^(CGImageRef image, NSError *captureError) {
-                CGImageRef cropped = image && !captureError ? CGImageCreateWithImageInRect(image, crop) : NULL;
-                completion(cropped, captureError);
-                if (cropped) CGImageRelease(cropped);
-            };
-        }
+    }
+    SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:display
+                                                 excludingApplications:excluded exceptingWindows:exceptions];
+    if (@available(macOS 14.2, *)) filter.includeMenuBar = YES;
+    CGFloat scale = filter.pointPixelScale;
+    CGRect bounds = CGDisplayBounds(displayID);
+    long width = lround(CGRectGetWidth(bounds) * scale);
+    long height = lround(CGRectGetHeight(bounds) * scale);
+    if (width <= 0 || height <= 0) {
+        completion(NULL, DisplayCaptureError(SNPLocalized(@"Couldn’t read the display’s pixel scale.")));
+        return;
+    }
 
 #if __MAC_OS_X_VERSION_MAX_ALLOWED >= 260000
-        if (@available(macOS 26.0, *)) {
-            // The stream screenshot omits native window framing even with ignoreShadowsDisplay disabled.
-            SCScreenshotConfiguration *config = [[SCScreenshotConfiguration alloc] init];
-            config.sourceRect = captureRegion;
-            config.width = width;
-            config.height = height;
-            config.showsCursor = NO;
-            config.ignoreShadows = NO;
-            [SCScreenshotManager captureScreenshotWithFilter:filter configuration:config
-                completionHandler:^(SCScreenshotOutput *output, NSError *captureError) {
-                    finish(output.sdrImage, captureError);
-                }];
-            return;
-        }
+    if (@available(macOS 26.0, *)) {
+        // The stream screenshot omits native window framing on current macOS.
+        SCScreenshotConfiguration *config = [[SCScreenshotConfiguration alloc] init];
+        config.width = width;
+        config.height = height;
+        config.showsCursor = NO;
+        config.ignoreShadows = NO;
+        [SCScreenshotManager captureScreenshotWithFilter:filter configuration:config
+            completionHandler:^(SCScreenshotOutput *output, NSError *error) {
+                completion(output.sdrImage, error);
+            }];
+        return;
+    }
 #endif
 
-        SCStreamConfiguration *config = [[SCStreamConfiguration alloc] init];
-        config.sourceRect = captureRegion;
-        config.width = (size_t)width;
-        config.height = (size_t)height;
-        config.showsCursor = NO;
-        config.colorSpaceName = kCGColorSpaceSRGB;
-        [SCScreenshotManager captureImageWithFilter:filter configuration:config completionHandler:finish];
+    SCStreamConfiguration *config = [[SCStreamConfiguration alloc] init];
+    config.width = (size_t)width;
+    config.height = (size_t)height;
+    config.showsCursor = NO;
+    config.colorSpaceName = kCGColorSpaceSRGB;
+    [SCScreenshotManager captureImageWithFilter:filter configuration:config completionHandler:completion];
+}
+
+static void CaptureIndependentWindow(SCWindow *window, SNPWindowSnapshot *snapshot) API_AVAILABLE(macos(14.0));
+
+static void CaptureIndependentWindow(SCWindow *window, SNPWindowSnapshot *snapshot) {
+    if (!window) {
+        snapshot.error = SNPLocalized(@"The selected window closed or couldn’t be captured.");
+        return;
+    }
+
+    SCContentFilter *filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:window];
+    CGSize size = filter.contentRect.size;
+    CGFloat scale = filter.pointPixelScale;
+    if (size.width <= 0 || size.height <= 0 || scale <= 0) {
+        snapshot.error = SNPLocalized(@"Couldn’t read the selected window’s pixel dimensions.");
+        return;
+    }
+    SCStreamConfiguration *config = [[SCStreamConfiguration alloc] init];
+    config.width = (size_t)ceil(size.width * scale);
+    config.height = (size_t)ceil(size.height * scale);
+    config.showsCursor = NO;
+    config.ignoreShadowsSingleWindow = YES;
+    config.ignoreGlobalClipSingleWindow = YES;
+    config.colorSpaceName = kCGColorSpaceSRGB;
+    SNPWindowSnapshotCompletion complete = [snapshot beginRequest];
+    [SCScreenshotManager captureImageWithFilter:filter configuration:config
+        completionHandler:^(CGImageRef image, NSError *error) {
+            complete(image, error.localizedDescription);
+        }];
+}
+
+typedef void (^SNPDisplaySnapshotCompletion)(NSNumber *, CGImageRef, NSError *);
+
+static void RequestSelectionFrames(SNPSelectionSnapshot *snapshot, NSArray<NSNumber *> *displays,
+                                   NSArray<NSDictionary *> *windows, BOOL preserveMenus,
+                                   dispatch_group_t ready, SNPDisplaySnapshotCompletion completeDisplay) {
+    CGWindowID visibleSettings = settingsWindowID;
+    if (@available(macOS 14.0, *)) {
+        BOOL needsFilter = NO;
+        if (@available(macOS 15.2, *)) {
+            // Grab the composited desktop through the fast path when it already has the
+            // desired windows. This also preserves transient UI such as menus and hover tips.
+            if (!preserveMenus) {
+                pid_t pid = getpid();
+                for (NSDictionary *window in windows) {
+                    if ([window[(id)kCGWindowOwnerPID] intValue] == pid &&
+                        [window[(id)kCGWindowNumber] unsignedIntValue] != visibleSettings &&
+                        [window[(id)kCGWindowAlpha] doubleValue] > 0) {
+                        needsFilter = YES;
+                        break;
+                    }
+                }
+            }
+            if (!needsFilter) {
+                for (NSNumber *display in displays) {
+                    [SCScreenshotManager captureImageInRect:CGDisplayBounds(display.unsignedIntValue)
+                        completionHandler:^(CGImageRef image, NSError *error) {
+                            completeDisplay(display, image, error);
+                        }];
+                }
+            }
+        } else {
+            needsFilter = YES;
+        }
+
+        // Share one system catalog across every filter. The selection can open as soon
+        // as the displays are ready and all independent requests have been submitted.
+        if (needsFilter || snapshot.windows.count) {
+            dispatch_group_enter(ready);
+            __weak SNPSelectionSnapshot *pending = snapshot;
+            [SCShareableContent getShareableContentExcludingDesktopWindows:NO onScreenWindowsOnly:YES
+                completionHandler:^(SCShareableContent *content, NSError *error) {
+                    SNPSelectionSnapshot *current = pending;
+                    BOOL obsolete = !current || current.isCancelled;
+                    if (needsFilter) {
+                        for (NSNumber *display in displays) {
+                            if (obsolete || current.isCancelled) {
+                                completeDisplay(display, NULL, nil);
+                            } else if (error || !content) {
+                                completeDisplay(display, NULL, error);
+                            } else {
+                                CaptureFilteredDisplay(display.unsignedIntValue, content, preserveMenus, visibleSettings,
+                                    ^(CGImageRef image, NSError *captureError) {
+                                        completeDisplay(display, image, captureError);
+                                    });
+                            }
+                        }
+                    }
+                    if (!obsolete && !current.isCancelled && current.windows.count) {
+                        if (error || !content) {
+                            NSString *message = error.localizedDescription.length > 0
+                                ? error.localizedDescription
+                                : SNPLocalized(@"The selected window closed or couldn’t be captured.");
+                            [current.windows enumerateKeysAndObjectsUsingBlock:
+                                ^(NSNumber *windowID, SNPWindowSnapshot *target, BOOL *stop) {
+                                    target.error = message;
+                                }];
+                        } else {
+                            NSMutableDictionary<NSNumber *, SCWindow *> *candidates = [NSMutableDictionary dictionary];
+                            for (SCWindow *window in content.windows) {
+                                NSNumber *windowID = @(window.windowID);
+                                if (current.windows[windowID]) candidates[windowID] = window;
+                            }
+                            [current.windows enumerateKeysAndObjectsUsingBlock:
+                                ^(NSNumber *windowID, SNPWindowSnapshot *target, BOOL *stop) {
+                                    if (current.isCancelled) {
+                                        *stop = YES;
+                                        return;
+                                    }
+                                    CaptureIndependentWindow(candidates[windowID], target);
+                                }];
+                        }
+                    }
+                    dispatch_group_leave(ready);
+                }];
+        }
+        return;
+    }
+
+    for (NSNumber *display in displays) {
+        CaptureVenturaDisplay(display.unsignedIntValue, windows, preserveMenus, visibleSettings, snapshot,
+            ^(CGImageRef image, NSError *error) {
+                completeDisplay(display, image, error);
+            });
+    }
+    [snapshot.windows enumerateKeysAndObjectsUsingBlock:^(NSNumber *windowID, SNPWindowSnapshot *target, BOOL *stop) {
+        CaptureVenturaWindow(windowID.unsignedIntValue, target);
     }];
 }
 
-static void CaptureDisplayRegion(NSScreen *screen, CGRect region, BOOL preserveMenus,
-                                 void (^completion)(CGImageRef, NSError *)) {
-    if (@available(macOS 14.0, *)) {
-        CaptureSonomaDisplayRegion(screen, region, preserveMenus, completion);
-    } else {
-        CaptureVenturaRegion(DisplayID(screen).unsignedIntValue, region, preserveMenus, settingsWindowID, completion);
-    }
-}
-
-static void FreezeMenuDisplays(SNPSelectionMode mode, NSArray<NSDictionary *> *menus, NSArray<NSScreen *> *screens,
-                               SNPWindowCatalog *initialCatalog) {
-    capturing = YES;
-    NSMenu *menu = trackingMenu;
-    NSDictionary *initialPanels = panels;
-    dispatch_group_t pending = dispatch_group_create();
-    NSMutableDictionary<NSNumber *, id> *images = [NSMutableDictionary dictionary];
-    __block NSError *firstError = nil;
+static void FreezeSelection(SNPSelectionMode mode, NSArray<NSScreen *> *screens, NSArray<NSDictionary *> *windows,
+                            NSArray<NSDictionary *> *menus, BOOL preserveMenus) {
+    NSMutableArray<NSNumber *> *displays = [NSMutableArray arrayWithCapacity:screens.count];
+    SNPBox *displayBoxes = screens.count ? malloc(sizeof(SNPBox) * screens.count) : NULL;
+    size_t displayBoxCount = 0;
     for (NSScreen *screen in screens) {
         NSNumber *display = DisplayID(screen);
-        CGRect bounds = CGRectMake(0, 0, NSWidth(screen.frame), NSHeight(screen.frame));
-        dispatch_group_enter(pending);
-        CaptureDisplayRegion(screen, bounds, YES, ^(CGImageRef image, NSError *error) {
-            @synchronized (images) {
-                if (image && !error) {
-                    images[display] = (__bridge id)image;
-                } else if (!firstError) {
-                    firstError = error ?: DisplayCaptureError(SNPLocalized(@"Couldn’t preserve the open menu."));
-                }
-            }
-            dispatch_group_leave(pending);
-        });
+        SNPSelectionPanel *panel = display ? panels[display] : nil;
+        if (!display || !panel) continue;
+        [displays addObject:display];
+        if (displayBoxes) {
+            CGRect frame = panel.frame;
+            displayBoxes[displayBoxCount++] = (SNPBox){
+                .minX = CGRectGetMinX(frame),
+                .minY = cachedDesktopTop - CGRectGetMaxY(frame),
+                .maxX = CGRectGetMaxX(frame),
+                .maxY = cachedDesktopTop - CGRectGetMinY(frame),
+            };
+        }
+    }
+    if (displays.count == 0) {
+        free(displayBoxes);
+        SNPSelectionCancelled();
+        return;
     }
 
-    dispatch_group_notify(pending, dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
+    SNPSelectionSnapshot *snapshot = [SNPSelectionSnapshot new];
+    snapshot.catalog = BuildWindowCatalog(windows, menus, cachedDesktopTop, settingsWindowID);
+    NSMutableDictionary<NSNumber *, SNPWindowSnapshot *> *targets = [NSMutableDictionary dictionary];
+    const SNPWindowEntry *entries = snapshot.catalog ? snapshot.catalog->entries : NULL;
+    size_t count = snapshot.catalog ? snapshot.catalog->count : 0;
+    for (size_t i = 0; i < count; i++) {
+        SNPWindowEntry entry = entries[i];
+        if (!entry.isMenu && entry.windowID != kCGNullWindowID && !targets[@(entry.windowID)] &&
+            WindowCatalogEntryIsReachable(entries, i, displayBoxes, displayBoxCount)) {
+            targets[@(entry.windowID)] = [SNPWindowSnapshot new];
+        }
+    }
+    free(displayBoxes);
+    snapshot.windows = targets;
+    snapshot.displays = [NSMutableDictionary dictionaryWithCapacity:displays.count];
+    selectionSnapshot = snapshot;
+    capturing = YES;
+
+    dispatch_group_t ready = dispatch_group_create();
+    for (NSUInteger i = 0; i < displays.count; i++) dispatch_group_enter(ready);
+    __weak SNPSelectionSnapshot *pending = snapshot;
+    RequestSelectionFrames(snapshot, displays, windows, preserveMenus, ready,
+        ^(NSNumber *display, CGImageRef image, NSError *error) {
+            SNPSelectionSnapshot *current = pending;
+            if (current && !current.isCancelled) {
+                @synchronized (current) {
+                    if (image && !error) {
+                        current.displays[display] = (__bridge id)image;
+                    } else if (!current.displayError) {
+                        current.displayError = error ?: DisplayCaptureError(SNPLocalized(@"Couldn’t freeze the screen."));
+                    }
+                }
+            }
+            dispatch_group_leave(ready);
+        });
+
+    dispatch_group_notify(ready, dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
         CFRunLoopRef loop = CFRunLoopGetMain();
         NSArray *modes = @[NSDefaultRunLoopMode, NSEventTrackingRunLoopMode];
         CFRunLoopPerformBlock(loop, (__bridge CFArrayRef)modes, ^{
-            if (panels != initialPanels) {
-                capturing = NO;
-                SNPSelectionCancelled();
-                return;
-            }
-            if (firstError) {
-                ReturnCapture(nil, nil, 0, 0, 0, 0, DisplayID(screens.firstObject).unsignedIntValue, 0, firstError.localizedDescription);
+            SNPSelectionSnapshot *current = pending;
+            if (!current || current.isCancelled || current != selectionSnapshot) return;
+            if (current.displayError) {
+                ResetSelectionState();
+                ReturnCapture(nil, nil, 0, 0, 0, 0, displays.firstObject.unsignedIntValue,
+                              0, current.displayError.localizedDescription);
                 return;
             }
 
-            // The image is ready before the selection takes focus and ends menu tracking.
-            if (menu && menu == trackingMenu) [menu cancelTrackingWithoutAnimation];
-            CFRunLoopPerformBlock(loop, kCFRunLoopDefaultMode, ^{
+            void (^show)(void) = ^{
+                if (current.isCancelled || current != selectionSnapshot) return;
                 capturing = NO;
-                frozenMenus = [menus copy];
-                frozenDisplays = [images copy];
-                ShowSelection(mode, initialCatalog);
-            });
+                ShowSelection(mode);
+            };
+            // Let AppKit finish menu or ordinary event tracking before the selection takes focus.
+            if (trackedMenus.count > 0) {
+                NSArray<NSMenu *> *openMenus = [trackedMenus copy];
+                for (NSMenu *openMenu in openMenus.reverseObjectEnumerator) {
+                    [openMenu cancelTrackingWithoutAnimation];
+                }
+                CFRunLoopPerformBlock(loop, kCFRunLoopDefaultMode, show);
+                CFRunLoopWakeUp(loop);
+            } else {
+                CFRunLoopMode activeMode = CFRunLoopCopyCurrentMode(loop);
+                BOOL inEventTracking = activeMode && CFEqual(activeMode, (__bridge CFRunLoopMode)NSEventTrackingRunLoopMode);
+                if (activeMode) CFRelease(activeMode);
+                if (inEventTracking) {
+                    CFRunLoopPerformBlock(loop, kCFRunLoopDefaultMode, show);
+                    CFRunLoopWakeUp(loop);
+                } else {
+                    show();
+                }
+            }
         });
         CFRunLoopWakeUp(loop);
     });
 }
 
+static BOOL CanDetachBitmapFormat(CGImageRef image, size_t *outBytesPerPixel) {
+    CGColorSpaceRef space = CGImageGetColorSpace(image);
+    if (!space || CGColorSpaceGetModel(space) != kCGColorSpaceModelRGB || !CGColorSpaceSupportsOutput(space)) {
+        return NO;
+    }
+    if (CGImageGetDecode(image) != NULL) return NO;
+
+    size_t bpc = CGImageGetBitsPerComponent(image);
+    size_t bpp = CGImageGetBitsPerPixel(image);
+    CGBitmapInfo info = CGImageGetBitmapInfo(image);
+    CGImageAlphaInfo alpha = info & kCGBitmapAlphaInfoMask;
+    CGBitmapInfo order = info & kCGBitmapByteOrderMask;
+    BOOL isFloat = (info & kCGBitmapFloatComponents) != 0;
+
+    if (bpc == 8 && bpp == 32 && !isFloat) {
+        if (order == kCGBitmapByteOrder32Little) {
+            if (alpha != kCGImageAlphaPremultipliedFirst && alpha != kCGImageAlphaNoneSkipFirst) return NO;
+        } else if (order == kCGBitmapByteOrder32Big || order == kCGBitmapByteOrderDefault) {
+            if (alpha != kCGImageAlphaPremultipliedFirst && alpha != kCGImageAlphaNoneSkipFirst &&
+                alpha != kCGImageAlphaPremultipliedLast && alpha != kCGImageAlphaNoneSkipLast) return NO;
+        } else {
+            return NO;
+        }
+        *outBytesPerPixel = 4;
+        return YES;
+    }
+    if (bpc == 16 && bpp == 64) {
+        if (order != kCGBitmapByteOrder16Host && order != kCGBitmapByteOrderDefault) return NO;
+        if (alpha != kCGImageAlphaPremultipliedLast && alpha != kCGImageAlphaNoneSkipLast) return NO;
+        *outBytesPerPixel = 8;
+        return YES;
+    }
+    return NO;
+}
+
+static CGImageRef CopyDetachedRegionImage(CGImageRef source, CGRect pixels) CF_RETURNS_RETAINED {
+    CGImageRef cropped = CGImageCreateWithImageInRect(source, pixels);
+    if (!cropped) return NULL;
+
+    size_t srcW = CGImageGetWidth(source);
+    size_t srcH = CGImageGetHeight(source);
+    size_t width = CGImageGetWidth(cropped);
+    size_t height = CGImageGetHeight(cropped);
+    if (srcW == 0 || srcH == 0 || width == 0 || height == 0) return cropped;
+
+    // Skip detaching large crops (>= 50% of full-screen area) to avoid duplicate near-full buffers.
+    uint64_t srcPixels = (uint64_t)srcW * (uint64_t)srcH;
+    uint64_t cropPixels = (uint64_t)width * (uint64_t)height;
+    if (cropPixels >= (srcPixels + 1) / 2) return cropped;
+
+    size_t bytesPerPixel = 0;
+    if (!CanDetachBitmapFormat(cropped, &bytesPerPixel)) return cropped;
+
+    size_t bpr = 0;
+    size_t byteCount = 0;
+    if (width <= (SIZE_MAX - 15) / bytesPerPixel) {
+        bpr = (width * bytesPerPixel + 15) & ~(size_t)15;
+        if (bpr > 0 && height <= SIZE_MAX / bpr) {
+            byteCount = bpr * height;
+        }
+    }
+    if (byteCount == 0) return cropped;
+
+    void *mappedBuf = NULL;
+    size_t mappedLen = 0;
+    if (byteCount >= SNP_PNG_MMAP_THRESHOLD) {
+        mappedLen = SNPRoundUpPage(byteCount);
+        if (mappedLen > 0) {
+            void *mapped = mmap(NULL, mappedLen, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+            if (mapped != MAP_FAILED) mappedBuf = mapped;
+        }
+    }
+
+    size_t bpc = CGImageGetBitsPerComponent(cropped);
+    size_t bpp = CGImageGetBitsPerPixel(cropped);
+    CGColorSpaceRef space = CGImageGetColorSpace(cropped);
+    CGBitmapInfo bitmapInfo = CGImageGetBitmapInfo(cropped);
+    CGContextRef context = CGBitmapContextCreate(mappedBuf, width, height, bpc, mappedBuf ? bpr : 0, space, bitmapInfo);
+    if (!context) {
+        if (mappedBuf) munmap(mappedBuf, mappedLen);
+        return cropped;
+    }
+
+    CGContextSetBlendMode(context, kCGBlendModeCopy);
+    CGContextSetInterpolationQuality(context, kCGInterpolationNone);
+    CGContextDrawImage(context, CGRectMake(0, 0, width, height), cropped);
+
+    CGImageRef detached = NULL;
+    if (mappedBuf) {
+        CGContextRelease(context);
+        CGDataProviderRef provider = CGDataProviderCreateWithData((void *)mappedLen, mappedBuf, byteCount, SNPUnmapDataProvider);
+        if (provider) {
+            detached = CGImageCreate(width, height, bpc, bpp, bpr, space, bitmapInfo,
+                                     provider, NULL, CGImageGetShouldInterpolate(cropped),
+                                     CGImageGetRenderingIntent(cropped));
+            CGDataProviderRelease(provider);
+        } else {
+            munmap(mappedBuf, mappedLen);
+        }
+    } else {
+        detached = CGBitmapContextCreateImage(context);
+        CGContextRelease(context);
+    }
+    if (!detached) return cropped;
+    CGImageRelease(cropped);
+    return detached;
+}
+
 static void FinishRegionSelection(NSScreen *screen, CGRect region) {
-    NSNumber *display = screen ? DisplayID(screen) : nil;
-    if (!display) {
-        FinishSelection();
-        SNPSelectionCancelled();
+    id frozenImage = screen ? selectionSnapshot.displays[DisplayID(screen)] : nil;
+    if (!frozenImage) {
+        CancelSelection();
         return;
     }
     CGRect displayFrame = screen.frame;
@@ -2626,14 +2919,12 @@ static void FinishRegionSelection(NSScreen *screen, CGRect region) {
     CGFloat screenHeight = CGRectGetHeight(displayFrame);
     region = CGRectIntersection(region, CGRectMake(0, 0, screenWidth, screenHeight));
     if (CGRectIsEmpty(region) || region.size.width < 2 || region.size.height < 2) {
-        FinishSelection();
-        SNPSelectionCancelled();
+        CancelSelection();
         return;
     }
-    id frozenImage = frozenDisplays[display];
-    CGFloat scale = screen.backingScaleFactor;
-    CGFloat pixelWidth = frozenImage ? CGImageGetWidth((__bridge CGImageRef)frozenImage) : round(screenWidth * scale);
-    CGFloat pixelHeight = frozenImage ? CGImageGetHeight((__bridge CGImageRef)frozenImage) : round(screenHeight * scale);
+    CGImageRef source = (__bridge CGImageRef)frozenImage;
+    CGFloat pixelWidth = CGImageGetWidth(source);
+    CGFloat pixelHeight = CGImageGetHeight(source);
     CGAffineTransform toPixels = CGAffineTransformMakeScale(pixelWidth / screenWidth, pixelHeight / screenHeight);
     CGRect pixels = CGRectIntersection(CGRectIntegral(CGRectApplyAffineTransform(region, toPixels)),
                                        CGRectMake(0, 0, pixelWidth, pixelHeight));
@@ -2641,100 +2932,29 @@ static void FinishRegionSelection(NSScreen *screen, CGRect region) {
     region = CGRectApplyAffineTransform(pixels, CGAffineTransformInvert(toPixels));
     CGRect screenFrame = CGRectOffset(region, CGRectGetMinX(displayFrame), 0);
     screenFrame.origin.y = CGRectGetMaxY(displayFrame) - CGRectGetMaxY(region);
-    SNPMarkupCapture *capture = BeginMarkupCapture(screen, screenFrame);
+    CGImageRetain(source);
+    SNPMarkupCapture *capture = BeginMarkupCapture(screen, screenFrame, nil);
+    if (!capture) {
+        CGImageRelease(source);
+        return;
+    }
+    CGImageRef selection = CopyDetachedRegionImage(source, pixels);
+    CGImageRelease(source);
+    SupplyMarkupCapture(capture, selection, nil);
+    if (selection) CGImageRelease(selection);
+}
+
+static void FinishWindowSelection(NSScreen *screen) {
+    SNPWindowSnapshot *snapshot = selectionSnapshot.windows[@(highlightedWindow)];
+    SNPMarkupCapture *capture = BeginMarkupCapture(screen, highlightedFrame, snapshot);
     if (!capture) return;
-    if (frozenImage) {
-        CGImageRef selection = CGImageCreateWithImageInRect((__bridge CGImageRef)frozenImage, pixels);
-        SupplyMarkupCapture(capture, selection, nil);
-        if (selection) CGImageRelease(selection);
+    if (!snapshot) {
+        SupplyMarkupCapture(capture, NULL, SNPLocalized(@"The selected window closed or couldn’t be captured."));
         return;
     }
-    // Give the toolbar a frame to appear. The display filter excludes these visible panels.
-    dispatch_async(dispatch_get_main_queue(), ^{
-        if (activeMarkupCapture != capture) return;
-        CaptureDisplayRegion(screen, region, NO, ^(CGImageRef image, NSError *error) {
-            SupplyMarkupCapture(capture, image, error.localizedDescription);
-        });
+    dispatch_group_notify(snapshot.pending, dispatch_get_main_queue(), ^{
+        SupplyMarkupCapture(capture, (__bridge CGImageRef)snapshot.image, snapshot.error);
     });
-}
-
-static void CaptureWindowFromContent(CGWindowID windowID, SNPMarkupCapture *capture,
-                                     SCShareableContent *content, NSError *error, BOOL allowRetry) API_AVAILABLE(macos(14.0));
-
-static void CaptureWindowFromContent(CGWindowID windowID, SNPMarkupCapture *capture,
-                                     SCShareableContent *content, NSError *error, BOOL allowRetry) {
-    if (activeMarkupCapture != capture) return;
-    if (!error && content) {
-        SCWindow *target = nil;
-        for (SCWindow *window in content.windows) {
-            if (window.windowID == windowID) {
-                target = window;
-                break;
-            }
-        }
-        if (target) {
-            SCContentFilter *filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:target];
-            CGSize size = filter.contentRect.size;
-            CGFloat scale = filter.pointPixelScale;
-            if (size.width <= 0 || size.height <= 0 || scale <= 0) {
-                SupplyMarkupCapture(capture, NULL, SNPLocalized(@"Couldn’t read the selected window’s pixel dimensions."));
-                return;
-            }
-            SCStreamConfiguration *config = [[SCStreamConfiguration alloc] init];
-            config.width = (size_t)ceil(size.width * scale);
-            config.height = (size_t)ceil(size.height * scale);
-            config.showsCursor = NO;
-            config.ignoreShadowsSingleWindow = YES;
-            config.ignoreGlobalClipSingleWindow = YES;
-            config.colorSpaceName = kCGColorSpaceSRGB;
-            [SCScreenshotManager captureImageWithFilter:filter configuration:config
-                completionHandler:^(CGImageRef image, NSError *captureError) {
-                SupplyMarkupCapture(capture, image, captureError.localizedDescription);
-            }];
-            return;
-        }
-    }
-    if (allowRetry) {
-        [SCShareableContent getShareableContentExcludingDesktopWindows:YES onScreenWindowsOnly:YES
-            completionHandler:^(SCShareableContent *fresh, NSError *freshError) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-                CaptureWindowFromContent(windowID, capture, fresh, freshError, NO);
-            });
-        }];
-        return;
-    }
-    SupplyMarkupCapture(capture, NULL,
-                        error.localizedDescription ?: SNPLocalized(@"The selected window closed or couldn’t be captured."));
-}
-
-static void CaptureSonomaWindow(CGWindowID windowID, SNPMarkupCapture *capture,
-                                SNPShareablePrefetch *prefetch) API_AVAILABLE(macos(14.0));
-
-static void CaptureSonomaWindow(CGWindowID windowID, SNPMarkupCapture *capture, SNPShareablePrefetch *prefetch) {
-    if (prefetch) {
-        if (prefetch.done) {
-            CaptureWindowFromContent(windowID, capture, prefetch.content, prefetch.error, YES);
-        } else {
-            [prefetch.waiters addObject:^(SCShareableContent *content, NSError *error) {
-                CaptureWindowFromContent(windowID, capture, content, error, YES);
-            }];
-        }
-        return;
-    }
-    [SCShareableContent getShareableContentExcludingDesktopWindows:YES onScreenWindowsOnly:YES
-        completionHandler:^(SCShareableContent *content, NSError *error) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            CaptureWindowFromContent(windowID, capture, content, error, NO);
-        });
-    }];
-}
-
-static void CaptureWindow(CGWindowID windowID, SNPMarkupCapture *capture, SNPShareablePrefetch *prefetch) {
-    if (@available(macOS 14.0, *)) {
-        CaptureSonomaWindow(windowID, capture, prefetch);
-    } else {
-        CaptureVenturaWindow(windowID, capture);
-    }
 }
 
 static EventHotKeyRef shortcut;
@@ -2917,6 +3137,9 @@ static void StopModifierShortcut(void) {
     globalModifierTap = (ModifierTapState){0};
 }
 
+static void RemoveMenuKeyHooks(void);
+static void SuspendShortcutForMenu(void);
+
 static OSStatus RegisterModifierShortcut(unsigned modifiers) {
     if (modifiers != shiftKey && modifiers != controlKey && modifiers != optionKey && modifiers != cmdKey)
         return paramErr;
@@ -2948,6 +3171,10 @@ static OSStatus RegisterModifierShortcut(unsigned modifiers) {
                 }
                 return event;
             }];
+    }
+    if (shortcutSuspendedForMenu) {
+        shortcutSuspendedForMenu = NO;
+        RemoveMenuKeyHooks();
     }
     currentShortcutID++;
     currentKey = 0;
@@ -2983,7 +3210,7 @@ static OSStatus HandleShortcut(EventHandlerCallRef next, EventRef event, void *c
 
 int SNPRegisterShortcut(unsigned key, unsigned modifiers, bool doubleTap) {
     if (doubleTap) return RegisterModifierShortcut(modifiers);
-    if (shortcut && currentKey == key && currentModifiers == modifiers) return noErr;
+    if ((shortcut || shortcutSuspendedForMenu) && currentKey == key && currentModifiers == modifiers) return noErr;
     if (!shortcutHandler) {
         EventTypeSpec type = {kEventClassKeyboard, kEventHotKeyPressed};
         OSStatus status = InstallEventHandler(GetApplicationEventTarget(), HandleShortcut, 1, &type, NULL, &shortcutHandler);
@@ -3005,11 +3232,19 @@ int SNPRegisterShortcut(unsigned key, unsigned modifiers, bool doubleTap) {
     currentShortcutID = id.id;
     currentKey = key;
     currentModifiers = modifiers;
+    if (shortcutSuspendedForMenu) {
+        shortcutSuspendedForMenu = NO;
+        RemoveMenuKeyHooks();
+    }
+    if (trackedMenus.count > 0) {
+        SuspendShortcutForMenu();
+    }
     return noErr;
 }
 
 static BOOL MatchesMenuShortcut(NSEvent *event) {
-    return trackingMenu && !modifierShortcutHandler && event.type == NSEventTypeKeyDown &&
+    return shortcutSuspendedForMenu && trackedMenus.count > 0 && !modifierShortcutHandler &&
+           event.type == NSEventTypeKeyDown &&
            event.keyCode == currentKey && ShortcutModifiers(event) == currentModifiers;
 }
 
@@ -3019,9 +3254,37 @@ static void CaptureFromMenuShortcut(NSEvent *event) {
     SNPShortcutPressed();
 }
 
+static void RemoveMenuKeyHooks(void) {
+    if (menuKeyObserverInstalled && menuKeyObserver) {
+        CFRunLoopRemoveObserver(CFRunLoopGetMain(), menuKeyObserver,
+                                (__bridge CFRunLoopMode)NSEventTrackingRunLoopMode);
+        menuKeyObserverInstalled = NO;
+    }
+    if (menuKeyMonitor) {
+        [NSEvent removeMonitor:menuKeyMonitor];
+        menuKeyMonitor = nil;
+    }
+}
+
+static void SuspendShortcutForMenu(void) {
+    // A registered Carbon hotkey intercepts the key press while AppKit tracks a menu.
+    // Suspend it so the menu's run loop receives the original key event.
+    if (shortcutSuspendedForMenu || !shortcut || modifierShortcutHandler || !menuKeyObserver) return;
+    if (UnregisterEventHotKey(shortcut) != noErr) return;
+    shortcut = NULL;
+    shortcutSuspendedForMenu = YES;
+    CFRunLoopAddObserver(CFRunLoopGetMain(), menuKeyObserver,
+                         (__bridge CFRunLoopMode)NSEventTrackingRunLoopMode);
+    menuKeyObserverInstalled = YES;
+    menuKeyMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown
+                                                         handler:^NSEvent *(NSEvent *event) {
+        if (!MatchesMenuShortcut(event)) return event;
+        CaptureFromMenuShortcut(event);
+        return nil;
+    }];
+}
+
 static void ObserveMenuShortcuts(void) {
-    CFRunLoopRef loop = CFRunLoopGetMain();
-    CFRunLoopMode menuMode = (__bridge CFRunLoopMode)NSEventTrackingRunLoopMode;
     menuKeyObserver = CFRunLoopObserverCreateWithHandler(NULL, kCFRunLoopBeforeSources, true, 0,
                                                        ^(CFRunLoopObserverRef observer, CFRunLoopActivity activity) {
         // Menus can consume key events inside their tracking loop before local monitors see them.
@@ -3037,26 +3300,27 @@ static void ObserveMenuShortcuts(void) {
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
     [center addObserverForName:NSMenuDidBeginTrackingNotification object:nil queue:nil
                     usingBlock:^(NSNotification *note) {
-        // A registered Carbon hotkey intercepts the key press while AppKit tracks a menu.
-        // Suspend it so the menu's run loop receives the original key event.
-        if (trackingMenu || !shortcut || UnregisterEventHotKey(shortcut) != noErr) return;
-        shortcut = NULL;
-        trackingMenu = note.object;
-        CFRunLoopAddObserver(loop, menuKeyObserver, menuMode);
-        menuKeyMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown
-                                                             handler:^NSEvent *(NSEvent *event) {
-            if (!MatchesMenuShortcut(event)) return event;
-            CaptureFromMenuShortcut(event);
-            return nil;
-        }];
+        NSMenu *menu = [note.object isKindOfClass:NSMenu.class] ? (NSMenu *)note.object : nil;
+        if (!menu) return;
+        if (!trackedMenus) trackedMenus = [NSMutableArray array];
+        [trackedMenus addObject:menu];
+        SuspendShortcutForMenu();
     }];
     [center addObserverForName:NSMenuDidEndTrackingNotification object:nil queue:nil
                     usingBlock:^(NSNotification *note) {
-        if (note.object != trackingMenu) return;
-        trackingMenu = nil;
-        CFRunLoopRemoveObserver(loop, menuKeyObserver, menuMode);
-        [NSEvent removeMonitor:menuKeyMonitor];
-        menuKeyMonitor = nil;
+        NSMenu *menu = [note.object isKindOfClass:NSMenu.class] ? (NSMenu *)note.object : nil;
+        if (!menu) return;
+        NSUInteger index = [trackedMenus indexOfObjectWithOptions:NSEnumerationReverse
+                                                      passingTest:^BOOL(NSMenu *candidate, NSUInteger idx, BOOL *stop) {
+            return candidate == menu;
+        }];
+        if (index == NSNotFound) return;
+        [trackedMenus removeObjectAtIndex:index];
+        if (trackedMenus.count > 0) return;
+
+        RemoveMenuKeyHooks();
+        if (!shortcutSuspendedForMenu) return;
+        shortcutSuspendedForMenu = NO;
         if (modifierShortcutHandler) return;
         OSStatus status = SNPRegisterShortcut(currentKey, currentModifiers, false);
         if (status != noErr) SNPShortcutRestoreFailed(status);
