@@ -97,11 +97,31 @@ typedef struct {
     double left, top, right, bottom;
     int style;
 } SNPRedactionTestMark;
+typedef struct {
+    const char *text;
+    const char *fontFamily;
+    double originX, originY;
+    double fontSize;
+    uint32_t rgb;
+} SNPMarkupTestText;
 void *SNPCopyMarkedPNG(const void *bytes, size_t len, const SNPMarkupTestOutline *outlines, size_t count, int *outLen);
 void *SNPCopyComposedPNG(const void *bytes, size_t len,
                          const SNPMarkupTestOutline *outlines, size_t outlineCount,
                          const SNPRedactionTestMark *redactions, size_t redactionCount,
                          int *outLen);
+void *SNPCopyComposedPNGWithText(const void *bytes, size_t len,
+                                 double imageShortSide,
+                                 const SNPMarkupTestOutline *outlines, size_t outlineCount,
+                                 const SNPRedactionTestMark *redactions, size_t redactionCount,
+                                 const SNPMarkupTestText *texts, size_t textCount,
+                                 int *outLen);
+bool SNPTestFontPickerPlacement(double screenW, double screenH,
+                                double selX, double selY, double selW, double selH,
+                                double stripX, double stripY, double stripW, double stripH,
+                                double anchorX, double anchorY, double anchorW, double anchorH,
+                                double popupW, double popupH,
+                                double *outX, double *outY, double *outW, double *outH);
+int SNPTestTextMarkupInteractions(char *errBuf, size_t errBufSize);
 void *SNPCopyLocalRedactionRectsFromPNG(const void *bytes, size_t len, size_t *outCount, bool *outFailed);
 void *SNPCopyTestCloudPNGFromPNG(const void *bytes, size_t len, size_t *outLen);
 void *SNPCopyTestPNG(int kind, int width, int height, size_t *outLen);

@@ -1691,8 +1691,9 @@ static BOOL DrawMarkupOutline(CGContextRef context, CGColorSpaceRef sRGB, CGSize
 static CGImageRef CopyImageWithMarkupAndRedactions(CGImageRef original,
                                                    NSArray<SNPMarkupOutline *> *outlines,
                                                    NSArray<SNPRedactionMark *> *redactions,
+                                                   NSArray<SNPMarkupTextAnnotation *> *textAnnotations,
                                                    CGFloat imageShortSide) {
-    if (outlines.count > 0 && (!isfinite(imageShortSide) || imageShortSide <= 0)) return NULL;
+    if ((outlines.count > 0 || textAnnotations.count > 0) && (!isfinite(imageShortSide) || imageShortSide <= 0)) return NULL;
     size_t width = CGImageGetWidth(original);
     size_t height = CGImageGetHeight(original);
     if (width == 0 || height == 0) return NULL;
@@ -1744,8 +1745,8 @@ static CGImageRef CopyImageWithMarkupAndRedactions(CGImageRef original,
     CGContextSetBlendMode(context, kCGBlendModeNormal);
 
     CGSize imageSize = CGSizeMake(width, height);
+    CGFloat pixelsPerPoint = (outlines.count > 0 || textAnnotations.count > 0) ? (MIN(width, height) / imageShortSide) : 1.0;
     if (outlines.count > 0) {
-        CGFloat pixelsPerPoint = MIN(width, height) / imageShortSide;
         for (SNPMarkupOutline *outline in outlines) {
             if (!DrawMarkupOutline(context, sRGB, imageSize, pixelsPerPoint, outline)) {
                 CGContextRelease(context);
@@ -1754,6 +1755,13 @@ static CGImageRef CopyImageWithMarkupAndRedactions(CGImageRef original,
                 return NULL;
             }
         }
+    }
+
+    if (textAnnotations.count > 0 && !SNPDrawMarkupTextAnnotations(context, sRGB, imageSize, pixelsPerPoint, textAnnotations)) {
+        CGContextRelease(context);
+        if (mappedBuf) munmap(mappedBuf, mappedLen);
+        CGColorSpaceRelease(sRGB);
+        return NULL;
     }
 
     if (redactions.count > 0 && !SNPDrawRedactionMarks(context, original, sRGB, imageSize, redactions)) {
@@ -1783,10 +1791,12 @@ static CGImageRef CopyImageWithMarkupAndRedactions(CGImageRef original,
 }
 
 #ifdef SNP_ENABLE_TEST_SUPPORT
-void *SNPCopyComposedPNG(const void *bytes, size_t len,
-                         const SNPMarkupTestOutline *outlines, size_t outlineCount,
-                         const SNPRedactionTestMark *redactions, size_t redactionCount,
-                         int *outLen) {
+void *SNPCopyComposedPNGWithText(const void *bytes, size_t len,
+                                 double imageShortSide,
+                                 const SNPMarkupTestOutline *outlines, size_t outlineCount,
+                                 const SNPRedactionTestMark *redactions, size_t redactionCount,
+                                 const SNPMarkupTestText *texts, size_t textCount,
+                                 int *outLen) {
     *outLen = 0;
     @autoreleasepool {
         NSData *sourceData = [NSData dataWithBytesNoCopy:(void *)bytes length:len freeWhenDone:NO];
@@ -1813,7 +1823,19 @@ void *SNPCopyComposedPNG(const void *bytes, size_t len,
                          style:(SNPRedactionStyle)rm.style
                         origin:SNPRedactionOriginManual]];
         }
-        CGImageRef composed = CopyImageWithMarkupAndRedactions(original, marks, redactionMarks, 1);
+        NSMutableArray<SNPMarkupTextAnnotation *> *textMarks = [NSMutableArray arrayWithCapacity:textCount];
+        for (size_t i = 0; i < textCount; i++) {
+            SNPMarkupTestText tm = texts[i];
+            NSString *textStr = tm.text ? [NSString stringWithUTF8String:tm.text] : @"";
+            NSString *familyStr = tm.fontFamily ? [NSString stringWithUTF8String:tm.fontFamily] : @"";
+            [textMarks addObject:[[SNPMarkupTextAnnotation alloc]
+                initWithText:textStr
+                      origin:CGPointMake(tm.originX, tm.originY)
+                  fontFamily:familyStr
+                    fontSize:tm.fontSize
+                         rgb:tm.rgb]];
+        }
+        CGImageRef composed = CopyImageWithMarkupAndRedactions(original, marks, redactionMarks, textMarks, imageShortSide);
         CGImageRelease(original);
         if (!composed) return NULL;
         NSData *png = PNGData(composed);
@@ -1825,6 +1847,13 @@ void *SNPCopyComposedPNG(const void *bytes, size_t len,
         *outLen = (int)png.length;
         return result;
     }
+}
+
+void *SNPCopyComposedPNG(const void *bytes, size_t len,
+                         const SNPMarkupTestOutline *outlines, size_t outlineCount,
+                         const SNPRedactionTestMark *redactions, size_t redactionCount,
+                         int *outLen) {
+    return SNPCopyComposedPNGWithText(bytes, len, 1.0, outlines, outlineCount, redactions, redactionCount, NULL, 0, outLen);
 }
 
 void *SNPCopyMarkedPNG(const void *bytes, size_t len, const SNPMarkupTestOutline *outlines, size_t count, int *outLen) {
@@ -2219,7 +2248,7 @@ bool SNPBenchmarkPNGEncode(int pattern, int width, int height, int iterations, b
                 uint64_t t0 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
                 CGImageRef target = img;
                 if (withMarkupRect) {
-                    target = CopyImageWithMarkupAndRedactions(img, outlines, nil, 1.0);
+                    target = CopyImageWithMarkupAndRedactions(img, outlines, nil, nil, 1.0);
                     if (!target) {
                         CGImageRelease(img);
                         return false;
@@ -2266,7 +2295,7 @@ bool SNPBenchmarkPNGEncode(int pattern, int width, int height, int iterations, b
                        strokeWidth:4.0 / (CGFloat)MIN(width, height)
                                rgb:0xeb3741
                              shape:SNPMarkupShapeRectangle];
-                target = CopyImageWithMarkupAndRedactions(img, @[rect], nil, 1.0);
+                target = CopyImageWithMarkupAndRedactions(img, @[rect], nil, nil, 1.0);
             }
             if (target) {
                 sampleForVerify = FastPNGData(target);
@@ -2301,6 +2330,7 @@ static void ReturnCapture(NSData *png, NSData *thumbnail, int thumbW, int thumbH
 static void EncodeCapture(CGImageRef image,
                           NSArray<SNPMarkupOutline *> *outlines,
                           NSArray<SNPRedactionMark *> *redactions,
+                          NSArray<SNPMarkupTextAnnotation *> *textAnnotations,
                           CGFloat imageShortSide,
                           CGDirectDisplayID displayID) {
     NSInteger clipboardChangeCount = NSPasteboard.generalPasteboard.changeCount;
@@ -2309,8 +2339,8 @@ static void EncodeCapture(CGImageRef image,
     dispatch_async(queue, ^{
         @autoreleasepool {
             CGImageRef output = image;
-            if (outlines.count || redactions.count) {
-                output = CopyImageWithMarkupAndRedactions(image, outlines, redactions, imageShortSide);
+            if (outlines.count || redactions.count || textAnnotations.count) {
+                output = CopyImageWithMarkupAndRedactions(image, outlines, redactions, textAnnotations, imageShortSide);
                 CGImageRelease(image);
                 if (!output) {
                     ReturnCapture(nil, nil, 0, 0, 0, 0, displayID, 0, SNPLocalized(@"Couldn’t create a PNG screenshot."));
@@ -2362,15 +2392,16 @@ static SNPMarkupCapture *BeginMarkupCapture(NSScreen *screen, CGRect selectionFr
     if (!SNPShowMarkupEditor(panel, otherPanels, selectionFrame, ^(SNPMarkupAction action,
                                                                    NSArray<SNPMarkupOutline *> *outlines,
                                                                    NSArray<SNPRedactionMark *> *redactions,
+                                                                   NSArray<SNPMarkupTextAnnotation *> *textAnnotations,
                                                                    CGFloat imageShortSide) {
         if (activeMarkupCapture != capture) return;
         activeMarkupCapture = nil;
         if (action == SNPMarkupActionRecognizeText && capture.image) {
-            if (outlines.count > 0 || redactions.count > 0) {
+            if (outlines.count > 0 || redactions.count > 0 || textAnnotations.count > 0) {
                 CGImageRef sourceImage = (__bridge CGImageRef)capture.image;
                 CGImageRetain(sourceImage);
                 dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
-                    CGImageRef flattened = CopyImageWithMarkupAndRedactions(sourceImage, outlines, redactions, imageShortSide);
+                    CGImageRef flattened = CopyImageWithMarkupAndRedactions(sourceImage, outlines, redactions, textAnnotations, imageShortSide);
                     CGImageRelease(sourceImage);
                     dispatch_async(dispatch_get_main_queue(), ^{
                         if (!flattened) {
@@ -2394,7 +2425,7 @@ static SNPMarkupCapture *BeginMarkupCapture(NSScreen *screen, CGRect selectionFr
                 });
             }
         } else if (action == SNPMarkupActionCopyImage && capture.image) {
-            EncodeCapture((__bridge CGImageRef)capture.image, outlines, redactions, imageShortSide, capture.displayID);
+            EncodeCapture((__bridge CGImageRef)capture.image, outlines, redactions, textAnnotations, imageShortSide, capture.displayID);
         } else if (capture.error) {
             [keptWindow cancel];
             ReturnCapture(nil, nil, 0, 0, 0, 0, capture.displayID, 0, capture.error);

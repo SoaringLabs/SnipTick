@@ -20,6 +20,61 @@ typedef NS_ENUM(NSInteger, SNPMarkupShape) {
                           shape:(SNPMarkupShape)shape;
 @end
 
+@interface SNPMarkupTextAnnotation : NSObject <NSCopying>
+@property (nonatomic, readonly, copy) NSString *text;
+@property (nonatomic, readonly) CGPoint origin;      // Unit coordinates with a top-left origin.
+@property (nonatomic, readonly, copy) NSString *fontFamily; // Empty string selects System Font.
+@property (nonatomic, readonly) CGFloat fontSize;    // Points in the displayed image.
+@property (nonatomic, readonly) uint32_t rgb;
+- (instancetype)initWithText:(NSString *)text
+                      origin:(CGPoint)origin
+                  fontFamily:(NSString *)fontFamily
+                    fontSize:(CGFloat)fontSize
+                         rgb:(uint32_t)rgb;
+@end
+
+extern const CGFloat SNPMarkupDefaultTextFontSize;
+extern const uint32_t SNPMarkupDefaultTextColorRGB;
+extern const NSUInteger SNPMarkupMaxRecentTextFonts;
+
+NSFont *SNPMarkupResolveTextFont(NSString *fontFamily, CGFloat fontSize);
+NSString *SNPMarkupDisplayNameForFontFamily(NSString *fontFamily);
+NSArray<NSString *> *SNPMarkupAvailableLocalFontFamilies(void);
+NSArray<NSString *> *SNPMarkupRecentTextFontFamilies(void);
+void SNPMarkupRecordRecentTextFontFamily(NSString *fontFamily);
+NSArray<NSNumber *> *SNPMarkupTextFontSizePresets(void);
+NSImage *SNPMarkupTextToolGlyphImage(void);
+CGSize SNPMarkupMeasureTextSize(NSString *text, NSString *fontFamily, CGFloat fontSize, CGFloat maxWidth);
+CGSize SNPMarkupLayoutUsedSize(NSLayoutManager *layout,
+                               NSTextContainer *container,
+                               NSFont *font,
+                               CGFloat fontSize);
+void SNPMarkupDrawTextInFlippedContext(CGContextRef context,
+                                       NSString *text,
+                                       NSString *fontFamily,
+                                       CGFloat fontSize,
+                                       uint32_t rgb,
+                                       CGRect textRect);
+BOOL SNPDrawMarkupTextAnnotations(CGContextRef context,
+                                  CGColorSpaceRef sRGB,
+                                  CGSize imageSize,
+                                  CGFloat pixelsPerPoint,
+                                  NSArray<SNPMarkupTextAnnotation *> *annotations);
+CGRect SNPMarkupComputeFontPickerFrame(CGRect screenBounds,
+                                       CGRect visibleFlipped,
+                                       CGRect imageRect,
+                                       CGRect textStripFrame,
+                                       CGRect anchorFrame,
+                                       CGSize popupSize);
+
+@interface SNPMarkupTextEditorView : NSTextView
+@property (nonatomic, copy) void (^onTextDidChange)(void);
+@property (nonatomic, copy) void (^onCommitRequest)(void);
+@property (nonatomic, copy) void (^onCancelRequest)(void);
+- (void)applyFontFamily:(NSString *)fontFamily fontSize:(CGFloat)fontSize rgb:(uint32_t)rgb;
+- (NSRect)focusOutlineRect;
+@end
+
 typedef NS_ENUM(NSInteger, SNPMarkupAction) {
     SNPMarkupActionCancel,
     SNPMarkupActionCopyImage,
@@ -29,6 +84,7 @@ typedef NS_ENUM(NSInteger, SNPMarkupAction) {
 typedef void (^SNPMarkupCompletion)(SNPMarkupAction action,
                                     NSArray<SNPMarkupOutline *> *outlines,
                                     NSArray<SNPRedactionMark *> *redactions,
+                                    NSArray<SNPMarkupTextAnnotation *> *textAnnotations,
                                     CGFloat imageShortSide);
 
 BOOL SNPShowMarkupEditor(NSPanel *selectionPanel, NSArray<NSPanel *> *otherPanels, CGRect selectionFrame, SNPMarkupCompletion completion);

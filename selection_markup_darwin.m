@@ -41,6 +41,17 @@ static const SNPMarkupColorPreset SNPMarkupColorPresets[] = {
 };
 static const NSUInteger SNPMarkupColorPresetCount = sizeof(SNPMarkupColorPresets) / sizeof(SNPMarkupColorPresets[0]);
 
+static const SNPMarkupColorPreset SNPMarkupTextColorPresets[] = {
+    { 0x20232A, @"Black" },
+    { 0x5145CD, @"Indigo" },
+    { 0xEB3741, @"Red" },
+    { 0x2488E8, @"Blue" },
+    { 0x28A662, @"Green" },
+    { 0xF4B52C, @"Amber" },
+    { 0xFFFFFF, @"White" },
+};
+static const NSUInteger SNPMarkupTextColorPresetCount = sizeof(SNPMarkupTextColorPresets) / sizeof(SNPMarkupTextColorPresets[0]);
+
 static const CGFloat SNPMarkupMinDragPoints = 2.0;
 
 static const CGFloat SNPMarkupToolbarGap = 8.0;
@@ -400,27 +411,12 @@ static CGFloat SNPMarkupStrokeWidthForRect(CGFloat strokeWidthPoints, CGRect mar
 
 @end
 
-static BOOL SNPMarkupIsCommandKey(NSEvent *event, NSString *key, unsigned short keyCode) {
-    NSEventModifierFlags relevant = event.modifierFlags &
-        (NSEventModifierFlagCommand | NSEventModifierFlagOption | NSEventModifierFlagControl | NSEventModifierFlagShift);
-    if (relevant != NSEventModifierFlagCommand) return NO;
-    NSString *chars = event.charactersIgnoringModifiers.lowercaseString;
-    if ([chars isEqualToString:key]) return YES;
-    return event.keyCode == keyCode && (chars.length == 0 || [chars characterAtIndex:0] > 127);
-}
-
-static BOOL SNPMarkupIsReturnEvent(NSEvent *event) {
-    if (event.keyCode != kVK_Return && event.keyCode != kVK_ANSI_KeypadEnter) return NO;
-    NSEventModifierFlags blocked = event.modifierFlags &
-        (NSEventModifierFlagCommand | NSEventModifierFlagOption | NSEventModifierFlagControl);
-    return blocked == 0;
-}
-
 typedef NS_ENUM(NSInteger, SNPMarkupTool) {
     SNPMarkupToolNone = 0,
     SNPMarkupToolRectangle,
     SNPMarkupToolCircle,
     SNPMarkupToolRedact,
+    SNPMarkupToolText,
 };
 
 typedef struct {
@@ -433,6 +429,7 @@ static NSString *SNPMarkupStyleKey(SNPMarkupTool tool) {
         case SNPMarkupToolRectangle: return @"SnipTickRectangleMarkupStyle";
         case SNPMarkupToolCircle: return @"SnipTickCircleMarkupStyle";
         case SNPMarkupToolRedact: return nil;
+        case SNPMarkupToolText: return nil;
         case SNPMarkupToolNone: return nil;
     }
     return nil;
@@ -457,10 +454,62 @@ static SNPMarkupStyle SNPMarkupSavedStyle(SNPMarkupTool tool) {
 }
 
 static NSString *const SNPMarkupRedactionStyleKey = @"SnipTickRedactionStyle";
+static NSString *const SNPMarkupTextStyleKey = @"SnipTickTextMarkupStyle";
 
 static SNPRedactionStyle SNPMarkupSavedRedactionStyle(void) {
     NSNumber *saved = [NSUserDefaults.standardUserDefaults objectForKey:SNPMarkupRedactionStyleKey];
     return [saved isEqual:@(SNPRedactionStyleSolid)] ? SNPRedactionStyleSolid : SNPRedactionStyleMosaic;
+}
+
+static void SNPMarkupLoadSavedTextStyle(NSString * __autoreleasing *outFontFamily,
+                                        CGFloat *outFontSize,
+                                        uint32_t *outRGB) {
+    NSString *family = @"";
+    CGFloat fontSize = SNPMarkupDefaultTextFontSize;
+    uint32_t rgb = SNPMarkupDefaultTextColorRGB;
+
+    NSDictionary *saved = [NSUserDefaults.standardUserDefaults dictionaryForKey:SNPMarkupTextStyleKey];
+    if ([saved isKindOfClass:[NSDictionary class]]) {
+        id savedFamily = saved[@"fontFamily"];
+        if ([savedFamily isKindOfClass:[NSString class]] && ((NSString *)savedFamily).length > 0) {
+            NSArray<NSString *> *installed = SNPMarkupAvailableLocalFontFamilies();
+            if ([installed containsObject:(NSString *)savedFamily]) {
+                family = (NSString *)savedFamily;
+            }
+        }
+        id savedSize = saved[@"fontSize"];
+        if ([savedSize isKindOfClass:[NSNumber class]]) {
+            CGFloat candidate = ((NSNumber *)savedSize).doubleValue;
+            for (NSNumber *preset in SNPMarkupTextFontSizePresets()) {
+                if (fabs(preset.doubleValue - candidate) < 0.01) {
+                    fontSize = preset.doubleValue;
+                    break;
+                }
+            }
+        }
+        id savedRGB = saved[@"rgb"];
+        if ([savedRGB isKindOfClass:[NSNumber class]]) {
+            uint32_t candidate = ((NSNumber *)savedRGB).unsignedIntValue & 0xFFFFFFu;
+            for (NSUInteger i = 0; i < SNPMarkupTextColorPresetCount; i++) {
+                if (SNPMarkupTextColorPresets[i].rgb == candidate) {
+                    rgb = candidate;
+                    break;
+                }
+            }
+        }
+    }
+
+    if (outFontFamily) *outFontFamily = family;
+    if (outFontSize) *outFontSize = fontSize;
+    if (outRGB) *outRGB = rgb;
+}
+
+static void SNPMarkupSaveTextStyle(NSString *fontFamily, CGFloat fontSize, uint32_t rgb) {
+    [NSUserDefaults.standardUserDefaults setObject:@{
+        @"fontFamily": fontFamily ?: @"",
+        @"fontSize": @(fontSize),
+        @"rgb": @(rgb & 0xFFFFFFu),
+    } forKey:SNPMarkupTextStyleKey];
 }
 
 typedef NS_ENUM(NSInteger, SNPMarkupButtonRole) {
@@ -1311,6 +1360,7 @@ static NSString *const SNPRedactionDotPulseKey = @"redactionDotPulse";
 @property (nonatomic, readonly) SNPMarkupIconButton *rectangleButton;
 @property (nonatomic, readonly) SNPMarkupIconButton *circleButton;
 @property (nonatomic, readonly) SNPMarkupIconButton *redactButton;
+@property (nonatomic, readonly) SNPMarkupIconButton *textButton;
 @property (nonatomic, readonly) SNPMarkupIconButton *undoButton;
 @property (nonatomic, readonly) SNPMarkupIconButton *recognizeTextButton;
 @property (nonatomic, readonly) SNPMarkupIconButton *cancelButton;
@@ -1366,6 +1416,13 @@ static NSString *const SNPRedactionDotPulseKey = @"redactionDotPulse";
     _redactStatusDot.hidden = YES;
     [_redactButton.layer addSublayer:_redactStatusDot];
 
+    _textButton = [self makeIconButtonWithSymbolName:nil
+                                        symbolConfig:toolConfig
+                                          buttonType:NSButtonTypePushOnPushOff
+                                                role:SNPMarkupButtonRoleToggleAccent];
+    _textButton.image = SNPMarkupTextToolGlyphImage();
+    _textButton.accessibilityLabel = SNPMarkupLocalized(@"Text");
+
     _undoButton = [self makeIconButtonWithSymbolName:@"arrow.uturn.backward"
                                          symbolConfig:toolConfig
                                            buttonType:NSButtonTypeMomentaryPushIn
@@ -1397,7 +1454,7 @@ static NSString *const SNPRedactionDotPulseKey = @"redactionDotPulse";
     _confirmButton.accessibilityLabel = SNPMarkupLocalized(@"Copy");
 
     _stack = [NSStackView stackViewWithViews:@[
-        _rectangleButton, _circleButton, _redactButton, _undoButton, _separator, _recognizeTextButton, _cancelButton, _confirmButton,
+        _rectangleButton, _circleButton, _redactButton, _textButton, _undoButton, _separator, _recognizeTextButton, _cancelButton, _confirmButton,
     ]];
     _stack.translatesAutoresizingMaskIntoConstraints = NO;
     _stack.orientation = NSUserInterfaceLayoutOrientationHorizontal;
@@ -1469,6 +1526,11 @@ static NSString *const SNPRedactionDotPulseKey = @"redactionDotPulse";
     _redactButton.accentSelected = redactActive;
     [self updateRedactionHint];
 
+    BOOL textActive = (activeTool == SNPMarkupToolText);
+    _textButton.state = textActive ? NSControlStateValueOn : NSControlStateValueOff;
+    _textButton.accentSelected = textActive;
+    _textButton.hint = SNPMarkupLocalized(textActive ? @"Stop Adding Text" : @"Add Text");
+
     // Keep the Undo button in its fixed slot.
     _undoButton.enabled = hasMarkup;
     [self refreshAppearance];
@@ -1531,6 +1593,7 @@ static NSString *const SNPRedactionDotPulseKey = @"redactionDotPulse";
         [_circleButton refreshAppearance];
         [_redactButton refreshAppearance];
         [self refreshRedactionDotForAppearance:appearance];
+        [_textButton refreshAppearance];
         [_undoButton refreshAppearance];
         [_recognizeTextButton refreshAppearance];
         [_cancelButton refreshAppearance];
@@ -2037,6 +2100,1187 @@ static NSImage *SNPMarkupClearAutoGlyphImage(void) {
 }
 @end
 
+@interface SNPMarkupCompactMenuButton : SNPMarkupIconButton
+@property (nonatomic, copy) NSString *displayTitle;
+@property (nonatomic) CGFloat preferredWidth;
+@end
+
+@implementation SNPMarkupCompactMenuButton {
+    NSImage *_chevronImage;
+}
+
+- (instancetype)initWithFrame:(NSRect)frame {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+    _preferredWidth = 96.0;
+    self.buttonRole = SNPMarkupButtonRoleToggleAccent;
+    NSImageSymbolConfiguration *cfg =
+        [NSImageSymbolConfiguration configurationWithPointSize:9.0 weight:NSFontWeightSemibold];
+    NSImage *symbol = [NSImage imageWithSystemSymbolName:@"chevron.down" accessibilityDescription:nil];
+    _chevronImage = symbol ? ([symbol imageWithSymbolConfiguration:cfg] ?: symbol) : nil;
+    _chevronImage.template = YES;
+    return self;
+}
+
+- (NSSize)intrinsicContentSize {
+    return NSMakeSize(_preferredWidth, SNPMarkupSwatchSize);
+}
+
+- (void)setDisplayTitle:(NSString *)displayTitle {
+    NSString *next = [displayTitle copy] ?: @"";
+    if ([_displayTitle isEqualToString:next]) return;
+    _displayTitle = next;
+    self.accessibilityValue = next;
+    self.needsDisplay = YES;
+}
+
+- (void)setPreferredWidth:(CGFloat)preferredWidth {
+    if (fabs(_preferredWidth - preferredWidth) < 0.01) return;
+    _preferredWidth = preferredWidth;
+    [self invalidateIntrinsicContentSize];
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+    [super drawRect:dirtyRect];
+
+    NSAppearance *appearance = self.effectiveAppearance;
+    BOOL dark = SNPMarkupIsDarkAppearance(appearance);
+    BOOL enabled = self.enabled;
+    BOOL pressed = enabled && self.isHighlighted;
+    BOOL hovered = enabled && self.isHovered;
+
+    NSColor *ink = nil;
+    SNPMarkupResolveControlVisuals(appearance,
+                                   self.buttonRole,
+                                   self.accentSelected,
+                                   enabled,
+                                   hovered,
+                                   pressed,
+                                   NULL,
+                                   NULL,
+                                   NULL,
+                                   &ink);
+    if (!ink) {
+        ink = dark ? [NSColor colorWithWhite:1.0 alpha:0.86] : [NSColor colorWithWhite:0.0 alpha:0.80];
+    }
+
+    NSRect bounds = self.bounds;
+    const CGFloat padLeft = 7.0;
+    const CGFloat padRight = 6.0;
+    const CGFloat chevronW = 9.0;
+    const CGFloat chevronGap = 4.0;
+    CGFloat textMaxW = MAX(8.0, NSWidth(bounds) - padLeft - padRight - chevronW - chevronGap);
+
+    NSMutableParagraphStyle *para = [[NSMutableParagraphStyle alloc] init];
+    para.lineBreakMode = NSLineBreakByTruncatingTail;
+    para.alignment = NSTextAlignmentLeft;
+    NSFont *font = [NSFont systemFontOfSize:11.5 weight:NSFontWeightMedium];
+    NSDictionary *attrs = @{
+        NSFontAttributeName: font,
+        NSForegroundColorAttributeName: ink,
+        NSParagraphStyleAttributeName: para,
+    };
+    NSSize textSize = [_displayTitle sizeWithAttributes:attrs];
+    CGFloat textH = ceil(textSize.height);
+    NSRect textRect = NSMakeRect(padLeft,
+                                 floor((NSHeight(bounds) - textH) * 0.5),
+                                 textMaxW,
+                                 textH);
+    [_displayTitle drawInRect:textRect withAttributes:attrs];
+
+    if (_chevronImage) {
+        NSSize imgSize = _chevronImage.size;
+        CGFloat drawW = MIN(chevronW, imgSize.width);
+        CGFloat drawH = MIN(chevronW, imgSize.height);
+        NSRect iconRect = NSMakeRect(NSWidth(bounds) - padRight - drawW,
+                                     floor((NSHeight(bounds) - drawH) * 0.5),
+                                     drawW,
+                                     drawH);
+        NSColor *chevronTint = [ink colorWithAlphaComponent:self.accentSelected ? 0.95 : 0.65];
+        NSImage *tinted = [_chevronImage copy];
+        [tinted lockFocus];
+        [chevronTint set];
+        NSRectFillUsingOperation(NSMakeRect(0, 0, tinted.size.width, tinted.size.height), NSCompositingOperationSourceAtop);
+        [tinted unlockFocus];
+        [tinted drawInRect:iconRect fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1.0];
+    }
+}
+@end
+
+@interface SNPMarkupTextStyleStripView : SNPMarkupFloatingSurfaceView
+@property (nonatomic, readonly) SNPMarkupCompactMenuButton *familyButton;
+@property (nonatomic, readonly) SNPMarkupCompactMenuButton *sizeButton;
+@property (nonatomic, readonly) NSArray<SNPMarkupSwatchButton *> *colorButtons;
+@property (nonatomic, copy) NSString *selectedFontFamily;
+@property (nonatomic) CGFloat selectedFontSize;
+@property (nonatomic) uint32_t selectedColorRGB;
+@property (nonatomic) BOOL fontPickerOpen;
+@property (nonatomic) BOOL fontSizePopupOpen;
+@property (nonatomic, copy) void (^onToggleFontPicker)(void);
+@property (nonatomic, copy) void (^onToggleFontSizePopup)(void);
+@property (nonatomic, copy) void (^onSelectColorRGB)(uint32_t rgb);
+@property (nonatomic, copy) void (^onHoverChange)(SNPMarkupIconButton *button, BOOL hovering);
+- (NSArray<NSView *> *)focusableControls;
+@end
+
+@implementation SNPMarkupTextStyleStripView {
+    NSStackView *_stack;
+    NSView *_firstSeparator;
+    NSView *_secondSeparator;
+    SNPMarkupCompactMenuButton *_familyButton;
+    SNPMarkupCompactMenuButton *_sizeButton;
+    NSArray<SNPMarkupSwatchButton *> *_colorButtons;
+}
+
+- (instancetype)initWithFrame:(NSRect)frame {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+    [self setAccessibilityElement:NO];
+    [self setAccessibilityRole:NSAccessibilityGroupRole];
+    [self setAccessibilityLabel:SNPMarkupLocalized(@"Text Style")];
+
+    _selectedFontFamily = @"";
+    _selectedFontSize = SNPMarkupDefaultTextFontSize;
+    _selectedColorRGB = SNPMarkupDefaultTextColorRGB;
+
+    __weak typeof(self) weakSelf = self;
+
+    _familyButton = [[SNPMarkupCompactMenuButton alloc] initWithFrame:NSZeroRect];
+    _familyButton.translatesAutoresizingMaskIntoConstraints = NO;
+    _familyButton.preferredWidth = 104.0;
+    _familyButton.displayTitle = SNPMarkupDisplayNameForFontFamily(_selectedFontFamily);
+    _familyButton.accessibilityLabel = SNPMarkupLocalized(@"Font Family");
+    _familyButton.hint = SNPMarkupLocalized(@"Font Family");
+    _familyButton.target = self;
+    _familyButton.action = @selector(handleFamilyButton:);
+    _familyButton.onRightClick = ^{
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (strongSelf && strongSelf.onRightClick) strongSelf.onRightClick();
+    };
+    _familyButton.onHoverChange = ^(SNPMarkupIconButton *hovered, BOOL hovering) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (strongSelf && strongSelf.onHoverChange) strongSelf.onHoverChange(hovered, hovering);
+    };
+    [NSLayoutConstraint activateConstraints:@[
+        [_familyButton.widthAnchor constraintEqualToConstant:104.0],
+        [_familyButton.heightAnchor constraintEqualToConstant:SNPMarkupSwatchSize],
+    ]];
+
+    _firstSeparator = [self makeSeparatorViewWithHeight:14.0];
+
+    _sizeButton = [[SNPMarkupCompactMenuButton alloc] initWithFrame:NSZeroRect];
+    _sizeButton.translatesAutoresizingMaskIntoConstraints = NO;
+    _sizeButton.preferredWidth = 56.0;
+    _sizeButton.displayTitle = [NSString stringWithFormat:@"%.0f pt", _selectedFontSize];
+    _sizeButton.accessibilityLabel = SNPMarkupLocalized(@"Font Size");
+    _sizeButton.hint = SNPMarkupLocalized(@"Font Size");
+    _sizeButton.target = self;
+    _sizeButton.action = @selector(handleSizeButton:);
+    _sizeButton.onRightClick = ^{
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (strongSelf && strongSelf.onRightClick) strongSelf.onRightClick();
+    };
+    _sizeButton.onHoverChange = ^(SNPMarkupIconButton *hovered, BOOL hovering) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (strongSelf && strongSelf.onHoverChange) strongSelf.onHoverChange(hovered, hovering);
+    };
+    [NSLayoutConstraint activateConstraints:@[
+        [_sizeButton.widthAnchor constraintEqualToConstant:56.0],
+        [_sizeButton.heightAnchor constraintEqualToConstant:SNPMarkupSwatchSize],
+    ]];
+
+    _secondSeparator = [self makeSeparatorViewWithHeight:14.0];
+
+    NSMutableArray<NSView *> *arranged = [NSMutableArray arrayWithObjects:
+        _familyButton, _firstSeparator, _sizeButton, _secondSeparator, nil];
+    NSMutableArray<SNPMarkupSwatchButton *> *colors = [NSMutableArray arrayWithCapacity:SNPMarkupTextColorPresetCount];
+    for (NSUInteger i = 0; i < SNPMarkupTextColorPresetCount; i++) {
+        SNPMarkupSwatchButton *button = [[SNPMarkupSwatchButton alloc] initWithFrame:NSZeroRect];
+        button.translatesAutoresizingMaskIntoConstraints = NO;
+        button.swatchKind = SNPMarkupSwatchKindColor;
+        button.swatchRGB = SNPMarkupTextColorPresets[i].rgb;
+        button.tag = (NSInteger)i;
+        NSString *label = SNPMarkupLocalized(SNPMarkupTextColorPresets[i].labelKey);
+        button.toolTip = label;
+        button.accessibilityLabel = label;
+        button.target = self;
+        button.action = @selector(handleColorButton:);
+        button.onRightClick = ^{
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (strongSelf && strongSelf.onRightClick) strongSelf.onRightClick();
+        };
+        [NSLayoutConstraint activateConstraints:@[
+            [button.widthAnchor constraintEqualToConstant:SNPMarkupSwatchSize],
+            [button.heightAnchor constraintEqualToConstant:SNPMarkupSwatchSize],
+        ]];
+        [colors addObject:button];
+        [arranged addObject:button];
+    }
+    _colorButtons = [colors copy];
+
+    _stack = [NSStackView stackViewWithViews:arranged];
+    _stack.translatesAutoresizingMaskIntoConstraints = NO;
+    _stack.orientation = NSUserInterfaceLayoutOrientationHorizontal;
+    _stack.alignment = NSLayoutAttributeCenterY;
+    _stack.spacing = 2.0;
+    _stack.detachesHiddenViews = NO;
+    _stack.edgeInsets = NSEdgeInsetsMake(4.0, SNPMarkupToolbarEdgeInsetX, 4.0, SNPMarkupToolbarEdgeInsetX);
+    [_stack setCustomSpacing:5.0 afterView:_familyButton];
+    [_stack setCustomSpacing:5.0 afterView:_firstSeparator];
+    [_stack setCustomSpacing:5.0 afterView:_sizeButton];
+    [_stack setCustomSpacing:5.0 afterView:_secondSeparator];
+    [self.surfaceView addSubview:_stack];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [_stack.leadingAnchor constraintEqualToAnchor:self.surfaceView.leadingAnchor],
+        [_stack.trailingAnchor constraintEqualToAnchor:self.surfaceView.trailingAnchor],
+        [_stack.topAnchor constraintEqualToAnchor:self.surfaceView.topAnchor],
+        [_stack.bottomAnchor constraintEqualToAnchor:self.surfaceView.bottomAnchor],
+    ]];
+
+    [self syncSelectionStates];
+    [self refreshAppearance];
+    return self;
+}
+
+- (SNPMarkupCompactMenuButton *)familyButton { return _familyButton; }
+- (SNPMarkupCompactMenuButton *)sizeButton { return _sizeButton; }
+- (NSArray<SNPMarkupSwatchButton *> *)colorButtons { return _colorButtons; }
+
+- (NSArray<NSView *> *)focusableControls {
+    NSMutableArray<NSView *> *controls = [NSMutableArray arrayWithObjects:_familyButton, _sizeButton, nil];
+    [controls addObjectsFromArray:_colorButtons];
+    return controls;
+}
+
+- (void)syncSelectionStates {
+    _familyButton.displayTitle = SNPMarkupDisplayNameForFontFamily(_selectedFontFamily);
+    _familyButton.accentSelected = _fontPickerOpen;
+    _sizeButton.displayTitle = [NSString stringWithFormat:@"%.0f pt", _selectedFontSize];
+    _sizeButton.accentSelected = _fontSizePopupOpen;
+    for (SNPMarkupSwatchButton *button in _colorButtons) {
+        button.swatchSelected = (button.swatchRGB == _selectedColorRGB);
+    }
+}
+
+- (void)setSelectedFontFamily:(NSString *)selectedFontFamily {
+    _selectedFontFamily = [selectedFontFamily copy] ?: @"";
+    [self syncSelectionStates];
+}
+
+- (void)setSelectedFontSize:(CGFloat)selectedFontSize {
+    _selectedFontSize = selectedFontSize;
+    [self syncSelectionStates];
+}
+
+- (void)setSelectedColorRGB:(uint32_t)selectedColorRGB {
+    _selectedColorRGB = selectedColorRGB & 0xFFFFFFu;
+    [self syncSelectionStates];
+}
+
+- (void)setFontPickerOpen:(BOOL)fontPickerOpen {
+    if (_fontPickerOpen == fontPickerOpen) return;
+    _fontPickerOpen = fontPickerOpen;
+    [self syncSelectionStates];
+}
+
+- (void)setFontSizePopupOpen:(BOOL)fontSizePopupOpen {
+    if (_fontSizePopupOpen == fontSizePopupOpen) return;
+    _fontSizePopupOpen = fontSizePopupOpen;
+    [self syncSelectionStates];
+}
+
+- (void)handleFamilyButton:(id)sender {
+    (void)sender;
+    if (self.onToggleFontPicker) self.onToggleFontPicker();
+}
+
+- (void)handleSizeButton:(id)sender {
+    (void)sender;
+    if (self.onToggleFontSizePopup) self.onToggleFontSizePopup();
+}
+
+- (void)handleColorButton:(SNPMarkupSwatchButton *)sender {
+    if (![sender isKindOfClass:[SNPMarkupSwatchButton class]]) return;
+    _selectedColorRGB = sender.swatchRGB;
+    [self syncSelectionStates];
+    if (self.onSelectColorRGB) self.onSelectColorRGB(_selectedColorRGB);
+}
+
+- (void)refreshAppearance {
+    NSAppearance *appearance = self.effectiveAppearance;
+    [appearance performAsCurrentDrawingAppearance:^{
+        [self refreshSurfaceAppearance];
+        CGColorRef sepColor = [self separatorColorForAppearance:appearance].CGColor;
+        _firstSeparator.layer.backgroundColor = sepColor;
+        _secondSeparator.layer.backgroundColor = sepColor;
+        [_familyButton refreshAppearance];
+        [_sizeButton refreshAppearance];
+        for (SNPMarkupSwatchButton *button in _colorButtons) {
+            [button refreshAppearance];
+        }
+    }];
+}
+@end
+
+@interface SNPMarkupFontSizeListView : NSView
+@property (nonatomic, copy) NSArray<NSNumber *> *sizes;
+@property (nonatomic) CGFloat selectedSize;
+@property (nonatomic) NSInteger highlightedIndex;
+@property (nonatomic, copy) void (^onSelectSize)(CGFloat size);
+- (void)moveHighlightBy:(NSInteger)delta;
+- (void)confirmHighlighted;
+@end
+
+@implementation SNPMarkupFontSizeListView {
+    NSTrackingArea *_trackingArea;
+}
+
+static const CGFloat SNPMarkupSizeRowHeight = 25.0;
+static const CGFloat SNPMarkupSizeListPadY = 4.0;
+
+- (instancetype)initWithFrame:(NSRect)frame {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+    _sizes = SNPMarkupTextFontSizePresets();
+    _selectedSize = SNPMarkupDefaultTextFontSize;
+    _highlightedIndex = -1;
+    return self;
+}
+
+- (BOOL)isFlipped { return YES; }
+- (BOOL)isOpaque { return NO; }
+- (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
+
+- (CGFloat)contentHeight {
+    return _sizes.count * SNPMarkupSizeRowHeight + SNPMarkupSizeListPadY * 2.0;
+}
+
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    if (_trackingArea) [self removeTrackingArea:_trackingArea];
+    _trackingArea = [[NSTrackingArea alloc] initWithRect:NSZeroRect
+                                                 options:(NSTrackingMouseEnteredAndExited |
+                                                          NSTrackingMouseMoved |
+                                                          NSTrackingActiveAlways |
+                                                          NSTrackingInVisibleRect)
+                                                   owner:self
+                                                userInfo:nil];
+    [self addTrackingArea:_trackingArea];
+}
+
+- (NSInteger)rowIndexAtPoint:(NSPoint)point {
+    CGFloat y = point.y - SNPMarkupSizeListPadY;
+    if (y < 0.0) return -1;
+    NSInteger idx = (NSInteger)floor(y / SNPMarkupSizeRowHeight);
+    if (idx < 0 || (NSUInteger)idx >= _sizes.count) return -1;
+    return idx;
+}
+
+- (void)mouseMoved:(NSEvent *)event {
+    NSPoint pt = [self convertPoint:event.locationInWindow fromView:nil];
+    NSInteger idx = [self rowIndexAtPoint:pt];
+    if (idx != _highlightedIndex) {
+        _highlightedIndex = idx;
+        self.needsDisplay = YES;
+    }
+}
+
+- (void)mouseExited:(NSEvent *)event {
+    (void)event;
+    if (_highlightedIndex != -1) {
+        _highlightedIndex = -1;
+        self.needsDisplay = YES;
+    }
+}
+
+- (void)mouseDown:(NSEvent *)event {
+    NSPoint pt = [self convertPoint:event.locationInWindow fromView:nil];
+    NSInteger idx = [self rowIndexAtPoint:pt];
+    if (idx >= 0 && (NSUInteger)idx < _sizes.count) {
+        CGFloat chosen = _sizes[(NSUInteger)idx].doubleValue;
+        _selectedSize = chosen;
+        self.needsDisplay = YES;
+        if (self.onSelectSize) self.onSelectSize(chosen);
+    }
+}
+
+- (void)moveHighlightBy:(NSInteger)delta {
+    if (_sizes.count == 0) return;
+    NSInteger current = _highlightedIndex;
+    if (current < 0) {
+        for (NSUInteger i = 0; i < _sizes.count; i++) {
+            if (fabs(_sizes[i].doubleValue - _selectedSize) < 0.01) {
+                current = (NSInteger)i;
+                break;
+            }
+        }
+    }
+    NSInteger next = current < 0 ? 0 : (current + delta);
+    next = MAX(0, MIN((NSInteger)_sizes.count - 1, next));
+    _highlightedIndex = next;
+    NSRect rowRect = NSMakeRect(0.0, SNPMarkupSizeListPadY + next * SNPMarkupSizeRowHeight, NSWidth(self.bounds), SNPMarkupSizeRowHeight);
+    [self scrollRectToVisible:rowRect];
+    self.needsDisplay = YES;
+}
+
+- (void)confirmHighlighted {
+    if (_highlightedIndex >= 0 && (NSUInteger)_highlightedIndex < _sizes.count) {
+        CGFloat chosen = _sizes[(NSUInteger)_highlightedIndex].doubleValue;
+        if (self.onSelectSize) self.onSelectSize(chosen);
+    }
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+    NSAppearance *appearance = self.effectiveAppearance;
+    BOOL dark = SNPMarkupIsDarkAppearance(appearance);
+    NSFont *labelFont = [NSFont monospacedDigitSystemFontOfSize:12.0 weight:NSFontWeightMedium];
+    NSColor *normalInk = dark ? [NSColor colorWithWhite:1.0 alpha:0.88] : [NSColor colorWithWhite:0.0 alpha:0.84];
+    NSColor *hoverFill = dark ? [NSColor colorWithWhite:1.0 alpha:0.10] : [NSColor colorWithWhite:0.0 alpha:0.06];
+    NSColor *selectedFill = SNPMarkupAccentColor(appearance, dark ? 0.20 : 0.12);
+    NSColor *accentInk = SNPMarkupAccentColor(appearance, 1.0);
+
+    for (NSUInteger i = 0; i < _sizes.count; i++) {
+        NSRect rowRect = NSMakeRect(4.0, SNPMarkupSizeListPadY + i * SNPMarkupSizeRowHeight,
+                                    MAX(1.0, NSWidth(self.bounds) - 8.0), SNPMarkupSizeRowHeight);
+        if (!NSIntersectsRect(rowRect, dirtyRect)) continue;
+
+        CGFloat val = _sizes[i].doubleValue;
+        BOOL isSelected = fabs(val - _selectedSize) < 0.01;
+        BOOL isHighlighted = ((NSInteger)i == _highlightedIndex);
+
+        if (isSelected || isHighlighted) {
+            NSColor *fill = isSelected ? selectedFill : hoverFill;
+            [fill setFill];
+            [[NSBezierPath bezierPathWithRoundedRect:rowRect xRadius:5.0 yRadius:5.0] fill];
+        }
+
+        NSString *text = [NSString stringWithFormat:@"%.0f pt", val];
+        NSDictionary *attrs = @{
+            NSFontAttributeName: labelFont,
+            NSForegroundColorAttributeName: isSelected ? accentInk : normalInk,
+        };
+        NSSize ts = [text sizeWithAttributes:attrs];
+        [text drawAtPoint:NSMakePoint(NSMinX(rowRect) + 8.0,
+                                      NSMinY(rowRect) + floor((NSHeight(rowRect) - ts.height) * 0.5))
+           withAttributes:attrs];
+
+        if (isSelected) {
+            NSDictionary *checkAttrs = @{
+                NSFontAttributeName: [NSFont systemFontOfSize:11.0 weight:NSFontWeightSemibold],
+                NSForegroundColorAttributeName: accentInk,
+            };
+            NSString *check = @"✓";
+            NSSize cs = [check sizeWithAttributes:checkAttrs];
+            [check drawAtPoint:NSMakePoint(NSMaxX(rowRect) - cs.width - 7.0,
+                                           NSMinY(rowRect) + floor((NSHeight(rowRect) - cs.height) * 0.5))
+                withAttributes:checkAttrs];
+        }
+    }
+}
+@end
+
+@interface SNPMarkupFontSizePopupView : SNPMarkupFloatingSurfaceView
+@property (nonatomic) CGFloat selectedSize;
+@property (nonatomic, copy) void (^onSelectSize)(CGFloat size);
+- (CGSize)preferredPopupSize;
+- (void)prepareForPresentationWithSelectedSize:(CGFloat)size;
+- (void)moveHighlightBy:(NSInteger)delta;
+- (void)confirmHighlighted;
+@end
+
+@implementation SNPMarkupFontSizePopupView {
+    NSScrollView *_scrollView;
+    SNPMarkupFontSizeListView *_listView;
+}
+
+- (instancetype)initWithFrame:(NSRect)frame {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+
+    _scrollView = [[NSScrollView alloc] initWithFrame:NSZeroRect];
+    _scrollView.drawsBackground = NO;
+    _scrollView.borderType = NSNoBorder;
+    _scrollView.hasVerticalScroller = YES;
+    _scrollView.autohidesScrollers = YES;
+    _scrollView.scrollerStyle = NSScrollerStyleOverlay;
+
+    _listView = [[SNPMarkupFontSizeListView alloc] initWithFrame:NSMakeRect(0, 0, 84.0, 220.0)];
+    __weak typeof(self) weakSelf = self;
+    _listView.onSelectSize = ^(CGFloat size) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (strongSelf && strongSelf.onSelectSize) strongSelf.onSelectSize(size);
+    };
+    _scrollView.documentView = _listView;
+    [self.surfaceView addSubview:_scrollView];
+
+    [self refreshAppearance];
+    return self;
+}
+
+- (CGSize)preferredPopupSize {
+    CGFloat contentH = [_listView contentHeight];
+    return CGSizeMake(86.0, MIN(220.0, contentH));
+}
+
+- (void)layout {
+    [super layout];
+    NSRect bounds = self.surfaceView.bounds;
+    _scrollView.frame = bounds;
+    CGFloat contentH = MAX(NSHeight(bounds), [_listView contentHeight]);
+    _listView.frame = NSMakeRect(0.0, 0.0, NSWidth(bounds), contentH);
+}
+
+- (void)setSelectedSize:(CGFloat)selectedSize {
+    _selectedSize = selectedSize;
+    _listView.selectedSize = selectedSize;
+    _listView.needsDisplay = YES;
+}
+
+- (void)prepareForPresentationWithSelectedSize:(CGFloat)size {
+    _selectedSize = size;
+    _listView.selectedSize = size;
+    _listView.highlightedIndex = -1;
+    [self layoutSubtreeIfNeeded];
+    NSArray<NSNumber *> *sizes = _listView.sizes;
+    for (NSUInteger i = 0; i < sizes.count; i++) {
+        if (fabs(sizes[i].doubleValue - size) < 0.01) {
+            NSRect r = NSMakeRect(0.0, SNPMarkupSizeListPadY + i * SNPMarkupSizeRowHeight,
+                                  NSWidth(_listView.bounds), SNPMarkupSizeRowHeight);
+            [_listView scrollRectToVisible:r];
+            break;
+        }
+    }
+    _listView.needsDisplay = YES;
+}
+
+- (void)moveHighlightBy:(NSInteger)delta {
+    [_listView moveHighlightBy:delta];
+}
+
+- (void)confirmHighlighted {
+    [_listView confirmHighlighted];
+}
+
+- (void)refreshAppearance {
+    [super refreshAppearance];
+    _listView.needsDisplay = YES;
+}
+@end
+
+@interface SNPMarkupFontSearchField : NSTextField
+@end
+
+@implementation SNPMarkupFontSearchField
+- (BOOL)performKeyEquivalent:(NSEvent *)event {
+    NSText *editor = self.currentEditor;
+    if (!event || !editor || self.window.firstResponder != editor) {
+        return [super performKeyEquivalent:event];
+    }
+    if ([editor isKindOfClass:[NSTextView class]] && [(NSTextView *)editor hasMarkedText]) {
+        return NO;
+    }
+    NSEventModifierFlags relevant = event.modifierFlags &
+        (NSEventModifierFlagCommand | NSEventModifierFlagOption | NSEventModifierFlagControl | NSEventModifierFlagShift);
+    NSString *chars = event.charactersIgnoringModifiers.lowercaseString;
+    if (relevant == NSEventModifierFlagCommand) {
+        if ([chars isEqualToString:@"a"] || event.keyCode == kVK_ANSI_A) {
+            [editor selectAll:nil];
+            return YES;
+        }
+        if ([chars isEqualToString:@"c"] || event.keyCode == kVK_ANSI_C) {
+            [editor copy:nil];
+            return YES;
+        }
+        if ([chars isEqualToString:@"x"] || event.keyCode == kVK_ANSI_X) {
+            [editor cut:nil];
+            return YES;
+        }
+        if ([chars isEqualToString:@"v"] || event.keyCode == kVK_ANSI_V) {
+            [editor paste:nil];
+            return YES;
+        }
+        if ([chars isEqualToString:@"z"] || event.keyCode == kVK_ANSI_Z) {
+            [editor.undoManager undo];
+            return YES;
+        }
+    } else if (relevant == (NSEventModifierFlagCommand | NSEventModifierFlagShift)) {
+        if ([chars isEqualToString:@"z"] || event.keyCode == kVK_ANSI_Z) {
+            [editor.undoManager redo];
+            return YES;
+        }
+    }
+    return [super performKeyEquivalent:event];
+}
+@end
+
+typedef NS_ENUM(NSInteger, SNPMarkupFontRowKind) {
+    SNPMarkupFontRowHeader = 0,
+    SNPMarkupFontRowItem,
+    SNPMarkupFontRowEmpty,
+};
+
+@interface SNPMarkupFontRow : NSObject
+@property (nonatomic) SNPMarkupFontRowKind kind;
+@property (nonatomic, copy) NSString *title;
+@property (nonatomic, copy) NSString *familyName; // Empty string for System Font.
+@end
+
+@implementation SNPMarkupFontRow
+@end
+
+@interface SNPMarkupFontListView : NSView
+@property (nonatomic, copy) NSArray<SNPMarkupFontRow *> *rows;
+@property (nonatomic, copy) NSString *selectedFamily;
+@property (nonatomic) NSInteger highlightedIndex;
+@property (nonatomic, copy) void (^onSelectFamily)(NSString *familyName);
+- (CGFloat)contentHeight;
+- (void)moveHighlightBy:(NSInteger)delta;
+- (void)confirmHighlighted;
+- (void)scrollToSelectedRow;
+@end
+
+@implementation SNPMarkupFontListView {
+    NSTrackingArea *_trackingArea;
+    NSMutableArray<NSNumber *> *_rowOffsets;
+    CGFloat _contentHeight;
+}
+
+static const CGFloat SNPMarkupFontHeaderHeight = 22.0;
+static const CGFloat SNPMarkupFontItemHeight = 27.0;
+static const CGFloat SNPMarkupFontEmptyHeight = 44.0;
+static const CGFloat SNPMarkupFontListPadY = 4.0;
+
+- (instancetype)initWithFrame:(NSRect)frame {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+    _rows = @[];
+    _selectedFamily = @"";
+    _highlightedIndex = -1;
+    _rowOffsets = [NSMutableArray array];
+    _contentHeight = SNPMarkupFontListPadY * 2.0;
+    return self;
+}
+
+- (BOOL)isFlipped { return YES; }
+- (BOOL)isOpaque { return NO; }
+- (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
+
+- (CGFloat)heightForRow:(SNPMarkupFontRow *)row {
+    switch (row.kind) {
+        case SNPMarkupFontRowHeader: return SNPMarkupFontHeaderHeight;
+        case SNPMarkupFontRowEmpty: return SNPMarkupFontEmptyHeight;
+        case SNPMarkupFontRowItem: return SNPMarkupFontItemHeight;
+    }
+    return SNPMarkupFontItemHeight;
+}
+
+- (void)setRows:(NSArray<SNPMarkupFontRow *> *)rows {
+    _rows = [rows copy] ?: @[];
+    [_rowOffsets removeAllObjects];
+    CGFloat y = SNPMarkupFontListPadY;
+    for (SNPMarkupFontRow *row in _rows) {
+        [_rowOffsets addObject:@(y)];
+        y += [self heightForRow:row];
+    }
+    _contentHeight = y + SNPMarkupFontListPadY;
+    _highlightedIndex = -1;
+    for (NSUInteger i = 0; i < _rows.count; i++) {
+        if (_rows[i].kind == SNPMarkupFontRowItem) {
+            if ([_rows[i].familyName isEqualToString:(_selectedFamily ?: @"")]) {
+                _highlightedIndex = (NSInteger)i;
+                break;
+            }
+            if (_highlightedIndex < 0) _highlightedIndex = (NSInteger)i;
+        }
+    }
+    self.needsDisplay = YES;
+}
+
+- (CGFloat)contentHeight {
+    return _contentHeight;
+}
+
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    if (_trackingArea) [self removeTrackingArea:_trackingArea];
+    _trackingArea = [[NSTrackingArea alloc] initWithRect:NSZeroRect
+                                                 options:(NSTrackingMouseEnteredAndExited |
+                                                          NSTrackingMouseMoved |
+                                                          NSTrackingActiveAlways |
+                                                          NSTrackingInVisibleRect)
+                                                   owner:self
+                                                userInfo:nil];
+    [self addTrackingArea:_trackingArea];
+}
+
+- (NSInteger)selectableRowAtPoint:(NSPoint)point {
+    for (NSUInteger i = 0; i < _rows.count; i++) {
+        CGFloat y = _rowOffsets[i].doubleValue;
+        CGFloat h = [self heightForRow:_rows[i]];
+        if (point.y >= y && point.y < y + h) {
+            return _rows[i].kind == SNPMarkupFontRowItem ? (NSInteger)i : -1;
+        }
+    }
+    return -1;
+}
+
+- (void)mouseMoved:(NSEvent *)event {
+    NSPoint pt = [self convertPoint:event.locationInWindow fromView:nil];
+    NSInteger idx = [self selectableRowAtPoint:pt];
+    if (idx != _highlightedIndex) {
+        _highlightedIndex = idx;
+        self.needsDisplay = YES;
+    }
+}
+
+- (void)mouseExited:(NSEvent *)event {
+    (void)event;
+    if (_highlightedIndex != -1) {
+        _highlightedIndex = -1;
+        self.needsDisplay = YES;
+    }
+}
+
+- (void)mouseDown:(NSEvent *)event {
+    NSPoint pt = [self convertPoint:event.locationInWindow fromView:nil];
+    NSInteger idx = [self selectableRowAtPoint:pt];
+    if (idx >= 0 && (NSUInteger)idx < _rows.count) {
+        NSString *family = _rows[(NSUInteger)idx].familyName ?: @"";
+        _selectedFamily = family;
+        self.needsDisplay = YES;
+        if (self.onSelectFamily) self.onSelectFamily(family);
+    }
+}
+
+- (void)moveHighlightBy:(NSInteger)delta {
+    if (_rows.count == 0 || delta == 0) return;
+    NSInteger step = delta > 0 ? 1 : -1;
+    NSInteger start = _highlightedIndex;
+    if (start < 0 || (NSUInteger)start >= _rows.count) {
+        start = step > 0 ? -1 : (NSInteger)_rows.count;
+    }
+    for (NSInteger idx = start + step; idx >= 0 && (NSUInteger)idx < _rows.count; idx += step) {
+        if (_rows[(NSUInteger)idx].kind == SNPMarkupFontRowItem) {
+            _highlightedIndex = idx;
+            CGFloat y = _rowOffsets[(NSUInteger)idx].doubleValue;
+            CGFloat h = [self heightForRow:_rows[(NSUInteger)idx]];
+            [self scrollRectToVisible:NSMakeRect(0.0, y, NSWidth(self.bounds), h)];
+            self.needsDisplay = YES;
+            return;
+        }
+    }
+}
+
+- (void)confirmHighlighted {
+    if (_highlightedIndex >= 0 && (NSUInteger)_highlightedIndex < _rows.count) {
+        SNPMarkupFontRow *row = _rows[(NSUInteger)_highlightedIndex];
+        if (row.kind == SNPMarkupFontRowItem && self.onSelectFamily) {
+            self.onSelectFamily(row.familyName ?: @"");
+            return;
+        }
+    }
+    for (SNPMarkupFontRow *row in _rows) {
+        if (row.kind == SNPMarkupFontRowItem) {
+            if (self.onSelectFamily) self.onSelectFamily(row.familyName ?: @"");
+            return;
+        }
+    }
+}
+
+- (void)scrollToSelectedRow {
+    for (NSUInteger i = 0; i < _rows.count; i++) {
+        if (_rows[i].kind == SNPMarkupFontRowItem &&
+            [_rows[i].familyName isEqualToString:(_selectedFamily ?: @"")]) {
+            CGFloat y = _rowOffsets[i].doubleValue;
+            CGFloat h = [self heightForRow:_rows[i]];
+            [self scrollRectToVisible:NSMakeRect(0.0, MAX(0.0, y - 24.0), NSWidth(self.bounds), h + 48.0)];
+            return;
+        }
+    }
+    [self scrollPoint:NSZeroPoint];
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+    NSAppearance *appearance = self.effectiveAppearance;
+    BOOL dark = SNPMarkupIsDarkAppearance(appearance);
+    NSFont *headerFont = [NSFont systemFontOfSize:10.5 weight:NSFontWeightSemibold];
+    NSFont *itemFont = [NSFont systemFontOfSize:12.0 weight:NSFontWeightRegular];
+    NSFont *itemSelectedFont = [NSFont systemFontOfSize:12.0 weight:NSFontWeightMedium];
+    NSFont *checkFont = [NSFont systemFontOfSize:11.0 weight:NSFontWeightSemibold];
+
+    NSColor *headerInk = dark ? [NSColor colorWithWhite:1.0 alpha:0.46] : [NSColor colorWithWhite:0.0 alpha:0.44];
+    NSColor *normalInk = dark ? [NSColor colorWithWhite:1.0 alpha:0.88] : [NSColor colorWithWhite:0.0 alpha:0.84];
+    NSColor *sampleInk = dark ? [NSColor colorWithWhite:1.0 alpha:0.44] : [NSColor colorWithWhite:0.0 alpha:0.40];
+    NSColor *hoverFill = dark ? [NSColor colorWithWhite:1.0 alpha:0.10] : [NSColor colorWithWhite:0.0 alpha:0.06];
+    NSColor *selectedFill = SNPMarkupAccentColor(appearance, dark ? 0.20 : 0.12);
+    NSColor *accentInk = SNPMarkupAccentColor(appearance, 1.0);
+
+    NSMutableParagraphStyle *tailStyle = [[NSMutableParagraphStyle alloc] init];
+    tailStyle.lineBreakMode = NSLineBreakByTruncatingTail;
+    tailStyle.alignment = NSTextAlignmentLeft;
+
+    CGFloat boundsW = NSWidth(self.bounds);
+    for (NSUInteger i = 0; i < _rows.count; i++) {
+        SNPMarkupFontRow *row = _rows[i];
+        CGFloat y = _rowOffsets[i].doubleValue;
+        CGFloat h = [self heightForRow:row];
+        NSRect fullRect = NSMakeRect(0.0, y, boundsW, h);
+        if (!NSIntersectsRect(fullRect, dirtyRect)) continue;
+
+        if (row.kind == SNPMarkupFontRowHeader) {
+            NSDictionary *attrs = @{
+                NSFontAttributeName: headerFont,
+                NSForegroundColorAttributeName: headerInk,
+            };
+            NSSize ts = [row.title sizeWithAttributes:attrs];
+            [row.title drawAtPoint:NSMakePoint(12.0, y + floor((h - ts.height) * 0.5) + 1.0)
+                    withAttributes:attrs];
+            continue;
+        }
+
+        if (row.kind == SNPMarkupFontRowEmpty) {
+            NSMutableParagraphStyle *center = [[NSMutableParagraphStyle alloc] init];
+            center.alignment = NSTextAlignmentCenter;
+            NSDictionary *attrs = @{
+                NSFontAttributeName: itemFont,
+                NSForegroundColorAttributeName: headerInk,
+                NSParagraphStyleAttributeName: center,
+            };
+            NSSize ts = [row.title sizeWithAttributes:attrs];
+            [row.title drawInRect:NSMakeRect(12.0, y + floor((h - ts.height) * 0.5), MAX(1.0, boundsW - 24.0), ts.height)
+                   withAttributes:attrs];
+            continue;
+        }
+
+        NSRect pillRect = NSMakeRect(6.0, y + 1.0, MAX(1.0, boundsW - 12.0), h - 2.0);
+        BOOL isSelected = [row.familyName isEqualToString:(_selectedFamily ?: @"")];
+        BOOL isHighlighted = ((NSInteger)i == _highlightedIndex);
+
+        if (isSelected || isHighlighted) {
+            NSColor *fill = isSelected ? selectedFill : hoverFill;
+            [fill setFill];
+            [[NSBezierPath bezierPathWithRoundedRect:pillRect xRadius:6.0 yRadius:6.0] fill];
+        }
+
+        CGFloat rightEdge = NSMaxX(pillRect) - 8.0;
+        if (isSelected) {
+            NSDictionary *checkAttrs = @{
+                NSFontAttributeName: checkFont,
+                NSForegroundColorAttributeName: accentInk,
+            };
+            NSString *check = @"✓";
+            NSSize cs = [check sizeWithAttributes:checkAttrs];
+            [check drawAtPoint:NSMakePoint(rightEdge - cs.width,
+                                           NSMinY(pillRect) + floor((NSHeight(pillRect) - cs.height) * 0.5))
+                withAttributes:checkAttrs];
+            rightEdge -= (cs.width + 6.0);
+        }
+
+        NSFont *previewFont = SNPMarkupResolveTextFont(row.familyName, 11.5);
+        NSDictionary *sampleAttrs = @{
+            NSFontAttributeName: previewFont,
+            NSForegroundColorAttributeName: isSelected ? [accentInk colorWithAlphaComponent:0.85] : sampleInk,
+        };
+        NSString *sample = @"Aa";
+        NSSize ss = [sample sizeWithAttributes:sampleAttrs];
+        CGFloat sampleW = MIN(26.0, ceil(ss.width));
+        [sample drawInRect:NSMakeRect(rightEdge - sampleW,
+                                      NSMinY(pillRect) + floor((NSHeight(pillRect) - ss.height) * 0.5),
+                                      sampleW,
+                                      ss.height)
+            withAttributes:sampleAttrs];
+        rightEdge -= (sampleW + 6.0);
+
+        NSDictionary *titleAttrs = @{
+            NSFontAttributeName: isSelected ? itemSelectedFont : itemFont,
+            NSForegroundColorAttributeName: isSelected ? accentInk : normalInk,
+            NSParagraphStyleAttributeName: tailStyle,
+        };
+        NSSize ts = [row.title sizeWithAttributes:titleAttrs];
+        CGFloat titleX = NSMinX(pillRect) + 8.0;
+        CGFloat titleW = MAX(10.0, rightEdge - titleX);
+        [row.title drawInRect:NSMakeRect(titleX,
+                                         NSMinY(pillRect) + floor((NSHeight(pillRect) - ts.height) * 0.5),
+                                         titleW,
+                                         ts.height)
+               withAttributes:titleAttrs];
+    }
+}
+@end
+
+@interface SNPMarkupFontPickerView : SNPMarkupFloatingSurfaceView <NSTextFieldDelegate>
+@property (nonatomic, readonly) SNPMarkupFontSearchField *searchField;
+@property (nonatomic, copy) void (^onSelectFontFamily)(NSString *familyName);
+- (CGSize)preferredPopupSize;
+- (void)prepareForPresentationWithSelectedFamily:(NSString *)selectedFamily;
+- (BOOL)hasSearchMarkedText;
+- (void)moveHighlightBy:(NSInteger)delta;
+- (void)confirmHighlighted;
+@end
+
+@implementation SNPMarkupFontPickerView {
+    NSView *_searchBox;
+    NSImageView *_searchIconView;
+    SNPMarkupFontSearchField *_searchField;
+    NSButton *_clearButton;
+    NSView *_divider;
+    NSScrollView *_scrollView;
+    SNPMarkupFontListView *_listView;
+    NSArray<NSString *> *_allFamilies;
+    NSArray<NSString *> *_recentFamilies;
+    NSString *_selectedFamily;
+}
+
+- (instancetype)initWithFrame:(NSRect)frame {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+    [self setAccessibilityElement:NO];
+    [self setAccessibilityRole:NSAccessibilityGroupRole];
+    [self setAccessibilityLabel:SNPMarkupLocalized(@"Font Family")];
+
+    _searchBox = [[NSView alloc] initWithFrame:NSZeroRect];
+    _searchBox.wantsLayer = YES;
+    _searchBox.layer.cornerRadius = 6.0;
+    _searchBox.layer.borderWidth = 1.0;
+    [self.surfaceView addSubview:_searchBox];
+
+    NSImageSymbolConfiguration *iconCfg =
+        [NSImageSymbolConfiguration configurationWithPointSize:11.0 weight:NSFontWeightMedium];
+    NSImage *searchImg = [NSImage imageWithSystemSymbolName:@"magnifyingglass" accessibilityDescription:nil];
+    searchImg = searchImg ? ([searchImg imageWithSymbolConfiguration:iconCfg] ?: searchImg) : nil;
+    searchImg.template = YES;
+    _searchIconView = [[NSImageView alloc] initWithFrame:NSZeroRect];
+    _searchIconView.image = searchImg;
+    [_searchBox addSubview:_searchIconView];
+
+    _searchField = [[SNPMarkupFontSearchField alloc] initWithFrame:NSZeroRect];
+    _searchField.bordered = NO;
+    _searchField.bezeled = NO;
+    _searchField.drawsBackground = NO;
+    _searchField.focusRingType = NSFocusRingTypeNone;
+    _searchField.font = [NSFont systemFontOfSize:12.0 weight:NSFontWeightRegular];
+    _searchField.placeholderString = SNPMarkupLocalized(@"Search local fonts");
+    _searchField.accessibilityLabel = SNPMarkupLocalized(@"Search local fonts");
+    _searchField.lineBreakMode = NSLineBreakByClipping;
+    _searchField.usesSingleLineMode = YES;
+    _searchField.delegate = self;
+    [_searchBox addSubview:_searchField];
+
+    NSImage *clearImg = [NSImage imageWithSystemSymbolName:@"xmark.circle.fill" accessibilityDescription:nil];
+    clearImg = clearImg ? ([clearImg imageWithSymbolConfiguration:iconCfg] ?: clearImg) : nil;
+    clearImg.template = YES;
+    _clearButton = [[NSButton alloc] initWithFrame:NSZeroRect];
+    _clearButton.bordered = NO;
+    _clearButton.image = clearImg;
+    _clearButton.imagePosition = NSImageOnly;
+    _clearButton.title = @"";
+    _clearButton.target = self;
+    _clearButton.action = @selector(handleClearSearch:);
+    _clearButton.hidden = YES;
+    [_searchBox addSubview:_clearButton];
+
+    _divider = [[NSView alloc] initWithFrame:NSZeroRect];
+    _divider.wantsLayer = YES;
+    [self.surfaceView addSubview:_divider];
+
+    _scrollView = [[NSScrollView alloc] initWithFrame:NSZeroRect];
+    _scrollView.drawsBackground = NO;
+    _scrollView.borderType = NSNoBorder;
+    _scrollView.hasVerticalScroller = YES;
+    _scrollView.autohidesScrollers = YES;
+    _scrollView.scrollerStyle = NSScrollerStyleOverlay;
+
+    _listView = [[SNPMarkupFontListView alloc] initWithFrame:NSMakeRect(0.0, 0.0, 236.0, 240.0)];
+    __weak typeof(self) weakSelf = self;
+    _listView.onSelectFamily = ^(NSString *familyName) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (strongSelf && strongSelf.onSelectFontFamily) {
+            strongSelf.onSelectFontFamily(familyName);
+        }
+    };
+    _scrollView.documentView = _listView;
+    [self.surfaceView addSubview:_scrollView];
+
+    [self refreshAppearance];
+    return self;
+}
+
+- (SNPMarkupFontSearchField *)searchField { return _searchField; }
+
+- (CGSize)preferredPopupSize {
+    return CGSizeMake(236.0, 288.0);
+}
+
+- (void)layout {
+    [super layout];
+    NSRect bounds = self.surfaceView.bounds;
+    CGFloat w = NSWidth(bounds);
+    CGFloat h = NSHeight(bounds);
+    const CGFloat pad = 8.0;
+    const CGFloat searchH = 26.0;
+
+    // surfaceView is non-flipped (Y-up).
+    CGFloat searchY = h - pad - searchH;
+    _searchBox.frame = NSMakeRect(pad, searchY, MAX(20.0, w - pad * 2.0), searchH);
+    _searchIconView.frame = NSMakeRect(7.0, floor((searchH - 13.0) * 0.5), 13.0, 13.0);
+
+    CGFloat clearSize = 15.0;
+    _clearButton.frame = NSMakeRect(NSWidth(_searchBox.bounds) - clearSize - 5.0,
+                                    floor((searchH - clearSize) * 0.5),
+                                    clearSize,
+                                    clearSize);
+
+    CGFloat fieldRight = _clearButton.hidden ? (NSWidth(_searchBox.bounds) - 6.0) : (NSMinX(_clearButton.frame) - 3.0);
+    CGFloat fieldH = 17.0;
+    _searchField.frame = NSMakeRect(24.0, floor((searchH - fieldH) * 0.5), MAX(10.0, fieldRight - 24.0), fieldH);
+
+    CGFloat dividerY = searchY - 7.0;
+    _divider.frame = NSMakeRect(0.0, dividerY, w, 1.0);
+
+    CGFloat scrollH = MAX(10.0, dividerY);
+    _scrollView.frame = NSMakeRect(0.0, 0.0, w, scrollH);
+    CGFloat contentH = MAX(scrollH, [_listView contentHeight]);
+    _listView.frame = NSMakeRect(0.0, 0.0, w, contentH);
+}
+
+- (void)prepareForPresentationWithSelectedFamily:(NSString *)selectedFamily {
+    if (!_allFamilies) {
+        _allFamilies = SNPMarkupAvailableLocalFontFamilies();
+    }
+    _recentFamilies = SNPMarkupRecentTextFontFamilies();
+    _selectedFamily = [selectedFamily copy] ?: @"";
+    _searchField.stringValue = @"";
+    _clearButton.hidden = YES;
+    _listView.selectedFamily = _selectedFamily;
+    [self rebuildRowsForQuery:@""];
+    [self layoutSubtreeIfNeeded];
+    [_listView scrollToSelectedRow];
+}
+
+- (void)rebuildRowsForQuery:(NSString *)rawQuery {
+    NSString *query = [rawQuery stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    _clearButton.hidden = (rawQuery.length == 0);
+
+    NSMutableArray<SNPMarkupFontRow *> *rows = [NSMutableArray array];
+    NSString *sysName = SNPMarkupDisplayNameForFontFamily(@"");
+
+    if (query.length == 0) {
+        SNPMarkupFontRow *sysRow = [[SNPMarkupFontRow alloc] init];
+        sysRow.kind = SNPMarkupFontRowItem;
+        sysRow.title = sysName;
+        sysRow.familyName = @"";
+        [rows addObject:sysRow];
+
+        if (_recentFamilies.count > 0) {
+            SNPMarkupFontRow *recentHeader = [[SNPMarkupFontRow alloc] init];
+            recentHeader.kind = SNPMarkupFontRowHeader;
+            recentHeader.title = SNPMarkupLocalized(@"Recently Used");
+            [rows addObject:recentHeader];
+
+            for (NSString *family in _recentFamilies) {
+                SNPMarkupFontRow *row = [[SNPMarkupFontRow alloc] init];
+                row.kind = SNPMarkupFontRowItem;
+                row.title = SNPMarkupDisplayNameForFontFamily(family);
+                row.familyName = family;
+                [rows addObject:row];
+            }
+        }
+
+        SNPMarkupFontRow *allHeader = [[SNPMarkupFontRow alloc] init];
+        allHeader.kind = SNPMarkupFontRowHeader;
+        allHeader.title = SNPMarkupLocalized(@"All Fonts");
+        [rows addObject:allHeader];
+
+        for (NSString *family in _allFamilies) {
+            SNPMarkupFontRow *row = [[SNPMarkupFontRow alloc] init];
+            row.kind = SNPMarkupFontRowItem;
+            row.title = SNPMarkupDisplayNameForFontFamily(family);
+            row.familyName = family;
+            [rows addObject:row];
+        }
+    } else {
+        NSStringCompareOptions opts = NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch;
+        if ([sysName rangeOfString:query options:opts].location != NSNotFound ||
+            [@"System Font" rangeOfString:query options:opts].location != NSNotFound) {
+            SNPMarkupFontRow *sysRow = [[SNPMarkupFontRow alloc] init];
+            sysRow.kind = SNPMarkupFontRowItem;
+            sysRow.title = sysName;
+            sysRow.familyName = @"";
+            [rows addObject:sysRow];
+        }
+
+        for (NSString *family in _allFamilies) {
+            NSString *displayName = SNPMarkupDisplayNameForFontFamily(family);
+            if ([family rangeOfString:query options:opts].location != NSNotFound ||
+                [displayName rangeOfString:query options:opts].location != NSNotFound) {
+                SNPMarkupFontRow *row = [[SNPMarkupFontRow alloc] init];
+                row.kind = SNPMarkupFontRowItem;
+                row.title = displayName;
+                row.familyName = family;
+                [rows addObject:row];
+            }
+        }
+
+        if (rows.count == 0) {
+            SNPMarkupFontRow *emptyRow = [[SNPMarkupFontRow alloc] init];
+            emptyRow.kind = SNPMarkupFontRowEmpty;
+            emptyRow.title = SNPMarkupLocalized(@"No Matching Fonts");
+            [rows addObject:emptyRow];
+        }
+    }
+
+    _listView.rows = rows;
+    CGFloat contentH = MAX(NSHeight(_scrollView.bounds), [_listView contentHeight]);
+    _listView.frame = NSMakeRect(0.0, 0.0, NSWidth(_scrollView.bounds), contentH);
+    [_listView scrollPoint:NSZeroPoint];
+    [self setNeedsLayout:YES];
+}
+
+- (void)controlTextDidChange:(NSNotification *)notification {
+    (void)notification;
+    [self rebuildRowsForQuery:_searchField.stringValue];
+}
+
+- (void)handleClearSearch:(id)sender {
+    (void)sender;
+    _searchField.stringValue = @"";
+    [self rebuildRowsForQuery:@""];
+    [self.window makeFirstResponder:_searchField];
+}
+
+- (BOOL)hasSearchMarkedText {
+    NSText *editor = _searchField.currentEditor;
+    if ([editor isKindOfClass:[NSTextView class]]) {
+        return [(NSTextView *)editor hasMarkedText];
+    }
+    return NO;
+}
+
+- (void)moveHighlightBy:(NSInteger)delta {
+    [_listView moveHighlightBy:delta];
+}
+
+- (void)confirmHighlighted {
+    [_listView confirmHighlighted];
+}
+
+- (void)refreshAppearance {
+    NSAppearance *appearance = self.effectiveAppearance;
+    [appearance performAsCurrentDrawingAppearance:^{
+        [self refreshSurfaceAppearance];
+        BOOL dark = SNPMarkupIsDarkAppearance(appearance);
+        _searchBox.layer.backgroundColor = (dark ? [NSColor colorWithWhite:1.0 alpha:0.08] : [NSColor colorWithWhite:0.0 alpha:0.045]).CGColor;
+        _searchBox.layer.borderColor = (dark ? [NSColor colorWithWhite:1.0 alpha:0.12] : [NSColor colorWithWhite:0.0 alpha:0.09]).CGColor;
+        _searchIconView.contentTintColor = dark ? [NSColor colorWithWhite:1.0 alpha:0.50] : [NSColor colorWithWhite:0.0 alpha:0.45];
+        _clearButton.contentTintColor = dark ? [NSColor colorWithWhite:1.0 alpha:0.48] : [NSColor colorWithWhite:0.0 alpha:0.42];
+        _searchField.textColor = dark ? [NSColor colorWithWhite:1.0 alpha:0.92] : [NSColor colorWithWhite:0.0 alpha:0.88];
+        _divider.layer.backgroundColor = [self separatorColorForAppearance:appearance].CGColor;
+        _listView.needsDisplay = YES;
+    }];
+}
+@end
+
 static const CFTimeInterval SNPRedactionWipeDuration = 0.18;
 static const CFTimeInterval SNPRedactionFadeDuration = 0.10;
 static const CGFloat SNPRedactionHandleHitRadius = 6.5;
@@ -2123,12 +3367,38 @@ typedef NS_OPTIONS(NSUInteger, SNPRedactionResizeEdges) {
 
 @end
 
+@interface SNPCanvasTextItem : NSObject <NSCopying>
+@property (nonatomic) uint64_t itemID;
+@property (nonatomic, copy) NSString *text;
+@property (nonatomic) CGPoint normalizedOrigin; // Normalized top-left [0, 1].
+@property (nonatomic, copy) NSString *fontFamily;
+@property (nonatomic) CGFloat fontSize;
+@property (nonatomic) uint32_t rgb;
+@end
+
+@implementation SNPCanvasTextItem
+
+- (id)copyWithZone:(NSZone *)zone {
+    SNPCanvasTextItem *copy = [[SNPCanvasTextItem allocWithZone:zone] init];
+    copy->_itemID = _itemID;
+    copy->_text = [_text copy] ?: @"";
+    copy->_normalizedOrigin = _normalizedOrigin;
+    copy->_fontFamily = [_fontFamily copy] ?: @"";
+    copy->_fontSize = _fontSize;
+    copy->_rgb = _rgb;
+    return copy;
+}
+
+@end
+
 @interface SNPMarkupUndoSnapshot : NSObject
 @property (nonatomic, copy) NSArray<SNPMarkupOutline *> *outlines;
 @property (nonatomic, copy) NSArray<SNPCanvasRedactionItem *> *redactions;
+@property (nonatomic, copy) NSArray<SNPCanvasTextItem *> *textItems;
 @property (nonatomic, copy) NSArray<NSValue *> *suppressedZones;
 @property (nonatomic, copy) NSArray<SNPCanvasRedactionItem *> *clearedAutoRedactions;
 @property (nonatomic) uint64_t selectedRedactionID;
+@property (nonatomic) uint64_t selectedTextID;
 @property (nonatomic) BOOL isAutoBatch;
 @property (nonatomic, copy) NSArray<NSValue *> *autoBatchRects;
 @end
@@ -2142,8 +3412,14 @@ typedef NS_OPTIONS(NSUInteger, SNPRedactionResizeEdges) {
 @property (nonatomic) CGFloat strokeWidth;
 @property (nonatomic) uint32_t strokeColorRGB;
 @property (nonatomic) SNPRedactionStyle redactionStyle;
+@property (nonatomic, copy) NSString *textFontFamily;
+@property (nonatomic) CGFloat textFontSize;
+@property (nonatomic) uint32_t textColorRGB;
 @property (nonatomic, readonly) BOOL hasCommittedMarkup;
 @property (nonatomic, readonly) BOOL hasSelectedRedaction;
+@property (nonatomic, readonly) BOOL isEditingText;
+@property (nonatomic, readonly) BOOL hasSelectedText;
+@property (nonatomic, readonly) BOOL activeTextHasMarkedText;
 @property (nonatomic, readonly) NSUInteger autoRedactionCount;
 @property (nonatomic, readonly) NSUInteger manualRedactionCount;
 @property (nonatomic, readonly) BOOL autoRedactionsCleared;
@@ -2154,10 +3430,21 @@ typedef NS_OPTIONS(NSUInteger, SNPRedactionResizeEdges) {
 - (void)applyRedactionStyleChoice:(SNPRedactionStyle)style;
 - (void)toggleAutoRedactions;
 - (void)deleteSelectedRedaction;
+- (void)commitActiveTextEditing;
+- (void)cancelActiveTextEditing;
+- (void)clearTextSelection;
+- (void)deleteSelectedText;
+- (void)applyTextFontFamilyChoice:(NSString *)fontFamily;
+- (void)applyTextFontSizeChoice:(CGFloat)fontSize;
+- (void)applyTextColorChoice:(uint32_t)rgb;
+- (NSString *)currentDisplayTextFontFamily;
+- (CGFloat)currentDisplayTextFontSize;
+- (uint32_t)currentDisplayTextColorRGB;
 - (NSUInteger)applyAutoRedactions:(NSArray<NSValue *> *)normalizedRects fromSource:(SNPRedactionScanSource)source;
 - (void)stopWipeAnimation;
 - (NSArray<SNPMarkupOutline *> *)outlinesForConfirmation;
 - (NSArray<SNPRedactionMark *> *)redactionsForConfirmation;
+- (NSArray<SNPMarkupTextAnnotation *> *)textAnnotationsForConfirmation;
 @end
 
 @interface SNPMarkupDimView : NSView
@@ -2185,6 +3472,8 @@ typedef NS_OPTIONS(NSUInteger, SNPRedactionResizeEdges) {
 - (void)focusPrimaryPanel;
 - (void)markupStateDidChange;
 - (void)redactionSelectionDidChange;
+- (void)textSelectionDidChange;
+- (BOOL)dismissOpenTextPopups;
 - (BOOL)handleKeyEvent:(NSEvent *)event;
 - (void)receiveRedactionResultsForSession:(uint64_t)sessionID
                                    source:(SNPRedactionScanSource)source
@@ -2219,6 +3508,19 @@ typedef NS_OPTIONS(NSUInteger, SNPRedactionResizeEdges) {
     CGPoint _dragStartPoint;
     BOOL _dragModified;
     NSTimer *_wipeTimer;
+
+    NSMutableArray<SNPCanvasTextItem *> *_textItems;
+    uint64_t _nextTextID;
+    uint64_t _selectedTextID;
+    uint64_t _editingTextID;
+    BOOL _editingIsNewText;
+    NSString *_editingOriginalText;
+    CGPoint _editingOrigin;
+    SNPMarkupTextEditorView *_textEditor;
+    BOOL _textDragging;
+    BOOL _textDragMoved;
+    CGPoint _textDragStartPoint;
+    CGPoint _textDragOriginalOrigin;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -2227,8 +3529,16 @@ typedef NS_OPTIONS(NSUInteger, SNPRedactionResizeEdges) {
     _strokeWidth = SNPMarkupDefaultStrokeWidth;
     _strokeColorRGB = SNPMarkupDefaultColorRGB;
     _redactionStyle = SNPMarkupSavedRedactionStyle();
+    NSString *savedFamily = @"";
+    CGFloat savedSize = SNPMarkupDefaultTextFontSize;
+    uint32_t savedRGB = SNPMarkupDefaultTextColorRGB;
+    SNPMarkupLoadSavedTextStyle(&savedFamily, &savedSize, &savedRGB);
+    _textFontFamily = [savedFamily copy] ?: @"";
+    _textFontSize = savedSize;
+    _textColorRGB = savedRGB;
     _outlines = [NSMutableArray array];
     _redactions = [NSMutableArray array];
+    _textItems = [NSMutableArray array];
     _suppressedZones = [NSMutableArray array];
     _undoneAutoZones = [NSMutableArray array];
     _deferredAutoBatches = [NSMutableArray array];
@@ -2276,6 +3586,8 @@ typedef NS_OPTIONS(NSUInteger, SNPRedactionResizeEdges) {
         [self setAccessibilityLabel:SNPMarkupLocalized(@"Draw Rectangle on Screenshot")];
     } else if (_activeTool == SNPMarkupToolRedact) {
         [self setAccessibilityLabel:SNPMarkupLocalized(@"Redact Screenshot")];
+    } else if (_activeTool == SNPMarkupToolText) {
+        [self setAccessibilityLabel:SNPMarkupLocalized(@"Add Text on Screenshot")];
     } else {
         [self setAccessibilityLabel:SNPMarkupLocalized(@"Screenshot Markup")];
     }
@@ -2301,10 +3613,37 @@ typedef NS_OPTIONS(NSUInteger, SNPRedactionResizeEdges) {
 - (BOOL)isOpaque { return NO; }
 - (BOOL)acceptsFirstResponder { return YES; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
-- (BOOL)hasCommittedMarkup { return _undoStack.count > 0 || _outlines.count > 0 || _redactions.count > 0; }
+- (BOOL)hasCommittedMarkup { return _undoStack.count > 0 || _outlines.count > 0 || _redactions.count > 0 || _textItems.count > 0; }
 - (BOOL)hasSelectedRedaction { return [self selectedRedactionItem] != nil; }
+- (BOOL)isEditingText { return _editingTextID != 0; }
+- (BOOL)hasSelectedText { return [self selectedTextItem] != nil; }
+- (BOOL)activeTextHasMarkedText { return _editingTextID != 0 && _textEditor != nil && _textEditor.hasMarkedText; }
 - (BOOL)autoRedactionsCleared { return _clearedAutoRedactions.count > 0; }
 - (BOOL)hasDeferredAutoRedactions { return _deferredAutoBatches.count > 0; }
+
+- (SNPCanvasTextItem *)selectedTextItem {
+    if (_selectedTextID == 0) return nil;
+    for (SNPCanvasTextItem *item in _textItems) {
+        if (item.itemID == _selectedTextID) return item;
+    }
+    return nil;
+}
+
+- (SNPCanvasTextItem *)textItemWithID:(uint64_t)itemID {
+    if (itemID == 0) return nil;
+    for (SNPCanvasTextItem *item in _textItems) {
+        if (item.itemID == itemID) return item;
+    }
+    return nil;
+}
+
+- (NSArray<SNPCanvasTextItem *> *)copyTextItemsArray {
+    NSMutableArray<SNPCanvasTextItem *> *copies = [NSMutableArray arrayWithCapacity:_textItems.count];
+    for (SNPCanvasTextItem *item in _textItems) {
+        [copies addObject:[item copy]];
+    }
+    return copies;
+}
 
 - (NSUInteger)autoRedactionCount {
     NSUInteger count = 0;
@@ -2342,9 +3681,11 @@ typedef NS_OPTIONS(NSUInteger, SNPRedactionResizeEdges) {
     SNPMarkupUndoSnapshot *snap = [[SNPMarkupUndoSnapshot alloc] init];
     snap.outlines = [_outlines copy];
     snap.redactions = [self copyRedactionsArray];
+    snap.textItems = [self copyTextItemsArray];
     snap.suppressedZones = [_suppressedZones copy];
     snap.clearedAutoRedactions = _clearedAutoRedactions;
     snap.selectedRedactionID = _selectedRedactionID;
+    snap.selectedTextID = _selectedTextID;
     snap.isAutoBatch = isAutoBatch;
     snap.autoBatchRects = [batchRects copy];
     [_undoStack addObject:snap];
@@ -2382,19 +3723,29 @@ typedef NS_OPTIONS(NSUInteger, SNPRedactionResizeEdges) {
             );
         }
     }
+    if (_editingTextID != 0) {
+        [self layoutActiveTextEditor];
+    }
     self.needsDisplay = YES;
     [self.window invalidateCursorRectsForView:self];
 }
 
 - (void)setActiveTool:(SNPMarkupTool)activeTool {
     if (_activeTool == activeTool) return;
+    if (_editingTextID != 0) {
+        [self commitActiveTextEditing];
+    }
     _activeTool = activeTool;
     _stylesLastMarkup = NO;
-    if (_dragging || _redactionDragMode != SNPRedactionDragNone) {
+    if (_dragging || _redactionDragMode != SNPRedactionDragNone || _textDragging) {
         [self cancelActiveDrag];
     }
     if (activeTool != SNPMarkupToolRedact && _selectedRedactionID != 0) {
         _selectedRedactionID = 0;
+        self.needsDisplay = YES;
+    }
+    if (activeTool != SNPMarkupToolText && _selectedTextID != 0) {
+        _selectedTextID = 0;
         self.needsDisplay = YES;
     }
     [self updateAccessibilityLabel];
@@ -2408,18 +3759,29 @@ typedef NS_OPTIONS(NSUInteger, SNPRedactionResizeEdges) {
             item.bounds = _dragOriginalBounds;
         }
     }
+    if (_textDragging) {
+        SNPCanvasTextItem *item = [self selectedTextItem];
+        if (item) {
+            item.normalizedOrigin = _textDragOriginalOrigin;
+        }
+    }
     _dragging = NO;
     _hasDraft = NO;
     _draftConstrained = NO;
     _redactionDragMode = SNPRedactionDragNone;
     _resizeEdges = SNPRedactionResizeNone;
     _dragModified = NO;
+    _textDragging = NO;
+    _textDragMoved = NO;
     self.needsDisplay = YES;
     [self applyDeferredAutoRedactions];
 }
 
 - (void)undoLastMarkup {
-    if (_dragging || _redactionDragMode != SNPRedactionDragNone) {
+    if (_editingTextID != 0) {
+        [self commitActiveTextEditing];
+    }
+    if (_dragging || _redactionDragMode != SNPRedactionDragNone || _textDragging) {
         [self cancelActiveDrag];
         return;
     }
@@ -2428,6 +3790,7 @@ typedef NS_OPTIONS(NSUInteger, SNPRedactionResizeEdges) {
         [_undoStack removeLastObject];
         [_outlines setArray:snap.outlines ?: @[]];
         [_redactions setArray:snap.redactions ?: @[]];
+        [_textItems setArray:snap.textItems ?: @[]];
         [_suppressedZones setArray:snap.suppressedZones ?: @[]];
         // Keep rejected scan batches for the whole capture, even after older edits are undone.
         if (snap.isAutoBatch && snap.autoBatchRects.count > 0) {
@@ -2438,10 +3801,15 @@ typedef NS_OPTIONS(NSUInteger, SNPRedactionResizeEdges) {
         if (![self selectedRedactionItem]) {
             _selectedRedactionID = 0;
         }
+        _selectedTextID = (_activeTool == SNPMarkupToolText || _activeTool == SNPMarkupToolNone) ? snap.selectedTextID : 0;
+        if (![self selectedTextItem]) {
+            _selectedTextID = 0;
+        }
         _stylesLastMarkup = NO;
         [self stopWipeAnimation];
         self.needsDisplay = YES;
         [self.window invalidateCursorRectsForView:self];
+        [self.controller textSelectionDidChange];
         return;
     }
     if (_outlines.count > 0) {
@@ -2449,6 +3817,422 @@ typedef NS_OPTIONS(NSUInteger, SNPRedactionResizeEdges) {
         _stylesLastMarkup = NO;
         self.needsDisplay = YES;
     }
+}
+
+- (NSString *)currentDisplayTextFontFamily {
+    if (_editingTextID != 0) {
+        if (!_editingIsNewText) {
+            SNPCanvasTextItem *item = [self textItemWithID:_editingTextID];
+            if (item) return item.fontFamily ?: @"";
+        }
+        return _textFontFamily ?: @"";
+    }
+    SNPCanvasTextItem *selected = [self selectedTextItem];
+    return selected ? (selected.fontFamily ?: @"") : (_textFontFamily ?: @"");
+}
+
+- (CGFloat)currentDisplayTextFontSize {
+    if (_editingTextID != 0) {
+        if (!_editingIsNewText) {
+            SNPCanvasTextItem *item = [self textItemWithID:_editingTextID];
+            if (item) return item.fontSize;
+        }
+        return _textFontSize;
+    }
+    SNPCanvasTextItem *selected = [self selectedTextItem];
+    return selected ? selected.fontSize : _textFontSize;
+}
+
+- (uint32_t)currentDisplayTextColorRGB {
+    if (_editingTextID != 0) {
+        if (!_editingIsNewText) {
+            SNPCanvasTextItem *item = [self textItemWithID:_editingTextID];
+            if (item) return item.rgb;
+        }
+        return _textColorRGB;
+    }
+    SNPCanvasTextItem *selected = [self selectedTextItem];
+    return selected ? selected.rgb : _textColorRGB;
+}
+
+- (CGPoint)viewPointFromNormalizedPoint:(CGPoint)norm {
+    return CGPointMake(
+        CGRectGetMinX(_imageRect) + norm.x * CGRectGetWidth(_imageRect),
+        CGRectGetMinY(_imageRect) + norm.y * CGRectGetHeight(_imageRect)
+    );
+}
+
+- (CGRect)viewRectForTextItem:(SNPCanvasTextItem *)item {
+    if (!item || CGRectIsEmpty(_imageRect)) return CGRectZero;
+    CGPoint origin = [self viewPointFromNormalizedPoint:item.normalizedOrigin];
+    CGFloat availW = MAX(1.0, CGRectGetMaxX(_imageRect) - origin.x);
+    CGSize sz = SNPMarkupMeasureTextSize(item.text, item.fontFamily, item.fontSize, availW);
+    return CGRectMake(origin.x, origin.y, sz.width, sz.height);
+}
+
+- (SNPCanvasTextItem *)hitTestTextItemAtPoint:(CGPoint)point {
+    for (NSInteger i = (NSInteger)_textItems.count - 1; i >= 0; i--) {
+        SNPCanvasTextItem *item = _textItems[(NSUInteger)i];
+        if (item.itemID == _editingTextID) continue;
+        CGRect vr = [self viewRectForTextItem:item];
+        if (CGRectIsEmpty(vr)) continue;
+        CGRect hitRect = CGRectInset(vr, -5.0, -3.0);
+        if (CGRectContainsPoint(hitRect, point)) {
+            return item;
+        }
+    }
+    return nil;
+}
+
+- (void)ensureTextEditor {
+    if (_textEditor) return;
+    _textEditor = [[SNPMarkupTextEditorView alloc] initWithFrame:NSZeroRect];
+    _textEditor.hidden = YES;
+    __weak typeof(self) weakSelf = self;
+    _textEditor.onTextDidChange = ^{
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf || strongSelf->_editingTextID == 0) return;
+        [strongSelf layoutActiveTextEditor];
+        strongSelf.needsDisplay = YES;
+    };
+    _textEditor.onCommitRequest = ^{
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        [strongSelf commitActiveTextEditing];
+    };
+    _textEditor.onCancelRequest = ^{
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        [strongSelf cancelActiveTextEditing];
+    };
+    [self addSubview:_textEditor];
+}
+
+- (void)layoutActiveTextEditor {
+    if (_editingTextID == 0 || !_textEditor || CGRectIsEmpty(_imageRect)) return;
+    CGPoint origin = [self viewPointFromNormalizedPoint:_editingOrigin];
+    CGFloat availW = MAX(1.0, CGRectGetMaxX(_imageRect) - origin.x);
+    CGFloat availH = MAX(1.0, CGRectGetMaxY(_imageRect) - origin.y);
+    NSTextContainer *container = _textEditor.textContainer;
+    NSLayoutManager *layout = _textEditor.layoutManager;
+
+    // Size the active editor from the shared TextKit layout used for glyphs, caret, selection,
+    // committed canvas drawing, and flattened export.
+    container.containerSize = NSMakeSize(availW, CGFLOAT_MAX);
+    CGSize used = SNPMarkupLayoutUsedSize(layout, container, _textEditor.font, [self currentDisplayTextFontSize]);
+    _textEditor.frame = NSMakeRect(origin.x, origin.y,
+                                   MIN(availW, used.width), MIN(availH, MAX(1.0, used.height)));
+}
+
+- (void)beginNewTextEditingAtViewPoint:(CGPoint)point {
+    if (CGRectIsEmpty(_imageRect)) return;
+    [self ensureTextEditor];
+
+    CGFloat iw = CGRectGetWidth(_imageRect);
+    CGFloat ih = CGRectGetHeight(_imageRect);
+    if (!(iw > 0.0) || !(ih > 0.0)) return;
+
+    CGSize oneLine = SNPMarkupMeasureTextSize(@"", _textFontFamily, _textFontSize, iw);
+    CGFloat minBoxW = MIN(iw, MAX(48.0, ceil(_textFontSize * 1.5)));
+    CGFloat x = MAX(CGRectGetMinX(_imageRect), MIN(CGRectGetMaxX(_imageRect) - minBoxW, point.x));
+    CGFloat y = MAX(CGRectGetMinY(_imageRect), MIN(CGRectGetMaxY(_imageRect) - oneLine.height, point.y - floor(oneLine.height * 0.45)));
+    y = MAX(CGRectGetMinY(_imageRect), y);
+
+    _editingTextID = ++_nextTextID;
+    _editingIsNewText = YES;
+    _editingOriginalText = @"";
+    _editingOrigin = CGPointMake((x - CGRectGetMinX(_imageRect)) / iw,
+                                 (y - CGRectGetMinY(_imageRect)) / ih);
+    _selectedTextID = 0;
+
+    _textEditor.string = @"";
+    [_textEditor.undoManager removeAllActions];
+    [_textEditor applyFontFamily:_textFontFamily fontSize:_textFontSize rgb:_textColorRGB];
+    [self layoutActiveTextEditor];
+    _textEditor.hidden = NO;
+    [self.window makeKeyWindow];
+    [self.window makeFirstResponder:_textEditor];
+    self.needsDisplay = YES;
+    [self.window invalidateCursorRectsForView:self];
+    [self.controller textSelectionDidChange];
+}
+
+- (void)beginEditingExistingTextItem:(SNPCanvasTextItem *)item {
+    if (!item || CGRectIsEmpty(_imageRect)) return;
+    [self ensureTextEditor];
+
+    _editingTextID = item.itemID;
+    _editingIsNewText = NO;
+    _editingOriginalText = [item.text copy] ?: @"";
+    _editingOrigin = item.normalizedOrigin;
+    _selectedTextID = item.itemID;
+    _textFontFamily = item.fontFamily ?: @"";
+    _textFontSize = item.fontSize;
+    _textColorRGB = item.rgb;
+
+    _textEditor.string = _editingOriginalText;
+    [_textEditor.undoManager removeAllActions];
+    [_textEditor applyFontFamily:item.fontFamily fontSize:item.fontSize rgb:item.rgb];
+    [self layoutActiveTextEditor];
+    _textEditor.hidden = NO;
+    _textEditor.selectedRange = NSMakeRange(_textEditor.string.length, 0);
+    [self.window makeKeyWindow];
+    [self.window makeFirstResponder:_textEditor];
+    self.needsDisplay = YES;
+    [self.window invalidateCursorRectsForView:self];
+    [self.controller textSelectionDidChange];
+}
+
+- (BOOL)activeEditorIsEmpty {
+    if (_editingTextID == 0 || !_textEditor) return YES;
+    NSString *trimmed = [_textEditor.string stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    return trimmed.length == 0;
+}
+
+- (void)commitActiveTextEditing {
+    if (_editingTextID == 0 || !_textEditor) return;
+    if (_textEditor.hasMarkedText) {
+        [_textEditor unmarkText];
+    }
+
+    NSString *raw = [_textEditor.string copy] ?: @"";
+    NSString *trimmed = [raw stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    BOOL hasContent = trimmed.length > 0;
+    BOOL editorWasFocused = (self.window.firstResponder == _textEditor);
+    BOOL didMutate = NO;
+
+    uint64_t editID = _editingTextID;
+    BOOL isNew = _editingIsNewText;
+    NSString *origText = _editingOriginalText ?: @"";
+    CGPoint origin = _editingOrigin;
+
+    _editingTextID = 0;
+    _editingIsNewText = NO;
+    _editingOriginalText = nil;
+    _textEditor.hidden = YES;
+
+    if (isNew) {
+        if (hasContent) {
+            [self pushUndoSnapshotWithIsAutoBatch:NO autoBatchRects:nil];
+            SNPCanvasTextItem *item = [[SNPCanvasTextItem alloc] init];
+            item.itemID = editID;
+            item.text = raw;
+            item.normalizedOrigin = origin;
+            item.fontFamily = _textFontFamily ?: @"";
+            item.fontSize = _textFontSize;
+            item.rgb = _textColorRGB;
+            [_textItems addObject:item];
+            _selectedTextID = item.itemID;
+            _stylesLastMarkup = NO;
+            didMutate = YES;
+        }
+    } else {
+        SNPCanvasTextItem *existing = [self textItemWithID:editID];
+        if (existing) {
+            if (!hasContent) {
+                [self pushUndoSnapshotWithIsAutoBatch:NO autoBatchRects:nil];
+                [_textItems removeObjectIdenticalTo:existing];
+                _selectedTextID = 0;
+                _stylesLastMarkup = NO;
+                didMutate = YES;
+            } else if (![raw isEqualToString:origText]) {
+                [self pushUndoSnapshotWithIsAutoBatch:NO autoBatchRects:nil];
+                existing.text = raw;
+                _selectedTextID = existing.itemID;
+                _stylesLastMarkup = NO;
+                didMutate = YES;
+            } else {
+                _selectedTextID = existing.itemID;
+            }
+        }
+    }
+
+    if (editorWasFocused) {
+        [self.window makeFirstResponder:self];
+    }
+    self.needsDisplay = YES;
+    [self.window invalidateCursorRectsForView:self];
+    if (didMutate) {
+        [self.controller markupStateDidChange];
+    }
+    [self.controller textSelectionDidChange];
+}
+
+- (void)cancelActiveTextEditing {
+    if (_editingTextID == 0 || !_textEditor) return;
+    BOOL editorWasFocused = (self.window.firstResponder == _textEditor);
+    BOOL isNew = _editingIsNewText;
+    uint64_t editID = _editingTextID;
+
+    _editingTextID = 0;
+    _editingIsNewText = NO;
+    _editingOriginalText = nil;
+    _textEditor.hidden = YES;
+
+    if (isNew) {
+        _selectedTextID = 0;
+    } else {
+        _selectedTextID = [self textItemWithID:editID] ? editID : 0;
+    }
+
+    if (editorWasFocused) {
+        [self.window makeFirstResponder:self];
+    }
+    self.needsDisplay = YES;
+    [self.window invalidateCursorRectsForView:self];
+    [self.controller textSelectionDidChange];
+}
+
+- (void)clearTextSelection {
+    if (_editingTextID != 0) {
+        [self commitActiveTextEditing];
+    }
+    if (_selectedTextID != 0) {
+        _selectedTextID = 0;
+        self.needsDisplay = YES;
+        [self.window invalidateCursorRectsForView:self];
+        [self.controller textSelectionDidChange];
+    }
+}
+
+- (void)deleteSelectedText {
+    if (_editingTextID != 0) return;
+    SNPCanvasTextItem *selected = [self selectedTextItem];
+    if (!selected) return;
+
+    [self pushUndoSnapshotWithIsAutoBatch:NO autoBatchRects:nil];
+    [_textItems removeObjectIdenticalTo:selected];
+    _selectedTextID = 0;
+    _stylesLastMarkup = NO;
+    self.needsDisplay = YES;
+    [self.window invalidateCursorRectsForView:self];
+    [self.controller markupStateDidChange];
+    [self.controller textSelectionDidChange];
+}
+
+- (void)applyTextFontFamilyChoice:(NSString *)fontFamily {
+    NSString *normalized = fontFamily ?: @"";
+    _textFontFamily = [normalized copy];
+    SNPMarkupSaveTextStyle(_textFontFamily, _textFontSize, _textColorRGB);
+    if (normalized.length > 0) {
+        SNPMarkupRecordRecentTextFontFamily(normalized);
+    }
+
+    if (_editingTextID != 0) {
+        if (!_editingIsNewText) {
+            SNPCanvasTextItem *item = [self textItemWithID:_editingTextID];
+            if (item && ![item.fontFamily isEqualToString:normalized]) {
+                [self pushUndoSnapshotWithIsAutoBatch:NO autoBatchRects:nil];
+                item.fontFamily = normalized;
+                [self.controller markupStateDidChange];
+            }
+        }
+        [_textEditor applyFontFamily:_textFontFamily
+                            fontSize:[self currentDisplayTextFontSize]
+                                 rgb:[self currentDisplayTextColorRGB]];
+        [self layoutActiveTextEditor];
+        self.needsDisplay = YES;
+        return;
+    }
+
+    SNPCanvasTextItem *selected = [self selectedTextItem];
+    if (selected && ![selected.fontFamily isEqualToString:normalized]) {
+        [self pushUndoSnapshotWithIsAutoBatch:NO autoBatchRects:nil];
+        selected.fontFamily = normalized;
+        _stylesLastMarkup = NO;
+        self.needsDisplay = YES;
+        [self.controller markupStateDidChange];
+    }
+}
+
+- (void)applyTextFontSizeChoice:(CGFloat)fontSize {
+    if (!isfinite(fontSize) || fontSize <= 0.0) return;
+    _textFontSize = fontSize;
+    SNPMarkupSaveTextStyle(_textFontFamily, _textFontSize, _textColorRGB);
+
+    if (_editingTextID != 0) {
+        if (!_editingIsNewText) {
+            SNPCanvasTextItem *item = [self textItemWithID:_editingTextID];
+            if (item && fabs(item.fontSize - fontSize) >= 0.01) {
+                [self pushUndoSnapshotWithIsAutoBatch:NO autoBatchRects:nil];
+                item.fontSize = fontSize;
+                [self.controller markupStateDidChange];
+            }
+        }
+        [_textEditor applyFontFamily:[self currentDisplayTextFontFamily]
+                            fontSize:fontSize
+                                 rgb:[self currentDisplayTextColorRGB]];
+        [self layoutActiveTextEditor];
+        self.needsDisplay = YES;
+        return;
+    }
+
+    SNPCanvasTextItem *selected = [self selectedTextItem];
+    if (selected && fabs(selected.fontSize - fontSize) >= 0.01) {
+        [self pushUndoSnapshotWithIsAutoBatch:NO autoBatchRects:nil];
+        selected.fontSize = fontSize;
+        _stylesLastMarkup = NO;
+        self.needsDisplay = YES;
+        [self.controller markupStateDidChange];
+    }
+}
+
+- (void)applyTextColorChoice:(uint32_t)rgb {
+    uint32_t masked = rgb & 0xFFFFFFu;
+    _textColorRGB = masked;
+    SNPMarkupSaveTextStyle(_textFontFamily, _textFontSize, _textColorRGB);
+
+    if (_editingTextID != 0) {
+        if (!_editingIsNewText) {
+            SNPCanvasTextItem *item = [self textItemWithID:_editingTextID];
+            if (item && item.rgb != masked) {
+                [self pushUndoSnapshotWithIsAutoBatch:NO autoBatchRects:nil];
+                item.rgb = masked;
+                [self.controller markupStateDidChange];
+            }
+        }
+        [_textEditor applyFontFamily:[self currentDisplayTextFontFamily]
+                            fontSize:[self currentDisplayTextFontSize]
+                                 rgb:masked];
+        self.needsDisplay = YES;
+        return;
+    }
+
+    SNPCanvasTextItem *selected = [self selectedTextItem];
+    if (selected && selected.rgb != masked) {
+        [self pushUndoSnapshotWithIsAutoBatch:NO autoBatchRects:nil];
+        selected.rgb = masked;
+        _stylesLastMarkup = NO;
+        self.needsDisplay = YES;
+        [self.controller markupStateDidChange];
+    }
+}
+
+- (NSArray<SNPMarkupTextAnnotation *> *)textAnnotationsForConfirmation {
+    NSMutableArray<SNPMarkupTextAnnotation *> *result = [NSMutableArray arrayWithCapacity:_textItems.count + 1];
+    for (SNPCanvasTextItem *item in _textItems) {
+        NSString *text = item.text;
+        if (item.itemID == _editingTextID && _textEditor) {
+            text = _textEditor.string ?: @"";
+        }
+        if ([text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length == 0) {
+            continue;
+        }
+        [result addObject:[[SNPMarkupTextAnnotation alloc] initWithText:text
+                                                                 origin:item.normalizedOrigin
+                                                             fontFamily:item.fontFamily
+                                                               fontSize:item.fontSize
+                                                                    rgb:item.rgb]];
+    }
+    if (_editingTextID != 0 && _editingIsNewText && _textEditor) {
+        NSString *live = _textEditor.string ?: @"";
+        if ([live stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length > 0) {
+            [result addObject:[[SNPMarkupTextAnnotation alloc] initWithText:live
+                                                                     origin:_editingOrigin
+                                                                 fontFamily:_textFontFamily
+                                                                   fontSize:_textFontSize
+                                                                        rgb:_textColorRGB]];
+        }
+    }
+    return result;
 }
 
 - (void)applyRedactionStyleChoice:(SNPRedactionStyle)style {
@@ -2710,13 +4494,27 @@ typedef NS_OPTIONS(NSUInteger, SNPRedactionResizeEdges) {
 - (void)resetCursorRects {
     [super resetCursorRects];
     [self addCursorRect:self.bounds cursor:NSCursor.arrowCursor];
-    if (_activeTool != SNPMarkupToolNone && !CGRectIsEmpty(_imageRect)) {
-        [self addCursorRect:_imageRect cursor:NSCursor.crosshairCursor];
+    if (!CGRectIsEmpty(_imageRect)) {
+        if (_activeTool == SNPMarkupToolText) {
+            [self addCursorRect:_imageRect cursor:NSCursor.IBeamCursor];
+        } else if (_activeTool != SNPMarkupToolNone) {
+            [self addCursorRect:_imageRect cursor:NSCursor.crosshairCursor];
+        }
         if (_activeTool == SNPMarkupToolRedact) {
             for (SNPCanvasRedactionItem *item in _redactions) {
                 CGRect vr = [self viewRectFromNormalized:item.bounds];
                 if (!CGRectIsEmpty(vr)) {
                     [self addCursorRect:vr cursor:NSCursor.openHandCursor];
+                }
+            }
+        }
+        if (_activeTool == SNPMarkupToolText || _activeTool == SNPMarkupToolNone) {
+            NSCursor *itemCursor = _textDragging ? NSCursor.closedHandCursor : NSCursor.openHandCursor;
+            for (SNPCanvasTextItem *item in _textItems) {
+                if (item.itemID == _editingTextID) continue;
+                CGRect vr = [self viewRectForTextItem:item];
+                if (!CGRectIsEmpty(vr)) {
+                    [self addCursorRect:CGRectInset(vr, -4.0, -2.0) cursor:itemCursor];
                 }
             }
         }
@@ -2890,11 +4688,26 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
         SNPMarkupDrawOutline(context, [self viewRectFromNormalized:outline.bounds],
                              outline.strokeWidth, outline.rgb, outline.shape);
     }
-    if (_dragging && _hasDraft && _activeTool != SNPMarkupToolRedact) {
+    if (_dragging && _hasDraft && _activeTool != SNPMarkupToolRedact && _activeTool != SNPMarkupToolText) {
         SNPMarkupDrawOutline(context, [self currentDraftViewRect], _strokeWidth, _strokeColorRGB, _draftShape);
     }
 
-    // 2. Redactions drawn atop regular annotation pixels.
+    // 2. Committed text annotations (clipped identically to final flattened export).
+    CGRect selectedTextOutlineRect = CGRectZero;
+    for (SNPCanvasTextItem *item in _textItems) {
+        if (item.itemID == _editingTextID) continue;
+        CGRect vr = [self viewRectForTextItem:item];
+        if (CGRectIsEmpty(vr)) continue;
+        CGFloat availW = MAX(1.0, CGRectGetMaxX(_imageRect) - CGRectGetMinX(vr));
+        CGRect drawRect = CGRectMake(CGRectGetMinX(vr), CGRectGetMinY(vr), availW, CGRectGetHeight(vr));
+        SNPMarkupDrawTextInFlippedContext(context, item.text, item.fontFamily, item.fontSize, item.rgb, drawRect);
+        if (item.itemID == _selectedTextID && _editingTextID == 0) {
+            CGRect clipped = CGRectIntersection(vr, _imageRect);
+            selectedTextOutlineRect = CGRectIsEmpty(clipped) ? vr : clipped;
+        }
+    }
+
+    // 3. Redactions drawn atop regular annotation pixels to preserve privacy.
     for (SNPCanvasRedactionItem *item in _clearingAutoRedactions) {
         [self drawRedaction:item context:context time:now clearing:YES dark:dark];
     }
@@ -2926,6 +4739,23 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
     }
 
     CGContextRestoreGState(context);
+
+    // Thin indigo focus/selection outline for text (no resize handles).
+    CGRect textOutlineTarget = CGRectZero;
+    if (_editingTextID != 0 && _textEditor && !_textEditor.hidden) {
+        textOutlineTarget = [self convertRect:[_textEditor focusOutlineRect] fromView:_textEditor];
+    } else if (!CGRectIsEmpty(selectedTextOutlineRect)) {
+        textOutlineTarget = selectedTextOutlineRect;
+    }
+    if (!CGRectIsEmpty(textOutlineTarget)) {
+        CGRect box = CGRectInset(textOutlineTarget, -4.0, -3.0);
+        BOOL highContrast = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast;
+        NSColor *borderColor = SNPMarkupAccentColor(self.effectiveAppearance, _editingTextID != 0 ? 0.90 : 0.85);
+        NSBezierPath *outline = [NSBezierPath bezierPathWithRoundedRect:box xRadius:4.0 yRadius:4.0];
+        outline.lineWidth = highContrast ? 1.5 : 1.0;
+        [borderColor setStroke];
+        [outline stroke];
+    }
 }
 
 - (void)drawRedaction:(SNPCanvasRedactionItem *)item
@@ -2953,9 +4783,83 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
 
 - (void)mouseDown:(NSEvent *)event {
     [self.window makeKeyWindow];
-    [self.window makeFirstResponder:self];
-    if (_activeTool == SNPMarkupToolNone) return;
+    if ([self.controller dismissOpenTextPopups]) {
+        [self.window makeFirstResponder:self];
+        return;
+    }
+
     CGPoint point = [self convertPoint:event.locationInWindow fromView:nil];
+
+    // If clicking the canvas outside an active inline text editor, commit without dropping entered text.
+    if (_editingTextID != 0) {
+        BOOL wasEmpty = [self activeEditorIsEmpty];
+        [self commitActiveTextEditing];
+        [self.window makeFirstResponder:self];
+
+        SNPCanvasTextItem *hitAfterCommit = [self hitTestTextItemAtPoint:point];
+        if (hitAfterCommit && (_activeTool == SNPMarkupToolText || _activeTool == SNPMarkupToolNone)) {
+            _selectedTextID = hitAfterCommit.itemID;
+            self.needsDisplay = YES;
+            [self.controller textSelectionDidChange];
+            if (event.clickCount >= 2) {
+                [self beginEditingExistingTextItem:hitAfterCommit];
+            } else {
+                _textDragging = YES;
+                _textDragMoved = NO;
+                _textDragStartPoint = point;
+                _textDragOriginalOrigin = hitAfterCommit.normalizedOrigin;
+            }
+            return;
+        }
+        if (!CGRectContainsPoint(_imageRect, point)) {
+            [self clearTextSelection];
+            return;
+        }
+        if (_activeTool == SNPMarkupToolText && wasEmpty) {
+            [self beginNewTextEditingAtViewPoint:point];
+        }
+        return;
+    }
+
+    [self.window makeFirstResponder:self];
+
+    if (_activeTool == SNPMarkupToolText || _activeTool == SNPMarkupToolNone) {
+        SNPCanvasTextItem *hit = [self hitTestTextItemAtPoint:point];
+        if (hit) {
+            BOOL selectionChanged = (_selectedTextID != hit.itemID);
+            _selectedTextID = hit.itemID;
+            self.needsDisplay = YES;
+            if (selectionChanged) {
+                [self.controller textSelectionDidChange];
+            }
+            if (event.clickCount >= 2) {
+                _textDragging = NO;
+                _textDragMoved = NO;
+                [self beginEditingExistingTextItem:hit];
+            } else {
+                _textDragging = YES;
+                _textDragMoved = NO;
+                _textDragStartPoint = point;
+                _textDragOriginalOrigin = hit.normalizedOrigin;
+            }
+            return;
+        }
+
+        if (_activeTool == SNPMarkupToolNone) {
+            if (_selectedTextID != 0) {
+                [self clearTextSelection];
+            }
+            return;
+        }
+
+        // Text tool active and clicked empty space.
+        if (!CGRectContainsPoint(_imageRect, point)) {
+            [self clearTextSelection];
+            return;
+        }
+        [self beginNewTextEditingAtViewPoint:point];
+        return;
+    }
 
     if (_activeTool == SNPMarkupToolRedact) {
         // 1. Check resize handles of currently selected redaction first (handles extend slightly past edges).
@@ -3025,6 +4929,34 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
 }
 
 - (void)mouseDragged:(NSEvent *)event {
+    if (_textDragging) {
+        SNPCanvasTextItem *item = [self selectedTextItem];
+        if (!item || CGRectIsEmpty(_imageRect)) return;
+        CGFloat iw = CGRectGetWidth(_imageRect);
+        CGFloat ih = CGRectGetHeight(_imageRect);
+        if (!(iw > 0.0) || !(ih > 0.0)) return;
+
+        CGPoint point = [self convertPoint:event.locationInWindow fromView:nil];
+        CGFloat dxPt = point.x - _textDragStartPoint.x;
+        CGFloat dyPt = point.y - _textDragStartPoint.y;
+        if (!_textDragMoved && hypot(dxPt, dyPt) < 2.0) return;
+        if (!_textDragMoved) {
+            _textDragMoved = YES;
+            [self.window invalidateCursorRectsForView:self];
+        }
+
+        CGRect vr = [self viewRectForTextItem:item];
+        CGFloat normW = MIN(1.0, CGRectGetWidth(vr) / iw);
+        CGFloat normH = MIN(1.0, CGRectGetHeight(vr) / ih);
+        CGFloat maxNX = MAX(0.0, 1.0 - normW);
+        CGFloat maxNY = MAX(0.0, 1.0 - normH);
+        CGFloat nx = MAX(0.0, MIN(maxNX, _textDragOriginalOrigin.x + dxPt / iw));
+        CGFloat ny = MAX(0.0, MIN(maxNY, _textDragOriginalOrigin.y + dyPt / ih));
+        item.normalizedOrigin = CGPointMake(nx, ny);
+        self.needsDisplay = YES;
+        return;
+    }
+
     if (_redactionDragMode != SNPRedactionDragNone) {
         CGPoint point = [self clampPointToImage:[self convertPoint:event.locationInWindow fromView:nil]];
         if (_redactionDragMode == SNPRedactionDragDraw) {
@@ -3104,6 +5036,27 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
 }
 
 - (void)mouseUp:(NSEvent *)event {
+    if (_textDragging) {
+        BOOL moved = _textDragMoved;
+        SNPCanvasTextItem *item = [self selectedTextItem];
+        CGPoint finalOrigin = item ? item.normalizedOrigin : CGPointZero;
+        _textDragging = NO;
+        _textDragMoved = NO;
+
+        if (moved && item && !CGPointEqualToPoint(finalOrigin, _textDragOriginalOrigin)) {
+            item.normalizedOrigin = _textDragOriginalOrigin;
+            [self pushUndoSnapshotWithIsAutoBatch:NO autoBatchRects:nil];
+            item.normalizedOrigin = finalOrigin;
+            _stylesLastMarkup = NO;
+            self.needsDisplay = YES;
+            [self.window invalidateCursorRectsForView:self];
+            [self.controller markupStateDidChange];
+        } else {
+            [self.window invalidateCursorRectsForView:self];
+        }
+        return;
+    }
+
     if (_redactionDragMode != SNPRedactionDragNone) {
         SNPRedactionDragMode mode = _redactionDragMode;
         if (mode == SNPRedactionDragDraw) {
@@ -3241,6 +5194,105 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     return NSScreen.mainScreen ?: NSScreen.screens.firstObject;
 }
 
+typedef NS_ENUM(NSInteger, SNPMarkupKeyAction) {
+    SNPMarkupKeyPassThrough = 0,
+    SNPMarkupKeyConfirmScreenshot,
+    SNPMarkupKeyCancelScreenshot,
+    SNPMarkupKeyUndoMarkup,
+    SNPMarkupKeyDeleteSelectedRedaction,
+    SNPMarkupKeyDeleteSelectedText,
+    SNPMarkupKeyCommitText,
+    SNPMarkupKeyCancelText,
+    SNPMarkupKeyCloseFontPicker,
+    SNPMarkupKeyFontPickerMoveUp,
+    SNPMarkupKeyFontPickerMoveDown,
+    SNPMarkupKeyFontPickerConfirm,
+    SNPMarkupKeyCloseSizePopup,
+    SNPMarkupKeySizePopupMoveUp,
+    SNPMarkupKeySizePopupMoveDown,
+    SNPMarkupKeySizePopupConfirm,
+};
+
+static BOOL SNPMarkupKeyMatchesCommand(unsigned short keyCode,
+                                       NSEventModifierFlags modifiers,
+                                       NSString *charsLower,
+                                       NSString *targetChar,
+                                       unsigned short targetKeyCode) {
+    NSEventModifierFlags relevant = modifiers &
+        (NSEventModifierFlagCommand | NSEventModifierFlagOption | NSEventModifierFlagControl | NSEventModifierFlagShift);
+    if (relevant != NSEventModifierFlagCommand) return NO;
+    if ([charsLower isEqualToString:targetChar]) return YES;
+    return keyCode == targetKeyCode && (charsLower.length == 0 || [charsLower characterAtIndex:0] > 127);
+}
+
+static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
+                                                    NSEventModifierFlags modifiers,
+                                                    NSString *charsLower,
+                                                    BOOL editingText,
+                                                    BOOL textHasMarkedText,
+                                                    BOOL fontPickerOpen,
+                                                    BOOL fontSearchHasMarkedText,
+                                                    BOOL sizePopupOpen,
+                                                    BOOL hasSelectedText,
+                                                    BOOL redactActiveWithSelection) {
+    if (fontPickerOpen) {
+        if (fontSearchHasMarkedText) return SNPMarkupKeyPassThrough;
+        if (keyCode == kVK_Escape) return SNPMarkupKeyCloseFontPicker;
+        if (keyCode == kVK_UpArrow) return SNPMarkupKeyFontPickerMoveUp;
+        if (keyCode == kVK_DownArrow) return SNPMarkupKeyFontPickerMoveDown;
+        if (keyCode == kVK_Return || keyCode == kVK_ANSI_KeypadEnter) return SNPMarkupKeyFontPickerConfirm;
+        return SNPMarkupKeyPassThrough;
+    }
+
+    if (sizePopupOpen) {
+        if (keyCode == kVK_Escape) return SNPMarkupKeyCloseSizePopup;
+        if (keyCode == kVK_UpArrow) return SNPMarkupKeySizePopupMoveUp;
+        if (keyCode == kVK_DownArrow) return SNPMarkupKeySizePopupMoveDown;
+        if (keyCode == kVK_Return || keyCode == kVK_ANSI_KeypadEnter) return SNPMarkupKeySizePopupConfirm;
+        return SNPMarkupKeyPassThrough;
+    }
+
+    if (editingText) {
+        if (textHasMarkedText) return SNPMarkupKeyPassThrough;
+        if (keyCode == kVK_Escape) return SNPMarkupKeyCancelText;
+        if (keyCode == kVK_Return || keyCode == kVK_ANSI_KeypadEnter) {
+            if ((modifiers & (NSEventModifierFlagShift | NSEventModifierFlagOption)) != 0) {
+                return SNPMarkupKeyPassThrough;
+            }
+            if ((modifiers & NSEventModifierFlagControl) == 0) {
+                return SNPMarkupKeyCommitText;
+            }
+        }
+        return SNPMarkupKeyPassThrough;
+    }
+
+    if (keyCode == kVK_Escape) {
+        return SNPMarkupKeyCancelScreenshot;
+    }
+    if (keyCode == kVK_Delete || keyCode == kVK_ForwardDelete) {
+        NSEventModifierFlags blocked = modifiers &
+            (NSEventModifierFlagCommand | NSEventModifierFlagOption | NSEventModifierFlagControl);
+        if (blocked == 0) {
+            if (hasSelectedText) return SNPMarkupKeyDeleteSelectedText;
+            if (redactActiveWithSelection) return SNPMarkupKeyDeleteSelectedRedaction;
+        }
+    }
+    if (SNPMarkupKeyMatchesCommand(keyCode, modifiers, charsLower, @"z", kVK_ANSI_Z)) {
+        return SNPMarkupKeyUndoMarkup;
+    }
+    if (SNPMarkupKeyMatchesCommand(keyCode, modifiers, charsLower, @"c", kVK_ANSI_C)) {
+        return SNPMarkupKeyConfirmScreenshot;
+    }
+    if (keyCode == kVK_Return || keyCode == kVK_ANSI_KeypadEnter) {
+        NSEventModifierFlags blocked = modifiers &
+            (NSEventModifierFlagCommand | NSEventModifierFlagOption | NSEventModifierFlagControl);
+        if (blocked == 0) {
+            return SNPMarkupKeyConfirmScreenshot;
+        }
+    }
+    return SNPMarkupKeyPassThrough;
+}
+
 @implementation SNPMarkupController {
     NSPanel *_selectionPanel;
     NSArray<NSPanel *> *_otherPanels;
@@ -3251,6 +5303,7 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     SNPMarkupAction _pendingAction;
     NSArray<SNPMarkupOutline *> *_pendingOutlines;
     NSArray<SNPRedactionMark *> *_pendingRedactions;
+    NSArray<SNPMarkupTextAnnotation *> *_pendingTextAnnotations;
 
     SNPMarkupSavedPanel *_savedSelectionPanel;
     NSMutableArray<SNPMarkupSavedPanel *> *_savedOtherPanels;
@@ -3259,6 +5312,9 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     SNPMarkupToolbarView *_toolbarView;
     SNPMarkupStyleStripView *_styleStripView;
     SNPMarkupRedactionStripView *_redactionStripView;
+    SNPMarkupTextStyleStripView *_textStyleStripView;
+    SNPMarkupFontSizePopupView *_fontSizePopupView;
+    SNPMarkupFontPickerView *_fontPickerView;
     SNPMarkupTooltipView *_tooltipView;
     __weak SNPMarkupIconButton *_tooltipButton;
     NSTimer *_tooltipDelay;
@@ -3375,6 +5431,8 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     _toolbarView.circleButton.action = @selector(toggleCircleTool:);
     _toolbarView.redactButton.target = self;
     _toolbarView.redactButton.action = @selector(toggleRedactTool:);
+    _toolbarView.textButton.target = self;
+    _toolbarView.textButton.action = @selector(toggleTextTool:);
     _toolbarView.undoButton.target = self;
     _toolbarView.undoButton.action = @selector(undoMarkupAction:);
     _toolbarView.recognizeTextButton.target = self;
@@ -3441,6 +5499,57 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     };
     [rootView addSubview:_redactionStripView];
 
+    _textStyleStripView = [[SNPMarkupTextStyleStripView alloc] initWithFrame:NSZeroRect];
+    _textStyleStripView.hidden = YES;
+    _textStyleStripView.onRightClick = ^{
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        [strongSelf cancel];
+    };
+    _textStyleStripView.onHoverChange = ^(SNPMarkupIconButton *button, BOOL hovering) {
+        [weakSelf trackTooltipForButton:button hovering:hovering];
+    };
+    _textStyleStripView.onToggleFontPicker = ^{
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        [strongSelf toggleFontPicker];
+    };
+    _textStyleStripView.onToggleFontSizePopup = ^{
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        [strongSelf toggleFontSizePopup];
+    };
+    _textStyleStripView.onSelectColorRGB = ^(uint32_t rgb) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf || strongSelf->_finished) return;
+        [strongSelf closeTextPopups];
+        [strongSelf->_canvasView applyTextColorChoice:rgb];
+        [strongSelf refreshTextStyleStrip];
+        [strongSelf refreshPendingPayload];
+    };
+    [rootView addSubview:_textStyleStripView];
+
+    _fontSizePopupView = [[SNPMarkupFontSizePopupView alloc] initWithFrame:NSZeroRect];
+    _fontSizePopupView.hidden = YES;
+    _fontSizePopupView.onSelectSize = ^(CGFloat size) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf || strongSelf->_finished) return;
+        [strongSelf->_canvasView applyTextFontSizeChoice:size];
+        [strongSelf closeTextPopups];
+        [strongSelf refreshTextStyleStrip];
+        [strongSelf refreshPendingPayload];
+    };
+    [rootView addSubview:_fontSizePopupView];
+
+    _fontPickerView = [[SNPMarkupFontPickerView alloc] initWithFrame:NSZeroRect];
+    _fontPickerView.hidden = YES;
+    _fontPickerView.onSelectFontFamily = ^(NSString *familyName) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf || strongSelf->_finished) return;
+        [strongSelf->_canvasView applyTextFontFamilyChoice:familyName];
+        [strongSelf closeTextPopups];
+        [strongSelf refreshTextStyleStrip];
+        [strongSelf refreshPendingPayload];
+    };
+    [rootView addSubview:_fontPickerView];
+
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
 
@@ -3454,6 +5563,9 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     [_toolbarView refreshAppearance];
     [_styleStripView refreshAppearance];
     [_redactionStripView refreshAppearance];
+    [_textStyleStripView refreshAppearance];
+    [_fontSizePopupView refreshAppearance];
+    [_fontPickerView refreshAppearance];
     [self layoutToolbarAndKeyLoop];
 
     for (SNPMarkupSavedPanel *saved in _savedOtherPanels) {
@@ -3489,7 +5601,11 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
         [strongSelf->_toolbarView refreshAppearance];
         [strongSelf->_styleStripView refreshAppearance];
         [strongSelf->_redactionStripView refreshAppearance];
+        [strongSelf->_textStyleStripView refreshAppearance];
+        [strongSelf->_fontSizePopupView refreshAppearance];
+        [strongSelf->_fontPickerView refreshAppearance];
         [strongSelf->_tooltipView refreshAppearance];
+        strongSelf->_canvasView.needsDisplay = YES;
     }];
 
     for (SNPMarkupSavedPanel *saved in _savedOtherPanels) {
@@ -3548,7 +5664,8 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     if (_pendingAction != SNPMarkupActionCancel) {
         [self finishWithAction:_pendingAction
                       outlines:_pendingOutlines ?: @[]
-                    redactions:_pendingRedactions ?: @[]];
+                    redactions:_pendingRedactions ?: @[]
+               textAnnotations:_pendingTextAnnotations ?: @[]];
         return;
     }
 
@@ -3582,11 +5699,13 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     if (_canvasView.activeTool == SNPMarkupToolCircle) return _toolbarView.circleButton;
     if (_canvasView.activeTool == SNPMarkupToolRectangle) return _toolbarView.rectangleButton;
     if (_canvasView.activeTool == SNPMarkupToolRedact) return _toolbarView.redactButton;
+    if (_canvasView.activeTool == SNPMarkupToolText) return _toolbarView.textButton;
     return nil;
 }
 
 - (SNPMarkupFloatingSurfaceView *)activeSecondaryStrip {
     if (_canvasView.activeTool == SNPMarkupToolRedact) return _redactionStripView;
+    if (_textStyleStripView && !_textStyleStripView.hidden) return _textStyleStripView;
     if (_canvasView.activeTool == SNPMarkupToolRectangle || _canvasView.activeTool == SNPMarkupToolCircle) {
         return _styleStripView;
     }
@@ -3597,6 +5716,7 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     NSMutableArray<NSView *> *loop = [NSMutableArray array];
     BOOL styleVisible = (_styleStripView && !_styleStripView.hidden);
     BOOL redactVisible = (_redactionStripView && !_redactionStripView.hidden);
+    BOOL textStyleVisible = (_textStyleStripView && !_textStyleStripView.hidden);
     [loop addObject:_canvasView];
     [loop addObject:_toolbarView.rectangleButton];
     if (styleVisible && _canvasView.activeTool == SNPMarkupToolRectangle) {
@@ -3609,6 +5729,10 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     [loop addObject:_toolbarView.redactButton];
     if (redactVisible && _canvasView.activeTool == SNPMarkupToolRedact) {
         [loop addObjectsFromArray:[_redactionStripView focusableControls]];
+    }
+    [loop addObject:_toolbarView.textButton];
+    if (textStyleVisible) {
+        [loop addObjectsFromArray:[_textStyleStripView focusableControls]];
     }
     if (_canvasView.hasCommittedMarkup) {
         [loop addObject:_toolbarView.undoButton];
@@ -3656,7 +5780,7 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     }
 
     CGRect anchorFrame = CGRectZero;
-    SNPMarkupIconButton *anchorButton = [self activeToolButton];
+    SNPMarkupIconButton *anchorButton = (strip == _textStyleStripView) ? _toolbarView.textButton : [self activeToolButton];
     if (anchorButton && _toolbarView.superview) {
         [_toolbarView layoutSubtreeIfNeeded];
         anchorFrame = [_toolbarView.superview convertRect:anchorButton.bounds fromView:anchorButton];
@@ -3684,9 +5808,162 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
 
     [self layoutSecondaryStrip:_styleStripView screenBounds:screenBounds visibleFlipped:visibleFlipped];
     [self layoutSecondaryStrip:_redactionStripView screenBounds:screenBounds visibleFlipped:visibleFlipped];
+    [self layoutSecondaryStrip:_textStyleStripView screenBounds:screenBounds visibleFlipped:visibleFlipped];
+    [self layoutOpenTextPopupsWithScreenBounds:screenBounds visibleFlipped:visibleFlipped];
     [self updateKeyLoop];
     [_selectionPanel invalidateCursorRectsForView:_canvasView];
     [_selectionPanel invalidateCursorRectsForView:_toolbarView];
+}
+
+- (void)layoutOpenTextPopupsWithScreenBounds:(CGRect)screenBounds visibleFlipped:(CGRect)visibleFlipped {
+    NSView *root = _toolbarView.superview;
+    if (!root) return;
+
+    if (_fontPickerView && !_fontPickerView.hidden) {
+        [_textStyleStripView layoutSubtreeIfNeeded];
+        CGRect familyAnchor = [root convertRect:_textStyleStripView.familyButton.bounds fromView:_textStyleStripView.familyButton];
+        CGRect pickerFrame = SNPMarkupComputeFontPickerFrame(screenBounds,
+                                                             visibleFlipped,
+                                                             _imageRect,
+                                                             _textStyleStripView.frame,
+                                                             familyAnchor,
+                                                             [_fontPickerView preferredPopupSize]);
+        _fontPickerView.frame = pickerFrame;
+        [_fontPickerView layoutSubtreeIfNeeded];
+    }
+
+    if (_fontSizePopupView && !_fontSizePopupView.hidden) {
+        [_textStyleStripView layoutSubtreeIfNeeded];
+        CGRect sizeAnchor = [root convertRect:_textStyleStripView.sizeButton.bounds fromView:_textStyleStripView.sizeButton];
+        CGSize sz = [_fontSizePopupView preferredPopupSize];
+        CGRect visible = CGRectIsEmpty(visibleFlipped) ? screenBounds : CGRectIntersection(screenBounds, visibleFlipped);
+        if (CGRectIsEmpty(visible)) visible = screenBounds;
+        CGFloat minX = CGRectGetMinX(visible) + SNPMarkupScreenMargin;
+        CGFloat maxX = MAX(minX, CGRectGetMaxX(visible) - SNPMarkupScreenMargin - sz.width);
+        CGFloat minY = CGRectGetMinY(visible) + SNPMarkupScreenMargin;
+        CGFloat maxY = MAX(minY, CGRectGetMaxY(visible) - SNPMarkupScreenMargin - sz.height);
+        CGFloat x = MAX(minX, MIN(maxX, round(CGRectGetMinX(sizeAnchor))));
+        CGFloat belowY = round(CGRectGetMaxY(_textStyleStripView.frame) + SNPMarkupStyleStripGap);
+        CGFloat aboveY = round(CGRectGetMinY(_textStyleStripView.frame) - SNPMarkupStyleStripGap - sz.height);
+        BOOL stripAboveSelection = (!CGRectIsEmpty(_imageRect) &&
+                                    CGRectGetMaxY(_textStyleStripView.frame) <= CGRectGetMinY(_imageRect) + 1.0);
+        CGFloat y = belowY;
+        if (stripAboveSelection && aboveY >= minY) {
+            y = aboveY;
+        } else if (belowY + sz.height <= CGRectGetMaxY(visible) - SNPMarkupScreenMargin) {
+            y = belowY;
+        } else if (aboveY >= minY) {
+            y = aboveY;
+        } else {
+            y = MAX(minY, MIN(maxY, belowY));
+        }
+        _fontSizePopupView.frame = NSMakeRect(x, y, sz.width, sz.height);
+        [_fontSizePopupView layoutSubtreeIfNeeded];
+    }
+}
+
+- (void)closeTextPopups {
+    BOOL pickerWasOpen = (_fontPickerView && !_fontPickerView.hidden);
+    BOOL sizeWasOpen = (_fontSizePopupView && !_fontSizePopupView.hidden);
+    if (!pickerWasOpen && !sizeWasOpen) return;
+
+    BOOL focusWasInPicker = NO;
+    if (pickerWasOpen && [_selectionPanel.firstResponder isKindOfClass:[NSView class]]) {
+        focusWasInPicker = [(NSView *)_selectionPanel.firstResponder isDescendantOf:_fontPickerView];
+    }
+    _fontPickerView.hidden = YES;
+    _fontSizePopupView.hidden = YES;
+    _textStyleStripView.fontPickerOpen = NO;
+    _textStyleStripView.fontSizePopupOpen = NO;
+    if (focusWasInPicker) {
+        [_selectionPanel makeFirstResponder:_canvasView];
+    }
+}
+
+- (BOOL)dismissOpenTextPopups {
+    BOOL anyOpen = (_fontPickerView && !_fontPickerView.hidden) || (_fontSizePopupView && !_fontSizePopupView.hidden);
+    if (!anyOpen) return NO;
+    [self closeTextPopups];
+    return YES;
+}
+
+- (void)toggleFontPicker {
+    if (_finished || !_fontPickerView) return;
+    if (!_fontPickerView.hidden) {
+        [self closeTextPopups];
+        return;
+    }
+    [self hideTooltip];
+    _fontSizePopupView.hidden = YES;
+    _textStyleStripView.fontSizePopupOpen = NO;
+
+    // Commit any active inline text edit so entered text is never dropped when focusing the font search field.
+    if (_canvasView.isEditingText) {
+        [_canvasView commitActiveTextEditing];
+    }
+
+    [_fontPickerView prepareForPresentationWithSelectedFamily:[_canvasView currentDisplayTextFontFamily]];
+    _fontPickerView.hidden = NO;
+    _textStyleStripView.fontPickerOpen = YES;
+    CGRect screenBounds = CGRectZero;
+    CGRect visibleFlipped = CGRectZero;
+    [self computeScreenBounds:&screenBounds visibleFlipped:&visibleFlipped];
+    [self layoutOpenTextPopupsWithScreenBounds:screenBounds visibleFlipped:visibleFlipped];
+    [_fontPickerView refreshAppearance];
+    [_selectionPanel makeKeyWindow];
+    [_selectionPanel makeFirstResponder:_fontPickerView.searchField];
+}
+
+- (void)toggleFontSizePopup {
+    if (_finished || !_fontSizePopupView) return;
+    if (!_fontSizePopupView.hidden) {
+        [self closeTextPopups];
+        return;
+    }
+    [self hideTooltip];
+    _fontPickerView.hidden = YES;
+    _textStyleStripView.fontPickerOpen = NO;
+
+    [_fontSizePopupView prepareForPresentationWithSelectedSize:[_canvasView currentDisplayTextFontSize]];
+    _fontSizePopupView.hidden = NO;
+    _textStyleStripView.fontSizePopupOpen = YES;
+    CGRect screenBounds = CGRectZero;
+    CGRect visibleFlipped = CGRectZero;
+    [self computeScreenBounds:&screenBounds visibleFlipped:&visibleFlipped];
+    [self layoutOpenTextPopupsWithScreenBounds:screenBounds visibleFlipped:visibleFlipped];
+    [_fontSizePopupView refreshAppearance];
+}
+
+- (void)refreshTextStyleStrip {
+    if (_finished || !_textStyleStripView) return;
+    if (_canvasView.activeTool != SNPMarkupToolText && !_canvasView.hasSelectedText) {
+        [self closeTextPopups];
+        if (!_textStyleStripView.hidden) {
+            if (_tooltipButton && [_tooltipButton isDescendantOf:_textStyleStripView]) {
+                [self hideTooltip];
+            }
+            _textStyleStripView.hidden = YES;
+            [self updateKeyLoop];
+        }
+        return;
+    }
+
+    BOOL wasHidden = _textStyleStripView.hidden;
+    _textStyleStripView.selectedFontFamily = [_canvasView currentDisplayTextFontFamily];
+    _textStyleStripView.selectedFontSize = [_canvasView currentDisplayTextFontSize];
+    _textStyleStripView.selectedColorRGB = [_canvasView currentDisplayTextColorRGB];
+    _textStyleStripView.hidden = NO;
+
+    CGRect screenBounds = CGRectZero;
+    CGRect visibleFlipped = CGRectZero;
+    [self computeScreenBounds:&screenBounds visibleFlipped:&visibleFlipped];
+    [self layoutSecondaryStrip:_textStyleStripView screenBounds:screenBounds visibleFlipped:visibleFlipped];
+    [_textStyleStripView refreshAppearance];
+    if (wasHidden) {
+        [self animateSecondaryStripOpening:_textStyleStripView];
+    }
+    [self layoutOpenTextPopupsWithScreenBounds:screenBounds visibleFlipped:visibleFlipped];
+    [self updateKeyLoop];
 }
 
 - (void)refreshRedactionStrip {
@@ -3822,9 +6099,12 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     size.width = MIN(size.width, NSWidth(visible));
     NSRect anchor = [root convertRect:button.bounds fromView:button];
     const CGFloat gap = 8.0;
-    BOOL preferBelow = _redactionStripView &&
-                       [button isDescendantOf:_redactionStripView] &&
-                       CGRectGetMinY(_redactionStripView.frame) >= CGRectGetMaxY(_toolbarView.frame) - 1.0;
+    BOOL preferBelow = (_redactionStripView &&
+                        [button isDescendantOf:_redactionStripView] &&
+                        CGRectGetMinY(_redactionStripView.frame) >= CGRectGetMaxY(_toolbarView.frame) - 1.0) ||
+                       (_textStyleStripView &&
+                        [button isDescendantOf:_textStyleStripView] &&
+                        CGRectGetMinY(_textStyleStripView.frame) >= CGRectGetMaxY(_toolbarView.frame) - 1.0);
     BOOL canPlaceAbove = NSMinY(anchor) - gap - size.height >= NSMinY(visible);
     BOOL canPlaceBelow = NSMaxY(anchor) + gap + size.height <= NSMaxY(visible);
     BOOL above = preferBelow ? (!canPlaceBelow && canPlaceAbove) : canPlaceAbove;
@@ -3868,15 +6148,18 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     SNPMarkupTool previousTool = _canvasView.activeTool;
     if (previousTool == nextTool) return;
 
+    [self closeTextPopups];
     BOOL nextIsShape = (nextTool == SNPMarkupToolRectangle || nextTool == SNPMarkupToolCircle);
     BOOL nextIsRedact = (nextTool == SNPMarkupToolRedact);
-    BOOL prevHadStrip = (previousTool != SNPMarkupToolNone);
+    BOOL nextIsText = (nextTool == SNPMarkupToolText);
+    BOOL prevHadStrip = [self activeSecondaryStrip] != nil;
 
     BOOL focusInStrip = NO;
     if (nextTool == SNPMarkupToolNone && [_selectionPanel.firstResponder isKindOfClass:[NSView class]]) {
         NSView *fr = (NSView *)_selectionPanel.firstResponder;
         focusInStrip = (_styleStripView && [fr isDescendantOf:_styleStripView]) ||
-                       (_redactionStripView && [fr isDescendantOf:_redactionStripView]);
+                       (_redactionStripView && [fr isDescendantOf:_redactionStripView]) ||
+                       (_textStyleStripView && [fr isDescendantOf:_textStyleStripView]);
     }
 
     _canvasView.activeTool = nextTool;
@@ -3887,11 +6170,16 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
 
     [_styleStripView.layer removeAnimationForKey:SNPMarkupStyleStripOpeningKey];
     [_redactionStripView.layer removeAnimationForKey:SNPMarkupStyleStripOpeningKey];
+    [_textStyleStripView.layer removeAnimationForKey:SNPMarkupStyleStripOpeningKey];
     if (!nextIsRedact && _tooltipButton && [_tooltipButton isDescendantOf:_redactionStripView]) {
+        [self hideTooltip];
+    }
+    if (!nextIsText && _tooltipButton && [_tooltipButton isDescendantOf:_textStyleStripView]) {
         [self hideTooltip];
     }
     _styleStripView.hidden = !nextIsShape;
     _redactionStripView.hidden = !nextIsRedact;
+    if (!nextIsText) _textStyleStripView.hidden = YES;
 
     CGRect screenBounds = CGRectZero;
     CGRect visibleFlipped = CGRectZero;
@@ -3915,10 +6203,13 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
         [self refreshRedactionStrip];
         [self layoutSecondaryStrip:_redactionStripView screenBounds:screenBounds visibleFlipped:visibleFlipped];
         if (!prevHadStrip) [self animateSecondaryStripOpening:_redactionStripView];
+    } else if (nextIsText) {
+        [self refreshTextStyleStrip];
     } else if (focusInStrip) {
         NSView *fallbackButton = _toolbarView.rectangleButton;
         if (previousTool == SNPMarkupToolCircle) fallbackButton = _toolbarView.circleButton;
         else if (previousTool == SNPMarkupToolRedact) fallbackButton = _toolbarView.redactButton;
+        else if (previousTool == SNPMarkupToolText) fallbackButton = _toolbarView.textButton;
         [_selectionPanel makeFirstResponder:fallbackButton];
     }
 
@@ -3926,6 +6217,7 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     [_selectionPanel invalidateCursorRectsForView:_canvasView];
     [_selectionPanel invalidateCursorRectsForView:_styleStripView];
     [_selectionPanel invalidateCursorRectsForView:_redactionStripView];
+    [_selectionPanel invalidateCursorRectsForView:_textStyleStripView];
 }
 
 - (void)toggleRectangleTool:(id)sender {
@@ -3955,9 +6247,19 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     [self setActiveTool:nextTool];
 }
 
+- (void)toggleTextTool:(id)sender {
+    (void)sender;
+    if (_finished) return;
+    SNPMarkupTool nextTool = (_canvasView.activeTool == SNPMarkupToolText)
+        ? SNPMarkupToolNone
+        : SNPMarkupToolText;
+    [self setActiveTool:nextTool];
+}
+
 - (void)undoMarkupAction:(id)sender {
     (void)sender;
     if (_finished) return;
+    [self closeTextPopups];
     BOOL undoWasFocused = (_selectionPanel.firstResponder == _toolbarView.undoButton);
     [_canvasView undoLastMarkup];
     [self markupStateDidChange];
@@ -3978,15 +6280,19 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
 
 - (void)recognizeTextAction:(id)sender {
     (void)sender;
+    [self closeTextPopups];
+    [_canvasView commitActiveTextEditing];
     [self commitAction:SNPMarkupActionRecognizeText
               outlines:[_canvasView outlinesForConfirmation]
-            redactions:[_canvasView redactionsForConfirmation]];
+            redactions:[_canvasView redactionsForConfirmation]
+       textAnnotations:[_canvasView textAnnotationsForConfirmation]];
 }
 
 - (void)refreshPendingPayload {
     if (_pendingAction == SNPMarkupActionCopyImage || _pendingAction == SNPMarkupActionRecognizeText) {
         _pendingOutlines = [_canvasView outlinesForConfirmation];
         _pendingRedactions = [_canvasView redactionsForConfirmation];
+        _pendingTextAnnotations = [_canvasView textAnnotationsForConfirmation];
     }
 }
 
@@ -3995,36 +6301,89 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     [self refreshRedactionStrip];
 }
 
+- (void)textSelectionDidChange {
+    if (_finished) return;
+    [self refreshTextStyleStrip];
+}
+
 - (void)markupStateDidChange {
     if (_finished) return;
     [self refreshPendingPayload];
     [_toolbarView updateForActiveTool:_canvasView.activeTool hasMarkup:_canvasView.hasCommittedMarkup];
     [self refreshRedactionStrip];
+    [self refreshTextStyleStrip];
     [self updateKeyLoop];
 }
 
 - (BOOL)handleKeyEvent:(NSEvent *)event {
     if (_finished || !event) return NO;
-    if (event.keyCode == kVK_Escape) {
-        [self cancel];
-        return YES;
-    }
-    if ((event.keyCode == kVK_Delete || event.keyCode == kVK_ForwardDelete) &&
-        _canvasView.activeTool == SNPMarkupToolRedact && _canvasView.hasSelectedRedaction) {
-        NSEventModifierFlags blocked = event.modifierFlags &
-            (NSEventModifierFlagCommand | NSEventModifierFlagOption | NSEventModifierFlagControl);
-        if (blocked == 0) {
+    BOOL fontPickerOpen = (_fontPickerView && !_fontPickerView.hidden);
+    BOOL fontSearchMarked = fontPickerOpen && [_fontPickerView hasSearchMarkedText];
+    BOOL sizePopupOpen = (_fontSizePopupView && !_fontSizePopupView.hidden);
+    BOOL editingText = _canvasView.isEditingText;
+    BOOL textMarked = editingText && _canvasView.activeTextHasMarkedText;
+    BOOL hasSelectedText = !editingText && _canvasView.hasSelectedText;
+    BOOL redactSelected = (_canvasView.activeTool == SNPMarkupToolRedact && _canvasView.hasSelectedRedaction);
+
+    NSString *charsLower = event.charactersIgnoringModifiers.lowercaseString ?: @"";
+    SNPMarkupKeyAction action = SNPMarkupResolveKeyAction(event.keyCode,
+                                                          event.modifierFlags,
+                                                          charsLower,
+                                                          editingText,
+                                                          textMarked,
+                                                          fontPickerOpen,
+                                                          fontSearchMarked,
+                                                          sizePopupOpen,
+                                                          hasSelectedText,
+                                                          redactSelected);
+    switch (action) {
+        case SNPMarkupKeyPassThrough:
+            return NO;
+        case SNPMarkupKeyConfirmScreenshot:
+            [self confirm];
+            return YES;
+        case SNPMarkupKeyCancelScreenshot:
+            [self cancel];
+            return YES;
+        case SNPMarkupKeyUndoMarkup:
+            [self undoMarkupAction:nil];
+            return YES;
+        case SNPMarkupKeyDeleteSelectedRedaction:
             [_canvasView deleteSelectedRedaction];
             return YES;
-        }
-    }
-    if (SNPMarkupIsCommandKey(event, @"z", kVK_ANSI_Z)) {
-        [self undoMarkupAction:nil];
-        return YES;
-    }
-    if (SNPMarkupIsCommandKey(event, @"c", kVK_ANSI_C) || SNPMarkupIsReturnEvent(event)) {
-        [self confirm];
-        return YES;
+        case SNPMarkupKeyDeleteSelectedText:
+            [_canvasView deleteSelectedText];
+            return YES;
+        case SNPMarkupKeyCommitText:
+            [_canvasView commitActiveTextEditing];
+            return YES;
+        case SNPMarkupKeyCancelText:
+            [_canvasView cancelActiveTextEditing];
+            return YES;
+        case SNPMarkupKeyCloseFontPicker:
+            [self closeTextPopups];
+            return YES;
+        case SNPMarkupKeyFontPickerMoveUp:
+            [_fontPickerView moveHighlightBy:-1];
+            return YES;
+        case SNPMarkupKeyFontPickerMoveDown:
+            [_fontPickerView moveHighlightBy:1];
+            return YES;
+        case SNPMarkupKeyFontPickerConfirm:
+            [_fontPickerView confirmHighlighted];
+            return YES;
+        case SNPMarkupKeyCloseSizePopup:
+            [self closeTextPopups];
+            return YES;
+        case SNPMarkupKeySizePopupMoveUp:
+            [_fontSizePopupView moveHighlightBy:-1];
+            return YES;
+        case SNPMarkupKeySizePopupMoveDown:
+            [_fontSizePopupView moveHighlightBy:1];
+            return YES;
+        case SNPMarkupKeySizePopupConfirm:
+            [_fontSizePopupView confirmHighlighted];
+            return YES;
     }
     return NO;
 }
@@ -4088,17 +6447,22 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     _toolbarView = nil;
     _styleStripView = nil;
     _redactionStripView = nil;
+    _textStyleStripView = nil;
+    _fontSizePopupView = nil;
+    _fontPickerView = nil;
     [CATransaction flush];
     [NSCursor.arrowCursor set];
 }
 
 - (void)finishWithAction:(SNPMarkupAction)action
                 outlines:(NSArray<SNPMarkupOutline *> *)outlines
-              redactions:(NSArray<SNPRedactionMark *> *)redactions {
+              redactions:(NSArray<SNPRedactionMark *> *)redactions
+         textAnnotations:(NSArray<SNPMarkupTextAnnotation *> *)textAnnotations {
     if (_finished) return;
     _finished = YES;
     _pendingOutlines = nil;
     _pendingRedactions = nil;
+    _pendingTextAnnotations = nil;
 
     CGFloat imageShortSide = MIN(CGRectGetWidth(_imageRect), CGRectGetHeight(_imageRect));
     SNPMarkupCompletion completion = _completion;
@@ -4109,35 +6473,41 @@ static NSScreen *SNPMarkupResolveScreenForPanel(NSPanel *panel) {
     }
 
     if (completion) {
-        completion(action, outlines ?: @[], redactions ?: @[], imageShortSide);
+        completion(action, outlines ?: @[], redactions ?: @[], textAnnotations ?: @[], imageShortSide);
     }
 }
 
 - (void)confirm {
+    [self closeTextPopups];
+    [_canvasView commitActiveTextEditing];
     [self commitAction:SNPMarkupActionCopyImage
               outlines:[_canvasView outlinesForConfirmation]
-            redactions:[_canvasView redactionsForConfirmation]];
+            redactions:[_canvasView redactionsForConfirmation]
+       textAnnotations:[_canvasView textAnnotationsForConfirmation]];
 }
 
 - (void)commitAction:(SNPMarkupAction)action
             outlines:(NSArray<SNPMarkupOutline *> *)outlines
-          redactions:(NSArray<SNPRedactionMark *> *)redactions {
+          redactions:(NSArray<SNPRedactionMark *> *)redactions
+     textAnnotations:(NSArray<SNPMarkupTextAnnotation *> *)textAnnotations {
     if (_finished) return;
     if (!_image) {
         _pendingAction = action;
         _pendingOutlines = outlines;
         _pendingRedactions = redactions;
+        _pendingTextAnnotations = textAnnotations;
         [_toolbarView setPendingAction:action];
         if (action == SNPMarkupActionRecognizeText) {
             [self showTooltipText:SNPMarkupLocalized(@"Preparing Screenshot…") forButton:_toolbarView.recognizeTextButton];
         }
         return;
     }
-    [self finishWithAction:action outlines:outlines redactions:redactions];
+    [self finishWithAction:action outlines:outlines redactions:redactions textAnnotations:textAnnotations];
 }
 
 - (void)cancel {
-    [self finishWithAction:SNPMarkupActionCancel outlines:@[] redactions:@[]];
+    [self closeTextPopups];
+    [self finishWithAction:SNPMarkupActionCancel outlines:@[] redactions:@[] textAnnotations:@[]];
 }
 @end
 
@@ -4188,3 +6558,754 @@ void SNPCancelMarkupEditor(void) {
     if (!controller) return;
     [controller cancel];
 }
+
+#ifdef SNP_ENABLE_TEST_SUPPORT
+#include <stdio.h>
+
+@interface SNPMarkupCanvasView (SNPTestHelpers)
+- (void)snpTestAppendOutline:(SNPMarkupOutline *)outline;
+- (void)snpTestSelectTextAtIndex:(NSUInteger)idx;
+- (void)snpTestBeginReEditSelectedText;
+@end
+
+@implementation SNPMarkupCanvasView (SNPTestHelpers)
+- (void)snpTestAppendOutline:(SNPMarkupOutline *)outline {
+    [self pushUndoSnapshotWithIsAutoBatch:NO autoBatchRects:nil];
+    [_outlines addObject:outline];
+}
+- (void)snpTestSelectTextAtIndex:(NSUInteger)idx {
+    if (idx < _textItems.count) {
+        _selectedTextID = _textItems[idx].itemID;
+    }
+}
+- (void)snpTestBeginReEditSelectedText {
+    SNPCanvasTextItem *item = [self selectedTextItem];
+    if (item) [self beginEditingExistingTextItem:item];
+}
+@end
+
+static int SNPTestFail(char *errBuf, size_t errBufSize, const char *msg) {
+    if (errBuf && errBufSize > 0) {
+        snprintf(errBuf, errBufSize, "%s", msg);
+    }
+    return 1;
+}
+
+@interface SNPTestKeyWindow : NSWindow
+@end
+
+@implementation SNPTestKeyWindow
+- (BOOL)canBecomeKeyWindow { return YES; }
+@end
+
+typedef struct {
+    BOOL valid;
+    int minX;
+    int maxX;
+    int minY;
+    int maxY;
+    int pixelCount;
+} SNPTestPixelBounds;
+
+static SNPTestPixelBounds SNPTestEmptyPixelBounds(void) {
+    SNPTestPixelBounds b = { NO, INT_MAX, -1, INT_MAX, -1, 0 };
+    return b;
+}
+
+static void SNPTestIncludePixel(SNPTestPixelBounds *b, int x, int y) {
+    b->valid = YES;
+    if (x < b->minX) b->minX = x;
+    if (x > b->maxX) b->maxX = x;
+    if (y < b->minY) b->minY = y;
+    if (y > b->maxY) b->maxY = y;
+    b->pixelCount++;
+}
+
+static NSBitmapImageRep *SNPTestRenderViewToWhiteBitmap(NSView *view, NSSize size) {
+    NSInteger w = (NSInteger)ceil(size.width);
+    NSInteger h = (NSInteger)ceil(size.height);
+    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
+                                                                    pixelsWide:w
+                                                                    pixelsHigh:h
+                                                                 bitsPerSample:8
+                                                               samplesPerPixel:4
+                                                                      hasAlpha:YES
+                                                                      isPlanar:NO
+                                                                colorSpaceName:NSCalibratedRGBColorSpace
+                                                                   bytesPerRow:0
+                                                                  bitsPerPixel:0];
+    rep.size = NSMakeSize(w, h);
+    NSGraphicsContext *ctx = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
+    [NSGraphicsContext saveGraphicsState];
+    [NSGraphicsContext setCurrentContext:ctx];
+    [[NSColor whiteColor] setFill];
+    NSRectFill(NSMakeRect(0, 0, w, h));
+    [NSGraphicsContext restoreGraphicsState];
+    [view cacheDisplayInRect:NSMakeRect(0, 0, w, h) toBitmapImageRep:rep];
+    return rep;
+}
+
+static NSBitmapImageRep *SNPTestRenderEditorAtCanvasOrigin(SNPMarkupTextEditorView *editor, NSSize canvasSize) {
+    NSInteger w = (NSInteger)ceil(canvasSize.width);
+    NSInteger h = (NSInteger)ceil(canvasSize.height);
+    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
+                                                                    pixelsWide:w
+                                                                    pixelsHigh:h
+                                                                 bitsPerSample:8
+                                                               samplesPerPixel:4
+                                                                      hasAlpha:YES
+                                                                      isPlanar:NO
+                                                                colorSpaceName:NSCalibratedRGBColorSpace
+                                                                   bytesPerRow:0
+                                                                  bitsPerPixel:0];
+    rep.size = NSMakeSize(w, h);
+    NSGraphicsContext *ctx = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
+    [NSGraphicsContext saveGraphicsState];
+    [NSGraphicsContext setCurrentContext:ctx];
+    [[NSColor whiteColor] setFill];
+    NSRectFill(NSMakeRect(0, 0, w, h));
+    [NSGraphicsContext restoreGraphicsState];
+
+    NSRect frame = editor.frame;
+    NSBitmapImageRep *editorRep = SNPTestRenderViewToWhiteBitmap(editor, frame.size);
+    [NSGraphicsContext saveGraphicsState];
+    [NSGraphicsContext setCurrentContext:ctx];
+    // Draw editorRep into flipped top-left position inside unflipped bitmap context.
+    NSRect dst = NSMakeRect(NSMinX(frame), (CGFloat)h - NSMaxY(frame), NSWidth(frame), NSHeight(frame));
+    [editorRep drawInRect:dst];
+    [NSGraphicsContext restoreGraphicsState];
+    return rep;
+}
+
+static void SNPTestMeasureActiveCanvasPixels(NSBitmapImageRep *fullRep,
+                                             NSBitmapImageRep *editorOnlyRep,
+                                             SNPTestPixelBounds *outBorder,
+                                             SNPTestPixelBounds *outSelection,
+                                             SNPTestPixelBounds *outInk) {
+    SNPTestPixelBounds border = SNPTestEmptyPixelBounds();
+    SNPTestPixelBounds sel = SNPTestEmptyPixelBounds();
+    SNPTestPixelBounds ink = SNPTestEmptyPixelBounds();
+    NSInteger w = fullRep.pixelsWide;
+    NSInteger h = fullRep.pixelsHigh;
+    const uint8_t *fullData = fullRep.bitmapData;
+    const uint8_t *edData = editorOnlyRep.bitmapData;
+    NSInteger fullBpr = fullRep.bytesPerRow;
+    NSInteger edBpr = editorOnlyRep.bytesPerRow;
+    for (NSInteger y = 0; y < h; y++) {
+        const uint8_t *fpRow = fullData + y * fullBpr;
+        const uint8_t *epRow = edData + y * edBpr;
+        for (NSInteger x = 0; x < w; x++) {
+            const uint8_t *fp = fpRow + x * 4;
+            const uint8_t *ep = epRow + x * 4;
+            int dr = abs((int)fp[0] - (int)ep[0]);
+            int dg = abs((int)fp[1] - (int)ep[1]);
+            int db = abs((int)fp[2] - (int)ep[2]);
+            if (dr > 12 || dg > 12 || db > 12) {
+                SNPTestIncludePixel(&border, (int)x, (int)y);
+            }
+            int er = ep[0], eg = ep[1], eb = ep[2];
+            BOOL isWhite = (er > 246 && eg > 246 && eb > 246);
+            BOOL isRedInk = (er > 165 && (er - eg) > 55 && (er - eb) > 45);
+            if (isRedInk) {
+                SNPTestIncludePixel(&ink, (int)x, (int)y);
+            } else if (!isWhite) {
+                // Any non-white, non-red-ink pixel painted by NSTextView during selectAll is selection highlight
+                // (ignoring faint pink antialiased edge pixels of red ink on white).
+                BOOL isPinkAntiAlias = (er >= eg + 8 && er >= eb + 8 && er > 180);
+                if (!isPinkAntiAlias) {
+                    SNPTestIncludePixel(&sel, (int)x, (int)y);
+                }
+            }
+        }
+    }
+    if (outBorder) *outBorder = border;
+    if (outSelection) *outSelection = sel;
+    if (outInk) *outInk = ink;
+}
+
+static void SNPTestMeasureCommittedCanvasPixels(NSBitmapImageRep *rep,
+                                                SNPTestPixelBounds *outBorder,
+                                                SNPTestPixelBounds *outInk) {
+    SNPTestPixelBounds border = SNPTestEmptyPixelBounds();
+    SNPTestPixelBounds ink = SNPTestEmptyPixelBounds();
+    NSInteger w = rep.pixelsWide;
+    NSInteger h = rep.pixelsHigh;
+    const uint8_t *data = rep.bitmapData;
+    NSInteger bpr = rep.bytesPerRow;
+    for (NSInteger y = 0; y < h; y++) {
+        const uint8_t *row = data + y * bpr;
+        for (NSInteger x = 0; x < w; x++) {
+            const uint8_t *p = row + x * 4;
+            int r = p[0], g = p[1], b = p[2];
+            if (r > 246 && g > 246 && b > 246) continue;
+            BOOL isRedInk = (r > 165 && (r - g) > 55 && (r - b) > 45);
+            BOOL isIndigoBorder = (b > r + 15 && b > g + 15);
+            if (isRedInk) {
+                SNPTestIncludePixel(&ink, (int)x, (int)y);
+            } else if (isIndigoBorder) {
+                SNPTestIncludePixel(&border, (int)x, (int)y);
+            }
+        }
+    }
+    if (outBorder) *outBorder = border;
+    if (outInk) *outInk = ink;
+}
+
+static int SNPTestTextPresentationGeometry(char *errBuf, size_t errBufSize) {
+    NSSize canvasSize = NSMakeSize(760.0, 420.0);
+    SNPTestKeyWindow *win = [[SNPTestKeyWindow alloc] initWithContentRect:NSMakeRect(-2400.0, -2400.0, canvasSize.width, canvasSize.height)
+                                                                styleMask:NSWindowStyleMaskBorderless
+                                                                  backing:NSBackingStoreBuffered
+                                                                    defer:NO];
+    win.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+    SNPMarkupCanvasView *canvas = [[SNPMarkupCanvasView alloc] initWithFrame:NSMakeRect(0, 0, canvasSize.width, canvasSize.height)];
+    canvas.appearance = win.appearance;
+    canvas.imageRect = CGRectMake(30.0, 30.0, 700.0, 360.0);
+    win.contentView = canvas;
+    canvas.activeTool = SNPMarkupToolText;
+
+    NSMutableArray<NSString *> *families = [NSMutableArray arrayWithObject:@""];
+    NSArray<NSString *> *available = NSFontManager.sharedFontManager.availableFontFamilies;
+    if ([available containsObject:@"Hiragino Sans"]) {
+        [families addObject:@"Hiragino Sans"];
+    }
+    if ([available containsObject:@"PingFang SC"]) {
+        [families addObject:@"PingFang SC"];
+    }
+
+    NSArray<NSNumber *> *sizes = @[@24.0, @72.0];
+    NSArray<NSString *> *samples = @[@"啊舒服 12412", @"啊舒服撒发", @"Hello 世界\n第二行 gyp"];
+
+    for (NSString *family in families) {
+        for (NSNumber *sizeNum in sizes) {
+            CGFloat fontSize = sizeNum.doubleValue;
+            for (NSString *sample in samples) {
+                [canvas applyTextFontFamilyChoice:family];
+                [canvas applyTextFontSizeChoice:fontSize];
+                [canvas applyTextColorChoice:0xEB3741];
+                [canvas beginNewTextEditingAtViewPoint:CGPointMake(80.0, 120.0)];
+
+                SNPMarkupTextEditorView *editor = nil;
+                for (NSView *sub in canvas.subviews) {
+                    if ([sub isKindOfClass:[SNPMarkupTextEditorView class]]) {
+                        editor = (SNPMarkupTextEditorView *)sub;
+                        break;
+                    }
+                }
+                if (!editor) return SNPTestFail(errBuf, errBufSize, "text editor missing during geometry test");
+
+                // Use a deterministic high-contrast blue selection color in offscreen non-active window
+                // while still exercising NSTextView's native selection layout and painting pipeline.
+                editor.selectedTextAttributes = @{
+                    NSBackgroundColorAttributeName: [NSColor colorWithSRGBRed:0.40 green:0.70 blue:0.98 alpha:1.0],
+                    NSForegroundColorAttributeName: [NSColor colorWithSRGBRed:0xEB / 255.0 green:0x37 / 255.0 blue:0x41 / 255.0 alpha:1.0],
+                };
+                // 1. Active edit (unselected, caret at end): verify caret & glyph containment.
+                editor.string = sample;
+                [editor didChangeText];
+                [win makeFirstResponder:editor];
+                editor.selectedRange = NSMakeRange(editor.string.length, 0);
+
+                NSBitmapImageRep *unselectedFullRep = SNPTestRenderViewToWhiteBitmap(canvas, canvasSize);
+                NSBitmapImageRep *unselectedEdRep = SNPTestRenderEditorAtCanvasOrigin(editor, canvasSize);
+                SNPTestPixelBounds unselBorder, unselSel, unselInk;
+                SNPTestMeasureActiveCanvasPixels(unselectedFullRep, unselectedEdRep, &unselBorder, &unselSel, &unselInk);
+                (void)unselSel;
+
+                // 2. Active edit (Select All): exercise native TextKit selection painting under border.
+                [editor selectAll:nil];
+
+                NSBitmapImageRep *fullRep = SNPTestRenderViewToWhiteBitmap(canvas, canvasSize);
+                NSBitmapImageRep *edRep = SNPTestRenderEditorAtCanvasOrigin(editor, canvasSize);
+                SNPTestPixelBounds border, sel, editInk;
+                SNPTestMeasureActiveCanvasPixels(fullRep, edRep, &border, &sel, &editInk);
+
+                const char *famName = family.length ? family.UTF8String : "System";
+                const char *txtName = [sample stringByReplacingOccurrencesOfString:@"\n" withString:@"\\n"].UTF8String;
+
+                if (!unselBorder.valid || !unselInk.valid || !border.valid || !sel.valid || !editInk.valid) {
+                    char msg[256];
+                    snprintf(msg, sizeof(msg), "missing rendered pixels for %s %.0f '%s' (uB=%d uI=%d border=%d sel=%d ink=%d)",
+                             famName, fontSize, txtName, unselBorder.valid, unselInk.valid, border.valid, sel.valid, editInk.valid);
+                    return SNPTestFail(errBuf, errBufSize, msg);
+                }
+                if (abs(editInk.minY - unselInk.minY) > 1 || abs(editInk.maxY - unselInk.maxY) > 1 ||
+                    abs(editInk.minX - unselInk.minX) > 1 || abs(editInk.maxX - unselInk.maxX) > 1 ||
+                    abs(border.minY - unselBorder.minY) > 1 || abs(border.maxY - unselBorder.maxY) > 1) {
+                    char msg[256];
+                    snprintf(msg, sizeof(msg),
+                             "text or outline shifted when toggling select-all for %s %.0f '%s'",
+                             famName, fontSize, txtName);
+                    return SNPTestFail(errBuf, errBufSize, msg);
+                }
+                if (sel.minY <= border.minY || sel.maxY >= border.maxY ||
+                    sel.minX <= border.minX || sel.maxX >= border.maxX) {
+                    char msg[256];
+                    snprintf(msg, sizeof(msg),
+                             "selection highlight [%d..%d, %d..%d] escapes focus border [%d..%d, %d..%d] for %s %.0f '%s'",
+                             sel.minX, sel.maxX, sel.minY, sel.maxY,
+                             border.minX, border.maxX, border.minY, border.maxY,
+                             famName, fontSize, txtName);
+                    return SNPTestFail(errBuf, errBufSize, msg);
+                }
+                int topSelGap = sel.minY - border.minY;
+                int botSelGap = border.maxY - sel.maxY;
+                if (abs(topSelGap - botSelGap) > 2) {
+                    char msg[256];
+                    snprintf(msg, sizeof(msg),
+                             "asymmetric selection-to-border vertical padding (top=%d bot=%d) for %s %.0f '%s'",
+                             topSelGap, botSelGap, famName, fontSize, txtName);
+                    return SNPTestFail(errBuf, errBufSize, msg);
+                }
+                if (editInk.minY < border.minY + 1 || editInk.maxY > border.maxY - 1) {
+                    char msg[256];
+                    snprintf(msg, sizeof(msg),
+                             "glyph ink [%d..%d] touches/escapes focus border [%d..%d] for %s %.0f '%s'",
+                             editInk.minY, editInk.maxY, border.minY, border.maxY,
+                             famName, fontSize, txtName);
+                    return SNPTestFail(errBuf, errBufSize, msg);
+                }
+                // Single-line mixed CJK+digits should sit intuitively centered inside the selection highlight and border.
+                if ([sample isEqualToString:@"啊舒服 12412"]) {
+                    int topInkGap = editInk.minY - border.minY;
+                    int botInkGap = border.maxY - editInk.maxY;
+                    int maxSkew = MAX(4, (int)ceil((border.maxY - border.minY) * 0.12));
+                    if (abs(topInkGap - botInkGap) > maxSkew) {
+                        char msg[256];
+                        snprintf(msg, sizeof(msg),
+                                 "glyphs poorly centered inside border (top=%d bot=%d, maxSkew=%d) for %s %.0f '%s'",
+                                 topInkGap, botInkGap, maxSkew, famName, fontSize, txtName);
+                        return SNPTestFail(errBuf, errBufSize, msg);
+                    }
+                }
+
+                // Verify native caret / line fragment geometry (start & end) agrees with outline and stays contained.
+                NSLayoutManager *lm = editor.layoutManager;
+                [lm ensureLayoutForTextContainer:editor.textContainer];
+                NSRange allGlyphs = [lm glyphRangeForTextContainer:editor.textContainer];
+                NSRect startCaretRect = [lm boundingRectForGlyphRange:NSMakeRange(0, 1) inTextContainer:editor.textContainer];
+                NSRect endCaretRect = [lm boundingRectForGlyphRange:NSMakeRange(NSMaxRange(allGlyphs) - 1, 1) inTextContainer:editor.textContainer];
+                NSRect startCaretCanvas = [canvas convertRect:startCaretRect fromView:editor];
+                NSRect endCaretCanvas = [canvas convertRect:endCaretRect fromView:editor];
+                NSRect outlineInCanvas = [canvas convertRect:[editor focusOutlineRect] fromView:editor];
+                if (NSMinY(startCaretCanvas) < NSMinY(outlineInCanvas) - 0.5 ||
+                    NSMaxY(startCaretCanvas) > NSMaxY(outlineInCanvas) + 0.5 ||
+                    NSMinY(endCaretCanvas) < NSMinY(outlineInCanvas) - 0.5 ||
+                    NSMaxY(endCaretCanvas) > NSMaxY(outlineInCanvas) + 0.5) {
+                    char msg[256];
+                    snprintf(msg, sizeof(msg),
+                             "caret/line rect [%.1f..%.1f]/[%.1f..%.1f] disagrees with focus outline [%.1f..%.1f] for %s %.0f '%s'",
+                             NSMinY(startCaretCanvas), NSMaxY(startCaretCanvas),
+                             NSMinY(endCaretCanvas), NSMaxY(endCaretCanvas),
+                             NSMinY(outlineInCanvas), NSMaxY(outlineInCanvas),
+                             famName, fontSize, txtName);
+                    return SNPTestFail(errBuf, errBufSize, msg);
+                }
+
+                // Commit with Return and verify zero visible text jump & outline jump!
+                [canvas commitActiveTextEditing];
+                NSBitmapImageRep *commitRep = SNPTestRenderViewToWhiteBitmap(canvas, canvasSize);
+                SNPTestPixelBounds commitBorder, commitInk;
+                SNPTestMeasureCommittedCanvasPixels(commitRep, &commitBorder, &commitInk);
+                if (!commitBorder.valid || !commitInk.valid) {
+                    char msg[256];
+                    snprintf(msg, sizeof(msg), "committed render missing pixels for %s %.0f '%s'",
+                             famName, fontSize, txtName);
+                    return SNPTestFail(errBuf, errBufSize, msg);
+                }
+                if (abs(commitInk.minY - editInk.minY) > 1 || abs(commitInk.maxY - editInk.maxY) > 1 ||
+                    abs(commitInk.minX - editInk.minX) > 1 || abs(commitInk.maxX - editInk.maxX) > 1) {
+                    char msg[256];
+                    snprintf(msg, sizeof(msg),
+                             "text jumped on commit: edit=[%d..%d, %d..%d] commit=[%d..%d, %d..%d] for %s %.0f '%s'",
+                             editInk.minX, editInk.maxX, editInk.minY, editInk.maxY,
+                             commitInk.minX, commitInk.maxX, commitInk.minY, commitInk.maxY,
+                             famName, fontSize, txtName);
+                    return SNPTestFail(errBuf, errBufSize, msg);
+                }
+                if (abs(commitBorder.minY - border.minY) > 1 || abs(commitBorder.maxY - border.maxY) > 1 ||
+                    abs(commitBorder.minX - border.minX) > 1 || abs(commitBorder.maxX - border.maxX) > 1) {
+                    char msg[256];
+                    snprintf(msg, sizeof(msg),
+                             "outline jumped on commit: edit=[%d..%d, %d..%d] commit=[%d..%d, %d..%d] for %s %.0f '%s'",
+                             border.minX, border.maxX, border.minY, border.maxY,
+                             commitBorder.minX, commitBorder.maxX, commitBorder.minY, commitBorder.maxY,
+                             famName, fontSize, txtName);
+                    return SNPTestFail(errBuf, errBufSize, msg);
+                }
+
+                // Verify flattened 2x Retina export aligns with committed canvas overlay.
+                NSArray<SNPMarkupTextAnnotation *> *annotations = [canvas textAnnotationsForConfirmation];
+                if (annotations.count != 1) {
+                    return SNPTestFail(errBuf, errBufSize, "expected 1 committed annotation during geometry test");
+                }
+                size_t expW = (size_t)(CGRectGetWidth(canvas.imageRect) * 2.0);
+                size_t expH = (size_t)(CGRectGetHeight(canvas.imageRect) * 2.0);
+                CGColorSpaceRef sRGB = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+                CGContextRef expCtx = CGBitmapContextCreate(NULL, expW, expH, 8, 0, sRGB,
+                                                            kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+                CGContextSetRGBFillColor(expCtx, 1.0, 1.0, 1.0, 1.0);
+                CGContextFillRect(expCtx, CGRectMake(0, 0, expW, expH));
+                BOOL drewExport = SNPDrawMarkupTextAnnotations(expCtx, sRGB, CGSizeMake(expW, expH), 2.0, annotations);
+                CGColorSpaceRelease(sRGB);
+                if (!drewExport) {
+                    CGContextRelease(expCtx);
+                    return SNPTestFail(errBuf, errBufSize, "SNPDrawMarkupTextAnnotations failed during geometry test");
+                }
+                const uint8_t *expData = CGBitmapContextGetData(expCtx);
+                size_t expBpr = CGBitmapContextGetBytesPerRow(expCtx);
+                SNPTestPixelBounds expInk = SNPTestEmptyPixelBounds();
+                for (size_t y = 0; y < expH; y++) {
+                    const uint8_t *row = expData + y * expBpr;
+                    for (size_t x = 0; x < expW; x++) {
+                        const uint8_t *p = row + x * 4;
+                        if (p[0] > 165 && ((int)p[0] - (int)p[1]) > 55 && ((int)p[0] - (int)p[2]) > 45) {
+                            SNPTestIncludePixel(&expInk, (int)x, (int)y);
+                        }
+                    }
+                }
+                CGContextRelease(expCtx);
+                if (!expInk.valid) {
+                    return SNPTestFail(errBuf, errBufSize, "flattened export produced no red ink pixels");
+                }
+                // Convert 2x export coords back to canvas point coords (+imageRect.origin).
+                double expMinX = expInk.minX / 2.0 + CGRectGetMinX(canvas.imageRect);
+                double expMaxX = expInk.maxX / 2.0 + CGRectGetMinX(canvas.imageRect);
+                double expMinY = expInk.minY / 2.0 + CGRectGetMinY(canvas.imageRect);
+                double expMaxY = expInk.maxY / 2.0 + CGRectGetMinY(canvas.imageRect);
+                if (fabs(expMinY - commitInk.minY) > 1.5 || fabs(expMaxY - commitInk.maxY) > 1.5 ||
+                    fabs(expMinX - commitInk.minX) > 1.5 || fabs(expMaxX - commitInk.maxX) > 1.5) {
+                    char msg[256];
+                    snprintf(msg, sizeof(msg),
+                             "export misaligned with committed overlay: exp=[%.1f..%.1f, %.1f..%.1f] commit=[%d..%d, %d..%d] for %s %.0f '%s'",
+                             expMinX, expMaxX, expMinY, expMaxY,
+                             commitInk.minX, commitInk.maxX, commitInk.minY, commitInk.maxY,
+                             famName, fontSize, txtName);
+                    return SNPTestFail(errBuf, errBufSize, msg);
+                }
+
+                // Re-enter edit mode on the committed annotation and verify zero jump.
+                [canvas snpTestBeginReEditSelectedText];
+                NSBitmapImageRep *reeditFullRep = SNPTestRenderViewToWhiteBitmap(canvas, canvasSize);
+                NSBitmapImageRep *reeditEdRep = SNPTestRenderEditorAtCanvasOrigin(editor, canvasSize);
+                SNPTestPixelBounds reeditBorder, reeditSel, reeditInk;
+                SNPTestMeasureActiveCanvasPixels(reeditFullRep, reeditEdRep, &reeditBorder, &reeditSel, &reeditInk);
+                (void)reeditSel;
+                if (!reeditBorder.valid || !reeditInk.valid ||
+                    abs(reeditInk.minY - commitInk.minY) > 1 || abs(reeditInk.maxY - commitInk.maxY) > 1 ||
+                    abs(reeditBorder.minY - commitBorder.minY) > 1 || abs(reeditBorder.maxY - commitBorder.maxY) > 1) {
+                    char msg[256];
+                    snprintf(msg, sizeof(msg),
+                             "re-edit shifted text or outline for %s %.0f '%s'",
+                             famName, fontSize, txtName);
+                    return SNPTestFail(errBuf, errBufSize, msg);
+                }
+                [canvas cancelActiveTextEditing];
+                [canvas deleteSelectedText];
+            }
+        }
+    }
+
+    // Trailing newline must stay horizontally snug (never exploding to full image width) while expanding height for line 2.
+    [canvas applyTextFontFamilyChoice:[available containsObject:@"Hiragino Sans"] ? @"Hiragino Sans" : @""];
+    [canvas applyTextFontSizeChoice:72.0];
+    [canvas applyTextColorChoice:0xEB3741];
+    [canvas beginNewTextEditingAtViewPoint:CGPointMake(80.0, 120.0)];
+    SNPMarkupTextEditorView *editor = nil;
+    for (NSView *sub in canvas.subviews) {
+        if ([sub isKindOfClass:[SNPMarkupTextEditorView class]]) {
+            editor = (SNPMarkupTextEditorView *)sub;
+            break;
+        }
+    }
+    editor.string = @"啊舒服";
+    [editor didChangeText];
+    CGFloat singleLineW = NSWidth(editor.frame);
+    CGFloat singleLineH = NSHeight(editor.frame);
+    editor.string = @"啊舒服\n";
+    [editor didChangeText];
+    if (NSWidth(editor.frame) > singleLineW + 4.0) {
+        char msg[256];
+        snprintf(msg, sizeof(msg), "trailing newline exploded editor width from %.1f to %.1f", singleLineW, NSWidth(editor.frame));
+        return SNPTestFail(errBuf, errBufSize, msg);
+    }
+    if (NSHeight(editor.frame) < singleLineH * 1.8) {
+        char msg[256];
+        snprintf(msg, sizeof(msg), "trailing newline failed to grow editor height (single=%.1f trailing=%.1f)", singleLineH, NSHeight(editor.frame));
+        return SNPTestFail(errBuf, errBufSize, msg);
+    }
+    // IME marked text must also stay contained inside focus outline.
+    [editor setMarkedText:@"ashufu" selectedRange:NSMakeRange(6, 0) replacementRange:NSMakeRange(NSNotFound, 0)];
+    [editor.layoutManager ensureLayoutForTextContainer:editor.textContainer];
+    NSRect imeRect = [editor.layoutManager boundingRectForGlyphRange:[editor.layoutManager glyphRangeForTextContainer:editor.textContainer]
+                                                     inTextContainer:editor.textContainer];
+    NSRect imeOutline = [editor focusOutlineRect];
+    if (NSMinY(imeRect) < NSMinY(imeOutline) - 0.5 || NSMaxY(imeRect) > NSMaxY(imeOutline) + 0.5) {
+        return SNPTestFail(errBuf, errBufSize, "IME marked text rect escapes focus outline");
+    }
+    [editor unmarkText];
+    [canvas cancelActiveTextEditing];
+
+    // Clipping near bottom-right corner must keep editor bounds inside imageRect and match committed outline.
+    [canvas applyTextFontFamilyChoice:[available containsObject:@"Hiragino Sans"] ? @"Hiragino Sans" : @""];
+    [canvas applyTextFontSizeChoice:72.0];
+    [canvas applyTextColorChoice:0xEB3741];
+    [canvas beginNewTextEditingAtViewPoint:CGPointMake(CGRectGetMaxX(canvas.imageRect) - 100.0,
+                                                       CGRectGetMaxY(canvas.imageRect) - 40.0)];
+    editor.string = @"裁剪\n第二行\n第三行";
+    [editor didChangeText];
+    NSRect clippedEditFrame = editor.frame;
+    if (NSMaxX(clippedEditFrame) > CGRectGetMaxX(canvas.imageRect) + 0.5 ||
+        NSMaxY(clippedEditFrame) > CGRectGetMaxY(canvas.imageRect) + 0.5) {
+        return SNPTestFail(errBuf, errBufSize, "clipped active text editor overflowed imageRect");
+    }
+    [canvas commitActiveTextEditing];
+    [canvas deleteSelectedText];
+
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:SNPMarkupTextStyleKey];
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:@"SnipTickRecentTextFontFamilies"];
+    return 0;
+}
+
+int SNPTestTextMarkupInteractions(char *errBuf, size_t errBufSize) {
+    @autoreleasepool {
+        NSString *const recentKey = @"SnipTickRecentTextFontFamilies";
+        id savedStyle = [NSUserDefaults.standardUserDefaults objectForKey:SNPMarkupTextStyleKey];
+        id savedRecent = [NSUserDefaults.standardUserDefaults objectForKey:recentKey];
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:SNPMarkupTextStyleKey];
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:recentKey];
+        @try {
+            int geoRC = SNPTestTextPresentationGeometry(errBuf, errBufSize);
+            if (geoRC != 0) return geoRC;
+            // 1. Key routing during CJK IME composition (inline text & font picker search).
+            if (SNPMarkupResolveKeyAction(kVK_Return, 0, @"\r", YES, YES, NO, NO, NO, NO, NO) != SNPMarkupKeyPassThrough) {
+                return SNPTestFail(errBuf, errBufSize, "Return during IME composition must pass through");
+            }
+            if (SNPMarkupResolveKeyAction(kVK_Escape, 0, @"", YES, YES, NO, NO, NO, NO, NO) != SNPMarkupKeyPassThrough) {
+                return SNPTestFail(errBuf, errBufSize, "Escape during IME composition must pass through");
+            }
+            if (SNPMarkupResolveKeyAction(kVK_ANSI_C, NSEventModifierFlagCommand, @"c", YES, YES, NO, NO, NO, NO, NO) != SNPMarkupKeyPassThrough) {
+                return SNPTestFail(errBuf, errBufSize, "Cmd+C during IME composition must pass through");
+            }
+            if (SNPMarkupResolveKeyAction(kVK_Return, 0, @"\r", NO, NO, YES, YES, NO, NO, NO) != SNPMarkupKeyPassThrough) {
+                return SNPTestFail(errBuf, errBufSize, "Return during font search IME composition must pass through");
+            }
+            if (SNPMarkupResolveKeyAction(kVK_Escape, 0, @"", NO, NO, YES, YES, NO, NO, NO) != SNPMarkupKeyPassThrough) {
+                return SNPTestFail(errBuf, errBufSize, "Escape during font search IME composition must pass through");
+            }
+
+            // 2. Key routing while editing text (not composing).
+            if (SNPMarkupResolveKeyAction(kVK_Return, 0, @"\r", YES, NO, NO, NO, NO, NO, NO) != SNPMarkupKeyCommitText) {
+                return SNPTestFail(errBuf, errBufSize, "Return while editing text must commit text, not copy screenshot");
+            }
+            if (SNPMarkupResolveKeyAction(kVK_Return, NSEventModifierFlagShift, @"\r", YES, NO, NO, NO, NO, NO, NO) != SNPMarkupKeyPassThrough) {
+                return SNPTestFail(errBuf, errBufSize, "Shift+Return while editing text must insert newline");
+            }
+            if (SNPMarkupResolveKeyAction(kVK_Escape, 0, @"", YES, NO, NO, NO, NO, NO, NO) != SNPMarkupKeyCancelText) {
+                return SNPTestFail(errBuf, errBufSize, "Escape while editing text must cancel text edit, not cancel screenshot");
+            }
+            if (SNPMarkupResolveKeyAction(kVK_ANSI_C, NSEventModifierFlagCommand, @"c", YES, NO, NO, NO, NO, NO, NO) != SNPMarkupKeyPassThrough) {
+                return SNPTestFail(errBuf, errBufSize, "Cmd+C while editing text must not trigger screenshot copy");
+            }
+            if (SNPMarkupResolveKeyAction(kVK_ANSI_Z, NSEventModifierFlagCommand, @"z", YES, NO, NO, NO, NO, NO, NO) != SNPMarkupKeyPassThrough) {
+                return SNPTestFail(errBuf, errBufSize, "Cmd+Z while editing text must not trigger screenshot undo");
+            }
+
+            // 3. Key routing while font picker or size popup is open (not composing).
+            if (SNPMarkupResolveKeyAction(kVK_Escape, 0, @"", NO, NO, YES, NO, NO, YES, NO) != SNPMarkupKeyCloseFontPicker) {
+                return SNPTestFail(errBuf, errBufSize, "Escape with font picker open must close picker, not cancel screenshot");
+            }
+            if (SNPMarkupResolveKeyAction(kVK_Return, 0, @"\r", NO, NO, YES, NO, NO, YES, NO) != SNPMarkupKeyFontPickerConfirm) {
+                return SNPTestFail(errBuf, errBufSize, "Return with font picker open must confirm font, not copy screenshot");
+            }
+            if (SNPMarkupResolveKeyAction(kVK_Escape, 0, @"", NO, NO, NO, NO, YES, YES, NO) != SNPMarkupKeyCloseSizePopup) {
+                return SNPTestFail(errBuf, errBufSize, "Escape with size popup open must close popup");
+            }
+
+            // 4. Key routing when NOT editing (quick copy, cancel, Delete selected text, chronological Undo).
+            if (SNPMarkupResolveKeyAction(kVK_Return, 0, @"\r", NO, NO, NO, NO, NO, YES, NO) != SNPMarkupKeyConfirmScreenshot) {
+                return SNPTestFail(errBuf, errBufSize, "Return when not editing must keep quick copy screenshot");
+            }
+            if (SNPMarkupResolveKeyAction(kVK_ANSI_C, NSEventModifierFlagCommand, @"c", NO, NO, NO, NO, NO, YES, NO) != SNPMarkupKeyConfirmScreenshot) {
+                return SNPTestFail(errBuf, errBufSize, "Cmd+C when not editing must keep quick copy screenshot");
+            }
+            if (SNPMarkupResolveKeyAction(kVK_Delete, 0, @"", NO, NO, NO, NO, NO, YES, NO) != SNPMarkupKeyDeleteSelectedText) {
+                return SNPTestFail(errBuf, errBufSize, "Delete with selected text must delete selected text");
+            }
+            if (SNPMarkupResolveKeyAction(kVK_Escape, 0, @"", NO, NO, NO, NO, NO, YES, NO) != SNPMarkupKeyCancelScreenshot) {
+                return SNPTestFail(errBuf, errBufSize, "Escape when not editing must cancel screenshot");
+            }
+            if (SNPMarkupResolveKeyAction(kVK_ANSI_Z, NSEventModifierFlagCommand, @"z", NO, NO, NO, NO, NO, YES, NO) != SNPMarkupKeyUndoMarkup) {
+                return SNPTestFail(errBuf, errBufSize, "Cmd+Z when not editing must undo markup");
+            }
+
+            // 5. Toolbar icon ordering: □ ○ redaction T undo separator OCR cancel checkmark.
+            SNPMarkupToolbarView *toolbar = [[SNPMarkupToolbarView alloc] initWithFrame:NSMakeRect(0, 0, 400, 44)];
+            NSStackView *stack = nil;
+            for (NSView *sub in toolbar.surfaceView.subviews) {
+                if ([sub isKindOfClass:[NSStackView class]]) {
+                    stack = (NSStackView *)sub;
+                    break;
+                }
+            }
+            if (!stack) return SNPTestFail(errBuf, errBufSize, "toolbar stack missing");
+            NSArray<NSView *> *arranged = stack.arrangedSubviews;
+            if (arranged.count != 9) return SNPTestFail(errBuf, errBufSize, "unexpected toolbar button count");
+            if (arranged[0] != toolbar.rectangleButton ||
+                arranged[1] != toolbar.circleButton ||
+                arranged[2] != toolbar.redactButton ||
+                arranged[3] != toolbar.textButton ||
+                arranged[4] != toolbar.undoButton ||
+                arranged[6] != toolbar.recognizeTextButton ||
+                arranged[7] != toolbar.cancelButton ||
+                arranged[8] != toolbar.confirmButton) {
+                return SNPTestFail(errBuf, errBufSize, "toolbar icon order mismatch");
+            }
+
+            // 6. Canvas defaults, inline text commit on tool switch, re-edit + cancel revert, style update, delete, and chronological undo.
+            SNPMarkupCanvasView *canvas = [[SNPMarkupCanvasView alloc] initWithFrame:NSMakeRect(0, 0, 600, 400)];
+            if (canvas.textFontFamily.length != 0 ||
+                fabs(canvas.textFontSize - 24.0) > 0.01 ||
+                canvas.textColorRGB != 0x20232A) {
+                return SNPTestFail(errBuf, errBufSize, "unexpected default text style");
+            }
+            canvas.imageRect = CGRectMake(50, 50, 500, 300);
+            canvas.activeTool = SNPMarkupToolText;
+
+            // Place first text and commit via tool switch (must NOT drop entered text).
+            [canvas beginNewTextEditingAtViewPoint:CGPointMake(120, 120)];
+            if (!canvas.isEditingText) return SNPTestFail(errBuf, errBufSize, "canvas failed to enter inline text editing");
+            SNPMarkupTextEditorView *editor = nil;
+            for (NSView *sub in canvas.subviews) {
+                if ([sub isKindOfClass:[SNPMarkupTextEditorView class]]) {
+                    editor = (SNPMarkupTextEditorView *)sub;
+                    break;
+                }
+            }
+            if (!editor) return SNPTestFail(errBuf, errBufSize, "inline text editor subview missing");
+            // A large CJK-only line uses the fallback font's native line metrics.
+            // Keep the visible edit outline snug around that line and its caret.
+            [canvas applyTextFontSizeChoice:72.0];
+            editor.string = @"啊舒服撒发";
+            [editor didChangeText];
+            [editor.layoutManager ensureLayoutForTextContainer:editor.textContainer];
+            NSRect inkLayout = [editor.layoutManager usedRectForTextContainer:editor.textContainer];
+            if (NSHeight(inkLayout) <= 0.0 ||
+                fabs(NSHeight(editor.frame) - NSMaxY(inkLayout)) > 2.0 ||
+                NSWidth(editor.frame) - NSMaxX(inkLayout) > 4.0) {
+                return SNPTestFail(errBuf, errBufSize, "editor outline has asymmetric slack around a CJK line");
+            }
+            if ([NSFontManager.sharedFontManager.availableFontFamilies containsObject:@"Hiragino Sans"]) {
+                [editor applyFontFamily:@"Hiragino Sans" fontSize:72.0 rgb:0x20232A];
+                editor.string = @"啊舒服 12";
+                [editor didChangeText];
+                NSRect outline = [editor focusOutlineRect];
+                if (!NSEqualRects(outline, editor.bounds)) {
+                    return SNPTestFail(errBuf, errBufSize, "focus outline diverged from authoritative editor layout bounds");
+                }
+                if (NSHeight(editor.bounds) > 76.0) {
+                    return SNPTestFail(errBuf, errBufSize, "Hiragino Sans single line still inflated by trailing font leading");
+                }
+            }
+            [canvas applyTextFontSizeChoice:24.0];
+            editor.string = @"Hello 世界";
+            canvas.activeTool = SNPMarkupToolRectangle; // Switch tools while typing!
+            if (canvas.isEditingText) return SNPTestFail(errBuf, errBufSize, "tool switch did not close inline text editing");
+            NSArray<SNPMarkupTextAnnotation *> *afterSwitch = [canvas textAnnotationsForConfirmation];
+            if (afterSwitch.count != 1 || ![afterSwitch[0].text isEqualToString:@"Hello 世界"]) {
+                return SNPTestFail(errBuf, errBufSize, "tool switch dropped entered text");
+            }
+
+            // Re-edit first text and cancel via Esc -> must preserve original text without dropping it.
+            canvas.activeTool = SNPMarkupToolText;
+            [canvas snpTestSelectTextAtIndex:0];
+            [canvas snpTestBeginReEditSelectedText];
+            editor.string = @"Draft Unsaved";
+            [canvas cancelActiveTextEditing];
+            NSArray<SNPMarkupTextAnnotation *> *afterCancelEdit = [canvas textAnnotationsForConfirmation];
+            if (afterCancelEdit.count != 1 || ![afterCancelEdit[0].text isEqualToString:@"Hello 世界"]) {
+                return SNPTestFail(errBuf, errBufSize, "canceling re-edit did not restore original text");
+            }
+
+            // Add an outline after the text annotation, then add a second text annotation.
+            SNPMarkupOutline *rect = [[SNPMarkupOutline alloc] initWithBounds:CGRectMake(0.1, 0.1, 0.3, 0.3)
+                                                                  strokeWidth:2.0
+                                                                          rgb:0xEB3741
+                                                                        shape:SNPMarkupShapeRectangle];
+            [canvas snpTestAppendOutline:rect];
+
+            canvas.activeTool = SNPMarkupToolText;
+            [canvas beginNewTextEditingAtViewPoint:CGPointMake(200, 200)];
+            editor.string = @"Second Label";
+            [canvas commitActiveTextEditing];
+            if ([canvas textAnnotationsForConfirmation].count != 2 || [canvas outlinesForConfirmation].count != 1) {
+                return SNPTestFail(errBuf, errBufSize, "expected 2 text annotations and 1 outline");
+            }
+
+            // Style update in place on selected second text annotation.
+            [canvas applyTextFontSizeChoice:36.0];
+            [canvas applyTextColorChoice:0xEB3741];
+            NSArray<SNPMarkupTextAnnotation *> *styled = [canvas textAnnotationsForConfirmation];
+            if (styled.count != 2 || fabs(styled[1].fontSize - 36.0) > 0.01 || styled[1].rgb != 0xEB3741) {
+                return SNPTestFail(errBuf, errBufSize, "style update did not apply in place to selected text");
+            }
+
+            // Delete selected text annotation, then verify chronological undo restores in reverse order.
+            [canvas deleteSelectedText];
+            if ([canvas textAnnotationsForConfirmation].count != 1) {
+                return SNPTestFail(errBuf, errBufSize, "deleteSelectedText failed to remove selected text");
+            }
+            [canvas undoLastMarkup]; // Undo Delete -> restores 2nd text
+            if ([canvas textAnnotationsForConfirmation].count != 2) {
+                return SNPTestFail(errBuf, errBufSize, "undo after delete did not restore text");
+            }
+            [canvas undoLastMarkup]; // Undo Color change
+            [canvas undoLastMarkup]; // Undo Size change
+            [canvas undoLastMarkup]; // Undo 2nd text creation
+            if ([canvas textAnnotationsForConfirmation].count != 1 || [canvas outlinesForConfirmation].count != 1) {
+                return SNPTestFail(errBuf, errBufSize, "chronological undo failed to remove 2nd text while keeping outline");
+            }
+            [canvas undoLastMarkup]; // Undo outline creation
+            if ([canvas textAnnotationsForConfirmation].count != 1 || [canvas outlinesForConfirmation].count != 0) {
+                return SNPTestFail(errBuf, errBufSize, "chronological undo failed to remove outline while keeping 1st text");
+            }
+            [canvas undoLastMarkup]; // Undo 1st text creation
+            if ([canvas textAnnotationsForConfirmation].count != 0 || canvas.hasCommittedMarkup) {
+                return SNPTestFail(errBuf, errBufSize, "chronological undo failed to clear 1st text");
+            }
+
+            // 7. Local font catalog & bounded recent font list.
+            NSArray<NSString *> *families = SNPMarkupAvailableLocalFontFamilies();
+            if (families.count == 0) {
+                return SNPTestFail(errBuf, errBufSize, "no local font families enumerated");
+            }
+            for (NSString *fam in families) {
+                if ([fam hasPrefix:@"."]) {
+                    return SNPTestFail(errBuf, errBufSize, "internal dot-prefixed font leaked into local font catalog");
+                }
+            }
+            if (SNPMarkupRecentTextFontFamilies().count != 0) {
+                return SNPTestFail(errBuf, errBufSize, "expected empty recent fonts initially");
+            }
+            NSUInteger toRecord = MIN(families.count, SNPMarkupMaxRecentTextFonts + 3);
+            for (NSUInteger i = 0; i < toRecord; i++) {
+                SNPMarkupRecordRecentTextFontFamily(families[i]);
+            }
+            NSArray<NSString *> *recent = SNPMarkupRecentTextFontFamilies();
+            if (recent.count > SNPMarkupMaxRecentTextFonts || recent.count == 0) {
+                return SNPTestFail(errBuf, errBufSize, "recent fonts list not bounded properly");
+            }
+            if (toRecord > 0 && ![recent.firstObject isEqualToString:families[toRecord - 1]]) {
+                return SNPTestFail(errBuf, errBufSize, "recent fonts list not in MRU order");
+            }
+
+            return 0;
+        } @finally {
+            if (savedStyle) [NSUserDefaults.standardUserDefaults setObject:savedStyle forKey:SNPMarkupTextStyleKey];
+            else [NSUserDefaults.standardUserDefaults removeObjectForKey:SNPMarkupTextStyleKey];
+            if (savedRecent) [NSUserDefaults.standardUserDefaults setObject:savedRecent forKey:recentKey];
+            else [NSUserDefaults.standardUserDefaults removeObjectForKey:recentKey];
+        }
+    }
+}
+#endif
