@@ -4,6 +4,24 @@
 
 For the GitHub release description, use the [release body template](docs/release-notes-template.md) and take the English notes from the matching version below.
 
+## v0.5.0 (Build 7) · 2026-12-11
+
+Add text to screenshots, find captures from earlier today, and capture the screen as it looked when you pressed the shortcut.
+
+### New
+
+- **Text annotations.** Add and edit text directly in the selection, search local fonts, and adjust the style before saving.
+- **Recent Captures.** Open today's screenshots from the menu bar to view, copy, save, or delete them. The history stays on your Mac and clears at local midnight.
+- **Appearance.** Follow the system appearance or choose light or dark in the redesigned Settings.
+
+### Improved
+
+- SnipTick freezes the screen when capture starts, so menus and other changing content stay in place while you select.
+- The screenshot toolbar aligns with the selection's lower-right edge when space allows.
+- PNG encoding uses less peak memory for large screenshots while preserving image quality.
+- Switch AI models after verifying a connection, or return to automatic selection.
+- The update window shows release notes in the app's language. Update checks use a dedicated release manifest.
+
 ## v0.4.0 (Build 6) · 2026-12-08
 
 - **Screenshot redaction.** Add mosaic or solid masks before capture, or use on-device text recognition to find common sensitive details. If AI Auto-Redaction is enabled and an AI connection is verified, using the redaction tool also sends the current selection to that service for additional suggestions.
