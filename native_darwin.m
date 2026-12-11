@@ -167,6 +167,7 @@ static BOOL menuKeyObserverInstalled;
 static CGWindowID highlightedWindow;
 static CGRect highlightedFrame;
 static BOOL highlightedMenu;
+static NSNumber *highlightedBadgeDisplay;
 static NSCursor *windowCursor;
 static NSSound *captureSound;
 
@@ -195,12 +196,15 @@ static NSColor *SelectionAccent(NSAppearance *appearance) {
 @property BOOL dragging;
 @property BOOL moving;
 @property(nonatomic) BOOL showsModeGuide;
+@property(nonatomic) BOOL showsWindowSizeBadge;
+@property(nonatomic) CGSize windowPixelSizeOverride;
 @property CGPoint anchor;
 @property CGPoint pointer;
 @property CGPoint moveStart;
 @property CGRect moveRect;
 @property CGRect selection;
 - (void)updateOverlay;
+- (void)refreshBadgeAppearance;
 - (void)setFrozenImage:(id)image;
 @end
 
@@ -247,18 +251,6 @@ static NSDictionary *GuideDetailAttributes(void) {
         attrs = @{
             NSFontAttributeName: [NSFont systemFontOfSize:11],
             NSForegroundColorAttributeName: [NSColor colorWithWhite:0.88 alpha:1]
-        };
-    });
-    return attrs;
-}
-
-static NSDictionary *SizeBadgeAttributes(void) {
-    static NSDictionary *attrs;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        attrs = @{
-            NSFontAttributeName: [NSFont monospacedDigitSystemFontOfSize:11 weight:NSFontWeightMedium],
-            NSForegroundColorAttributeName: NSColor.whiteColor
         };
     });
     return attrs;
@@ -315,20 +307,17 @@ static NSDictionary *SizeBadgeAttributes(void) {
     CALayer *_accentOutline;
     SNPRegionHandlesLayer *_regionHandles;
     SNPSelectionBadgeView *_guideBadge;
-    SNPSelectionBadgeView *_sizeBadge;
+    SNPSelectionSizeBadgeView *_sizeBadge;
     SNPSelectionMode _guideMode;
     CGColorRef _accentColor;
     CGColorRef _tintColor;
-    long _lastPixelWidth;
-    long _lastPixelHeight;
+    CGSize _frozenPixelSize;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
     self = [super initWithFrame:frame];
     if (!self) return nil;
     self.wantsLayer = YES;
-    _lastPixelWidth = -1;
-    _lastPixelHeight = -1;
     _frozenBackground = [CALayer layer];
     _frozenBackground.contentsGravity = kCAGravityResize;
     [self.layer addSublayer:_frozenBackground];
@@ -360,7 +349,8 @@ static NSDictionary *SizeBadgeAttributes(void) {
 
     _guideBadge = [[SNPSelectionBadgeView alloc] initWithFrame:NSZeroRect];
     [self addSubview:_guideBadge];
-    _sizeBadge = [[SNPSelectionBadgeView alloc] initWithFrame:NSZeroRect];
+    _sizeBadge = [[SNPSelectionSizeBadgeView alloc] initWithFrame:NSZeroRect];
+    _sizeBadge.hidden = YES;
     [self addSubview:_sizeBadge];
     [self refreshAccentColors];
     [self updateOverlay];
@@ -399,6 +389,12 @@ static NSDictionary *SizeBadgeAttributes(void) {
 }
 
 - (void)setFrozenImage:(id)image {
+    if (image) {
+        CGImageRef cgImage = (__bridge CGImageRef)image;
+        _frozenPixelSize = CGSizeMake(CGImageGetWidth(cgImage), CGImageGetHeight(cgImage));
+    } else {
+        _frozenPixelSize = CGSizeZero;
+    }
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     _frozenBackground.frame = self.bounds;
@@ -407,6 +403,10 @@ static NSDictionary *SizeBadgeAttributes(void) {
         [_regionHandles updateForSelectionRect:CGRectZero appearance:self.effectiveAppearance scale:_regionHandles.contentsScale];
     }
     [CATransaction commit];
+}
+
+- (void)refreshBadgeAppearance {
+    [_sizeBadge refreshAppearance];
 }
 
 - (void)setFrameSize:(NSSize)newSize {
@@ -418,6 +418,7 @@ static NSDictionary *SizeBadgeAttributes(void) {
     [super viewDidChangeEffectiveAppearance];
     if (_guideBadge) {
         [self refreshAccentColors];
+        [_sizeBadge refreshAppearance];
         [self updateOverlay];
     }
 }
@@ -509,25 +510,55 @@ static NSDictionary *SizeBadgeAttributes(void) {
         if (!NSEqualRects(_guideBadge.frame, guideFrame)) _guideBadge.frame = guideFrame;
     }
 
-    BOOL showSize = hasSelection && !windowMode;
-    _sizeBadge.hidden = !showSize;
+    BOOL showSize = hasSelection && (!windowMode || self.showsWindowSizeBadge);
+    NSInteger pixelWidth = 0;
+    NSInteger pixelHeight = 0;
     if (showSize) {
-        CGRect pixels = [self convertRectToBacking:self.selection];
-        long pixelWidth = lround(pixels.size.width);
-        long pixelHeight = lround(pixels.size.height);
-        if (!_sizeBadge.title || pixelWidth != _lastPixelWidth || pixelHeight != _lastPixelHeight) {
-            _lastPixelWidth = pixelWidth;
-            _lastPixelHeight = pixelHeight;
-            NSString *label = [NSString stringWithFormat:@"%ld × %ld", pixelWidth, pixelHeight];
-            _sizeBadge.title = [[NSAttributedString alloc] initWithString:label attributes:SizeBadgeAttributes()];
-            _sizeBadge.needsDisplay = YES;
+        if (windowMode && self.windowPixelSizeOverride.width > 0.0 && self.windowPixelSizeOverride.height > 0.0) {
+            pixelWidth = (NSInteger)llround(self.windowPixelSizeOverride.width);
+            pixelHeight = (NSInteger)llround(self.windowPixelSizeOverride.height);
+        } else {
+            CGFloat fallbackScale = (self.window && self.window.backingScaleFactor > 0.0)
+                ? self.window.backingScaleFactor : 1.0;
+            CGRect pixels = SNPSelectionPixelRectForRegion(self.selection, bounds.size, _frozenPixelSize, fallbackScale);
+            pixelWidth = (NSInteger)llround(CGRectGetWidth(pixels));
+            pixelHeight = (NSInteger)llround(CGRectGetHeight(pixels));
         }
-        CGFloat width = _sizeBadge.preferredWidth;
-        CGFloat x = MIN(MAX(6, CGRectGetMinX(self.selection)), NSMaxX(bounds) - width - 6);
-        CGFloat y = CGRectGetMinY(self.selection) - 28;
-        if (y < 6) y = MIN(NSMaxY(bounds) - 26, CGRectGetMaxY(self.selection) + 6);
-        NSRect sizeFrame = NSMakeRect(x, y, width, 20);
-        if (!NSEqualRects(_sizeBadge.frame, sizeFrame)) _sizeBadge.frame = sizeFrame;
+        if (pixelWidth <= 0 || pixelHeight <= 0) showSize = NO;
+    }
+
+    if (showSize) {
+        NSSize badgeSize = [_sizeBadge updatePixelWidth:pixelWidth height:pixelHeight];
+        CGRect visibleFlipped = bounds;
+        if (self.window) {
+            CGRect pf = self.window.frame;
+            NSScreen *screen = self.window.screen;
+            CGRect vf = (screen && CGRectIntersectsRect(screen.frame, pf)) ? CGRectIntersection(screen.visibleFrame, pf) : pf;
+            if (!CGRectIsEmpty(vf)) {
+                visibleFlipped = CGRectMake(CGRectGetMinX(vf) - CGRectGetMinX(pf),
+                                            CGRectGetMaxY(pf) - CGRectGetMaxY(vf),
+                                            CGRectGetWidth(vf),
+                                            CGRectGetHeight(vf));
+            }
+        }
+        CGRect avoidRects[1];
+        NSUInteger avoidCount = 0;
+        if (showGuide && !CGRectIsEmpty(_guideBadge.frame)) {
+            avoidRects[avoidCount++] = _guideBadge.frame;
+        }
+        CGRect sizeFrame = SNPComputeSizeBadgeFrame(bounds, visibleFlipped, self.selection,
+                                                    badgeSize, avoidRects, avoidCount, NULL);
+        if (CGRectIsEmpty(sizeFrame)) {
+            _sizeBadge.hidden = YES;
+        } else {
+            _sizeBadge.hidden = NO;
+            if (!NSEqualRects(_sizeBadge.frame, sizeFrame)) {
+                _sizeBadge.frame = sizeFrame;
+                [_sizeBadge layoutSubtreeIfNeeded];
+            }
+        }
+    } else {
+        _sizeBadge.hidden = YES;
     }
     [CATransaction commit];
 }
@@ -664,6 +695,70 @@ bool SNPTestInitialRegionHandles(void) {
         [view updateOverlay];
         return handles.hidden;
     } @finally {
+        selecting = wasSelecting;
+        selectionMode = previousMode;
+    }
+}
+
+bool SNPTestSelectionSizeBadge(void) {
+    SNPSelectionView *view = [[SNPSelectionView alloc] initWithFrame:CGRectMake(0, 0, 400, 300)];
+    SNPSelectionSizeBadgeView *badge = nil;
+    for (NSView *subview in view.subviews) {
+        if ([subview isKindOfClass:SNPSelectionSizeBadgeView.class]) {
+            badge = (SNPSelectionSizeBadgeView *)subview;
+            break;
+        }
+    }
+    if (!badge) return false;
+
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef ctx = CGBitmapContextCreate(NULL, 800, 600, 8, 0, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    id frozen = CFBridgingRelease(CGBitmapContextCreateImage(ctx));
+    CGContextRelease(ctx);
+    CGColorSpaceRelease(space);
+
+    SNPSelectionMode previousMode = selectionMode;
+    BOOL wasSelecting = selecting;
+    @try {
+        selecting = YES;
+        [view setFrozenImage:frozen];
+
+        // 1. Fractional region selection must match CGRectIntegral pixel crop parity.
+        selectionMode = SNPSelectionModeRegion;
+        view.dragging = YES;
+        CGRect fractional = CGRectMake(10.2, 20.3, 100.3, 50.4);
+        view.selection = fractional;
+        [view updateOverlay];
+        CGRect expectedPixels = SNPSelectionPixelRectForRegion(fractional, view.bounds.size, CGSizeMake(800, 600), 2.0);
+        if (badge.hidden ||
+            badge.pixelWidth != (NSInteger)llround(CGRectGetWidth(expectedPixels)) ||
+            badge.pixelHeight != (NSInteger)llround(CGRectGetHeight(expectedPixels))) {
+            return false;
+        }
+        if ([badge hitTest:NSMakePoint(CGRectGetMidX(badge.frame), CGRectGetMidY(badge.frame))] != nil) {
+            return false;
+        }
+
+        // 2. Window hover mode shows badge on owner display and hides on secondary displays.
+        selectionMode = SNPSelectionModeAutomatic;
+        view.dragging = NO;
+        view.selection = CGRectMake(40, 80, 200, 120);
+        view.showsWindowSizeBadge = YES;
+        view.windowPixelSizeOverride = CGSizeMake(1440, 900);
+        [view updateOverlay];
+        if (badge.hidden || ![badge.displayText isEqualToString:@"1440 \u00D7 900"]) {
+            return false;
+        }
+
+        view.showsWindowSizeBadge = NO;
+        [view updateOverlay];
+        if (!badge.hidden) {
+            return false;
+        }
+
+        return true;
+    } @finally {
+        [view setFrozenImage:nil];
         selecting = wasSelecting;
         selectionMode = previousMode;
     }
@@ -956,6 +1051,9 @@ static void ShowSelection(SNPSelectionMode mode) {
         view.dragging = NO;
         view.moving = NO;
         view.showsModeGuide = panel == active;
+        view.showsWindowSizeBadge = NO;
+        view.windowPixelSizeOverride = CGSizeZero;
+        [view refreshBadgeAppearance];
     }
     SetSelectionMode(mode);
     for (SNPSelectionPanel *panel in visiblePanels) [panel orderFrontRegardless];
@@ -1002,6 +1100,7 @@ static void ResetSelectionStateKeepingWindow(SNPWindowSnapshot *keptWindow) {
         }];
     }
     highlightedWindow = kCGNullWindowID;
+    highlightedBadgeDisplay = nil;
 }
 
 static void ResetSelectionState(void) {
@@ -1051,25 +1150,111 @@ static CGRect PanelSelectionForFrame(CGRect frame, CGRect panelFrame) {
                       frame.size.width, frame.size.height);
 }
 
+static NSNumber *WindowBadgeOwnerDisplay(CGRect frame, CGPoint mouse) {
+    if (CGRectIsEmpty(frame)) return nil;
+    NSNumber *bestDisplay = nil;
+    CGFloat bestArea = 0.0;
+    for (NSNumber *display in panels) {
+        SNPSelectionPanel *panel = panels[display];
+        CGRect inter = CGRectIntersection(frame, panel.frame);
+        if (CGRectIsNull(inter) || CGRectIsEmpty(inter)) continue;
+        if (CGRectContainsPoint(panel.frame, mouse)) return display;
+        CGFloat area = CGRectGetWidth(inter) * CGRectGetHeight(inter);
+        if (area > bestArea) {
+            bestArea = area;
+            bestDisplay = display;
+        }
+    }
+    return bestDisplay;
+}
+
+static CGSize ResolveHoveredWindowPixelSize(NSNumber *ownerDisplay, BOOL *outAwaitingSnapshot) {
+    if (outAwaitingSnapshot) *outAwaitingSnapshot = NO;
+    if (!ownerDisplay || highlightedWindow == kCGNullWindowID || highlightedMenu || CGRectIsEmpty(highlightedFrame)) {
+        return CGSizeZero;
+    }
+    SNPWindowSnapshot *snapshot = selectionSnapshot.windows[@(highlightedWindow)];
+    if (snapshot) {
+        if (dispatch_group_wait(snapshot.pending, DISPATCH_TIME_NOW) == 0) {
+            id ready = snapshot.image;
+            if (ready) {
+                CGImageRef img = (__bridge CGImageRef)ready;
+                return CGSizeMake(CGImageGetWidth(img), CGImageGetHeight(img));
+            }
+        } else if (outAwaitingSnapshot) {
+            *outAwaitingSnapshot = YES;
+        }
+    }
+    SNPSelectionPanel *panel = panels[ownerDisplay];
+    CGFloat scale = panel.backingScaleFactor > 0.0 ? panel.backingScaleFactor :
+        (panel.screen.backingScaleFactor > 0.0 ? panel.screen.backingScaleFactor : 1.0);
+    return CGSizeMake(ceil(CGRectGetWidth(highlightedFrame) * scale),
+                      ceil(CGRectGetHeight(highlightedFrame) * scale));
+}
+
+static void ScheduleHoveredWindowBadgeRefresh(CGWindowID windowID, NSNumber *ownerDisplay) {
+    SNPWindowSnapshot *snapshot = selectionSnapshot.windows[@(windowID)];
+    if (!snapshot) return;
+    __weak SNPWindowSnapshot *weakSnapshot = snapshot;
+    dispatch_group_notify(snapshot.pending, dispatch_get_main_queue(), ^{
+        SNPWindowSnapshot *strongSnapshot = weakSnapshot;
+        if (!strongSnapshot || strongSnapshot.isCancelled || !selecting || !SelectsWindows()) return;
+        if (highlightedWindow != windowID || highlightedMenu) return;
+        if (!ownerDisplay || ![ownerDisplay isEqual:highlightedBadgeDisplay]) return;
+        id ready = strongSnapshot.image;
+        if (!ready) return;
+        CGImageRef img = (__bridge CGImageRef)ready;
+        CGSize exact = CGSizeMake(CGImageGetWidth(img), CGImageGetHeight(img));
+        SNPSelectionPanel *panel = panels[ownerDisplay];
+        SNPSelectionView *view = (SNPSelectionView *)panel.contentView;
+        if (!view || CGSizeEqualToSize(view.windowPixelSizeOverride, exact)) return;
+        view.windowPixelSizeOverride = exact;
+        [view updateOverlay];
+    });
+}
+
+static void ApplyWindowHighlight(CGPoint mouse, BOOL forceUpdate) {
+    NSNumber *ownerDisplay = SelectsWindows() ? WindowBadgeOwnerDisplay(highlightedFrame, mouse) : nil;
+    highlightedBadgeDisplay = ownerDisplay;
+    BOOL awaitingSnapshot = NO;
+    CGSize windowPixels = ResolveHoveredWindowPixelSize(ownerDisplay, &awaitingSnapshot);
+    for (NSNumber *display in panels) {
+        SNPSelectionPanel *panel = panels[display];
+        SNPSelectionView *view = (SNPSelectionView *)panel.contentView;
+        CGRect nextSelection = SelectsWindows() ? PanelSelectionForFrame(highlightedFrame, panel.frame) : CGRectZero;
+        BOOL nextShowBadge = ownerDisplay != nil && [display isEqual:ownerDisplay];
+        CGSize nextPixels = nextShowBadge ? windowPixels : CGSizeZero;
+        if (forceUpdate ||
+            !CGRectEqualToRect(view.selection, nextSelection) ||
+            view.showsWindowSizeBadge != nextShowBadge ||
+            !CGSizeEqualToSize(view.windowPixelSizeOverride, nextPixels)) {
+            view.selection = nextSelection;
+            view.showsWindowSizeBadge = nextShowBadge;
+            view.windowPixelSizeOverride = nextPixels;
+            [view updateOverlay];
+        }
+    }
+    if (awaitingSnapshot && ownerDisplay && highlightedWindow != kCGNullWindowID) {
+        ScheduleHoveredWindowBadgeRefresh(highlightedWindow, ownerDisplay);
+    }
+}
+
 static void HighlightWindowAt(CGPoint mouse) {
     CGWindowID candidate = kCGNullWindowID;
     CGRect frame = CGRectZero;
     BOOL isMenu = NO;
     LookupWindowAt(mouse, &candidate, &frame, &isMenu);
-    if (highlightedWindow == candidate && CGRectEqualToRect(highlightedFrame, frame)) return;
+    NSNumber *nextOwner = WindowBadgeOwnerDisplay(frame, mouse);
+    BOOL sameOwner = (highlightedBadgeDisplay == nextOwner) ||
+                     (highlightedBadgeDisplay && nextOwner && [highlightedBadgeDisplay isEqual:nextOwner]);
+    if (highlightedWindow == candidate && CGRectEqualToRect(highlightedFrame, frame) &&
+        highlightedMenu == isMenu && sameOwner) {
+        return;
+    }
     highlightedWindow = candidate;
     highlightedFrame = frame;
     highlightedMenu = isMenu;
-
-    for (NSNumber *display in panels) {
-        SNPSelectionPanel *panel = panels[display];
-        SNPSelectionView *view = (SNPSelectionView *)panel.contentView;
-        CGRect nextSelection = PanelSelectionForFrame(frame, panel.frame);
-        if (!CGRectEqualToRect(view.selection, nextSelection)) {
-            view.selection = nextSelection;
-            [view updateOverlay];
-        }
-    }
+    ApplyWindowHighlight(mouse, NO);
 }
 
 static void SetSelectionMode(SNPSelectionMode mode) {
@@ -1078,14 +1263,15 @@ static void SetSelectionMode(SNPSelectionMode mode) {
     highlightedWindow = kCGNullWindowID;
     highlightedFrame = CGRectZero;
     highlightedMenu = NO;
+    highlightedBadgeDisplay = nil;
+    CGPoint mouse = NSEvent.mouseLocation;
     if (SelectsWindows()) {
-        LookupWindowAt(NSEvent.mouseLocation, &highlightedWindow, &highlightedFrame, &highlightedMenu);
+        LookupWindowAt(mouse, &highlightedWindow, &highlightedFrame, &highlightedMenu);
     }
+    ApplyWindowHighlight(mouse, YES);
     for (NSNumber *display in panels) {
         SNPSelectionPanel *panel = panels[display];
         SNPSelectionView *view = (SNPSelectionView *)panel.contentView;
-        view.selection = PanelSelectionForFrame(highlightedFrame, panel.frame);
-        [view updateOverlay];
         [panel invalidateCursorRectsForView:view];
     }
     [SelectionCursor() set];
@@ -3013,8 +3199,9 @@ static void FinishRegionSelection(NSScreen *screen, CGRect region, BOOL canMove)
     CGFloat pixelWidth = CGImageGetWidth(source);
     CGFloat pixelHeight = CGImageGetHeight(source);
     CGAffineTransform toPixels = CGAffineTransformMakeScale(pixelWidth / screenWidth, pixelHeight / screenHeight);
-    CGRect pixels = CGRectIntersection(CGRectIntegral(CGRectApplyAffineTransform(region, toPixels)),
-                                       CGRectMake(0, 0, pixelWidth, pixelHeight));
+    CGRect pixels = SNPSelectionPixelRectForRegion(region, displayFrame.size,
+                                                   CGSizeMake(pixelWidth, pixelHeight),
+                                                   screen.backingScaleFactor);
     // Show the same area that gets captured, including the pixels at fractional selection edges.
     region = CGRectApplyAffineTransform(pixels, CGAffineTransformInvert(toPixels));
     CGRect screenFrame = CGRectOffset(region, CGRectGetMinX(displayFrame), 0);
