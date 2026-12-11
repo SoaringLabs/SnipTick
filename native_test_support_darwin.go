@@ -439,6 +439,28 @@ func testMarkupRegionMove() string {
 	return C.GoString(unsafe.SliceData(buf))
 }
 
+func testSizeBadgeFrame(screen image.Point, visible, selection image.Rectangle, badge image.Point, avoid image.Rectangle) (x, y, w, h float64, inside, ok bool) {
+	var cx, cy, cw, ch C.double
+	var cInside C.bool
+	ok = bool(C.SNPTestSizeBadgeFrame(
+		C.double(screen.X), C.double(screen.Y),
+		C.double(visible.Min.X), C.double(visible.Min.Y), C.double(visible.Dx()), C.double(visible.Dy()),
+		C.double(selection.Min.X), C.double(selection.Min.Y), C.double(selection.Dx()), C.double(selection.Dy()),
+		C.double(badge.X), C.double(badge.Y),
+		C.double(avoid.Min.X), C.double(avoid.Min.Y), C.double(avoid.Dx()), C.double(avoid.Dy()),
+		&cx, &cy, &cw, &ch, &cInside,
+	))
+	return float64(cx), float64(cy), float64(cw), float64(ch), bool(cInside), ok
+}
+
+func testMarkupSizeBadge() string {
+	buf := make([]C.char, 512)
+	if C.SNPTestMarkupSizeBadge(unsafe.SliceData(buf), C.size_t(len(buf))) == 0 {
+		return ""
+	}
+	return C.GoString(unsafe.SliceData(buf))
+}
+
 func testTextMarkupInteractions() (string, bool) {
 	buf := make([]C.char, 512)
 	rc := C.SNPTestTextMarkupInteractions(unsafe.SliceData(buf), C.size_t(len(buf)))

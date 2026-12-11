@@ -558,6 +558,106 @@ func TestNativeMarkupRegionMoveUsesFinalCrop(t *testing.T) {
 	}
 }
 
+func TestSelectionSizeBadgePlacement(t *testing.T) {
+	screen := image.Pt(1440, 900)
+	badge := image.Pt(84, 22)
+	visible := image.Rect(0, 24, 1440, 850)
+
+	cases := []struct {
+		name       string
+		visible    image.Rectangle
+		selection  image.Rectangle
+		avoid      image.Rectangle
+		wantInside bool
+		check      func(t *testing.T, r image.Rectangle)
+	}{
+		{
+			name:       "outside above top-left",
+			visible:    visible,
+			selection:  image.Rect(300, 120, 900, 440),
+			wantInside: false,
+			check: func(t *testing.T, r image.Rectangle) {
+				if r.Min != image.Pt(300, 90) {
+					t.Errorf("badge origin = %v; want (300, 90)", r.Min)
+				}
+			},
+		},
+		{
+			name:       "near menu bar falls back inside top-left",
+			visible:    visible,
+			selection:  image.Rect(300, 24, 900, 440),
+			wantInside: true,
+			check: func(t *testing.T, r image.Rectangle) {
+				if r.Min != image.Pt(308, 32) {
+					t.Errorf("badge origin = %v; want (308, 32)", r.Min)
+				}
+			},
+		},
+		{
+			name:       "fullscreen clears menu bar and left Dock",
+			visible:    image.Rect(80, 24, 1440, 900),
+			selection:  image.Rect(0, 0, 1440, 900),
+			wantInside: true,
+			check: func(t *testing.T, r image.Rectangle) {
+				if r.Min.X < 88 || r.Min.Y < 30 {
+					t.Errorf("fullscreen badge %v overlapped left Dock or menu bar", r)
+				}
+			},
+		},
+		{
+			name:       "avoids toolbar flipped above narrow bottom selection",
+			visible:    visible,
+			selection:  image.Rect(500, 620, 660, 880),
+			avoid:      image.Rect(260, 568, 660, 612),
+			wantInside: true,
+			check: func(t *testing.T, r image.Rectangle) {
+				if r.Min != image.Pt(508, 628) {
+					t.Errorf("badge origin = %v; want (508, 628)", r.Min)
+				}
+			},
+		},
+		{
+			name:       "tiny selection under menu bar avoids toolbar below and lands beside",
+			visible:    visible,
+			selection:  image.Rect(100, 24, 136, 44),
+			avoid:      image.Rect(12, 52, 412, 96),
+			wantInside: false,
+			check: func(t *testing.T, r image.Rectangle) {
+				if r.Min.X != 144 {
+					t.Errorf("tiny selection badge = %v; want beside right edge at x=144", r)
+				}
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			x, y, w, h, inside, ok := testSizeBadgeFrame(screen, tc.visible, tc.selection, badge, tc.avoid)
+			if !ok {
+				t.Fatal("testSizeBadgeFrame returned empty frame")
+			}
+			if inside != tc.wantInside {
+				t.Errorf("inside = %v; want %v (frame=(%g,%g,%g,%g))", inside, tc.wantInside, x, y, w, h)
+			}
+			r := image.Rect(int(math.Round(x)), int(math.Round(y)), int(math.Round(x+w)), int(math.Round(y+h)))
+			if !tc.avoid.Empty() && r.Overlaps(tc.avoid) {
+				t.Errorf("badge %v overlaps avoid rect %v", r, tc.avoid)
+			}
+			tc.check(t, r)
+		})
+	}
+}
+
+func TestNativeSelectionAndMarkupSizeBadge(t *testing.T) {
+	var failure string
+	runOnMainThread(func() {
+		failure = testMarkupSizeBadge()
+	})
+	if failure != "" {
+		t.Fatal(failure)
+	}
+}
+
 func TestNativeTextMarkupInteractionsKeyRoutingAndChronologicalUndo(t *testing.T) {
 	var msg string
 	var ok bool

@@ -289,6 +289,152 @@ static CGPoint SNPMarkupComputeToolbarOrigin(CGRect screenBounds, CGRect visible
     return CGPointMake(x, y);
 }
 
+static const CGFloat SNPSizeBadgeGap = 8.0;
+static const CGFloat SNPSizeBadgeInsideInset = 8.0;
+static const CGFloat SNPSizeBadgeScreenMargin = 8.0;
+static const CGFloat SNPSizeBadgeAvoidPadding = 4.0;
+static const CGFloat SNPSizeBadgeCornerRadius = 6.0;
+static const CGFloat SNPSizeBadgeHeight = 22.0;
+static const CGFloat SNPSizeBadgeHorizontalInset = 8.0;
+
+CGRect SNPSelectionPixelRectForRegion(CGRect region,
+                                      CGSize viewSize,
+                                      CGSize sourcePixelSize,
+                                      CGFloat fallbackScale) {
+    if (viewSize.width <= 0.0 || viewSize.height <= 0.0 ||
+        !isfinite(viewSize.width) || !isfinite(viewSize.height) ||
+        CGRectIsNull(region) || CGRectIsEmpty(region) || !SNPMarkupRectIsFinite(region)) {
+        return CGRectZero;
+    }
+    CGRect clipped = CGRectIntersection(region, CGRectMake(0.0, 0.0, viewSize.width, viewSize.height));
+    if (CGRectIsNull(clipped) || CGRectIsEmpty(clipped)) {
+        return CGRectZero;
+    }
+    CGFloat pixelWidth = sourcePixelSize.width;
+    CGFloat pixelHeight = sourcePixelSize.height;
+    if (!(pixelWidth > 0.0 && pixelHeight > 0.0 && isfinite(pixelWidth) && isfinite(pixelHeight))) {
+        CGFloat scale = (fallbackScale > 0.0 && isfinite(fallbackScale)) ? fallbackScale : 1.0;
+        pixelWidth = round(viewSize.width * scale);
+        pixelHeight = round(viewSize.height * scale);
+    }
+    CGAffineTransform toPixels = CGAffineTransformMakeScale(pixelWidth / viewSize.width,
+                                                            pixelHeight / viewSize.height);
+    CGRect pixels = CGRectIntersection(CGRectIntegral(CGRectApplyAffineTransform(clipped, toPixels)),
+                                       CGRectMake(0.0, 0.0, pixelWidth, pixelHeight));
+    return CGRectIsNull(pixels) ? CGRectZero : pixels;
+}
+
+static BOOL SNPSizeBadgeConflicts(CGRect candidate, const CGRect *avoidRects, NSUInteger avoidCount) {
+    if (!avoidRects || avoidCount == 0) return NO;
+    for (NSUInteger i = 0; i < avoidCount; i++) {
+        CGRect avoid = avoidRects[i];
+        if (CGRectIsNull(avoid) || CGRectIsEmpty(avoid) || !SNPMarkupRectIsFinite(avoid)) continue;
+        if (CGRectIntersectsRect(candidate, CGRectInset(avoid, -SNPSizeBadgeAvoidPadding, -SNPSizeBadgeAvoidPadding))) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
+CGRect SNPComputeSizeBadgeFrame(CGRect screenBounds,
+                                CGRect visibleFlipped,
+                                CGRect selectionRect,
+                                CGSize badgeSize,
+                                const CGRect *avoidRects,
+                                NSUInteger avoidCount,
+                                BOOL *outInsideSelection) {
+    if (outInsideSelection) *outInsideSelection = NO;
+    CGFloat sw = CGRectGetWidth(screenBounds);
+    CGFloat sh = CGRectGetHeight(screenBounds);
+    CGFloat bw = ceil(MAX(1.0, badgeSize.width));
+    CGFloat bh = ceil(MAX(1.0, badgeSize.height));
+    if (!(sw > 0.0) || !(sh > 0.0) || CGRectIsNull(selectionRect) || CGRectIsEmpty(selectionRect) ||
+        !SNPMarkupRectIsFinite(selectionRect)) {
+        return CGRectZero;
+    }
+
+    CGRect sel = CGRectIntersection(selectionRect, screenBounds);
+    if (CGRectIsNull(sel) || CGRectIsEmpty(sel)) {
+        return CGRectZero;
+    }
+
+    CGRect visible = (CGRectIsNull(visibleFlipped) || CGRectIsEmpty(visibleFlipped))
+        ? screenBounds
+        : CGRectIntersection(screenBounds, visibleFlipped);
+    if (CGRectIsNull(visible) || CGRectIsEmpty(visible)) visible = screenBounds;
+
+    CGRect horizontalBounds = (CGRectGetWidth(visible) >= bw) ? visible : screenBounds;
+    CGFloat marginX = MIN(SNPSizeBadgeScreenMargin, MAX(0.0, (CGRectGetWidth(horizontalBounds) - bw) * 0.5));
+    CGFloat minX = CGRectGetMinX(horizontalBounds) + marginX;
+    CGFloat maxX = MAX(minX, CGRectGetMaxX(horizontalBounds) - marginX - bw);
+
+    CGFloat topInset = MAX(SNPSizeBadgeScreenMargin, CGRectGetMinY(visible));
+    CGFloat minY = MIN(topInset, MAX(CGRectGetMinY(screenBounds), CGRectGetMaxY(screenBounds) - bh));
+    CGFloat maxY = MAX(minY, CGRectGetMaxY(screenBounds) - SNPSizeBadgeScreenMargin - bh);
+
+    // 1. Preferred: outside above the top-left corner of the selection.
+    {
+        CGFloat x = MAX(minX, MIN(maxX, round(CGRectGetMinX(sel))));
+        CGFloat y = round(CGRectGetMinY(sel) - SNPSizeBadgeGap - bh);
+        CGRect candidate = CGRectMake(x, y, bw, bh);
+        if (y >= minY && y <= maxY && !SNPSizeBadgeConflicts(candidate, avoidRects, avoidCount)) {
+            return candidate;
+        }
+    }
+
+    // 2. Second choice: inside the top-left corner (minimal visual jump near menu bar/notch,
+    //    fullscreen selections, or when the toolbar flips above a narrow selection).
+    {
+        CGFloat insideLeft = MAX(CGRectGetMinX(sel), CGRectGetMinX(visible)) + SNPSizeBadgeInsideInset;
+        CGFloat insideTop = MAX(CGRectGetMinY(sel), CGRectGetMinY(visible)) + SNPSizeBadgeInsideInset;
+        CGFloat x = MAX(minX, MIN(maxX, round(insideLeft)));
+        CGFloat y = MAX(minY, MIN(maxY, round(insideTop)));
+        CGRect candidate = CGRectMake(x, y, bw, bh);
+        BOOL fitsInside = CGRectGetMinX(candidate) >= CGRectGetMinX(sel) + SNPSizeBadgeInsideInset - 0.5 &&
+                          CGRectGetMaxX(candidate) <= CGRectGetMaxX(sel) - SNPSizeBadgeInsideInset + 0.5 &&
+                          CGRectGetMinY(candidate) >= CGRectGetMinY(sel) + SNPSizeBadgeInsideInset - 0.5 &&
+                          CGRectGetMaxY(candidate) <= CGRectGetMaxY(sel) - SNPSizeBadgeInsideInset + 0.5;
+        if (fitsInside && !SNPSizeBadgeConflicts(candidate, avoidRects, avoidCount)) {
+            if (outInsideSelection) *outInsideSelection = YES;
+            return candidate;
+        }
+    }
+
+    // 3. Third choice: outside below the bottom-left corner (small selections touching the top edge).
+    {
+        CGFloat x = MAX(minX, MIN(maxX, round(CGRectGetMinX(sel))));
+        CGFloat y = round(CGRectGetMaxY(sel) + SNPSizeBadgeGap);
+        CGRect candidate = CGRectMake(x, y, bw, bh);
+        if (y >= minY && y <= maxY && !SNPSizeBadgeConflicts(candidate, avoidRects, avoidCount)) {
+            return candidate;
+        }
+    }
+
+    // 4. Fourth choice: beside the top-right or top-left edge (avoids a toolbar directly below a tiny selection).
+    {
+        CGFloat y = MAX(minY, MIN(maxY, round(CGRectGetMinY(sel))));
+        CGFloat rightX = round(CGRectGetMaxX(sel) + SNPSizeBadgeGap);
+        CGRect rightCandidate = CGRectMake(rightX, y, bw, bh);
+        if (rightX >= minX && rightX <= maxX && !SNPSizeBadgeConflicts(rightCandidate, avoidRects, avoidCount)) {
+            return rightCandidate;
+        }
+        CGFloat leftX = round(CGRectGetMinX(sel) - SNPSizeBadgeGap - bw);
+        CGRect leftCandidate = CGRectMake(leftX, y, bw, bh);
+        if (leftX >= minX && leftX <= maxX && !SNPSizeBadgeConflicts(leftCandidate, avoidRects, avoidCount)) {
+            return leftCandidate;
+        }
+    }
+
+    // 5. Clamped fallback inside/near top-left.
+    CGFloat fallbackX = MAX(minX, MIN(maxX, round(CGRectGetMinX(sel) + SNPSizeBadgeInsideInset)));
+    CGFloat fallbackY = MAX(minY, MIN(maxY, round(CGRectGetMinY(sel) + SNPSizeBadgeInsideInset)));
+    CGRect fallback = CGRectMake(fallbackX, fallbackY, bw, bh);
+    if (outInsideSelection) {
+        *outInsideSelection = CGRectIntersectsRect(fallback, sel);
+    }
+    return fallback;
+}
+
 // Compute secondary style strip origin in flipped (top-left origin) target-screen coordinates.
 // Keeps the primary toolbar fixed; prefers just below and leading-aligned to the active tool control,
 // falling back to adjacent above or beside positions when near screen edges.
@@ -1552,13 +1698,13 @@ static CGPathRef SNPCreateRegionCornerPath(NSUInteger cornerIndex, CGFloat armX,
 }
 @end
 
-@interface SNPMarkupFloatingSurfaceView : NSView
+@interface SNPMarkupFloatingSurfaceView ()
 @property (nonatomic, readonly) NSView *surfaceView;
 @property (nonatomic, copy) void (^onRightClick)(void);
+- (CGFloat)surfaceCornerRadius;
 - (NSView *)makeSeparatorViewWithHeight:(CGFloat)height;
 - (NSColor *)separatorColorForAppearance:(NSAppearance *)appearance;
 - (void)refreshSurfaceAppearance;
-- (void)refreshAppearance;
 @end
 
 @implementation SNPMarkupFloatingSurfaceView {
@@ -1567,19 +1713,24 @@ static CGPathRef SNPCreateRegionCornerPath(NSUInteger cornerIndex, CGFloat armX,
     NSView *_surfaceTintView;
 }
 
+- (CGFloat)surfaceCornerRadius {
+    return SNPMarkupToolbarCornerRadius;
+}
+
 - (instancetype)initWithFrame:(NSRect)frame {
     self = [super initWithFrame:frame];
     if (!self) return nil;
     self.wantsLayer = YES;
     self.layer.masksToBounds = NO;
 
+    CGFloat cornerRadius = [self surfaceCornerRadius];
     _surfaceView = [[NSVisualEffectView alloc] initWithFrame:NSZeroRect];
     _surfaceView.translatesAutoresizingMaskIntoConstraints = NO;
     _surfaceView.material = NSVisualEffectMaterialPopover;
     _surfaceView.blendingMode = NSVisualEffectBlendingModeBehindWindow;
     _surfaceView.state = NSVisualEffectStateActive;
     _surfaceView.wantsLayer = YES;
-    _surfaceView.layer.cornerRadius = SNPMarkupToolbarCornerRadius;
+    _surfaceView.layer.cornerRadius = cornerRadius;
     _surfaceView.layer.cornerCurve = kCACornerCurveContinuous;
     _surfaceView.layer.masksToBounds = YES;
     _surfaceView.layer.borderWidth = 1.0;
@@ -1640,9 +1791,10 @@ static CGPathRef SNPCreateRegionCornerPath(NSUInteger cornerIndex, CGFloat armX,
 - (void)layout {
     [super layout];
     if (!CGRectIsEmpty(self.bounds)) {
+        CGFloat cornerRadius = [self surfaceCornerRadius];
         CGPathRef shadowPath = CGPathCreateWithRoundedRect(self.bounds,
-                                                           SNPMarkupToolbarCornerRadius,
-                                                           SNPMarkupToolbarCornerRadius,
+                                                           cornerRadius,
+                                                           cornerRadius,
                                                            NULL);
         self.layer.shadowPath = shadowPath;
         CGPathRelease(shadowPath);
@@ -1758,6 +1910,122 @@ static const CGFloat SNPMarkupTooltipHorizontalInset = 8.0;
     _label.frame = NSMakeRect(inset, floor((NSHeight(bounds) - height) / 2), MAX(0, NSWidth(bounds) - 2 * inset), height);
 }
 
+- (NSView *)hitTest:(NSPoint)point { return nil; }
+@end
+
+@implementation SNPSelectionSizeBadgeView {
+    NSTextField *_label;
+    NSInteger _pixelWidth;
+    NSInteger _pixelHeight;
+    NSString *_displayText;
+    NSSize _cachedSize;
+    BOOL _hasMetrics;
+}
+
+- (CGFloat)surfaceCornerRadius {
+    return SNPSizeBadgeCornerRadius;
+}
+
+- (instancetype)initWithFrame:(NSRect)frame {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+    [self setAccessibilityElement:NO];
+    _pixelWidth = -1;
+    _pixelHeight = -1;
+    _displayText = @"";
+    _label = [NSTextField labelWithString:@""];
+    _label.font = [NSFont monospacedDigitSystemFontOfSize:11.0 weight:NSFontWeightMedium];
+    _label.alignment = NSTextAlignmentCenter;
+    _label.lineBreakMode = NSLineBreakByClipping;
+    [_label setAccessibilityElement:NO];
+    [self.surfaceView addSubview:_label];
+    [self refreshAppearance];
+    return self;
+}
+
+- (NSInteger)pixelWidth {
+    return _pixelWidth;
+}
+
+- (NSInteger)pixelHeight {
+    return _pixelHeight;
+}
+
+- (NSString *)displayText {
+    return _displayText;
+}
+
+- (void)rebuildAttributedText {
+    if (_pixelWidth <= 0 || _pixelHeight <= 0) {
+        _displayText = @"";
+        _label.stringValue = @"";
+        _cachedSize = NSZeroSize;
+        _hasMetrics = NO;
+        return;
+    }
+
+    NSFont *font = [NSFont monospacedDigitSystemFontOfSize:11.0 weight:NSFontWeightMedium];
+    NSString *widthStr = [NSString stringWithFormat:@"%ld", (long)_pixelWidth];
+    NSString *sepStr = @" \u00D7 ";
+    NSString *heightStr = [NSString stringWithFormat:@"%ld", (long)_pixelHeight];
+    _displayText = [NSString stringWithFormat:@"%@%@%@", widthStr, sepStr, heightStr];
+
+    BOOL highContrast = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast;
+    NSAppearance *appearance = self.effectiveAppearance ?: NSApp.effectiveAppearance;
+    __block NSAttributedString *attributed = nil;
+    [appearance performAsCurrentDrawingAppearance:^{
+        NSColor *primaryColor = NSColor.labelColor;
+        NSColor *sepColor = highContrast ? primaryColor : NSColor.secondaryLabelColor;
+        NSMutableAttributedString *s = [[NSMutableAttributedString alloc] init];
+        NSDictionary *numAttrs = @{
+            NSFontAttributeName: font,
+            NSForegroundColorAttributeName: primaryColor,
+        };
+        NSDictionary *sepAttrs = @{
+            NSFontAttributeName: font,
+            NSForegroundColorAttributeName: sepColor,
+        };
+        [s appendAttributedString:[[NSAttributedString alloc] initWithString:widthStr attributes:numAttrs]];
+        [s appendAttributedString:[[NSAttributedString alloc] initWithString:sepStr attributes:sepAttrs]];
+        [s appendAttributedString:[[NSAttributedString alloc] initWithString:heightStr attributes:numAttrs]];
+        attributed = s;
+    }];
+
+    _label.attributedStringValue = attributed;
+    CGFloat measured = MAX(attributed.size.width, _label.cell.cellSize.width);
+    CGFloat width = ceil(measured) + 2.0 * SNPSizeBadgeHorizontalInset;
+    _cachedSize = NSMakeSize(width, SNPSizeBadgeHeight);
+    _hasMetrics = YES;
+    self.needsLayout = YES;
+}
+
+- (NSSize)updatePixelWidth:(NSInteger)width height:(NSInteger)height {
+    if (width != _pixelWidth || height != _pixelHeight || !_hasMetrics) {
+        _pixelWidth = width;
+        _pixelHeight = height;
+        [self rebuildAttributedText];
+    }
+    return _cachedSize;
+}
+
+- (void)refreshAppearance {
+    [super refreshAppearance];
+    if (_pixelWidth > 0 && _pixelHeight > 0) {
+        [self rebuildAttributedText];
+    }
+}
+
+- (void)layout {
+    [super layout];
+    NSRect bounds = self.surfaceView.bounds;
+    CGFloat height = ceil(_label.intrinsicContentSize.height);
+    CGFloat inset = SNPSizeBadgeHorizontalInset;
+    _label.frame = NSMakeRect(inset, floor((NSHeight(bounds) - height) / 2.0),
+                              MAX(0.0, NSWidth(bounds) - 2.0 * inset), height);
+}
+
+// Keep cursor handling on the underlying selection/canvas view.
+- (void)resetCursorRects {}
 - (NSView *)hitTest:(NSPoint)point { return nil; }
 @end
 
@@ -3880,6 +4148,7 @@ static NSCursor *SNPRegionDragCursor(SNPMarkupResizeEdges edges, BOOL dragging) 
 @property (nonatomic, readonly) BOOL hasVisibleMarkup;
 @property (nonatomic, readonly) BOOL hasSelectedRedaction;
 @property (nonatomic, readonly) BOOL isEditingText;
+@property (nonatomic, readonly) BOOL isInteractingWithMarkup;
 @property (nonatomic, readonly) BOOL hasSelectedText;
 @property (nonatomic, readonly) BOOL activeTextHasMarkedText;
 @property (nonatomic, readonly) NSUInteger autoRedactionCount;
@@ -3939,6 +4208,7 @@ static NSCursor *SNPRegionDragCursor(SNPMarkupResizeEdges edges, BOOL dragging) 
 - (void)endRegionDrag;
 - (void)updateRegionHoverEdges:(SNPMarkupResizeEdges)edges;
 - (void)syncRegionHandles;
+- (void)syncSizeBadgeVisibility;
 - (void)confirm;
 - (void)cancel;
 - (void)focusPrimaryPanel;
@@ -4107,6 +4377,9 @@ static NSCursor *SNPRegionDragCursor(SNPMarkupResizeEdges edges, BOOL dragging) 
 
 - (BOOL)hasSelectedRedaction { return [self selectedRedactionItem] != nil; }
 - (BOOL)isEditingText { return _editingTextID != 0; }
+- (BOOL)isInteractingWithMarkup {
+    return _dragging || _redactionDragMode != SNPRedactionDragNone || _textDragging || _editingTextID != 0;
+}
 - (BOOL)hasSelectedText { return [self selectedTextItem] != nil; }
 - (BOOL)activeTextHasMarkedText { return _editingTextID != 0 && _textEditor != nil && _textEditor.hasMarkedText; }
 - (BOOL)autoRedactionsCleared { return _clearedAutoRedactions.count > 0; }
@@ -4267,6 +4540,7 @@ static NSCursor *SNPRegionDragCursor(SNPMarkupResizeEdges edges, BOOL dragging) 
     _textDragMoved = NO;
     self.needsDisplay = YES;
     [self applyDeferredAutoRedactions];
+    [self.controller syncSizeBadgeVisibility];
 }
 
 - (void)undoLastMarkup {
@@ -5400,6 +5674,7 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
                 _textDragMoved = NO;
                 _textDragStartPoint = point;
                 _textDragOriginalOrigin = hitAfterCommit.normalizedOrigin;
+                [self.controller syncSizeBadgeVisibility];
             }
             return;
         }
@@ -5433,6 +5708,7 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
                 _textDragMoved = NO;
                 _textDragStartPoint = point;
                 _textDragOriginalOrigin = hit.normalizedOrigin;
+                [self.controller syncSizeBadgeVisibility];
             }
             return;
         }
@@ -5470,6 +5746,7 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
                 _dragOriginalOrigin = selected.origin;
                 _dragStartPoint = [self clampPointToImage:point];
                 _dragModified = NO;
+                [self.controller syncSizeBadgeVisibility];
                 return;
             }
         }
@@ -5497,6 +5774,7 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
             if (selectionChanged) {
                 [self.controller redactionSelectionDidChange];
             }
+            [self.controller syncSizeBadgeVisibility];
             return;
         }
 
@@ -5512,6 +5790,7 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
         _dragAnchor = [self clampPointToImage:point];
         _dragCurrent = _dragAnchor;
         self.needsDisplay = YES;
+        [self.controller syncSizeBadgeVisibility];
         return;
     }
 
@@ -5522,6 +5801,7 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
     _draftConstrained = (event.modifierFlags & NSEventModifierFlagShift) != 0;
     _dragAnchor = [self clampPointToImage:point];
     _dragCurrent = _dragAnchor;
+    [self.controller syncSizeBadgeVisibility];
 }
 
 - (void)mouseDragged:(NSEvent *)event {
@@ -5677,6 +5957,7 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
             [self.controller markupStateDidChange];
         } else {
             [self.window invalidateCursorRectsForView:self];
+            [self.controller syncSizeBadgeVisibility];
         }
         return;
     }
@@ -5704,6 +5985,7 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
                 [self.controller markupStateDidChange];
             } else {
                 self.needsDisplay = YES;
+                [self.controller syncSizeBadgeVisibility];
             }
             return;
         }
@@ -5731,6 +6013,8 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
             self.needsDisplay = YES;
             [self.window invalidateCursorRectsForView:self];
             [self.controller markupStateDidChange];
+        } else {
+            [self.controller syncSizeBadgeVisibility];
         }
         [self applyDeferredAutoRedactions];
         return;
@@ -5750,7 +6034,11 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
     _hasDraft = NO;
     _draftConstrained = NO;
     self.needsDisplay = YES;
-    if (outline) [self.controller markupStateDidChange];
+    if (outline) {
+        [self.controller markupStateDidChange];
+    } else {
+        [self.controller syncSizeBadgeVisibility];
+    }
 }
 
 - (void)rightMouseDown:(NSEvent *)event {
@@ -5947,6 +6235,8 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
     NSMutableArray<SNPMarkupSavedPanel *> *_savedOtherPanels;
     SNPMarkupBackdropView *_backdropView;
     SNPMarkupCanvasView *_canvasView;
+    SNPSelectionSizeBadgeView *_sizeBadgeView;
+    BOOL _sizeBadgeInsideSelection;
     SNPMarkupToolbarView *_toolbarView;
     SNPMarkupStyleStripView *_styleStripView;
     SNPMarkupRedactionStripView *_redactionStripView;
@@ -6062,6 +6352,10 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
     _canvasView.controller = self;
     _canvasView.imageRect = _imageRect;
     [rootView addSubview:_canvasView];
+
+    _sizeBadgeView = [[SNPSelectionSizeBadgeView alloc] initWithFrame:NSZeroRect];
+    _sizeBadgeView.hidden = YES;
+    [rootView addSubview:_sizeBadgeView];
 
     _toolbarView = [[SNPMarkupToolbarView alloc] initWithFrame:NSZeroRect];
     __weak typeof(self) weakSelf = self;
@@ -6208,6 +6502,7 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
                     imageRectInParent:_imageRect
                            parentView:_canvasView
                                 scale:scale];
+    [_sizeBadgeView refreshAppearance];
     [_toolbarView refreshAppearance];
     [_styleStripView refreshAppearance];
     [_redactionStripView refreshAppearance];
@@ -6247,6 +6542,7 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf || strongSelf->_finished) return;
         [strongSelf->_backdropView refreshAppearance];
+        [strongSelf->_sizeBadgeView refreshAppearance];
         [strongSelf->_toolbarView refreshAppearance];
         [strongSelf->_styleStripView refreshAppearance];
         [strongSelf->_redactionStripView refreshAppearance];
@@ -6254,6 +6550,9 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
         [strongSelf->_fontSizePopupView refreshAppearance];
         [strongSelf->_fontPickerView refreshAppearance];
         [strongSelf->_tooltipView refreshAppearance];
+        CGRect sb = CGRectZero, vf = CGRectZero;
+        [strongSelf computeScreenBounds:&sb visibleFlipped:&vf];
+        [strongSelf layoutSizeBadgeWithScreenBounds:sb visibleFlipped:vf];
         strongSelf->_canvasView.needsDisplay = YES;
     }];
 
@@ -6480,6 +6779,10 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
                                 scale:scale];
     if (rectChanged) {
         [self layoutToolbarAndKeyLoop];
+    } else {
+        CGRect sb = CGRectZero, vf = CGRectZero;
+        [self computeScreenBounds:&sb visibleFlipped:&vf];
+        [self layoutSizeBadgeWithScreenBounds:sb visibleFlipped:vf];
     }
     [self syncRegionHandles];
     [CATransaction commit];
@@ -6588,6 +6891,89 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
     [_selectionPanel invalidateCursorRectsForView:strip];
 }
 
+- (void)currentSizeBadgePixels:(NSInteger *)outWidth height:(NSInteger *)outHeight {
+    NSInteger width = 0;
+    NSInteger height = 0;
+    if (_regionDragging && _regionPixelScale.width > 0.0) {
+        CGRect pixels = [self regionPixelsForRect:_imageRect];
+        width = (NSInteger)llround(CGRectGetWidth(pixels));
+        height = (NSInteger)llround(CGRectGetHeight(pixels));
+    } else if (_image != NULL) {
+        width = (NSInteger)CGImageGetWidth(_image);
+        height = (NSInteger)CGImageGetHeight(_image);
+    } else if (_regionPixelScale.width > 0.0) {
+        width = (NSInteger)llround(CGRectGetWidth(_regionPixels));
+        height = (NSInteger)llround(CGRectGetHeight(_regionPixels));
+    } else if (SNPMarkupRectIsFinite(_selectionFrame) && !CGRectIsEmpty(_selectionFrame)) {
+        CGFloat scale = [self backingScale];
+        width = (NSInteger)ceil(CGRectGetWidth(_selectionFrame) * scale);
+        height = (NSInteger)ceil(CGRectGetHeight(_selectionFrame) * scale);
+    }
+    if (outWidth) *outWidth = width;
+    if (outHeight) *outHeight = height;
+}
+
+- (void)syncSizeBadgeVisibility {
+    if (_finished || !_sizeBadgeView) return;
+    BOOL hasSize = (_sizeBadgeView.pixelWidth > 0 && _sizeBadgeView.pixelHeight > 0 &&
+                    !CGRectIsEmpty(_sizeBadgeView.frame));
+    BOOL hideForMarkup = _sizeBadgeInsideSelection && _canvasView.isInteractingWithMarkup;
+    BOOL overlapsPopup = NO;
+    if (hasSize) {
+        CGRect frame = _sizeBadgeView.frame;
+        if (_fontPickerView && !_fontPickerView.hidden && CGRectIntersectsRect(frame, _fontPickerView.frame)) {
+            overlapsPopup = YES;
+        }
+        if (_fontSizePopupView && !_fontSizePopupView.hidden && CGRectIntersectsRect(frame, _fontSizePopupView.frame)) {
+            overlapsPopup = YES;
+        }
+        if (_tooltipView && !_tooltipView.hidden && CGRectIntersectsRect(frame, _tooltipView.frame)) {
+            overlapsPopup = YES;
+        }
+    }
+    _sizeBadgeView.hidden = !hasSize || hideForMarkup || overlapsPopup;
+}
+
+- (void)layoutSizeBadgeWithScreenBounds:(CGRect)screenBounds visibleFlipped:(CGRect)visibleFlipped {
+    if (_finished || !_sizeBadgeView) return;
+    NSInteger width = 0, height = 0;
+    [self currentSizeBadgePixels:&width height:&height];
+    if (width <= 0 || height <= 0 || CGRectIsEmpty(_imageRect)) {
+        _sizeBadgeInsideSelection = NO;
+        _sizeBadgeView.hidden = YES;
+        return;
+    }
+
+    NSSize badgeSize = [_sizeBadgeView updatePixelWidth:width height:height];
+    CGRect avoidRects[4];
+    NSUInteger avoidCount = 0;
+    if (_toolbarView && !_toolbarView.hidden && !CGRectIsEmpty(_toolbarView.frame)) {
+        avoidRects[avoidCount++] = _toolbarView.frame;
+    }
+    if (_styleStripView && !_styleStripView.hidden && !CGRectIsEmpty(_styleStripView.frame)) {
+        avoidRects[avoidCount++] = _styleStripView.frame;
+    }
+    if (_redactionStripView && !_redactionStripView.hidden && !CGRectIsEmpty(_redactionStripView.frame)) {
+        avoidRects[avoidCount++] = _redactionStripView.frame;
+    }
+    if (_textStyleStripView && !_textStyleStripView.hidden && !CGRectIsEmpty(_textStyleStripView.frame)) {
+        avoidRects[avoidCount++] = _textStyleStripView.frame;
+    }
+
+    CGRect badgeFrame = SNPComputeSizeBadgeFrame(screenBounds, visibleFlipped, _imageRect, badgeSize,
+                                                 avoidRects, avoidCount, &_sizeBadgeInsideSelection);
+    if (CGRectIsEmpty(badgeFrame)) {
+        _sizeBadgeInsideSelection = NO;
+        _sizeBadgeView.hidden = YES;
+        return;
+    }
+    if (!NSEqualRects(_sizeBadgeView.frame, badgeFrame)) {
+        _sizeBadgeView.frame = badgeFrame;
+        [_sizeBadgeView layoutSubtreeIfNeeded];
+    }
+    [self syncSizeBadgeVisibility];
+}
+
 - (void)layoutToolbarAndKeyLoop {
     [_toolbarView layoutSubtreeIfNeeded];
     NSSize size = _toolbarView.fittingSize;
@@ -6605,6 +6991,7 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
     [self layoutSecondaryStrip:_redactionStripView screenBounds:screenBounds visibleFlipped:visibleFlipped];
     [self layoutSecondaryStrip:_textStyleStripView screenBounds:screenBounds visibleFlipped:visibleFlipped];
     [self layoutOpenTextPopupsWithScreenBounds:screenBounds visibleFlipped:visibleFlipped];
+    [self layoutSizeBadgeWithScreenBounds:screenBounds visibleFlipped:visibleFlipped];
     [self updateKeyLoop];
     [_selectionPanel invalidateCursorRectsForView:_canvasView];
     [_selectionPanel invalidateCursorRectsForView:_toolbarView];
@@ -6673,6 +7060,7 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
     if (focusWasInPicker) {
         [_selectionPanel makeFirstResponder:_canvasView];
     }
+    [self syncSizeBadgeVisibility];
 }
 
 - (BOOL)dismissOpenTextPopups {
@@ -6705,6 +7093,7 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
     [self computeScreenBounds:&screenBounds visibleFlipped:&visibleFlipped];
     [self layoutOpenTextPopupsWithScreenBounds:screenBounds visibleFlipped:visibleFlipped];
     [_fontPickerView refreshAppearance];
+    [self syncSizeBadgeVisibility];
     [_selectionPanel makeKeyWindow];
     [_selectionPanel makeFirstResponder:_fontPickerView.searchField];
 }
@@ -6727,6 +7116,7 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
     [self computeScreenBounds:&screenBounds visibleFlipped:&visibleFlipped];
     [self layoutOpenTextPopupsWithScreenBounds:screenBounds visibleFlipped:visibleFlipped];
     [_fontSizePopupView refreshAppearance];
+    [self syncSizeBadgeVisibility];
 }
 
 - (void)refreshTextStyleStrip {
@@ -6738,8 +7128,12 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
                 [self hideTooltip];
             }
             _textStyleStripView.hidden = YES;
+            CGRect sb = CGRectZero, vf = CGRectZero;
+            [self computeScreenBounds:&sb visibleFlipped:&vf];
+            [self layoutSizeBadgeWithScreenBounds:sb visibleFlipped:vf];
             [self updateKeyLoop];
         }
+        [self syncSizeBadgeVisibility];
         return;
     }
 
@@ -6758,6 +7152,7 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
         [self animateSecondaryStripOpening:_textStyleStripView];
     }
     [self layoutOpenTextPopupsWithScreenBounds:screenBounds visibleFlipped:visibleFlipped];
+    [self layoutSizeBadgeWithScreenBounds:screenBounds visibleFlipped:visibleFlipped];
     [self updateKeyLoop];
 }
 
@@ -6819,6 +7214,7 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
         CGRect visibleFlipped = CGRectZero;
         [self computeScreenBounds:&screenBounds visibleFlipped:&visibleFlipped];
         [self layoutSecondaryStrip:_redactionStripView screenBounds:screenBounds visibleFlipped:visibleFlipped];
+        [self layoutSizeBadgeWithScreenBounds:screenBounds visibleFlipped:visibleFlipped];
         [self updateKeyLoop];
         if (_tooltipButton && [_tooltipButton isDescendantOf:_redactionStripView]) {
             if (_tooltipButton.hidden || !_tooltipButton.window) {
@@ -6876,6 +7272,7 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
     _tooltipButton = nil;
     [_tooltipView.layer removeAnimationForKey:SNPMarkupTooltipOpeningKey];
     _tooltipView.hidden = YES;
+    [self syncSizeBadgeVisibility];
 }
 
 - (void)showTooltipText:(NSString *)text forButton:(SNPMarkupIconButton *)button {
@@ -6910,6 +7307,7 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
     _tooltipView.hidden = NO;
     [_tooltipView refreshAppearance];
     [_tooltipView layoutSubtreeIfNeeded];
+    [self syncSizeBadgeVisibility];
     if (opening) {
         CALayer *layer = _tooltipView.layer;
         CGFloat travel = above ? 4.0 : -4.0;
@@ -7008,6 +7406,7 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
         [_selectionPanel makeFirstResponder:fallbackButton];
     }
 
+    [self layoutSizeBadgeWithScreenBounds:screenBounds visibleFlipped:visibleFlipped];
     [self updateKeyLoop];
     [self syncRegionHandles];
     [_selectionPanel invalidateCursorRectsForView:_canvasView];
@@ -7101,6 +7500,7 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
     if (_finished) return;
     [self refreshTextStyleStrip];
     [self syncRegionHandles];
+    [self syncSizeBadgeVisibility];
 }
 
 - (void)markupStateDidChange {
@@ -7112,6 +7512,7 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
     [self refreshTextStyleStrip];
     [self updateKeyLoop];
     [self syncRegionHandles];
+    [self syncSizeBadgeVisibility];
 }
 
 - (BOOL)handleKeyEvent:(NSEvent *)event {
@@ -7379,6 +7780,30 @@ void SNPTestMarkupToolbarOrigin(double screenW, double screenH,
                                                    CGSizeMake(toolbarW, toolbarH));
     *outX = origin.x;
     *outY = origin.y;
+}
+
+bool SNPTestSizeBadgeFrame(double screenW, double screenH,
+                           double visibleX, double visibleY, double visibleW, double visibleH,
+                           double selectionX, double selectionY, double selectionW, double selectionH,
+                           double badgeW, double badgeH,
+                           double avoidX, double avoidY, double avoidW, double avoidH,
+                           double *outX, double *outY, double *outW, double *outH, bool *outInside) {
+    CGRect avoid = CGRectMake(avoidX, avoidY, avoidW, avoidH);
+    const CGRect *avoidPtr = (!CGRectIsEmpty(avoid)) ? &avoid : NULL;
+    NSUInteger avoidCount = avoidPtr ? 1 : 0;
+    BOOL inside = NO;
+    CGRect frame = SNPComputeSizeBadgeFrame(CGRectMake(0, 0, screenW, screenH),
+                                            CGRectMake(visibleX, visibleY, visibleW, visibleH),
+                                            CGRectMake(selectionX, selectionY, selectionW, selectionH),
+                                            CGSizeMake(badgeW, badgeH),
+                                            avoidPtr, avoidCount, &inside);
+    if (CGRectIsEmpty(frame)) return false;
+    *outX = CGRectGetMinX(frame);
+    *outY = CGRectGetMinY(frame);
+    *outW = CGRectGetWidth(frame);
+    *outH = CGRectGetHeight(frame);
+    *outInside = inside ? true : false;
+    return true;
 }
 
 @interface SNPMarkupCanvasView (SNPTestHelpers)
@@ -7826,6 +8251,122 @@ int SNPTestMarkupRegionMove(char *errBuf, size_t errBufSize) {
         [windowCanvas mouseMoved:SNPTestRegionMouse(NSEventTypeMouseMoved, windowCanvas, NSMakePoint(40, 29))];
         if ([activeMarkupController canAdjustRegion] || ![[windowBackdrop snpTestRegionHandles] snpTestAllRegionHintsHidden]) {
             return SNPTestFail(errBuf, errBufSize, "window/menu capture must keep resize handles and highlights hidden");
+        }
+        return 0;
+    } @finally {
+        SNPCancelMarkupEditor();
+    }
+}
+
+int SNPTestMarkupSizeBadge(char *errBuf, size_t errBufSize) {
+    if (!SNPTestSelectionSizeBadge()) {
+        return SNPTestFail(errBuf, errBufSize, "phase 1 selection size badge checks failed");
+    }
+
+    SNPTestRegionPanel *panel = [[SNPTestRegionPanel alloc] initWithContentRect:CGRectMake(0, 0, 400, 300)
+        styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef context = CGBitmapContextCreate(NULL, 800, 600, 8, 0, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    CGContextSetRGBFillColor(context, 0.2, 0.3, 0.4, 1);
+    CGContextFillRect(context, CGRectMake(0, 0, 800, 600));
+    id frozen = CFBridgingRelease(CGBitmapContextCreateImage(context));
+    CGContextRelease(context);
+    CGColorSpaceRelease(space);
+
+    // 1. Mid-screen manual selection: badge stays outside above top-left, updates live on resize,
+    //    and stays visible even while a markup tool is active/dragging.
+    NSDictionary *images = @{@(panel.windowNumber): frozen};
+    CGRect selection = CGRectMake(60, 120, 100, 80); // flipped y = 300 - (120 + 80) = 100, pixels = 200x160
+    if (!SNPShowMarkupEditor(panel, @[], selection, images,
+                             ^(SNPMarkupAction action, CGImageRef image, NSArray *outlines,
+                               NSArray *redactions, NSArray *texts, CGFloat imageShortSide) {
+        (void)action; (void)image; (void)outlines; (void)redactions; (void)texts; (void)imageShortSide;
+    })) {
+        return SNPTestFail(errBuf, errBufSize, "could not open markup editor for size badge test");
+    }
+
+    @try {
+        SNPMarkupController *controller = activeMarkupController;
+        SNPMarkupCanvasView *canvas = panel.contentView.subviews[1];
+        SNPSelectionSizeBadgeView *badge = (SNPSelectionSizeBadgeView *)panel.contentView.subviews[2];
+        if (![badge isKindOfClass:SNPSelectionSizeBadgeView.class]) {
+            return SNPTestFail(errBuf, errBufSize, "size badge subview missing in markup editor");
+        }
+        if (badge.hidden || ![badge.displayText isEqualToString:@"200 \u00D7 160"]) {
+            return SNPTestFail(errBuf, errBufSize, "initial phase 2 badge did not show 200 x 160 before image arrived");
+        }
+        if (CGRectGetMaxY(badge.frame) > CGRectGetMinY(canvas.imageRect)) {
+            return SNPTestFail(errBuf, errBufSize, "mid-screen badge should sit outside above the selection");
+        }
+
+        CGImageRef crop = SNPCopyDetachedRegionImage((__bridge CGImageRef)frozen, CGRectMake(120, 200, 200, 160));
+        SNPSetMarkupImage(crop);
+        CGImageRelease(crop);
+        if (badge.hidden || ![badge.displayText isEqualToString:@"200 \u00D7 160"]) {
+            return SNPTestFail(errBuf, errBufSize, "phase 2 badge did not preserve 200 x 160 after image arrived");
+        }
+
+        // Resize right edge +25pt (+50px) and verify live update during drag and after mouseUp.
+        [canvas mouseDown:SNPTestRegionMouse(NSEventTypeLeftMouseDown, canvas, NSMakePoint(160, 140))];
+        [canvas mouseDragged:SNPTestRegionMouse(NSEventTypeLeftMouseDragged, canvas, NSMakePoint(185, 140))];
+        if (badge.hidden || ![badge.displayText isEqualToString:@"250 \u00D7 160"]) {
+            return SNPTestFail(errBuf, errBufSize, "badge did not update live to 250 x 160 while resizing");
+        }
+        [canvas mouseUp:SNPTestRegionMouse(NSEventTypeLeftMouseUp, canvas, NSMakePoint(185, 140))];
+        if (badge.hidden || ![badge.displayText isEqualToString:@"250 \u00D7 160"]) {
+            return SNPTestFail(errBuf, errBufSize, "badge did not keep 250 x 160 after committing resize");
+        }
+
+        // Outside badge remains visible while dragging a rectangle annotation.
+        [controller snpTestSetActiveTool:SNPMarkupToolRectangle];
+        [canvas mouseDown:SNPTestRegionMouse(NSEventTypeLeftMouseDown, canvas, NSMakePoint(80, 120))];
+        [canvas mouseDragged:SNPTestRegionMouse(NSEventTypeLeftMouseDragged, canvas, NSMakePoint(140, 160))];
+        if (badge.hidden) {
+            return SNPTestFail(errBuf, errBufSize, "outside size badge should stay visible while drawing markup");
+        }
+        [canvas mouseUp:SNPTestRegionMouse(NSEventTypeLeftMouseUp, canvas, NSMakePoint(140, 160))];
+    } @finally {
+        SNPCancelMarkupEditor();
+    }
+
+    // 2. Fullscreen selection forces badge inside top-left: stays visible at rest, hides during markup drag,
+    //    and reappears when drag ends.
+    CGRect fullscreen = CGRectMake(0, 0, 400, 300);
+    if (!SNPShowMarkupEditor(panel, @[], fullscreen, images,
+                             ^(SNPMarkupAction action, CGImageRef image, NSArray *outlines,
+                               NSArray *redactions, NSArray *texts, CGFloat imageShortSide) {
+        (void)action; (void)image; (void)outlines; (void)redactions; (void)texts; (void)imageShortSide;
+    })) {
+        return SNPTestFail(errBuf, errBufSize, "could not open fullscreen markup editor for size badge test");
+    }
+
+    @try {
+        SNPMarkupController *controller = activeMarkupController;
+        SNPMarkupCanvasView *canvas = panel.contentView.subviews[1];
+        SNPSelectionSizeBadgeView *badge = (SNPSelectionSizeBadgeView *)panel.contentView.subviews[2];
+        CGImageRef crop = SNPCopyDetachedRegionImage((__bridge CGImageRef)frozen, CGRectMake(0, 0, 800, 600));
+        SNPSetMarkupImage(crop);
+        CGImageRelease(crop);
+
+        if (badge.hidden || ![badge.displayText isEqualToString:@"800 \u00D7 600"]) {
+            return SNPTestFail(errBuf, errBufSize, "fullscreen badge did not show 800 x 600");
+        }
+        if (!CGRectContainsRect(canvas.imageRect, badge.frame)) {
+            return SNPTestFail(errBuf, errBufSize, "fullscreen badge should fall back inside the selection");
+        }
+
+        [controller snpTestSetActiveTool:SNPMarkupToolRectangle];
+        if (badge.hidden) {
+            return SNPTestFail(errBuf, errBufSize, "fullscreen badge should stay visible before drawing begins");
+        }
+        [canvas mouseDown:SNPTestRegionMouse(NSEventTypeLeftMouseDown, canvas, NSMakePoint(40, 40))];
+        if (!badge.hidden) {
+            return SNPTestFail(errBuf, errBufSize, "inside-selection badge did not hide while drawing markup");
+        }
+        [canvas mouseDragged:SNPTestRegionMouse(NSEventTypeLeftMouseDragged, canvas, NSMakePoint(120, 120))];
+        [canvas mouseUp:SNPTestRegionMouse(NSEventTypeLeftMouseUp, canvas, NSMakePoint(120, 120))];
+        if (badge.hidden) {
+            return SNPTestFail(errBuf, errBufSize, "inside-selection badge did not reappear after drawing ended");
         }
         return 0;
     } @finally {

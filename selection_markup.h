@@ -11,8 +11,34 @@
 - (void)updateForSelectionRect:(CGRect)rect appearance:(NSAppearance *)appearance scale:(CGFloat)scale;
 @end
 
+@interface SNPMarkupFloatingSurfaceView : NSView
+- (void)refreshAppearance;
+@end
+
+// Shared frosted-glass pixel dimension badge used in both selection and markup phases.
+@interface SNPSelectionSizeBadgeView : SNPMarkupFloatingSurfaceView
+@property (nonatomic, readonly) NSInteger pixelWidth;
+@property (nonatomic, readonly) NSInteger pixelHeight;
+@property (nonatomic, readonly, copy) NSString *displayText;
+- (NSSize)updatePixelWidth:(NSInteger)width height:(NSInteger)height;
+@end
+
+CGRect SNPSelectionPixelRectForRegion(CGRect region,
+                                      CGSize viewSize,
+                                      CGSize sourcePixelSize,
+                                      CGFloat fallbackScale);
+
+CGRect SNPComputeSizeBadgeFrame(CGRect screenBounds,
+                                CGRect visibleFlipped,
+                                CGRect selectionRect,
+                                CGSize badgeSize,
+                                const CGRect *avoidRects,
+                                NSUInteger avoidCount,
+                                BOOL *outInsideSelection);
+
 #ifdef SNP_ENABLE_TEST_SUPPORT
 bool SNPTestInitialRegionHandles(void);
+bool SNPTestSelectionSizeBadge(void);
 #endif
 
 typedef NS_ENUM(NSInteger, SNPMarkupShape) {
