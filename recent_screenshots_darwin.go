@@ -889,6 +889,7 @@ func (a *snipTick) saveRecentCapture(item *recentCaptureItem, frameNow time.Time
 	}
 
 	configured := a.prefs.ScreenshotSaveFolder
+	format := a.prefs.ScreenshotSaveFormat
 	capturedAt := item.record.CapturedAt
 	parent := a.settings
 	pendingPNG := item.pendingPNG
@@ -907,14 +908,10 @@ func (a *snipTick) saveRecentCapture(item *recentCaptureItem, frameNow time.Time
 		}
 		var path string
 		if err == nil {
-			options := saveScreenshotDialogOptions(configured, capturedAt, parent)
-			path, err = mygo.Dialog.Save(options)
-			if err == nil && path != "" {
-				err = writeScreenshotPNG(path, data)
-			}
+			path, err = saveScreenshot(configured, format, capturedAt, parent, data)
 		}
 		if err != nil {
-			log.Printf("recent captures: save PNG %s: %v", itemID, err)
+			log.Printf("recent captures: save %s: %v", itemID, err)
 		}
 		mygo.RunOnMain(func() {
 			r.savingID = ""
@@ -1049,7 +1046,7 @@ func (a *snipTick) buildRecentLightboxState(item *recentCaptureItem, idx int, no
 		CopyState: C.SNPRecentActionIdle,
 		CopyLabel: localized("Copy Image"),
 		SaveState: C.SNPRecentActionIdle,
-		SaveLabel: localized("Save PNG"),
+		SaveLabel: localized("Save Screenshot"),
 	}
 	if now.IsZero() {
 		now = time.Now()
@@ -1541,7 +1538,7 @@ func (a *snipTick) recentGridTile(c *ui.Context, p dsPalette, item *recentCaptur
 	dsContextMenu(c, card, func(menu *ui.Menu) {
 		copyChosen := dsContextMenuItem(menu, localized("Copy Image"), iconCopy, p.textSecondary).
 			Shortcut(ui.Cmd, ui.KeyC).Disabled(item.deleting || r.copyingID != "").Chosen()
-		saveChosen := dsContextMenuItem(menu, localized("Save PNG"), iconSave, p.textSecondary).
+		saveChosen := dsContextMenuItem(menu, localized("Save Screenshot"), iconSave, p.textSecondary).
 			Shortcut(ui.Cmd, ui.KeyS).Disabled(item.deleting || r.savingID != "" || a.capturing).Chosen()
 		menu.Separator()
 		deleteChosen := dsContextMenuItem(menu, localized("Delete"), iconClose, p.danger).Danger().

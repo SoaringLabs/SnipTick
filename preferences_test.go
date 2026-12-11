@@ -69,6 +69,7 @@ func TestPreferencesRoundTrip(t *testing.T) {
 	want.CaptureSound = false
 	want.Appearance = appearanceDark
 	want.ScreenshotSaveFolder = filepath.Join(t.TempDir(), "截图 Archives")
+	want.ScreenshotSaveFormat = screenshotFormatWebP
 	want.ActiveAIConnection = "test"
 	want.AIConnections = []aiConnection{{ID: "test", Name: "Service", Protocol: aiCompletions, Endpoint: "https://example.test/v1", Model: "vision-mini"}}
 	if err := savePreferences(path, want); err != nil {
@@ -119,8 +120,25 @@ func TestPreferencesKeepShortcutFromOldResultModes(t *testing.T) {
 	if got.ScreenshotSaveFolder != "" {
 		t.Fatalf("legacy preferences should use the default save folder, got %q", got.ScreenshotSaveFolder)
 	}
+	if got.ScreenshotSaveFormat != screenshotFormatPNG {
+		t.Fatalf("legacy preferences should save PNG by default, got %q", got.ScreenshotSaveFormat)
+	}
 	if got.Appearance != appearanceSystem {
 		t.Fatalf("legacy preferences should follow the system appearance, got %q", got.Appearance)
+	}
+}
+
+func TestUnsupportedScreenshotSaveFormatFallsBackToPNG(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "preferences.json")
+	prefs := defaultPreferences()
+	prefs.ScreenshotSaveFormat = "unsupported"
+	prefs.CaptureSound = false
+	if err := savePreferences(path, prefs); err != nil {
+		t.Fatal(err)
+	}
+	got, err := loadPreferences(path)
+	if err != nil || got.ScreenshotSaveFormat != screenshotFormatPNG || got.CaptureSound {
+		t.Fatalf("invalid format should fall back to PNG and keep other preferences: %+v, %v", got, err)
 	}
 }
 

@@ -394,7 +394,7 @@ func TestRecentCaptureContextMenuEntranceRespectsReduceMotion(t *testing.T) {
 func TestRecentCaptureContextMenuRowsMatchSelect(t *testing.T) {
 	now := time.Date(2026, time.December, 9, 16, 42, 0, 0, time.UTC)
 	options := ui.TesterOptions{Now: now, Preferences: ui.Preferences{ReduceMotion: true}}
-	labels := []string{localized("Copy Image"), localized("Save PNG")}
+	labels := []string{localized("Copy Image"), localized("Save Screenshot")}
 	selected := labels[0]
 	selectView := ui.NewTesterWith(func(c *ui.Context) {
 		applySnipTickTheme(c)
@@ -644,7 +644,7 @@ func TestRecentCapturesUIGrid4x3AndDockedFooter(t *testing.T) {
 			}
 		}
 	}
-	for _, label := range []string{"Preview", "Save PNG", "Copy Image"} {
+	for _, label := range []string{"Preview", "Save Screenshot", "Copy Image"} {
 		if _, found := view.AccessByRole(ui.RoleButton, localized(label)); found {
 			t.Fatalf("unexpected docked footer action %q", label)
 		}
@@ -771,10 +771,10 @@ func TestRecentCapturesUIKeyboardNavigationLiveColumnsPreviewAndActions(t *testi
 	// Context actions operate on the right-clicked capture, including when it is not selected.
 	tile2 := tiles[2].Bounds
 	view.RightClickAt(tile2.X+tile2.W/2, tile2.Y+tile2.H/2)
-	if got := view.Menu(); !slices.Equal(got, []string{localized("Copy Image"), localized("Save PNG"), "-", localized("Delete")}) {
+	if got := view.Menu(); !slices.Equal(got, []string{localized("Copy Image"), localized("Save Screenshot"), "-", localized("Delete")}) {
 		t.Fatalf("unexpected capture menu: %v", got)
 	}
-	if err := view.ChooseMenuItem(localized("Save PNG")); err != nil {
+	if err := view.ChooseMenuItem(localized("Save Screenshot")); err != nil {
 		t.Fatal(err)
 	}
 	if a.recent.selectedIndex() != 2 || !bytes.Equal(savedBytes, a.recent.items[2].pendingPNG) {
@@ -990,7 +990,7 @@ func TestRecentCapturesLightboxSteppingActionsAndFocusReturn(t *testing.T) {
 		t.Fatal("stepping past last capture should be a no-op")
 	}
 
-	// Step Prev (-1) twice to index 2, then run Copy Image and Save PNG from inside the lightbox.
+	// Step Prev (-1) twice to index 2, then run Copy Image and Save Screenshot from inside the lightbox.
 	a.stepRecentLightbox(-1)
 	a.stepRecentLightbox(-1)
 	if a.recent.viewingID != a.recent.items[2].record.ID || a.recent.selectedIndex() != 2 {
@@ -1095,7 +1095,7 @@ func TestRecentCapturesZhHansLocalizationStrings(t *testing.T) {
 		"Cleared daily at midnight":      "每天 0 点清空",
 		"%d / %d":                        "第 %d / %d 张",
 		"Latest":                         "最新",
-		"Save PNG":                       "保存 PNG",
+		"Save Screenshot":                "保存截图",
 		"Copy Image":                     "复制图片",
 		"No Screenshots Yet":             "今天还没有截图",
 		"Loading screenshots…":           "正在加载最近截图…",

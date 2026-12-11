@@ -1046,10 +1046,10 @@ func (a *snipTick) previewCopyButton(c *ui.Context, item *previewItem, p preview
 }
 
 func (a *snipTick) previewSaveButton(c *ui.Context, item *previewItem, p previewPalette, accent ui.Color) {
-	saveLabel := localized("Save Screenshot as PNG")
+	saveLabel := localized("Save Screenshot")
 	button := previewActionButton(c, previewSaveWidth).
 		Tooltip(saveLabel).
-		Disabled(a.previews.saving != nil || a.previews.systemAction != nil || len(item.png) == 0).
+		Disabled(a.previews.saving != nil || a.recent.savingID != "" || a.previews.systemAction != nil || len(item.png) == 0).
 		OnClick(func() { a.previews.save(a, item) })
 
 	bg, fg := previewActionColors(button, p, accent)

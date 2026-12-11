@@ -88,6 +88,13 @@ const (
 	appearanceDark   appearanceMode = "dark"
 )
 
+const (
+	screenshotFormatPNG  = "PNG"
+	screenshotFormatJPEG = "JPEG"
+	screenshotFormatTIFF = "TIFF"
+	screenshotFormatWebP = "WebP"
+)
+
 type preferences struct {
 	Shortcut             shortcut       `json:"shortcut"`
 	PendingShortcut      *shortcut      `json:"pending_shortcut,omitempty"`
@@ -95,6 +102,7 @@ type preferences struct {
 	Appearance           appearanceMode `json:"appearance,omitempty"`
 	AIRedaction          bool           `json:"ai_redaction"`
 	ScreenshotSaveFolder string         `json:"screenshot_save_folder,omitempty"`
+	ScreenshotSaveFormat string         `json:"screenshot_save_format,omitempty"`
 	AIConnections        []aiConnection `json:"ai_connections,omitempty"`
 	ActiveAIConnection   string         `json:"active_ai_connection,omitempty"`
 	AISelectionRequired  bool           `json:"ai_selection_required,omitempty"`
@@ -108,7 +116,12 @@ func (p preferences) selectedShortcut() shortcut {
 }
 
 func defaultPreferences() preferences {
-	return preferences{Shortcut: defaultScreenshotShortcut(), CaptureSound: true, AIRedaction: true}
+	return preferences{
+		Shortcut:             defaultScreenshotShortcut(),
+		CaptureSound:         true,
+		AIRedaction:          true,
+		ScreenshotSaveFormat: screenshotFormatPNG,
+	}
 }
 
 func preferencesPath() (string, error) {
@@ -149,6 +162,11 @@ func loadPreferences(path string) (preferences, error) {
 	case appearanceLight, appearanceDark:
 	default:
 		prefs.Appearance = appearanceSystem
+	}
+	switch prefs.ScreenshotSaveFormat {
+	case screenshotFormatJPEG, screenshotFormatTIFF, screenshotFormatWebP:
+	default:
+		prefs.ScreenshotSaveFormat = screenshotFormatPNG
 	}
 	return prefs, nil
 }
