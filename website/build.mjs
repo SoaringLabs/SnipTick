@@ -171,6 +171,7 @@ for (const { template, isHome, pages } of routeGroups) {
           ...locale.demo,
           copied: locale.homebrewCopied,
           copyFailed: locale.homebrewCopyFailed,
+          systemFont: locale.systemFontLabel,
         })}</script>\n<script src="${demoPath}" defer></script>\n<script src="/homebrew.js" defer></script>`
         : '',
     });
