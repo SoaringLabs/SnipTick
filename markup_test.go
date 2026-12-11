@@ -548,6 +548,16 @@ func TestFontPickerPlacementPrefersOutsideSelectionAndClampsFullscreen(t *testin
 	}
 }
 
+func TestNativeMarkupRegionMoveUsesFinalCrop(t *testing.T) {
+	var failure string
+	runOnMainThread(func() {
+		failure = testMarkupRegionMove()
+	})
+	if failure != "" {
+		t.Fatal(failure)
+	}
+}
+
 func TestNativeTextMarkupInteractionsKeyRoutingAndChronologicalUndo(t *testing.T) {
 	var msg string
 	var ok bool

@@ -431,6 +431,14 @@ func testFontPickerPlacement(screenW, screenH, selX, selY, selW, selH, stripX, s
 	return float64(cx), float64(cy), float64(cw), float64(ch), ok
 }
 
+func testMarkupRegionMove() string {
+	buf := make([]C.char, 512)
+	if C.SNPTestMarkupRegionMove(unsafe.SliceData(buf), C.size_t(len(buf))) == 0 {
+		return ""
+	}
+	return C.GoString(unsafe.SliceData(buf))
+}
+
 func testTextMarkupInteractions() (string, bool) {
 	buf := make([]C.char, 512)
 	rc := C.SNPTestTextMarkupInteractions(unsafe.SliceData(buf), C.size_t(len(buf)))

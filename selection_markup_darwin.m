@@ -1013,19 +1013,396 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
 - (BOOL)isOpaque { return NO; }
 @end
 
+typedef NS_OPTIONS(NSUInteger, SNPMarkupResizeEdges) {
+    SNPMarkupResizeNone   = 0,
+    SNPMarkupResizeLeft   = 1 << 0,
+    SNPMarkupResizeRight  = 1 << 1,
+    SNPMarkupResizeTop    = 1 << 2,
+    SNPMarkupResizeBottom = 1 << 3,
+};
+
+static const CGFloat SNPRegionHandleOutset = 2.0;
+static const CGFloat SNPRegionHandleThickness = 4.0;
+static const CGFloat SNPRegionHandleHighContrastThickness = 4.4;
+static const CGFloat SNPRegionHandleActiveThickness = 4.6;
+static const CGFloat SNPRegionHandleHighContrastActiveThickness = 4.8;
+static const CGFloat SNPRegionHandleCoreWidth = 2.2;
+static const CGFloat SNPRegionHandleActiveCoreWidth = 2.6;
+static const CGFloat SNPRegionHandleCornerArmLength = 12.0;
+static const CGFloat SNPRegionHandleCornerMinArmLength = 1.5;
+static const CGFloat SNPRegionHandleCornerShrinkThreshold = 24.0;
+static const CGFloat SNPRegionHandleMidLength = 18.0;
+static const CGFloat SNPRegionHandleMidMinSpan = 48.0;
+static const CGFloat SNPRegionEdgeHighlightThickness = 2.5;
+static const CGFloat SNPRegionEdgeHighlightActiveThickness = 3.0;
+static const float   SNPRegionHandleDimmedOpacity = 0.28f;
+static NSString *const SNPRegionGripHoverAnimation = @"SnipTickRegionGripHover";
+static NSString *const SNPRegionEdgeHoverAnimation = @"SnipTickRegionEdgeHover";
+
+static const SNPMarkupResizeEdges SNPRegionEdgeFlags[] = {
+    SNPMarkupResizeLeft, SNPMarkupResizeRight, SNPMarkupResizeTop, SNPMarkupResizeBottom,
+};
+
+static const SNPMarkupResizeEdges SNPRegionCornerFlags[] = {
+    SNPMarkupResizeTop | SNPMarkupResizeLeft,
+    SNPMarkupResizeTop | SNPMarkupResizeRight,
+    SNPMarkupResizeBottom | SNPMarkupResizeLeft,
+    SNPMarkupResizeBottom | SNPMarkupResizeRight,
+};
+
+static CGPathRef SNPCreateRegionCornerPath(NSUInteger cornerIndex, CGFloat armX, CGFloat armY) {
+    CGMutablePathRef path = CGPathCreateMutable();
+    switch (cornerIndex) {
+        case 0: // Top-Left in unflipped coords: elbow at (0, armY)
+            CGPathMoveToPoint(path, NULL, 0.0, 0.0);
+            CGPathAddLineToPoint(path, NULL, 0.0, armY);
+            CGPathAddLineToPoint(path, NULL, armX, armY);
+            break;
+        case 1: // Top-Right in unflipped coords: elbow at (armX, armY)
+            CGPathMoveToPoint(path, NULL, 0.0, armY);
+            CGPathAddLineToPoint(path, NULL, armX, armY);
+            CGPathAddLineToPoint(path, NULL, armX, 0.0);
+            break;
+        case 2: // Bottom-Left in unflipped coords: elbow at (0, 0)
+            CGPathMoveToPoint(path, NULL, 0.0, armY);
+            CGPathAddLineToPoint(path, NULL, 0.0, 0.0);
+            CGPathAddLineToPoint(path, NULL, armX, 0.0);
+            break;
+        default: // Bottom-Right in unflipped coords: elbow at (armX, 0)
+            CGPathMoveToPoint(path, NULL, 0.0, 0.0);
+            CGPathAddLineToPoint(path, NULL, armX, 0.0);
+            CGPathAddLineToPoint(path, NULL, armX, armY);
+            break;
+    }
+    return path;
+}
+
+@interface SNPRegionHandlesLayer ()
+- (void)setHighlightedEdges:(SNPMarkupResizeEdges)edges dragging:(BOOL)dragging;
+@end
+
+@implementation SNPRegionHandlesLayer {
+    CALayer *_edgeHighlights[4];     // Left, right, top, bottom.
+    CALayer *_edgeHandles[4];
+    CAShapeLayer *_cornerHandles[4]; // Top left, top right, bottom left, bottom right.
+    CAShapeLayer *_cornerHandleCores[4];
+    CGRect _selectionRect;
+    CGRect _viewport;
+    NSAppearance *_appearance;
+    CGColorRef _accentColor;
+    CGColorRef _accentActiveColor;
+    BOOL _highContrast;
+    SNPMarkupResizeEdges _regionHighlightedEdges;
+    BOOL _regionDragging;
+    CGSize _cachedCornerArmSize;
+}
+
+- (instancetype)init {
+    self = [super init];
+    if (!self) return nil;
+    self.hidden = YES;
+
+    CGColorRef blackShadow = NSColor.blackColor.CGColor;
+    CGColorRef whiteCore = [NSColor colorWithWhite:1.0 alpha:0.98].CGColor;
+
+    for (NSUInteger i = 0; i < 4; i++) {
+        CALayer *highlight = [CALayer layer];
+        highlight.hidden = YES;
+        highlight.cornerRadius = 0.5;
+        highlight.shadowColor = blackShadow;
+        highlight.shadowOffset = CGSizeZero;
+        highlight.shadowRadius = 2.0;
+        [self addSublayer:highlight];
+        _edgeHighlights[i] = highlight;
+    }
+
+    for (NSUInteger i = 0; i < 4; i++) {
+        CAShapeLayer *outer = [CAShapeLayer layer];
+        outer.hidden = YES;
+        outer.fillColor = nil;
+        outer.lineCap = kCALineCapRound;
+        outer.lineJoin = kCALineJoinRound;
+        outer.masksToBounds = NO;
+        outer.shadowColor = blackShadow;
+        outer.shadowOffset = CGSizeMake(0.0, -0.5);
+        outer.shadowRadius = 2.0;
+
+        CAShapeLayer *core = [CAShapeLayer layer];
+        core.fillColor = nil;
+        core.strokeColor = whiteCore;
+        core.lineCap = kCALineCapRound;
+        core.lineJoin = kCALineJoinRound;
+        core.masksToBounds = NO;
+        [outer addSublayer:core];
+
+        [self addSublayer:outer];
+        _cornerHandles[i] = outer;
+        _cornerHandleCores[i] = core;
+    }
+
+    for (NSUInteger i = 0; i < 4; i++) {
+        CALayer *capsule = [CALayer layer];
+        capsule.hidden = YES;
+        capsule.backgroundColor = whiteCore;
+        capsule.shadowColor = blackShadow;
+        capsule.shadowOffset = CGSizeMake(0.0, -0.5);
+        capsule.shadowRadius = 2.0;
+        [self addSublayer:capsule];
+        _edgeHandles[i] = capsule;
+    }
+
+    return self;
+}
+
+- (void)dealloc {
+    if (_accentColor) CGColorRelease(_accentColor);
+    if (_accentActiveColor) CGColorRelease(_accentActiveColor);
+}
+
+- (void)updateForSelectionRect:(CGRect)rect appearance:(NSAppearance *)appearance scale:(CGFloat)scale {
+    BOOL appearanceChanged = _appearance != appearance || !_accentColor;
+    BOOL highContrast = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast;
+    if (CGRectEqualToRect(_selectionRect, rect) && CGRectEqualToRect(_viewport, self.bounds) &&
+        !appearanceChanged && _highContrast == highContrast && self.contentsScale == scale) {
+        return;
+    }
+
+    _selectionRect = rect;
+    _viewport = self.bounds;
+    _highContrast = highContrast;
+    if (appearanceChanged) {
+        _appearance = appearance;
+        CGColorRef accent = CGColorRetain(SNPMarkupFrameAccent(appearance).CGColor);
+        CGColorRef active = CGColorRetain(SNPMarkupAccentPressedInkColor(appearance).CGColor);
+        if (_accentColor) CGColorRelease(_accentColor);
+        if (_accentActiveColor) CGColorRelease(_accentActiveColor);
+        _accentColor = accent;
+        _accentActiveColor = active;
+    }
+
+    if (self.contentsScale != scale) {
+        self.contentsScale = scale;
+        for (NSUInteger i = 0; i < 4; i++) {
+            _edgeHighlights[i].contentsScale = scale;
+            _cornerHandles[i].contentsScale = scale;
+            _cornerHandleCores[i].contentsScale = scale;
+            _edgeHandles[i].contentsScale = scale;
+        }
+    }
+    [self layoutRegionHandles];
+}
+
+- (void)setHighlightedEdges:(SNPMarkupResizeEdges)edges dragging:(BOOL)dragging {
+    if (_regionHighlightedEdges == edges && _regionDragging == dragging) return;
+    SNPMarkupResizeEdges previous = _regionHighlightedEdges;
+    BOOL wasDragging = _regionDragging;
+    _regionHighlightedEdges = edges;
+    _regionDragging = dragging;
+    [self layoutRegionHandles];
+
+    BOOL animateHover = !self.hidden && !dragging && !wasDragging &&
+        !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+    for (NSUInteger i = 0; i < 4; i++) {
+        // Leave any shared edge's fade intact when moving between an edge and its corner.
+        if (!(edges & SNPRegionEdgeFlags[i]) || !animateHover) {
+            [_edgeHighlights[i] removeAnimationForKey:SNPRegionEdgeHoverAnimation];
+        } else if (!(previous & SNPRegionEdgeFlags[i])) {
+            CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
+            fade.fromValue = @0.0;
+            fade.toValue = @1.0;
+            fade.duration = 0.12;
+            fade.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+            [_edgeHighlights[i] addAnimation:fade forKey:SNPRegionEdgeHoverAnimation];
+        }
+
+        [_cornerHandles[i] removeAnimationForKey:SNPRegionGripHoverAnimation];
+        [_edgeHandles[i] removeAnimationForKey:SNPRegionGripHoverAnimation];
+        if (!animateHover || edges == previous) continue;
+
+        CALayer *grip = nil;
+        if (edges == SNPRegionCornerFlags[i]) grip = _cornerHandles[i];
+        else if (edges == SNPRegionEdgeFlags[i]) grip = _edgeHandles[i];
+        if (!grip || grip.hidden) continue;
+
+        CAKeyframeAnimation *bounce = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];
+        bounce.values = @[@0.9, @1.035, @1.0];
+        bounce.keyTimes = @[@0.0, @0.65, @1.0];
+        bounce.duration = 0.15;
+        bounce.timingFunctions = @[
+            [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut],
+            [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut],
+        ];
+        [grip addAnimation:bounce forKey:SNPRegionGripHoverAnimation];
+    }
+}
+
+- (void)layoutRegionHandles {
+    if (CGRectIsEmpty(_selectionRect)) {
+        self.hidden = YES;
+        for (NSUInteger i = 0; i < 4; i++) {
+            _edgeHighlights[i].hidden = YES;
+            _cornerHandles[i].hidden = YES;
+            _edgeHandles[i].hidden = YES;
+        }
+        return;
+    }
+
+    self.hidden = NO;
+    BOOL dark = SNPMarkupIsDarkAppearance(_appearance);
+    BOOL highContrast = _highContrast;
+    CGFloat left = CGRectGetMinX(_selectionRect);
+    CGFloat right = CGRectGetMaxX(_selectionRect);
+    CGFloat bottom = CGRectGetMinY(_selectionRect);
+    CGFloat top = CGRectGetMaxY(_selectionRect);
+    CGFloat width = CGRectGetWidth(_selectionRect);
+    CGFloat height = CGRectGetHeight(_selectionRect);
+    CGFloat midX = CGRectGetMidX(_selectionRect);
+    CGFloat midY = CGRectGetMidY(_selectionRect);
+    // Bring the grips into view where the selection meets a display edge.
+    CGRect bounds = self.bounds;
+    CGFloat insetX = MIN(1.0, width / 5.0), insetY = MIN(1.0, height / 5.0);
+    CGFloat leftGrip = MAX(left - SNPRegionHandleOutset, CGRectGetMinX(bounds) + insetX);
+    CGFloat rightGrip = MIN(right + SNPRegionHandleOutset, CGRectGetMaxX(bounds) - insetX);
+    CGFloat topGrip = MIN(top + SNPRegionHandleOutset, CGRectGetMaxY(bounds) - insetY);
+    CGFloat bottomGrip = MAX(bottom - SNPRegionHandleOutset, CGRectGetMinY(bounds) + insetY);
+
+    SNPMarkupResizeEdges hl = _regionHighlightedEdges;
+    BOOL dragging = _regionDragging;
+    BOOL isCornerTarget = ((hl & (SNPMarkupResizeLeft | SNPMarkupResizeRight)) != 0) &&
+                          ((hl & (SNPMarkupResizeTop | SNPMarkupResizeBottom)) != 0);
+    BOOL isEdgeTarget = (hl != SNPMarkupResizeNone) && !isCornerTarget;
+
+    // 1. Edge highlight bars along hovered/dragged side(s).
+    CGFloat inward = highContrast ? 1.0 : 0.5;
+    CGFloat barThick = (dragging || highContrast) ? SNPRegionEdgeHighlightActiveThickness : SNPRegionEdgeHighlightThickness;
+    CGFloat outward = barThick - inward;
+    CGFloat extLeft = (hl & SNPMarkupResizeLeft) ? outward : inward;
+    CGFloat extRight = (hl & SNPMarkupResizeRight) ? outward : inward;
+    CGFloat extTop = (hl & SNPMarkupResizeTop) ? outward : inward;
+    CGFloat extBottom = (hl & SNPMarkupResizeBottom) ? outward : inward;
+
+    const CGRect edgeHighlightFrames[4] = {
+        CGRectMake(left - outward, bottom - extBottom, barThick, height + extBottom + extTop),
+        CGRectMake(right - inward, bottom - extBottom, barThick, height + extBottom + extTop),
+        CGRectMake(left - extLeft, top - inward, width + extLeft + extRight, barThick),
+        CGRectMake(left - extLeft, bottom - outward, width + extLeft + extRight, barThick),
+    };
+    CGColorRef edgeHighlightColor = dragging ? _accentActiveColor : _accentColor;
+    float edgeHighlightShadow = dark ? 0.52f : 0.35f;
+    for (NSUInteger i = 0; i < 4; i++) {
+        BOOL active = (hl & SNPRegionEdgeFlags[i]) != 0;
+        _edgeHighlights[i].hidden = !active;
+        if (active) {
+            _edgeHighlights[i].frame = edgeHighlightFrames[i];
+            _edgeHighlights[i].backgroundColor = edgeHighlightColor;
+            _edgeHighlights[i].shadowOpacity = edgeHighlightShadow;
+        }
+    }
+
+    // 2. Four short L-shaped corner brackets outside the frame, shortened below 24pt.
+    CGFloat armX = (width < SNPRegionHandleCornerShrinkThreshold)
+        ? MAX(SNPRegionHandleCornerMinArmLength, MIN(SNPRegionHandleCornerArmLength, width * 0.5 - 0.5))
+        : SNPRegionHandleCornerArmLength;
+    CGFloat armY = (height < SNPRegionHandleCornerShrinkThreshold)
+        ? MAX(SNPRegionHandleCornerMinArmLength, MIN(SNPRegionHandleCornerArmLength, height * 0.5 - 0.5))
+        : SNPRegionHandleCornerArmLength;
+    BOOL rebuildPaths = fabs(armX - _cachedCornerArmSize.width) > 0.001 ||
+                        fabs(armY - _cachedCornerArmSize.height) > 0.001;
+    if (rebuildPaths) {
+        _cachedCornerArmSize = CGSizeMake(armX, armY);
+    }
+
+    const CGRect cornerFrames[4] = {
+        CGRectMake(leftGrip, topGrip - armY, armX, armY),
+        CGRectMake(rightGrip - armX, topGrip - armY, armX, armY),
+        CGRectMake(leftGrip, bottomGrip, armX, armY),
+        CGRectMake(rightGrip - armX, bottomGrip, armX, armY),
+    };
+    CGFloat restingThickness = highContrast ? SNPRegionHandleHighContrastThickness : SNPRegionHandleThickness;
+    CGFloat activeThickness = highContrast ? SNPRegionHandleHighContrastActiveThickness : SNPRegionHandleActiveThickness;
+
+    for (NSUInteger i = 0; i < 4; i++) {
+        CAShapeLayer *outer = _cornerHandles[i];
+        CAShapeLayer *core = _cornerHandleCores[i];
+        BOOL active = isCornerTarget && (hl == SNPRegionCornerFlags[i]);
+        outer.hidden = NO;
+        outer.frame = cornerFrames[i];
+        core.frame = outer.bounds;
+        if (rebuildPaths) {
+            CGPathRef path = SNPCreateRegionCornerPath(i, armX, armY);
+            outer.path = path;
+            core.path = path;
+            CGPathRelease(path);
+        }
+        outer.lineWidth = active ? activeThickness : restingThickness;
+        core.lineWidth = active ? SNPRegionHandleActiveCoreWidth : SNPRegionHandleCoreWidth;
+        outer.strokeColor = (active && dragging) ? _accentActiveColor : _accentColor;
+        outer.opacity = dragging ? (active ? 1.0f : SNPRegionHandleDimmedOpacity) : 1.0f;
+        outer.shadowOpacity = active ? 0.55f : 0.42f;
+    }
+
+    // 3. Four short mid-edge capsules, omitted on edges shorter than 48pt.
+    BOOL showVerticalMid = (height >= SNPRegionHandleMidMinSpan);
+    BOOL showHorizontalMid = (width >= SNPRegionHandleMidMinSpan);
+    const BOOL showMid[4] = { showVerticalMid, showVerticalMid, showHorizontalMid, showHorizontalMid };
+
+    for (NSUInteger i = 0; i < 4; i++) {
+        CALayer *capsule = _edgeHandles[i];
+        if (!showMid[i]) {
+            capsule.hidden = YES;
+            continue;
+        }
+        BOOL active = isEdgeTarget && (hl == SNPRegionEdgeFlags[i]);
+        CGFloat thick = active ? activeThickness : restingThickness;
+        CGFloat halfThick = thick * 0.5;
+        CGFloat halfLen = SNPRegionHandleMidLength * 0.5;
+        CGRect frame;
+        switch (i) {
+            case 0: // Left
+                frame = CGRectMake(leftGrip - halfThick, midY - halfLen, thick, SNPRegionHandleMidLength);
+                break;
+            case 1: // Right
+                frame = CGRectMake(rightGrip - halfThick, midY - halfLen, thick, SNPRegionHandleMidLength);
+                break;
+            case 2: // Top
+                frame = CGRectMake(midX - halfLen, topGrip - halfThick, SNPRegionHandleMidLength, thick);
+                break;
+            default: // Bottom
+                frame = CGRectMake(midX - halfLen, bottomGrip - halfThick, SNPRegionHandleMidLength, thick);
+                break;
+        }
+        capsule.hidden = NO;
+        capsule.frame = frame;
+        capsule.cornerRadius = halfThick;
+        capsule.borderWidth = active ? 1.0 : (highContrast ? 1.0 : 0.8);
+        capsule.borderColor = (active && dragging) ? _accentActiveColor : _accentColor;
+        capsule.opacity = dragging ? (active ? 1.0f : SNPRegionHandleDimmedOpacity) : 1.0f;
+        capsule.shadowOpacity = active ? 0.55f : 0.42f;
+    }
+}
+
+@end
+
 @interface SNPMarkupBackdropView : NSView
+- (void)setFrozenImage:(id)image;
 - (void)configureWithImage:(CGImageRef)image imageRectInParent:(CGRect)imageRect parentView:(NSView *)parentView scale:(CGFloat)scale;
+- (void)setRegionHandlesVisible:(BOOL)visible
+               highlightedEdges:(SNPMarkupResizeEdges)highlightedEdges
+                       dragging:(BOOL)dragging;
 - (void)refreshAppearance;
 - (void)clearImage;
 @end
 
 @implementation SNPMarkupBackdropView {
+    CALayer *_frozenLayer;
     CALayer *_shade[4];
     CALayer *_imageLayer;
     CALayer *_shadowOutline;
     CALayer *_accentOutline;
+    SNPRegionHandlesLayer *_regionHandles;
     CGRect _imageRect;
     CGColorRef _accentColor;
+    BOOL _regionHandlesVisible;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -1057,6 +1434,9 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
     _accentOutline = [CALayer layer];
     [root addSublayer:_accentOutline];
 
+    _regionHandles = [SNPRegionHandlesLayer layer];
+    [root addSublayer:_regionHandles];
+
     [self refreshAppearance];
     return self;
 }
@@ -1084,23 +1464,55 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
     [CATransaction setDisableActions:YES];
     self.layer.contentsScale = contentsScale;
     _imageLayer.contentsScale = contentsScale;
-    _imageLayer.contents = (__bridge id)image;
-    _imageLayer.hidden = (image == NULL);
+    _imageLayer.contents = _frozenLayer.contents ? nil : (__bridge id)image;
+    _imageLayer.hidden = (_imageLayer.contents == nil);
     [self layoutLayers];
     [CATransaction commit];
+}
+
+- (void)setRegionHandlesVisible:(BOOL)visible
+               highlightedEdges:(SNPMarkupResizeEdges)highlightedEdges
+                       dragging:(BOOL)dragging {
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _regionHandlesVisible = visible;
+    [self layoutRegionHandles];
+    [_regionHandles setHighlightedEdges:(visible ? highlightedEdges : SNPMarkupResizeNone)
+                               dragging:visible && dragging];
+    [CATransaction commit];
+}
+
+- (void)setFrozenImage:(id)image {
+    if (!image) return;
+    _frozenLayer = [CALayer layer];
+    _frozenLayer.frame = self.bounds;
+    _frozenLayer.contentsGravity = kCAGravityResize;
+    _frozenLayer.contents = image;
+    [self.layer insertSublayer:_frozenLayer atIndex:0];
 }
 
 - (void)clearImage {
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
+    _frozenLayer.contents = nil;
     _imageLayer.contents = nil;
     _imageLayer.hidden = YES;
+    [self setRegionHandlesVisible:NO highlightedEdges:SNPMarkupResizeNone dragging:NO];
     [CATransaction commit];
+}
+
+- (void)layoutRegionHandles {
+    _regionHandles.frame = self.bounds;
+    [_regionHandles updateForSelectionRect:(_regionHandlesVisible ? _imageRect : CGRectZero)
+                               appearance:self.effectiveAppearance
+                                    scale:self.layer.contentsScale];
 }
 
 - (void)layoutLayers {
     NSRect bounds = self.bounds;
-    CGRect hole = CGRectIntersection(bounds, [self backingAlignedRect:_imageRect options:NSAlignAllEdgesNearest]);
+    _frozenLayer.frame = bounds;
+    CGRect alignedRect = _frozenLayer.contents ? _imageRect : [self backingAlignedRect:_imageRect options:NSAlignAllEdgesNearest];
+    CGRect hole = CGRectIntersection(bounds, alignedRect);
     if (CGRectIsEmpty(hole)) {
         _shade[0].frame = bounds;
         for (NSUInteger i = 1; i < 4; i++) _shade[i].frame = CGRectZero;
@@ -1119,6 +1531,7 @@ typedef NS_ENUM(NSInteger, SNPMarkupSwatchKind) {
     _shadowOutline.frame = CGRectInset(_imageRect, -1.5, -1.5);
     _accentOutline.borderWidth = highContrast ? 2.0 : 1.0;
     _accentOutline.frame = CGRectInset(_imageRect, highContrast ? -1.0 : -0.5, highContrast ? -1.0 : -0.5);
+    [self layoutRegionHandles];
 }
 
 - (void)refreshAppearance {
@@ -3293,13 +3706,61 @@ typedef NS_ENUM(NSInteger, SNPRedactionDragMode) {
     SNPRedactionDragResize,
 };
 
-typedef NS_OPTIONS(NSUInteger, SNPRedactionResizeEdges) {
-    SNPRedactionResizeNone   = 0,
-    SNPRedactionResizeLeft   = 1 << 0,
-    SNPRedactionResizeRight  = 1 << 1,
-    SNPRedactionResizeTop    = 1 << 2,
-    SNPRedactionResizeBottom = 1 << 3,
-};
+typedef struct {
+    CGRect rect;
+    SNPMarkupResizeEdges edges;
+} SNPRegionDragZone;
+
+static void SNPRegionDragZones(CGRect rect, SNPRegionDragZone zones[9]) {
+    const CGFloat edgeOutset = 5.0;
+    // Preserve a center grab area even when the selection is only a few points wide.
+    CGFloat insetX = MIN(4.0, CGRectGetWidth(rect) / 4.0);
+    CGFloat insetY = MIN(4.0, CGRectGetHeight(rect) / 4.0);
+    CGFloat x[] = { CGRectGetMinX(rect) - edgeOutset, CGRectGetMinX(rect) + insetX,
+                    CGRectGetMaxX(rect) - insetX, CGRectGetMaxX(rect) + edgeOutset };
+    CGFloat y[] = { CGRectGetMinY(rect) - edgeOutset, CGRectGetMinY(rect) + insetY,
+                    CGRectGetMaxY(rect) - insetY, CGRectGetMaxY(rect) + edgeOutset };
+    SNPMarkupResizeEdges horizontal[] = { SNPMarkupResizeLeft, SNPMarkupResizeNone, SNPMarkupResizeRight };
+    SNPMarkupResizeEdges vertical[] = { SNPMarkupResizeTop, SNPMarkupResizeNone, SNPMarkupResizeBottom };
+    for (NSUInteger row = 0; row < 3; row++) {
+        for (NSUInteger column = 0; column < 3; column++) {
+            zones[row * 3 + column] = (SNPRegionDragZone){
+                CGRectMake(x[column], y[row], x[column + 1] - x[column], y[row + 1] - y[row]),
+                horizontal[column] | vertical[row],
+            };
+        }
+    }
+}
+
+static BOOL SNPRegionDragAtPoint(CGRect rect, CGPoint point, SNPMarkupResizeEdges *edges) {
+    SNPRegionDragZone zones[9];
+    SNPRegionDragZones(rect, zones);
+    for (NSUInteger i = 0; i < 9; i++) {
+        if (CGRectContainsPoint(zones[i].rect, point)) {
+            *edges = zones[i].edges;
+            return YES;
+        }
+    }
+    return NO;
+}
+
+static NSCursor *SNPRegionDragCursor(SNPMarkupResizeEdges edges, BOOL dragging) {
+    if (edges == SNPMarkupResizeNone) return dragging ? NSCursor.closedHandCursor : NSCursor.openHandCursor;
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 150000
+    if (@available(macOS 15.0, *)) {
+        NSCursorFrameResizePosition position = 0;
+        if (edges & SNPMarkupResizeLeft) position |= NSCursorFrameResizePositionLeft;
+        if (edges & SNPMarkupResizeRight) position |= NSCursorFrameResizePositionRight;
+        if (edges & SNPMarkupResizeTop) position |= NSCursorFrameResizePositionTop;
+        if (edges & SNPMarkupResizeBottom) position |= NSCursorFrameResizePositionBottom;
+        return [NSCursor frameResizeCursorFromPosition:position inDirections:NSCursorFrameResizeDirectionsAll];
+    }
+#endif
+    BOOL horizontal = (edges & (SNPMarkupResizeLeft | SNPMarkupResizeRight)) != 0;
+    BOOL vertical = (edges & (SNPMarkupResizeTop | SNPMarkupResizeBottom)) != 0;
+    if (horizontal && vertical) return NSCursor.crosshairCursor;
+    return horizontal ? NSCursor.resizeLeftRightCursor : NSCursor.resizeUpDownCursor;
+}
 
 @interface SNPCanvasRedactionItem : NSObject <NSCopying>
 @property (nonatomic) uint64_t itemID;
@@ -3416,6 +3877,7 @@ typedef NS_OPTIONS(NSUInteger, SNPRedactionResizeEdges) {
 @property (nonatomic) CGFloat textFontSize;
 @property (nonatomic) uint32_t textColorRGB;
 @property (nonatomic, readonly) BOOL hasCommittedMarkup;
+@property (nonatomic, readonly) BOOL hasVisibleMarkup;
 @property (nonatomic, readonly) BOOL hasSelectedRedaction;
 @property (nonatomic, readonly) BOOL isEditingText;
 @property (nonatomic, readonly) BOOL hasSelectedText;
@@ -3442,6 +3904,8 @@ typedef NS_OPTIONS(NSUInteger, SNPRedactionResizeEdges) {
 - (uint32_t)currentDisplayTextColorRGB;
 - (NSUInteger)applyAutoRedactions:(NSArray<NSValue *> *)normalizedRects fromSource:(SNPRedactionScanSource)source;
 - (void)stopWipeAnimation;
+- (SNPMarkupResizeEdges)refreshRegionHover;
+- (void)clearRegionHover;
 - (NSArray<SNPMarkupOutline *> *)outlinesForConfirmation;
 - (NSArray<SNPRedactionMark *> *)redactionsForConfirmation;
 - (NSArray<SNPMarkupTextAnnotation *> *)textAnnotationsForConfirmation;
@@ -3449,6 +3913,7 @@ typedef NS_OPTIONS(NSUInteger, SNPRedactionResizeEdges) {
 
 @interface SNPMarkupDimView : NSView
 @property (nonatomic, weak) SNPMarkupController *controller;
+- (instancetype)initWithFrame:(NSRect)frame frozenImage:(id)image;
 @end
 
 @interface SNPMarkupSavedPanel : NSObject
@@ -3464,9 +3929,16 @@ typedef NS_OPTIONS(NSUInteger, SNPRedactionResizeEdges) {
 - (instancetype)initWithSelectionPanel:(NSPanel *)selectionPanel
                            otherPanels:(NSArray<NSPanel *> *)otherPanels
                         selectionFrame:(CGRect)selectionFrame
+                     frozenPanelImages:(NSDictionary<NSNumber *, id> *)frozenPanelImages
                             completion:(SNPMarkupCompletion)completion;
 - (void)show;
 - (void)setImage:(CGImageRef)image;
+- (BOOL)canAdjustRegion;
+- (BOOL)dragRegionByOffset:(CGPoint)offset edges:(SNPMarkupResizeEdges)edges
+               activeEdges:(SNPMarkupResizeEdges *)activeEdges;
+- (void)endRegionDrag;
+- (void)updateRegionHoverEdges:(SNPMarkupResizeEdges)edges;
+- (void)syncRegionHandles;
 - (void)confirm;
 - (void)cancel;
 - (void)focusPrimaryPanel;
@@ -3482,6 +3954,13 @@ typedef NS_OPTIONS(NSUInteger, SNPRedactionResizeEdges) {
 @end
 
 @implementation SNPMarkupCanvasView {
+    BOOL _regionDragArmed;
+    CGPoint _regionDragAnchor;
+    SNPMarkupResizeEdges _regionResizeEdges;
+    SNPMarkupResizeEdges _regionHoverEdges;
+    BOOL _hasPointerLocation;
+    CGPoint _lastPointerLocation;
+    NSTrackingArea *_regionHoverTrackingArea;
     BOOL _dragging;
     BOOL _hasDraft;
     BOOL _draftConstrained;
@@ -3502,7 +3981,7 @@ typedef NS_OPTIONS(NSUInteger, SNPRedactionResizeEdges) {
     uint64_t _nextRedactionID;
     uint64_t _selectedRedactionID;
     SNPRedactionDragMode _redactionDragMode;
-    SNPRedactionResizeEdges _resizeEdges;
+    SNPMarkupResizeEdges _resizeEdges;
     CGRect _dragOriginalBounds;
     SNPRedactionOrigin _dragOriginalOrigin;
     CGPoint _dragStartPoint;
@@ -3613,7 +4092,19 @@ typedef NS_OPTIONS(NSUInteger, SNPRedactionResizeEdges) {
 - (BOOL)isOpaque { return NO; }
 - (BOOL)acceptsFirstResponder { return YES; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
-- (BOOL)hasCommittedMarkup { return _undoStack.count > 0 || _outlines.count > 0 || _redactions.count > 0 || _textItems.count > 0; }
+- (BOOL)hasCommittedMarkup { return _undoStack.count > 0 || self.hasVisibleMarkup; }
+- (BOOL)hasVisibleMarkup { return _outlines.count > 0 || _redactions.count > 0 || _textItems.count > 0; }
+
+- (void)resetHistoryForChangedRegion {
+    // Undo entries and rejected redaction regions all refer to the previous crop.
+    [_undoStack removeAllObjects];
+    [_suppressedZones removeAllObjects];
+    [_undoneAutoZones removeAllObjects];
+    [_deferredAutoBatches removeAllObjects];
+    _clearedAutoRedactions = nil;
+    [self stopWipeAnimation];
+}
+
 - (BOOL)hasSelectedRedaction { return [self selectedRedactionItem] != nil; }
 - (BOOL)isEditingText { return _editingTextID != 0; }
 - (BOOL)hasSelectedText { return [self selectedTextItem] != nil; }
@@ -3750,6 +4241,7 @@ typedef NS_OPTIONS(NSUInteger, SNPRedactionResizeEdges) {
     }
     [self updateAccessibilityLabel];
     [self.window invalidateCursorRectsForView:self];
+    [self.controller syncRegionHandles];
 }
 
 - (void)cancelActiveDrag {
@@ -3769,7 +4261,7 @@ typedef NS_OPTIONS(NSUInteger, SNPRedactionResizeEdges) {
     _hasDraft = NO;
     _draftConstrained = NO;
     _redactionDragMode = SNPRedactionDragNone;
-    _resizeEdges = SNPRedactionResizeNone;
+    _resizeEdges = SNPMarkupResizeNone;
     _dragModified = NO;
     _textDragging = NO;
     _textDragMoved = NO;
@@ -3816,6 +4308,7 @@ typedef NS_OPTIONS(NSUInteger, SNPRedactionResizeEdges) {
         [_outlines removeLastObject];
         _stylesLastMarkup = NO;
         self.needsDisplay = YES;
+        [self.controller syncRegionHandles];
     }
 }
 
@@ -4491,6 +4984,96 @@ typedef NS_OPTIONS(NSUInteger, SNPRedactionResizeEdges) {
     }];
 }
 
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    if (_regionHoverTrackingArea) {
+        [self removeTrackingArea:_regionHoverTrackingArea];
+        _regionHoverTrackingArea = nil;
+    }
+    NSTrackingAreaOptions options = NSTrackingMouseEnteredAndExited |
+                                    NSTrackingMouseMoved |
+                                    NSTrackingActiveAlways |
+                                    NSTrackingInVisibleRect;
+    _regionHoverTrackingArea = [[NSTrackingArea alloc] initWithRect:NSZeroRect
+                                                            options:options
+                                                              owner:self
+                                                           userInfo:nil];
+    [self addTrackingArea:_regionHoverTrackingArea];
+}
+
+- (SNPMarkupResizeEdges)regionHoverEdgesAtPoint:(CGPoint)point {
+    if (![self.controller canAdjustRegion] || CGRectIsEmpty(_imageRect)) return SNPMarkupResizeNone;
+    if (!CGRectContainsPoint(self.bounds, point)) return SNPMarkupResizeNone;
+    NSArray<NSView *> *siblings = self.superview.subviews;
+    NSUInteger selfIdx = [siblings indexOfObjectIdenticalTo:self];
+    if (selfIdx != NSNotFound) {
+        NSPoint superPoint = [self.superview convertPoint:point fromView:self];
+        for (NSUInteger i = selfIdx + 1; i < siblings.count; i++) {
+            NSView *sibling = siblings[i];
+            if (!sibling.hidden && CGRectContainsPoint(sibling.frame, superPoint)) {
+                return SNPMarkupResizeNone;
+            }
+        }
+    }
+    SNPMarkupResizeEdges edges = SNPMarkupResizeNone;
+    if (!SNPRegionDragAtPoint(_imageRect, point, &edges)) {
+        return SNPMarkupResizeNone;
+    }
+    return edges;
+}
+
+- (void)updateRegionHoverAtPoint:(CGPoint)point force:(BOOL)force {
+    _hasPointerLocation = YES;
+    _lastPointerLocation = point;
+    if (_regionDragArmed) return;
+    SNPMarkupResizeEdges next = [self regionHoverEdgesAtPoint:point];
+    if (!force && next == _regionHoverEdges) return;
+    _regionHoverEdges = next;
+    [self.controller updateRegionHoverEdges:next];
+}
+
+- (SNPMarkupResizeEdges)refreshRegionHover {
+    if (![self.controller canAdjustRegion]) {
+        _regionHoverEdges = SNPMarkupResizeNone;
+        return SNPMarkupResizeNone;
+    }
+    CGPoint point;
+    if (self.window.isKeyWindow) {
+        NSPoint windowPoint = [self.window convertPointFromScreen:NSEvent.mouseLocation];
+        point = [self convertPoint:windowPoint fromView:nil];
+    } else if (_hasPointerLocation) {
+        point = _lastPointerLocation;
+    } else {
+        _regionHoverEdges = SNPMarkupResizeNone;
+        return SNPMarkupResizeNone;
+    }
+    _regionHoverEdges = [self regionHoverEdgesAtPoint:point];
+    return _regionHoverEdges;
+}
+
+- (void)clearRegionHover {
+    _regionHoverEdges = SNPMarkupResizeNone;
+}
+
+- (void)mouseEntered:(NSEvent *)event {
+    CGPoint point = [self convertPoint:event.locationInWindow fromView:nil];
+    [self updateRegionHoverAtPoint:point force:NO];
+}
+
+- (void)mouseMoved:(NSEvent *)event {
+    CGPoint point = [self convertPoint:event.locationInWindow fromView:nil];
+    [self updateRegionHoverAtPoint:point force:NO];
+}
+
+- (void)mouseExited:(NSEvent *)event {
+    (void)event;
+    _hasPointerLocation = NO;
+    if (_regionHoverEdges != SNPMarkupResizeNone) {
+        _regionHoverEdges = SNPMarkupResizeNone;
+        [self.controller updateRegionHoverEdges:SNPMarkupResizeNone];
+    }
+}
+
 - (void)resetCursorRects {
     [super resetCursorRects];
     [self addCursorRect:self.bounds cursor:NSCursor.arrowCursor];
@@ -4499,6 +5082,13 @@ typedef NS_OPTIONS(NSUInteger, SNPRedactionResizeEdges) {
             [self addCursorRect:_imageRect cursor:NSCursor.IBeamCursor];
         } else if (_activeTool != SNPMarkupToolNone) {
             [self addCursorRect:_imageRect cursor:NSCursor.crosshairCursor];
+        } else if ([self.controller canAdjustRegion]) {
+            SNPRegionDragZone zones[9];
+            SNPRegionDragZones(_imageRect, zones);
+            for (NSUInteger i = 0; i < 9; i++) {
+                CGRect hitRect = CGRectIntersection(self.bounds, zones[i].rect);
+                if (!CGRectIsEmpty(hitRect)) [self addCursorRect:hitRect cursor:SNPRegionDragCursor(zones[i].edges, NO)];
+            }
         }
         if (_activeTool == SNPMarkupToolRedact) {
             for (SNPCanvasRedactionItem *item in _redactions) {
@@ -4605,24 +5195,24 @@ typedef NS_OPTIONS(NSUInteger, SNPRedactionResizeEdges) {
     return marks;
 }
 
-- (SNPRedactionResizeEdges)hitTestResizeHandleForRect:(CGRect)vr atPoint:(CGPoint)point {
+- (SNPMarkupResizeEdges)hitTestResizeHandleForRect:(CGRect)vr atPoint:(CGPoint)point {
     CGFloat minX = CGRectGetMinX(vr), midX = CGRectGetMidX(vr), maxX = CGRectGetMaxX(vr);
     CGFloat minY = CGRectGetMinY(vr), midY = CGRectGetMidY(vr), maxY = CGRectGetMaxY(vr);
     struct {
         CGPoint center;
-        SNPRedactionResizeEdges edges;
+        SNPMarkupResizeEdges edges;
     } handles[8] = {
-        { CGPointMake(minX, minY), SNPRedactionResizeLeft | SNPRedactionResizeTop },
-        { CGPointMake(maxX, minY), SNPRedactionResizeRight | SNPRedactionResizeTop },
-        { CGPointMake(minX, maxY), SNPRedactionResizeLeft | SNPRedactionResizeBottom },
-        { CGPointMake(maxX, maxY), SNPRedactionResizeRight | SNPRedactionResizeBottom },
-        { CGPointMake(midX, minY), SNPRedactionResizeTop },
-        { CGPointMake(midX, maxY), SNPRedactionResizeBottom },
-        { CGPointMake(minX, midY), SNPRedactionResizeLeft },
-        { CGPointMake(maxX, midY), SNPRedactionResizeRight },
+        { CGPointMake(minX, minY), SNPMarkupResizeLeft | SNPMarkupResizeTop },
+        { CGPointMake(maxX, minY), SNPMarkupResizeRight | SNPMarkupResizeTop },
+        { CGPointMake(minX, maxY), SNPMarkupResizeLeft | SNPMarkupResizeBottom },
+        { CGPointMake(maxX, maxY), SNPMarkupResizeRight | SNPMarkupResizeBottom },
+        { CGPointMake(midX, minY), SNPMarkupResizeTop },
+        { CGPointMake(midX, maxY), SNPMarkupResizeBottom },
+        { CGPointMake(minX, midY), SNPMarkupResizeLeft },
+        { CGPointMake(maxX, midY), SNPMarkupResizeRight },
     };
     CGFloat bestDist = SNPRedactionHandleHitRadius;
-    SNPRedactionResizeEdges best = SNPRedactionResizeNone;
+    SNPMarkupResizeEdges best = SNPMarkupResizeNone;
     for (int i = 0; i < 8; i++) {
         CGFloat d = hypot(point.x - handles[i].center.x, point.y - handles[i].center.y);
         if (d <= bestDist) {
@@ -4789,6 +5379,8 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
     }
 
     CGPoint point = [self convertPoint:event.locationInWindow fromView:nil];
+    _hasPointerLocation = YES;
+    _lastPointerLocation = point;
 
     // If clicking the canvas outside an active inline text editor, commit without dropping entered text.
     if (_editingTextID != 0) {
@@ -4849,6 +5441,10 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
             if (_selectedTextID != 0) {
                 [self clearTextSelection];
             }
+            if ([self.controller canAdjustRegion] && SNPRegionDragAtPoint(_imageRect, point, &_regionResizeEdges)) {
+                _regionDragArmed = YES;
+                _regionDragAnchor = point;
+            }
             return;
         }
 
@@ -4866,8 +5462,8 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
         SNPCanvasRedactionItem *selected = [self selectedRedactionItem];
         if (selected) {
             CGRect selVR = [self viewRectFromNormalized:selected.bounds];
-            SNPRedactionResizeEdges edges = [self hitTestResizeHandleForRect:selVR atPoint:point];
-            if (edges != SNPRedactionResizeNone) {
+            SNPMarkupResizeEdges edges = [self hitTestResizeHandleForRect:selVR atPoint:point];
+            if (edges != SNPMarkupResizeNone) {
                 _redactionDragMode = SNPRedactionDragResize;
                 _resizeEdges = edges;
                 _dragOriginalBounds = selected.bounds;
@@ -4929,6 +5525,17 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
 }
 
 - (void)mouseDragged:(NSEvent *)event {
+    if (_regionDragArmed) {
+        CGPoint point = [self convertPoint:event.locationInWindow fromView:nil];
+        _hasPointerLocation = YES;
+        _lastPointerLocation = point;
+        CGPoint offset = CGPointMake(point.x - _regionDragAnchor.x, point.y - _regionDragAnchor.y);
+        SNPMarkupResizeEdges activeEdges;
+        if ([self.controller dragRegionByOffset:offset edges:_regionResizeEdges activeEdges:&activeEdges]) {
+            [SNPRegionDragCursor(activeEdges, YES) set];
+        }
+        return;
+    }
     if (_textDragging) {
         SNPCanvasTextItem *item = [self selectedTextItem];
         if (!item || CGRectIsEmpty(_imageRect)) return;
@@ -4994,16 +5601,16 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
             CGFloat right = CGRectGetMaxX(orig);
             CGFloat top = CGRectGetMinY(orig);
             CGFloat bottom = CGRectGetMaxY(orig);
-            if (_resizeEdges & SNPRedactionResizeLeft) {
+            if (_resizeEdges & SNPMarkupResizeLeft) {
                 left = MAX(0.0, MIN(right - minW, left + dx));
             }
-            if (_resizeEdges & SNPRedactionResizeRight) {
+            if (_resizeEdges & SNPMarkupResizeRight) {
                 right = MIN(1.0, MAX(left + minW, right + dx));
             }
-            if (_resizeEdges & SNPRedactionResizeTop) {
+            if (_resizeEdges & SNPMarkupResizeTop) {
                 top = MAX(0.0, MIN(bottom - minH, top + dy));
             }
-            if (_resizeEdges & SNPRedactionResizeBottom) {
+            if (_resizeEdges & SNPMarkupResizeBottom) {
                 bottom = MIN(1.0, MAX(top + minH, bottom + dy));
             }
             item.bounds = CGRectMake(left, top, right - left, bottom - top);
@@ -5036,6 +5643,23 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
 }
 
 - (void)mouseUp:(NSEvent *)event {
+    if (_regionDragArmed) {
+        [self mouseDragged:event];
+        _regionDragArmed = NO;
+        CGPoint point = [self convertPoint:event.locationInWindow fromView:nil];
+        _hasPointerLocation = YES;
+        _lastPointerLocation = point;
+        [self.controller endRegionDrag];
+        [self.window invalidateCursorRectsForView:self];
+        [self updateRegionHoverAtPoint:point force:YES];
+        SNPMarkupResizeEdges edges;
+        if ([self.controller canAdjustRegion] && SNPRegionDragAtPoint(_imageRect, point, &edges)) {
+            [SNPRegionDragCursor(edges, NO) set];
+        } else if (self.window) {
+            [NSCursor.arrowCursor set];
+        }
+        return;
+    }
     if (_textDragging) {
         BOOL moved = _textDragMoved;
         SNPCanvasTextItem *item = [self selectedTextItem];
@@ -5088,7 +5712,7 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
         SNPCanvasRedactionItem *item = [self selectedRedactionItem];
         CGRect finalBounds = item ? item.bounds : CGRectZero;
         _redactionDragMode = SNPRedactionDragNone;
-        _resizeEdges = SNPRedactionResizeNone;
+        _resizeEdges = SNPMarkupResizeNone;
         _dragModified = NO;
 
         if (modified && item && !CGRectEqualToRect(finalBounds, _dragOriginalBounds)) {
@@ -5144,11 +5768,20 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
 @end
 
 @implementation SNPMarkupDimView
-- (instancetype)initWithFrame:(NSRect)frame {
+- (instancetype)initWithFrame:(NSRect)frame frozenImage:(id)image {
     self = [super initWithFrame:frame];
     if (!self) return nil;
     self.wantsLayer = YES;
-    self.layer.backgroundColor = [NSColor colorWithWhite:0 alpha:SNPMarkupShadeOpacity].CGColor;
+    CALayer *shade = self.layer;
+    if (image) {
+        self.layer.contents = image;
+        self.layer.contentsGravity = kCAGravityResize;
+        shade = [CALayer layer];
+        shade.frame = self.bounds;
+        shade.autoresizingMask = kCALayerWidthSizable | kCALayerHeightSizable;
+        [self.layer addSublayer:shade];
+    }
+    shade.backgroundColor = [NSColor colorWithWhite:0 alpha:SNPMarkupShadeOpacity].CGColor;
     return self;
 }
 
@@ -5297,6 +5930,11 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
     NSPanel *_selectionPanel;
     NSArray<NSPanel *> *_otherPanels;
     CGRect _selectionFrame;
+    NSDictionary<NSNumber *, id> *_frozenPanelImages;
+    CGSize _regionPixelScale;
+    CGRect _regionPixels;
+    BOOL _regionDragging;
+    SNPMarkupResizeEdges _regionDragEdges;
     CGImageRef _image;
     SNPMarkupCompletion _completion;
     BOOL _finished;
@@ -5334,12 +5972,14 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
 - (instancetype)initWithSelectionPanel:(NSPanel *)selectionPanel
                            otherPanels:(NSArray<NSPanel *> *)otherPanels
                         selectionFrame:(CGRect)selectionFrame
+                     frozenPanelImages:(NSDictionary<NSNumber *, id> *)frozenPanelImages
                             completion:(SNPMarkupCompletion)completion {
     self = [super init];
     if (!self) return nil;
     _selectionPanel = selectionPanel;
     _otherPanels = [otherPanels copy] ?: @[];
     _selectionFrame = selectionFrame;
+    _frozenPanelImages = [frozenPanelImages copy];
     _completion = [completion copy];
     _savedOtherPanels = [NSMutableArray array];
     return self;
@@ -5394,6 +6034,13 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
     NSRect localBounds = NSMakeRect(0.0, 0.0, CGRectGetWidth(panelFrame), CGRectGetHeight(panelFrame));
     CGFloat scale = [self backingScale];
     _imageRect = SNPMarkupComputeImageRect(panelFrame, scale, _selectionFrame, NULL);
+    id frozenImage = _frozenPanelImages[@(_selectionPanel.windowNumber)];
+    CGImageRef regionSource = (__bridge CGImageRef)frozenImage;
+    if (regionSource) {
+        _regionPixelScale = CGSizeMake(CGImageGetWidth(regionSource) / NSWidth(localBounds),
+                                       CGImageGetHeight(regionSource) / NSHeight(localBounds));
+        _regionPixels = [self regionPixelsForRect:_imageRect];
+    }
 
     _savedSelectionPanel = [self captureStateForPanel:_selectionPanel];
 
@@ -5556,6 +6203,7 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
     // Swap content views in-place without ordering out or replacing the shared panels.
     _selectionPanel.contentView = rootView;
     _selectionPanel.initialFirstResponder = _canvasView;
+    [_backdropView setFrozenImage:frozenImage];
     [_backdropView configureWithImage:NULL
                     imageRectInParent:_imageRect
                            parentView:_canvasView
@@ -5571,7 +6219,8 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
     for (SNPMarkupSavedPanel *saved in _savedOtherPanels) {
         CGRect otherFrame = saved.panel.frame;
         SNPMarkupDimView *dimView = [[SNPMarkupDimView alloc]
-            initWithFrame:NSMakeRect(0.0, 0.0, CGRectGetWidth(otherFrame), CGRectGetHeight(otherFrame))];
+            initWithFrame:NSMakeRect(0.0, 0.0, CGRectGetWidth(otherFrame), CGRectGetHeight(otherFrame))
+            frozenImage:_frozenPanelImages[@(saved.panel.windowNumber)]];
         dimView.controller = self;
         saved.panel.contentView = dimView;
         saved.panel.initialFirstResponder = dimView;
@@ -5624,7 +6273,7 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
 }
 
 - (void)startRedactionScanIfNeeded {
-    if (_finished || _redactionStarted || !_redactionRequested || !_image) return;
+    if (_finished || _regionDragging || _redactionStarted || !_redactionRequested || !_image) return;
     _redactionStarted = YES;
     _redactionSessionID = ++nextRedactionSessionID;
     _localScanning = YES;
@@ -5653,6 +6302,149 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
     [self refreshRedactionStrip];
 }
 
+- (BOOL)canAdjustRegion {
+    return _image && _regionPixelScale.width > 0 && !_finished && _pendingAction == SNPMarkupActionCancel &&
+           _canvasView.activeTool == SNPMarkupToolNone && !_canvasView.hasVisibleMarkup && !_canvasView.isEditingText;
+}
+
+- (CGRect)regionPixelsForRect:(CGRect)rect {
+    return CGRectMake(round(rect.origin.x * _regionPixelScale.width), round(rect.origin.y * _regionPixelScale.height),
+                      round(rect.size.width * _regionPixelScale.width), round(rect.size.height * _regionPixelScale.height));
+}
+
+- (void)updateRegionHoverEdges:(SNPMarkupResizeEdges)edges {
+    if (_finished || !_backdropView || _regionDragging) return;
+    BOOL canAdjust = [self canAdjustRegion];
+    [_backdropView setRegionHandlesVisible:canAdjust
+                          highlightedEdges:(canAdjust ? edges : SNPMarkupResizeNone)
+                                  dragging:NO];
+}
+
+- (void)syncRegionHandles {
+    if (_finished || !_backdropView) return;
+    BOOL canAdjust = [self canAdjustRegion];
+    if (!canAdjust) {
+        [_canvasView clearRegionHover];
+        [_backdropView setRegionHandlesVisible:NO
+                              highlightedEdges:SNPMarkupResizeNone
+                                      dragging:NO];
+        return;
+    }
+    if (_regionDragging) {
+        [_backdropView setRegionHandlesVisible:YES
+                              highlightedEdges:_regionDragEdges
+                                      dragging:YES];
+        return;
+    }
+    SNPMarkupResizeEdges hoverEdges = [_canvasView refreshRegionHover];
+    [_backdropView setRegionHandlesVisible:YES
+                          highlightedEdges:hoverEdges
+                                  dragging:NO];
+}
+
+static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat limit, CGFloat minimum,
+                                   CGFloat *origin, CGFloat *extent) {
+    CGFloat moving = MAX(0, MIN(limit, requested));
+    *extent = MAX(minimum, fabs(moving - anchor));
+    // Center the minimum span around the crossing so the selection never disappears or jumps.
+    *origin = MAX(0, MIN(limit - *extent, round((moving + anchor - *extent) * 0.5)));
+    return moving - anchor;
+}
+
+- (BOOL)dragRegionByOffset:(CGPoint)offset edges:(SNPMarkupResizeEdges)edges
+               activeEdges:(SNPMarkupResizeEdges *)activeEdges {
+    if (![self canAdjustRegion]) return NO;
+    if (!_regionDragging && hypot(offset.x, offset.y) < SNPMarkupMinDragPoints) return NO;
+
+    CGImageRef source = (__bridge CGImageRef)_frozenPanelImages[@(_selectionPanel.windowNumber)];
+    CGFloat displayWidth = CGImageGetWidth(source), displayHeight = CGImageGetHeight(source);
+    CGFloat dx = round(offset.x * _regionPixelScale.width), dy = round(offset.y * _regionPixelScale.height);
+    CGRect pixels = _regionPixels;
+    SNPMarkupResizeEdges resolvedEdges = SNPMarkupResizeNone;
+    if (edges == SNPMarkupResizeNone) {
+        pixels.origin.x = MAX(0, MIN(displayWidth - pixels.size.width, pixels.origin.x + dx));
+        pixels.origin.y = MAX(0, MIN(displayHeight - pixels.size.height, pixels.origin.y + dy));
+    } else {
+        // Offsets stay relative to the original drag. The opposite edge remains the anchor after a crossing.
+        SNPMarkupResizeEdges previous = _regionDragging ? _regionDragEdges : edges;
+        SNPMarkupResizeEdges horizontal = SNPMarkupResizeLeft | SNPMarkupResizeRight;
+        SNPMarkupResizeEdges vertical = SNPMarkupResizeTop | SNPMarkupResizeBottom;
+        if (edges & horizontal) {
+            BOOL fromLeft = (edges & SNPMarkupResizeLeft) != 0;
+            CGFloat left = CGRectGetMinX(pixels), right = CGRectGetMaxX(pixels);
+            CGFloat minimum = MIN(pixels.size.width, ceil(SNPMarkupMinDragPoints * _regionPixelScale.width));
+            CGFloat side = SNPResizeRegionAxis(fromLeft ? right : left, (fromLeft ? left : right) + dx,
+                                               displayWidth, minimum, &pixels.origin.x, &pixels.size.width);
+            resolvedEdges |= side == 0 ? (previous & horizontal) : (side < 0 ? SNPMarkupResizeLeft : SNPMarkupResizeRight);
+        }
+        if (edges & vertical) {
+            BOOL fromTop = (edges & SNPMarkupResizeTop) != 0;
+            CGFloat top = CGRectGetMinY(pixels), bottom = CGRectGetMaxY(pixels);
+            CGFloat minimum = MIN(pixels.size.height, ceil(SNPMarkupMinDragPoints * _regionPixelScale.height));
+            CGFloat side = SNPResizeRegionAxis(fromTop ? bottom : top, (fromTop ? top : bottom) + dy,
+                                               displayHeight, minimum, &pixels.origin.y, &pixels.size.height);
+            resolvedEdges |= side == 0 ? (previous & vertical) : (side < 0 ? SNPMarkupResizeTop : SNPMarkupResizeBottom);
+        }
+    }
+    *activeEdges = resolvedEdges;
+    if (CGRectEqualToRect(pixels, [self regionPixelsForRect:_imageRect])) {
+        if (_regionDragging && _regionDragEdges != resolvedEdges) {
+            _regionDragEdges = resolvedEdges;
+            [self syncRegionHandles];
+        }
+        return _regionDragging;
+    }
+
+    _regionDragEdges = resolvedEdges;
+    if (!_regionDragging) {
+        _regionDragging = YES;
+        [_canvasView stopWipeAnimation];
+        [self hideTooltip];
+        // The old scan cannot apply marks while the preview shows a different crop.
+        [self cancelRedactionSession];
+        _redactionStarted = NO;
+    }
+    CGRect rect = CGRectMake(pixels.origin.x / _regionPixelScale.width, pixels.origin.y / _regionPixelScale.height,
+                             pixels.size.width / _regionPixelScale.width, pixels.size.height / _regionPixelScale.height);
+    _imageRect = rect;
+
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _canvasView.imageRect = rect;
+    [_backdropView configureWithImage:NULL imageRectInParent:rect parentView:_canvasView scale:[self backingScale]];
+    [_backdropView setRegionHandlesVisible:YES highlightedEdges:_regionDragEdges dragging:YES];
+    [self layoutToolbarAndKeyLoop];
+    [CATransaction commit];
+    return YES;
+}
+
+- (void)commitRegionDrag {
+    if (!_regionDragging) return;
+    CGRect pixels = [self regionPixelsForRect:_imageRect];
+    if (!CGRectEqualToRect(pixels, _regionPixels)) {
+        CGImageRef source = (__bridge CGImageRef)_frozenPanelImages[@(_selectionPanel.windowNumber)];
+        CGImageRef crop = SNPCopyDetachedRegionImage(source, pixels);
+        if (!crop) {
+            [self cancel];
+            return;
+        }
+        _regionPixels = pixels;
+        [_canvasView resetHistoryForChangedRegion];
+        [self setImage:crop];
+        CGImageRelease(crop);
+        [self markupStateDidChange];
+    }
+    _regionDragging = NO;
+    _regionDragEdges = SNPMarkupResizeNone;
+}
+
+- (void)endRegionDrag {
+    if (!_regionDragging) return;
+    [self commitRegionDrag];
+    [self syncRegionHandles];
+    [self startRedactionScanIfNeeded];
+}
+
 - (void)setImage:(CGImageRef)image {
     if (_finished || !image || CGImageGetWidth(image) == 0 || CGImageGetHeight(image) == 0) {
         return;
@@ -5671,7 +6463,8 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
 
     CGRect panelFrame = _selectionPanel.frame;
     CGFloat scale = [self backingScale];
-    CGRect nextImageRect = SNPMarkupComputeImageRect(panelFrame, scale, _selectionFrame, _image);
+    CGRect nextImageRect = _regionPixelScale.width > 0 ? _imageRect :
+        SNPMarkupComputeImageRect(panelFrame, scale, _selectionFrame, _image);
     BOOL rectChanged = !CGRectEqualToRect(nextImageRect, _imageRect);
 
     [CATransaction begin];
@@ -5688,8 +6481,10 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
     if (rectChanged) {
         [self layoutToolbarAndKeyLoop];
     }
+    [self syncRegionHandles];
     [CATransaction commit];
 
+    if (_regionPixelScale.width > 0) [_selectionPanel invalidateCursorRectsForView:_canvasView];
     if (_redactionRequested && !_redactionStarted) {
         [self startRedactionScanIfNeeded];
     }
@@ -6214,6 +7009,7 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
     }
 
     [self updateKeyLoop];
+    [self syncRegionHandles];
     [_selectionPanel invalidateCursorRectsForView:_canvasView];
     [_selectionPanel invalidateCursorRectsForView:_styleStripView];
     [_selectionPanel invalidateCursorRectsForView:_redactionStripView];
@@ -6304,15 +7100,18 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
 - (void)textSelectionDidChange {
     if (_finished) return;
     [self refreshTextStyleStrip];
+    [self syncRegionHandles];
 }
 
 - (void)markupStateDidChange {
     if (_finished) return;
+    [_selectionPanel invalidateCursorRectsForView:_canvasView];
     [self refreshPendingPayload];
     [_toolbarView updateForActiveTool:_canvasView.activeTool hasMarkup:_canvasView.hasCommittedMarkup];
     [self refreshRedactionStrip];
     [self refreshTextStyleStrip];
     [self updateKeyLoop];
+    [self syncRegionHandles];
 }
 
 - (BOOL)handleKeyEvent:(NSEvent *)event {
@@ -6346,7 +7145,7 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
             [self cancel];
             return YES;
         case SNPMarkupKeyUndoMarkup:
-            [self undoMarkupAction:nil];
+            if (!_regionDragging) [self undoMarkupAction:nil];
             return YES;
         case SNPMarkupKeyDeleteSelectedRedaction:
             [_canvasView deleteSelectedRedaction];
@@ -6412,7 +7211,6 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
         [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:_accessibilityObserver];
         _accessibilityObserver = nil;
     }
-    [_backdropView clearImage];
     if (_image) {
         CGImageRelease(_image);
         _image = NULL;
@@ -6428,7 +7226,9 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
 
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
+    [_backdropView clearImage];
     for (SNPMarkupSavedPanel *saved in _savedOtherPanels) {
+        if (_frozenPanelImages) saved.panel.contentView.layer.contents = nil;
         saved.panel.contentView = saved.previousContentView;
         saved.panel.initialFirstResponder = saved.previousInitialFirstResponder;
     }
@@ -6439,6 +7239,7 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
     [CATransaction commit];
 
     [_savedOtherPanels removeAllObjects];
+    _frozenPanelImages = nil;
     _savedSelectionPanel = nil;
     _selectionPanel = nil;
     _otherPanels = nil;
@@ -6467,13 +7268,15 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
     CGFloat imageShortSide = MIN(CGRectGetWidth(_imageRect), CGRectGetHeight(_imageRect));
     SNPMarkupCompletion completion = _completion;
     _completion = nil;
+    id snapshot = action == SNPMarkupActionCancel ? nil : (__bridge id)_image;
     [self disposeOverlay];
     if (activeMarkupController == self) {
         activeMarkupController = nil;
     }
 
     if (completion) {
-        completion(action, outlines ?: @[], redactions ?: @[], textAnnotations ?: @[], imageShortSide);
+        completion(action, (__bridge CGImageRef)snapshot, outlines ?: @[], redactions ?: @[], textAnnotations ?: @[],
+                   imageShortSide);
     }
 }
 
@@ -6490,12 +7293,14 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
             outlines:(NSArray<SNPMarkupOutline *> *)outlines
           redactions:(NSArray<SNPRedactionMark *> *)redactions
      textAnnotations:(NSArray<SNPMarkupTextAnnotation *> *)textAnnotations {
+    [self commitRegionDrag];
     if (_finished) return;
     if (!_image) {
         _pendingAction = action;
         _pendingOutlines = outlines;
         _pendingRedactions = redactions;
         _pendingTextAnnotations = textAnnotations;
+        [self syncRegionHandles];
         [_toolbarView setPendingAction:action];
         if (action == SNPMarkupActionRecognizeText) {
             [self showTooltipText:SNPMarkupLocalized(@"Preparing Screenshot…") forButton:_toolbarView.recognizeTextButton];
@@ -6524,7 +7329,8 @@ void SNPReceiveRedactionResultsOnMain(uint64_t sessionID,
                                            failed:failed];
 }
 
-BOOL SNPShowMarkupEditor(NSPanel *selectionPanel, NSArray<NSPanel *> *otherPanels, CGRect selectionFrame, SNPMarkupCompletion completion) {
+BOOL SNPShowMarkupEditor(NSPanel *selectionPanel, NSArray<NSPanel *> *otherPanels, CGRect selectionFrame,
+                         NSDictionary<NSNumber *, id> *frozenPanelImages, SNPMarkupCompletion completion) {
     if (!NSThread.isMainThread) return NO;
     if (!selectionPanel || ![selectionPanel isKindOfClass:[NSPanel class]] || CGRectIsEmpty(selectionPanel.frame) || !completion) {
         return NO;
@@ -6537,6 +7343,7 @@ BOOL SNPShowMarkupEditor(NSPanel *selectionPanel, NSArray<NSPanel *> *otherPanel
     SNPMarkupController *controller = [[SNPMarkupController alloc] initWithSelectionPanel:selectionPanel
                                                                               otherPanels:otherPanels
                                                                            selectionFrame:selectionFrame
+                                                                        frozenPanelImages:frozenPanelImages
                                                                                completion:completion];
     if (!controller) return NO;
     activeMarkupController = controller;
@@ -6584,6 +7391,7 @@ void SNPTestMarkupToolbarOrigin(double screenW, double screenH,
 - (void)snpTestAppendOutline:(SNPMarkupOutline *)outline {
     [self pushUndoSnapshotWithIsAutoBatch:NO autoBatchRects:nil];
     [_outlines addObject:outline];
+    [self.controller markupStateDidChange];
 }
 - (void)snpTestSelectTextAtIndex:(NSUInteger)idx {
     if (idx < _textItems.count) {
@@ -6601,6 +7409,428 @@ static int SNPTestFail(char *errBuf, size_t errBufSize, const char *msg) {
         snprintf(errBuf, errBufSize, "%s", msg);
     }
     return 1;
+}
+
+@interface SNPMarkupBackdropView (SNPRegionHandleTest)
+- (SNPRegionHandlesLayer *)snpTestRegionHandles;
+@end
+
+@implementation SNPMarkupBackdropView (SNPRegionHandleTest)
+- (SNPRegionHandlesLayer *)snpTestRegionHandles {
+    return _regionHandles;
+}
+@end
+
+@interface SNPRegionHandlesLayer (SNPRegionHandleTest)
+- (CAShapeLayer *)snpTestCornerHandleAtIndex:(NSUInteger)index;
+- (CALayer *)snpTestEdgeHandleAtIndex:(NSUInteger)index;
+- (CALayer *)snpTestEdgeHighlightAtIndex:(NSUInteger)index;
+- (CGSize)snpTestCornerArmSize;
+- (BOOL)snpTestAllRegionHintsHidden;
+@end
+
+@implementation SNPRegionHandlesLayer (SNPRegionHandleTest)
+- (CAShapeLayer *)snpTestCornerHandleAtIndex:(NSUInteger)index {
+    return index < 4 ? _cornerHandles[index] : nil;
+}
+- (CALayer *)snpTestEdgeHandleAtIndex:(NSUInteger)index {
+    return index < 4 ? _edgeHandles[index] : nil;
+}
+- (CALayer *)snpTestEdgeHighlightAtIndex:(NSUInteger)index {
+    return index < 4 ? _edgeHighlights[index] : nil;
+}
+- (CGSize)snpTestCornerArmSize {
+    return _cachedCornerArmSize;
+}
+- (BOOL)snpTestAllRegionHintsHidden {
+    for (NSUInteger i = 0; i < 4; i++) {
+        if (!_cornerHandles[i].hidden || !_edgeHandles[i].hidden || !_edgeHighlights[i].hidden) {
+            return NO;
+        }
+    }
+    return YES;
+}
+@end
+
+@interface SNPMarkupController (SNPRegionMoveTest)
+- (void)snpTestSetRedactionSession:(uint64_t)sessionID;
+- (void)snpTestSetActiveTool:(SNPMarkupTool)tool;
+@end
+
+@implementation SNPMarkupController (SNPRegionMoveTest)
+- (void)snpTestSetRedactionSession:(uint64_t)sessionID {
+    _redactionSessionID = sessionID;
+    _redactionStarted = YES;
+}
+- (void)snpTestSetActiveTool:(SNPMarkupTool)tool {
+    [self setActiveTool:tool];
+}
+@end
+
+@interface SNPTestRegionPanel : NSPanel
+@end
+
+@implementation SNPTestRegionPanel
+- (BOOL)isVisible { return YES; }
+- (void)orderFrontRegardless {}
+- (void)makeKeyWindow {}
+@end
+
+static NSEvent *SNPTestRegionMouse(NSEventType type, SNPMarkupCanvasView *canvas, NSPoint point) {
+    return [NSEvent mouseEventWithType:type
+                            location:[canvas convertPoint:point toView:nil]
+                       modifierFlags:0 timestamp:0 windowNumber:canvas.window.windowNumber
+                             context:nil eventNumber:0 clickCount:1 pressure:1];
+}
+
+static BOOL SNPTestBackdropShowsOnlyHighlights(SNPRegionHandlesLayer *handles, SNPMarkupResizeEdges expected) {
+    const SNPMarkupResizeEdges flags[4] = {
+        SNPMarkupResizeLeft, SNPMarkupResizeRight, SNPMarkupResizeTop, SNPMarkupResizeBottom
+    };
+    for (NSUInteger i = 0; i < 4; i++) {
+        BOOL wantVisible = (expected & flags[i]) != 0;
+        if ([handles snpTestEdgeHighlightAtIndex:i].hidden == wantVisible) return NO;
+    }
+    return YES;
+}
+
+static BOOL SNPTestBackdropAllCornersVisible(SNPRegionHandlesLayer *handles, BOOL requireFullOpacity) {
+    for (NSUInteger i = 0; i < 4; i++) {
+        CAShapeLayer *corner = [handles snpTestCornerHandleAtIndex:i];
+        if (!corner || corner.hidden) return NO;
+        if (requireFullOpacity && fabs(corner.opacity - 1.0f) > 0.01f) return NO;
+    }
+    return YES;
+}
+
+static BOOL SNPTestBackdropMidHandlesVisible(SNPRegionHandlesLayer *handles, BOOL verticalVisible, BOOL horizontalVisible) {
+    return [handles snpTestEdgeHandleAtIndex:0].hidden == !verticalVisible &&
+           [handles snpTestEdgeHandleAtIndex:1].hidden == !verticalVisible &&
+           [handles snpTestEdgeHandleAtIndex:2].hidden == !horizontalVisible &&
+           [handles snpTestEdgeHandleAtIndex:3].hidden == !horizontalVisible;
+}
+
+int SNPTestMarkupRegionMove(char *errBuf, size_t errBufSize) {
+    if (!SNPTestInitialRegionHandles()) {
+        return SNPTestFail(errBuf, errBufSize, "resize grips did not follow initial region dragging");
+    }
+    SNPTestRegionPanel *panel = [[SNPTestRegionPanel alloc] initWithContentRect:CGRectMake(0, 0, 400, 300)
+        styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+    SNPTestRegionPanel *other = [[SNPTestRegionPanel alloc] initWithContentRect:CGRectMake(400, 0, 400, 300)
+        styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef context = CGBitmapContextCreate(NULL, 800, 600, 8, 0, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    CGContextSetRGBFillColor(context, 1, 0, 0, 1);
+    CGContextFillRect(context, CGRectMake(0, 0, 400, 600));
+    CGContextSetRGBFillColor(context, 0, 0, 1, 1);
+    CGContextFillRect(context, CGRectMake(400, 0, 400, 600));
+    id frozen = CFBridgingRelease(CGBitmapContextCreateImage(context));
+    CGContextRelease(context);
+    CGColorSpaceRelease(space);
+
+    __block id output;
+    __block SNPMarkupAction outputAction;
+    NSDictionary *images = @{@(panel.windowNumber): frozen, @(other.windowNumber): frozen};
+    CGRect selection = CGRectMake(20, 240, 40, 30);
+    if (!SNPShowMarkupEditor(panel, @[other], selection, images,
+                             ^(SNPMarkupAction action, CGImageRef image, NSArray *outlines,
+                               NSArray *redactions, NSArray *texts, CGFloat imageShortSide) {
+        outputAction = action;
+        output = (__bridge id)image;
+    })) return SNPTestFail(errBuf, errBufSize, "could not open the region editor");
+
+    @try {
+        SNPMarkupController *controller = activeMarkupController;
+        SNPMarkupBackdropView *backdrop = (SNPMarkupBackdropView *)panel.contentView.subviews.firstObject;
+        SNPRegionHandlesLayer *handles = [backdrop snpTestRegionHandles];
+        SNPMarkupCanvasView *canvas = panel.contentView.subviews[1];
+        CALayer *frozenLayer = backdrop.layer.sublayers.firstObject;
+        CALayer *otherFrozenLayer = other.contentView.layer;
+        if (frozenLayer.contents != frozen || otherFrozenLayer.contents != frozen) {
+            return SNPTestFail(errBuf, errBufSize, "the frozen frame must remain visible on both displays");
+        }
+        if ([controller canAdjustRegion] || ![handles snpTestAllRegionHintsHidden]) {
+            return SNPTestFail(errBuf, errBufSize, "resize hints must stay hidden before image arrives");
+        }
+
+        CGImageRef crop = SNPCopyDetachedRegionImage((__bridge CGImageRef)frozen, CGRectMake(40, 60, 80, 60));
+        SNPSetMarkupImage(crop);
+        CGImageRelease(crop);
+
+        // Initial 40x30 selection: adjustable, corners visible (full-length arms), mid-edge capsules hidden (<48pt).
+        if (![controller canAdjustRegion] || !SNPTestBackdropAllCornersVisible(handles, YES) ||
+            !SNPTestBackdropMidHandlesVisible(handles, NO, NO) ||
+            !SNPTestBackdropShowsOnlyHighlights(handles, SNPMarkupResizeNone)) {
+            return SNPTestFail(errBuf, errBufSize, "adjustable 40x30 region did not show expected resting handles");
+        }
+        CGSize initialArms = [handles snpTestCornerArmSize];
+        if (fabs(initialArms.width - SNPRegionHandleCornerArmLength) > 0.01 || fabs(initialArms.height - SNPRegionHandleCornerArmLength) > 0.01) {
+            return SNPTestFail(errBuf, errBufSize, "40x30 selection should use full-length corner arms");
+        }
+
+        // Hover coordinate-flip check: canvas top (y=29) maps to backdrop MaxY (~270); bottom (y=61) maps to MinY (~240).
+        [canvas mouseMoved:SNPTestRegionMouse(NSEventTypeMouseMoved, canvas, NSMakePoint(40, 29))];
+        if (!SNPTestBackdropShowsOnlyHighlights(handles, SNPMarkupResizeTop) ||
+            CGRectGetMidY([handles snpTestEdgeHighlightAtIndex:2].frame) < 268.0) {
+            return SNPTestFail(errBuf, errBufSize, "hovering top edge did not highlight top bar at unflipped MaxY");
+        }
+        if (!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion &&
+            ![[handles snpTestEdgeHighlightAtIndex:2] animationForKey:SNPRegionEdgeHoverAnimation]) {
+            return SNPTestFail(errBuf, errBufSize, "hovering a new edge did not fade in its highlight");
+        }
+        [canvas mouseMoved:SNPTestRegionMouse(NSEventTypeMouseMoved, canvas, NSMakePoint(19, 29))];
+        if (!SNPTestBackdropShowsOnlyHighlights(handles, SNPMarkupResizeTop | SNPMarkupResizeLeft) ||
+            [handles snpTestCornerHandleAtIndex:0].lineWidth <= SNPRegionHandleThickness ||
+            CGRectGetMaxY([handles snpTestCornerHandleAtIndex:0].frame) < 271.0) {
+            return SNPTestFail(errBuf, errBufSize, "hovering top-left corner did not highlight both adjacent edges and corner");
+        }
+        if (!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion &&
+            ![[handles snpTestCornerHandleAtIndex:0] animationForKey:SNPRegionGripHoverAnimation]) {
+            return SNPTestFail(errBuf, errBufSize, "hovering a corner did not animate its grip");
+        }
+        [canvas mouseMoved:SNPTestRegionMouse(NSEventTypeMouseMoved, canvas, NSMakePoint(40, 61))];
+        if (!SNPTestBackdropShowsOnlyHighlights(handles, SNPMarkupResizeBottom) ||
+            CGRectGetMidY([handles snpTestEdgeHighlightAtIndex:3].frame) > 242.0) {
+            return SNPTestFail(errBuf, errBufSize, "hovering bottom edge did not highlight bottom bar at unflipped MinY");
+        }
+        [canvas mouseMoved:SNPTestRegionMouse(NSEventTypeMouseMoved, canvas, NSMakePoint(40, 45))];
+        if (!SNPTestBackdropShowsOnlyHighlights(handles, SNPMarkupResizeNone)) {
+            return SNPTestFail(errBuf, errBufSize, "hovering center move zone should not highlight resize edges");
+        }
+        [canvas mouseMoved:SNPTestRegionMouse(NSEventTypeMouseMoved, canvas, NSMakePoint(40, 29))];
+        NSEvent *exitEvent = [NSEvent enterExitEventWithType:NSEventTypeMouseExited
+                                                    location:[canvas convertPoint:NSMakePoint(40, 29) toView:nil]
+                                               modifierFlags:0 timestamp:0 windowNumber:canvas.window.windowNumber
+                                                     context:nil eventNumber:0 trackingNumber:0 userData:NULL];
+        [canvas mouseExited:exitEvent];
+        if (!SNPTestBackdropShowsOnlyHighlights(handles, SNPMarkupResizeNone)) {
+            return SNPTestFail(errBuf, errBufSize, "mouseExited did not clear edge hover highlight");
+        }
+
+        // Active tool hides all handles/highlights; exiting tool restores handles + hover.
+        [canvas mouseMoved:SNPTestRegionMouse(NSEventTypeMouseMoved, canvas, NSMakePoint(40, 29))];
+        [controller snpTestSetActiveTool:SNPMarkupToolRectangle];
+        if ([controller canAdjustRegion] || ![handles snpTestAllRegionHintsHidden]) {
+            return SNPTestFail(errBuf, errBufSize, "active tool did not hide resize handles and highlights");
+        }
+        [controller snpTestSetActiveTool:SNPMarkupToolNone];
+        if (![controller canAdjustRegion] || !SNPTestBackdropAllCornersVisible(handles, YES) ||
+            !SNPTestBackdropMidHandlesVisible(handles, NO, NO) ||
+            !SNPTestBackdropShowsOnlyHighlights(handles, SNPMarkupResizeTop)) {
+            return SNPTestFail(errBuf, errBufSize, "exiting tool did not restore resize handles and hover state");
+        }
+
+        uint64_t scanID = ++nextRedactionSessionID;
+        [controller snpTestSetRedactionSession:scanID];
+        NSPoint start = NSMakePoint(30, 40);
+        [canvas mouseDown:SNPTestRegionMouse(NSEventTypeLeftMouseDown, canvas, start)];
+        [canvas mouseUp:SNPTestRegionMouse(NSEventTypeLeftMouseUp, canvas, start)];
+        if (!CGRectEqualToRect(canvas.imageRect, CGRectMake(20, 30, 40, 30))) {
+            return SNPTestFail(errBuf, errBufSize, "single click moved the region");
+        }
+
+        [canvas snpTestAppendOutline:[[SNPMarkupOutline alloc] initWithBounds:CGRectMake(0, 0, 0.5, 0.5)
+            strokeWidth:2 rgb:0x5145CD shape:SNPMarkupShapeRectangle]];
+        if ([controller canAdjustRegion] || ![handles snpTestAllRegionHintsHidden]) {
+            return SNPTestFail(errBuf, errBufSize, "outline did not lock the region and hide resize handles");
+        }
+        [canvas mouseDown:SNPTestRegionMouse(NSEventTypeLeftMouseDown, canvas, NSMakePoint(59, 45))];
+        [canvas mouseUp:SNPTestRegionMouse(NSEventTypeLeftMouseUp, canvas, NSMakePoint(100, 45))];
+        if (!CGRectEqualToRect(canvas.imageRect, CGRectMake(20, 30, 40, 30))) {
+            return SNPTestFail(errBuf, errBufSize, "a marked region resized from its edge");
+        }
+        [canvas undoLastMarkup];
+        if (!SNPTestBackdropAllCornersVisible(handles, YES) || !SNPTestBackdropMidHandlesVisible(handles, NO, NO)) {
+            return SNPTestFail(errBuf, errBufSize, "undoing outline did not restore resize handles");
+        }
+        NSArray *results = @[[NSValue valueWithRect:CGRectMake(0.2, 0.2, 0.4, 0.4)]];
+        SNPReceiveRedactionResultsOnMain(scanID, SNPRedactionScanSourceLocal, results, NO);
+        if ([controller canAdjustRegion] || ![handles snpTestAllRegionHintsHidden]) {
+            return SNPTestFail(errBuf, errBufSize, "single click invalidated active redaction, or the mask failed to lock the region and hide handles");
+        }
+        [canvas undoLastMarkup];
+        if (![controller canAdjustRegion] || !SNPTestBackdropAllCornersVisible(handles, YES) ||
+            !SNPTestBackdropMidHandlesVisible(handles, NO, NO)) {
+            return SNPTestFail(errBuf, errBufSize, "undoing all marks did not unlock the region and restore resize handles");
+        }
+
+        CGRect original = canvas.imageRect;
+        [canvas mouseDown:SNPTestRegionMouse(NSEventTypeLeftMouseDown, canvas, NSMakePoint(40, 60))];
+        [canvas mouseDragged:SNPTestRegionMouse(NSEventTypeLeftMouseDragged, canvas, NSMakePoint(40, 30))];
+        if (!CGRectEqualToRect(canvas.imageRect, CGRectMake(20, 29, 40, 2))) {
+            return SNPTestFail(errBuf, errBufSize, "crossing dropped the minimum span or jumped away from the anchor");
+        }
+        [canvas mouseDragged:SNPTestRegionMouse(NSEventTypeLeftMouseDragged, canvas, NSMakePoint(40, 17))];
+        CGRect above = CGRectMake(20, 17, 40, 13);
+        if (!CGRectEqualToRect(canvas.imageRect, above) ||
+            !SNPTestBackdropShowsOnlyHighlights(handles, SNPMarkupResizeTop)) {
+            return SNPTestFail(errBuf, errBufSize, "dragging past the top did not flip the active edge");
+        }
+        [canvas mouseUp:SNPTestRegionMouse(NSEventTypeLeftMouseUp, canvas, NSMakePoint(40, 17))];
+        if (!CGRectEqualToRect(canvas.imageRect, above)) {
+            return SNPTestFail(errBuf, errBufSize, "releasing a crossed edge reverted its crop");
+        }
+        [canvas mouseDown:SNPTestRegionMouse(NSEventTypeLeftMouseDown, canvas, NSMakePoint(40, 17))];
+        [canvas mouseUp:SNPTestRegionMouse(NSEventTypeLeftMouseUp, canvas, NSMakePoint(40, 60))];
+        if (!CGRectEqualToRect(canvas.imageRect, original)) {
+            return SNPTestFail(errBuf, errBufSize, "dragging past the bottom did not restore the original crop");
+        }
+
+        [canvas mouseDown:SNPTestRegionMouse(NSEventTypeLeftMouseDown, canvas, NSMakePoint(20, 45))];
+        [canvas mouseDragged:SNPTestRegionMouse(NSEventTypeLeftMouseDragged, canvas, NSMakePoint(83, 45))];
+        if (!CGRectEqualToRect(canvas.imageRect, CGRectMake(60, 30, 23, 30)) ||
+            !SNPTestBackdropShowsOnlyHighlights(handles, SNPMarkupResizeRight)) {
+            return SNPTestFail(errBuf, errBufSize, "left edge did not cross the right edge");
+        }
+        [canvas mouseDragged:SNPTestRegionMouse(NSEventTypeLeftMouseDragged, canvas, NSMakePoint(20, 45))];
+        if (!CGRectEqualToRect(canvas.imageRect, original) ||
+            !SNPTestBackdropShowsOnlyHighlights(handles, SNPMarkupResizeLeft)) {
+            return SNPTestFail(errBuf, errBufSize, "dragging back during the same gesture lost the original edge");
+        }
+        [canvas mouseUp:SNPTestRegionMouse(NSEventTypeLeftMouseUp, canvas, NSMakePoint(20, 45))];
+
+        [canvas mouseDown:SNPTestRegionMouse(NSEventTypeLeftMouseDown, canvas, NSMakePoint(60, 60))];
+        [canvas mouseDragged:SNPTestRegionMouse(NSEventTypeLeftMouseDragged, canvas, NSMakePoint(10, 15))];
+        if (!CGRectEqualToRect(canvas.imageRect, CGRectMake(10, 15, 10, 15)) ||
+            !SNPTestBackdropShowsOnlyHighlights(handles, SNPMarkupResizeTop | SNPMarkupResizeLeft) ||
+            [handles snpTestCornerArmSize].width >= SNPRegionHandleCornerArmLength) {
+            return SNPTestFail(errBuf, errBufSize, "a corner drag did not flip both axes and fit grips to the narrow crop");
+        }
+        [canvas mouseUp:SNPTestRegionMouse(NSEventTypeLeftMouseUp, canvas, NSMakePoint(60, 60))];
+        if (!CGRectEqualToRect(canvas.imageRect, original)) {
+            return SNPTestFail(errBuf, errBufSize, "a corner drag could not return across both axes");
+        }
+
+        NSPoint destination = NSMakePoint(410, 70);
+        [canvas mouseDown:SNPTestRegionMouse(NSEventTypeLeftMouseDown, canvas, start)];
+        [canvas mouseDragged:SNPTestRegionMouse(NSEventTypeLeftMouseDragged, canvas, destination)];
+        if (!SNPTestBackdropShowsOnlyHighlights(handles, SNPMarkupResizeNone) ||
+            [handles snpTestCornerHandleAtIndex:0].opacity >= 0.5f) {
+            return SNPTestFail(errBuf, errBufSize, "moving the region should dim resize handles without edge highlights");
+        }
+        [canvas mouseUp:SNPTestRegionMouse(NSEventTypeLeftMouseUp, canvas, destination)];
+        if (!CGRectEqualToRect(canvas.imageRect, CGRectMake(360, 60, 40, 30)) || frozenLayer.contents != frozen) {
+            return SNPTestFail(errBuf, errBufSize, "drag must move the fixed-size region within the frozen display");
+        }
+        if (!SNPTestBackdropAllCornersVisible(handles, YES) || !SNPTestBackdropShowsOnlyHighlights(handles, SNPMarkupResizeNone)) {
+            return SNPTestFail(errBuf, errBufSize, "releasing move drag outside panel did not restore resting handle emphasis");
+        }
+
+        if (CGRectGetMaxX([handles snpTestCornerHandleAtIndex:1].frame) >= CGRectGetMaxX(backdrop.bounds)) {
+            return SNPTestFail(errBuf, errBufSize, "right corner grip was clipped at the display edge");
+        }
+
+        const struct {
+            CGPoint start;
+            CGPoint end;
+            CGRect expected;
+            SNPMarkupResizeEdges dragEdges;
+            SNPMarkupResizeEdges postHoverEdges;
+            BOOL expectVerticalMid;
+            BOOL expectHorizontalMid;
+            BOOL expectShortHorizArm;
+            const char *failure;
+        } adjustments[] = {
+            { {360, 75}, {350.5, 75}, {{350.5, 60}, {49.5, 30}},
+              SNPMarkupResizeLeft, SNPMarkupResizeLeft, NO, YES, NO, "left edge did not resize" },
+            { {399.5, 75}, {382.5, 75}, {{350.5, 60}, {32.5, 30}},
+              SNPMarkupResizeRight, SNPMarkupResizeRight, NO, NO, NO, "right edge did not resize" },
+            { {366, 60}, {366, 52.5}, {{350.5, 52.5}, {32.5, 37.5}},
+              SNPMarkupResizeTop, SNPMarkupResizeTop, NO, NO, NO, "top edge did not resize" },
+            { {366, 90}, {366, 104}, {{350.5, 52.5}, {32.5, 51.5}},
+              SNPMarkupResizeBottom, SNPMarkupResizeBottom, YES, NO, NO, "bottom edge did not resize" },
+            { {349.5, 51.5}, {344.5, -10}, {{345.5, 0}, {37.5, 104}},
+              SNPMarkupResizeTop | SNPMarkupResizeLeft, SNPMarkupResizeNone, YES, NO, NO, "corner did not resize both axes or clamp to display" },
+        };
+        for (NSUInteger i = 0; i < sizeof(adjustments) / sizeof(adjustments[0]); i++) {
+            [canvas mouseDown:SNPTestRegionMouse(NSEventTypeLeftMouseDown, canvas, adjustments[i].start)];
+            [canvas mouseDragged:SNPTestRegionMouse(NSEventTypeLeftMouseDragged, canvas, adjustments[i].end)];
+            if (!SNPTestBackdropShowsOnlyHighlights(handles, adjustments[i].dragEdges)) {
+                return SNPTestFail(errBuf, errBufSize, "dragging did not highlight active edge(s)/corner");
+            }
+            BOOL isTopLeftCornerDrag = adjustments[i].dragEdges == (SNPMarkupResizeTop | SNPMarkupResizeLeft);
+            if (isTopLeftCornerDrag) {
+                if (fabs([handles snpTestCornerHandleAtIndex:0].opacity - 1.0f) > 0.01f ||
+                    [handles snpTestCornerHandleAtIndex:1].opacity >= 0.5f ||
+                    [handles snpTestCornerHandleAtIndex:2].opacity >= 0.5f ||
+                    [handles snpTestCornerHandleAtIndex:3].opacity >= 0.5f) {
+                    return SNPTestFail(errBuf, errBufSize, "corner drag did not emphasize active corner and dim others");
+                }
+            } else {
+                if ([handles snpTestCornerHandleAtIndex:0].opacity >= 0.5f) {
+                    return SNPTestFail(errBuf, errBufSize, "edge drag did not dim non-active corner handles");
+                }
+            }
+            [canvas mouseUp:SNPTestRegionMouse(NSEventTypeLeftMouseUp, canvas, adjustments[i].end)];
+            if (!CGRectEqualToRect(canvas.imageRect, adjustments[i].expected)) {
+                return SNPTestFail(errBuf, errBufSize, adjustments[i].failure);
+            }
+            if (!SNPTestBackdropAllCornersVisible(handles, YES) ||
+                !SNPTestBackdropShowsOnlyHighlights(handles, adjustments[i].postHoverEdges) ||
+                !SNPTestBackdropMidHandlesVisible(handles, adjustments[i].expectVerticalMid, adjustments[i].expectHorizontalMid)) {
+                return SNPTestFail(errBuf, errBufSize, "post-drag handle visibility or hover restoration did not match resized rect");
+            }
+            CGRect unflippedRect = [backdrop convertRect:canvas.imageRect fromView:canvas];
+            CGFloat maxOutset = SNPRegionHandleOutset + SNPRegionHandleHighContrastActiveThickness / 2.0 + 0.01;
+            CGRect maxAllowedBounds = CGRectInset(unflippedRect, -maxOutset, -maxOutset);
+            for (NSUInteger h = 0; h < 4; h++) {
+                CAShapeLayer *corner = [handles snpTestCornerHandleAtIndex:h];
+                CGRect cornerInk = CGRectInset(corner.frame, -corner.lineWidth * 0.5, -corner.lineWidth * 0.5);
+                if (!CGRectContainsRect(maxAllowedBounds, cornerInk)) {
+                    return SNPTestFail(errBuf, errBufSize, "corner handle protruded past the resize hit band");
+                }
+                CALayer *mid = [handles snpTestEdgeHandleAtIndex:h];
+                if (!mid.hidden && !CGRectContainsRect(maxAllowedBounds, mid.frame)) {
+                    return SNPTestFail(errBuf, errBufSize, "mid-edge handle protruded past the resize hit band");
+                }
+            }
+            CGSize armSize = [handles snpTestCornerArmSize];
+            BOOL isShortHoriz = armSize.width < SNPRegionHandleCornerArmLength - 0.1;
+            if (isShortHoriz != adjustments[i].expectShortHorizArm || fabs(armSize.height - SNPRegionHandleCornerArmLength) > 0.01) {
+                return SNPTestFail(errBuf, errBufSize, "corner arm shortening rule did not match resized dimensions");
+            }
+        }
+
+        SNPReceiveRedactionResultsOnMain(scanID, SNPRedactionScanSourceCloud, results, NO);
+        if (canvas.hasVisibleMarkup) {
+            return SNPTestFail(errBuf, errBufSize, "a scan for the old crop applied marks after the region moved");
+        }
+        [controller confirm];
+        if (frozenLayer.contents || otherFrozenLayer.contents) {
+            return SNPTestFail(errBuf, errBufSize, "frozen layers still retain display images after confirmation");
+        }
+        if (![handles snpTestAllRegionHintsHidden]) {
+            return SNPTestFail(errBuf, errBufSize, "resize hints were not hidden after confirmation");
+        }
+        CGImageRef finalCrop = (__bridge CGImageRef)output;
+        if (outputAction != SNPMarkupActionCopyImage || !finalCrop ||
+            CGImageGetWidth(finalCrop) != 75 || CGImageGetHeight(finalCrop) != 208 ||
+            CGImageGetBytesPerRow(finalCrop) >= CGImageGetBytesPerRow((__bridge CGImageRef)frozen)) {
+            return SNPTestFail(errBuf, errBufSize, "confirmation did not deliver the expected crop size");
+        }
+        NSData *pixels = CFBridgingRelease(CGDataProviderCopyData(CGImageGetDataProvider(finalCrop)));
+        const uint8_t *rgba = pixels.bytes;
+        if (pixels.length < 4 || rgba[0] != 0 || rgba[2] != 255) {
+            return SNPTestFail(errBuf, errBufSize, "confirmation returned pixels from the old crop");
+        }
+
+        // Window/menu capture (no frozen images) must never show resize handles or hover highlights.
+        if (!SNPShowMarkupEditor(panel, @[other], selection, nil,
+                                 ^(SNPMarkupAction action, CGImageRef image, NSArray *outlines,
+                                   NSArray *redactions, NSArray *texts, CGFloat imageShortSide) {})) {
+            return SNPTestFail(errBuf, errBufSize, "could not open non-adjustable window/menu editor");
+        }
+        SNPSetMarkupImage(finalCrop);
+        SNPMarkupBackdropView *windowBackdrop = (SNPMarkupBackdropView *)panel.contentView.subviews.firstObject;
+        SNPMarkupCanvasView *windowCanvas = panel.contentView.subviews[1];
+        [windowCanvas mouseMoved:SNPTestRegionMouse(NSEventTypeMouseMoved, windowCanvas, NSMakePoint(40, 29))];
+        if ([activeMarkupController canAdjustRegion] || ![[windowBackdrop snpTestRegionHandles] snpTestAllRegionHintsHidden]) {
+            return SNPTestFail(errBuf, errBufSize, "window/menu capture must keep resize handles and highlights hidden");
+        }
+        return 0;
+    } @finally {
+        SNPCancelMarkupEditor();
+    }
 }
 
 @interface SNPTestKeyWindow : NSWindow

@@ -126,6 +126,7 @@ bool SNPTestFontPickerPlacement(double screenW, double screenH,
                                 double popupW, double popupH,
                                 double *outX, double *outY, double *outW, double *outH);
 int SNPTestTextMarkupInteractions(char *errBuf, size_t errBufSize);
+int SNPTestMarkupRegionMove(char *errBuf, size_t errBufSize);
 void *SNPCopyLocalRedactionRectsFromPNG(const void *bytes, size_t len, size_t *outCount, bool *outFailed);
 void *SNPCopyTestCloudPNGFromPNG(const void *bytes, size_t len, size_t *outLen);
 void *SNPCopyTestPNG(int kind, int width, int height, size_t *outLen);
