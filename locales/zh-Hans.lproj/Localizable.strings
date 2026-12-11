@@ -103,7 +103,9 @@
 "Save" = "保存";
 "Saved" = "已保存";
 "Save Failed" = "保存失败";
-"Save Screenshot as PNG" = "将截图保存为 PNG";
+"Save Screenshot" = "保存截图";
+"Default Save Format" = "默认保存格式";
+"Format:" = "格式：";
 "Screen Recording" = "屏幕截图权限";
 "Screenshot" = "截图";
 "Screenshot Markup" = "截图标注";
@@ -304,7 +306,6 @@
 "%d min ago" = "%d 分钟前";
 "%d hr ago" = "%d 小时前";
 "Earlier today" = "今天早些时候";
-"Save PNG" = "保存 PNG";
 "Saving…" = "正在保存…";
 "Copy Image" = "复制图片";
 "Delete" = "删除";

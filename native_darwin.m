@@ -4755,7 +4755,7 @@ static void SNPStyleDarkActionButton(SNPLightboxButton *button, BOOL primary, SN
     self.saveActionButton = [[SNPLightboxButton alloc] initWithFrame:NSZeroRect];
     self.saveActionButton.target = self;
     self.saveActionButton.action = @selector(onSaveClicked:);
-    SNPStyleDarkActionButton(self.saveActionButton, NO, SNPRecentActionIdle, SNPLocalized(@"Save PNG"), SNPLightboxIconSave);
+    SNPStyleDarkActionButton(self.saveActionButton, NO, SNPRecentActionIdle, SNPLocalized(@"Save Screenshot"), SNPLightboxIconSave);
     [self.footerBar addSubview:self.saveActionButton];
 
     self.primaryCopyButton = [[SNPLightboxButton alloc] initWithFrame:NSZeroRect];
@@ -4936,7 +4936,7 @@ static void SNPStyleDarkActionButton(SNPLightboxButton *button, BOOL primary, SN
     NSString *title = state->title ? [NSString stringWithUTF8String:state->title] : @"";
     NSString *specs = state->specs ? [NSString stringWithUTF8String:state->specs] : @"";
     NSString *copyLabel = state->copyLabel ? [NSString stringWithUTF8String:state->copyLabel] : SNPLocalized(@"Copy Image");
-    NSString *saveLabel = state->saveLabel ? [NSString stringWithUTF8String:state->saveLabel] : SNPLocalized(@"Save PNG");
+    NSString *saveLabel = state->saveLabel ? [NSString stringWithUTF8String:state->saveLabel] : SNPLocalized(@"Save Screenshot");
     NSString *toastText = (state->toastText && state->toastText[0] != '\0') ? [NSString stringWithUTF8String:state->toastText] : nil;
 
     self.latestPill.hidden = !state->isLatest;
@@ -5053,7 +5053,7 @@ static void SNPStyleDarkActionButton(SNPLightboxButton *button, BOOL primary, SN
         self.toastLabel.frame = NSMakeRect(27, floor((toastH - labelH) / 2), MAX(0, toastW - 37), labelH);
     }
 
-    // Footer right buttons: [Save PNG] [Copy Image].
+    // Footer right buttons: [Save Screenshot] [Copy Image].
     CGFloat btnH = 28;
     CGFloat copyW = [self.primaryCopyButton preferredWidth];
     CGFloat saveW = [self.saveActionButton preferredWidth];

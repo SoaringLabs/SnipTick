@@ -45,7 +45,7 @@ func TestPreviewImageFitsWideAndTallCards(t *testing.T) {
 			if !ok || int(copyButton.Y) < previewPadTop+tc.stageH || int(copyButton.Y+copyButton.H) > h-previewPadBottom {
 				t.Fatalf("Copy control is outside the toolbar: %v", copyButton)
 			}
-			saveButton, ok := view.Find(localized("Save Screenshot as PNG"))
+			saveButton, ok := view.Find(localized("Save Screenshot"))
 			if !ok || saveButton.Y != copyButton.Y || saveButton.X < copyButton.X+copyButton.W ||
 				saveButton.X+saveButton.W > previewPadX+previewCardWidth {
 				t.Fatalf("Save control is outside the toolbar or overlaps Copy: %v", saveButton)
@@ -62,7 +62,7 @@ func TestPreviewSaveFeedbackStaysWithItsCard(t *testing.T) {
 	a := snipTick{previews: previewStack{items: []*previewItem{first, second}, height: h}}
 	view := ui.NewTesterWith(a.previewView, previewWidth, h, ui.TesterOptions{Now: now})
 
-	save, saveFound := view.Find(localized("Save Screenshot as PNG"))
+	save, saveFound := view.Find(localized("Save Screenshot"))
 	failure, failureFound := view.Find(localized("Save Failed"))
 	if !saveFound || !failureFound || failure.Y <= save.Y {
 		t.Fatal("only the lower card should show the save error")
@@ -100,7 +100,7 @@ func TestPreviewClipboardFeedbackKeepsActionsAndCornersInPlace(t *testing.T) {
 		pin.X-previewPadX != previewPadX+previewCardWidth-closeButton.X-closeButton.W {
 		t.Fatalf("corner controls are not symmetric: pin %v, close %v", pin, closeButton)
 	}
-	copyButton, saveButton, moreButton := bounds("Copy"), bounds("Save Screenshot as PNG"), bounds("More Screenshot Actions")
+	copyButton, saveButton, moreButton := bounds("Copy"), bounds("Save Screenshot"), bounds("More Screenshot Actions")
 	meta := bounds(item.meta)
 	if meta.W < 120 || copyButton.X+copyButton.W+1 != saveButton.X || copyButton.Y != saveButton.Y ||
 		saveButton.X+saveButton.W+1 != moreButton.X || saveButton.Y != moreButton.Y {
@@ -142,7 +142,7 @@ func TestPreviewClipboardFeedbackKeepsActionsAndCornersInPlace(t *testing.T) {
 		t.Fatal("successful retry should replace the error with in-place confirmation")
 	}
 	view.Advance(previewCopyFeedback + previewCopyFade)
-	if bounds("Copy") != copyButton || bounds("Save Screenshot as PNG") != saveButton ||
+	if bounds("Copy") != copyButton || bounds("Save Screenshot") != saveButton ||
 		bounds("More Screenshot Actions") != moreButton || bounds(item.meta) != meta {
 		t.Fatal("manual copy feedback moved an action or the metadata")
 	}
