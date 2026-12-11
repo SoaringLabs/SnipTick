@@ -71,6 +71,7 @@
             <button type="button" role="tab" class="wb-tab" data-step="redact" id="redact-tab" aria-controls="redact-panel" aria-selected="false">[[tabRedact]]</button>
             <button type="button" role="tab" class="wb-tab" data-step="preview" aria-selected="false">[[tabPreview]]</button>
             <button type="button" role="tab" class="wb-tab" data-step="ocr" aria-selected="false">[[tabOcr]]</button>
+            <button type="button" role="tab" class="wb-tab" data-step="recents" id="recents-tab" aria-controls="recents-panel" aria-selected="false">[[tabRecents]]</button>
           </div>
         </div>
 
@@ -127,17 +128,20 @@
                 </div>
               </div>
 
-              <!-- Real In-App SnipTick Floating Toolbar -->
+              <!-- Real In-App SnipTick Floating Toolbar (v0.5.0 order + lower-right alignment) -->
               <div class="cap-toolbar-wrap" id="cap-toolbar-wrap">
                 <div class="snp-toolbar">
-                  <button type="button" class="snp-btn" data-jump="markup" title="[[tabMarkup]]" aria-label="[[tabMarkup]]">
+                  <button type="button" class="snp-btn" data-jump="markup" data-markup-tool="shape" title="[[shapeToolLabel]]" aria-label="[[shapeToolLabel]]">
                     <svg width="16" height="16" viewBox="0 0 18 18" fill="none"><rect x="2.25" y="4" width="13.5" height="10" rx="1.6" stroke="currentColor" stroke-width="1.5"/></svg>
                   </button>
-                  <button type="button" class="snp-btn" data-jump="markup" title="[[tabMarkup]]" aria-label="[[tabMarkup]]">
+                  <button type="button" class="snp-btn" data-jump="markup" data-markup-tool="shape" title="[[tabMarkup]]" aria-label="[[tabMarkup]]">
                     <svg width="16" height="16" viewBox="0 0 18 18" fill="none"><circle cx="9" cy="9" r="6" stroke="currentColor" stroke-width="1.5"/></svg>
                   </button>
                   <button type="button" class="snp-btn" data-jump="redact" title="[[redactionTool]]" aria-label="[[redactionTool]]">
                     <svg width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 2l14 14M3.7 5.9A11 11 0 0 0 1.5 9s2.7 4.7 7.5 4.7a7 7 0 0 0 3-.6M6.7 4.7A7.6 7.6 0 0 1 9 4.3c4.8 0 7.5 4.7 7.5 4.7a11 11 0 0 1-2.2 2.9M7 8a2.3 2.3 0 0 0 3 3M8.6 6.7a2.3 2.3 0 0 1 2.7 2.7"/></svg>
+                  </button>
+                  <button type="button" class="snp-btn" data-jump="markup" data-markup-tool="text" title="[[textToolLabel]]" aria-label="[[textToolLabel]]">
+                    <svg width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" aria-hidden="true"><path d="M3.6 4.2h10.8M9 4.2v10M6.6 14.2h4.8"/></svg>
                   </button>
                   <span class="snp-btn snp-btn-disabled" aria-hidden="true">
                     <svg width="16" height="16" viewBox="0 0 18 18" fill="none"><path d="M6.2 7.2H11.1C13.03 7.2 14.6 8.77 14.6 10.7C14.6 12.63 13.03 14.2 11.1 14.2H7.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M8.1 4.8L5.6 7.2L8.1 9.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -157,15 +161,15 @@
             </div>
           </div>
 
-          <!-- PANEL 02: Decluttered Single-Focus Markup + Live Real Color Strip -->
+          <!-- PANEL 02: Decluttered Single-Focus Markup (Shapes + Text Annotations) -->
           <div class="wb-panel" data-panel="markup" hidden>
-            <div class="markup-stack">
+            <div class="markup-stack markup-stack-aligned" id="markup-demo" data-markup-tool="text">
               <div class="markup-frame">
                 <div class="markup-head">
                   <span class="markup-title">[[markupTitleBar]]</span>
                   <span class="markup-ep mono">[[markupEndpoint]]</span>
                 </div>
-                <div class="markup-body">
+                <div class="markup-body markup-canvas">
                   <svg viewBox="0 0 600 172" class="markup-svg" role="img" aria-label="[[markupTitleBar]]">
                     <g stroke="#f0f0ec" stroke-width="1">
                       <line x1="0" y1="36" x2="600" y2="36"/>
@@ -175,26 +179,32 @@
                     <path d="M10 132 L92 126 L176 128 L260 118 L340 122 L418 34 L498 112 L590 116" fill="none" stroke="#5145CD" stroke-width="2.4" stroke-linejoin="round"/>
                     <path d="M10 132 L92 126 L176 128 L260 118 L340 122 L418 34 L498 112 L590 116 L590 156 L10 156 Z" fill="rgba(81,69,205,0.06)"/>
                     <circle cx="418" cy="34" r="4.5" fill="#111111"/>
-                    <text x="432" y="38" font-size="13" font-family="SF Mono, ui-monospace, monospace" fill="#111111" font-weight="600">[[markupSpikeLabel]]</text>
-                    <rect id="markup-rect" x="394" y="14" width="194" height="42" rx="4" fill="none" stroke="#EB3741" stroke-width="2.6"/>
+                    <text x="428" y="38" font-size="12.5" font-family="SF Mono, ui-monospace, monospace" fill="#111111" font-weight="600">[[markupSpikeLabel]]</text>
+                    <rect id="markup-rect" x="392" y="14" width="198" height="42" rx="4" fill="none" stroke="#EB3741" stroke-width="2.6"/>
                     <text x="10" y="164" font-size="10.5" font-family="SF Mono, ui-monospace, monospace" fill="#a1a1aa">14:20</text>
                     <text x="290" y="164" font-size="10.5" font-family="SF Mono, ui-monospace, monospace" fill="#a1a1aa">14:28</text>
                     <text x="556" y="164" font-size="10.5" font-family="SF Mono, ui-monospace, monospace" fill="#a1a1aa">14:35</text>
                   </svg>
+                  <div class="markup-text-callout" id="markup-text" data-font="system">
+                    <span>[[markupTextSample]]</span><span class="caret" aria-hidden="true"></span>
+                  </div>
                 </div>
               </div>
 
-              <!-- Real In-App Dual-Pill Toolbar (Active Rectangle + Style Strip) -->
-              <div class="toolbar-pair">
+              <!-- Real In-App Dual-Pill Toolbar (Lower-Right Aligned, Toggle Shape / Text) -->
+              <div class="toolbar-pair toolbar-pair-right">
                 <div class="snp-toolbar">
-                  <span class="snp-btn snp-btn-active" aria-hidden="true">
+                  <button type="button" class="snp-btn" id="markup-tool-shape" data-tool="shape" aria-pressed="false" title="[[shapeToolLabel]]" aria-label="[[shapeToolLabel]]">
                     <svg width="16" height="16" viewBox="0 0 18 18" fill="none"><rect x="2.25" y="4" width="13.5" height="10" rx="1.6" stroke="currentColor" stroke-width="1.5"/></svg>
-                  </span>
+                  </button>
                   <span class="snp-btn" aria-hidden="true">
                     <svg width="16" height="16" viewBox="0 0 18 18" fill="none"><circle cx="9" cy="9" r="6" stroke="currentColor" stroke-width="1.5"/></svg>
                   </span>
                   <button type="button" class="snp-btn" data-jump="redact" title="[[redactionTool]]" aria-label="[[redactionTool]]">
                     <svg width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 2l14 14M3.7 5.9A11 11 0 0 0 1.5 9s2.7 4.7 7.5 4.7a7 7 0 0 0 3-.6M6.7 4.7A7.6 7.6 0 0 1 9 4.3c4.8 0 7.5 4.7 7.5 4.7a11 11 0 0 1-2.2 2.9M7 8a2.3 2.3 0 0 0 3 3M8.6 6.7a2.3 2.3 0 0 1 2.7 2.7"/></svg>
+                  </button>
+                  <button type="button" class="snp-btn snp-btn-active" id="markup-tool-text" data-tool="text" aria-pressed="true" title="[[textToolLabel]]" aria-label="[[textToolLabel]]">
+                    <svg width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" aria-hidden="true"><path d="M3.6 4.2h10.8M9 4.2v10M6.6 14.2h4.8"/></svg>
                   </button>
                   <span class="snp-btn" aria-hidden="true">
                     <svg width="16" height="16" viewBox="0 0 18 18" fill="none"><path d="M6.2 7.2H11.1C13.03 7.2 14.6 8.77 14.6 10.7C14.6 12.63 13.03 14.2 11.1 14.2H7.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M8.1 4.8L5.6 7.2L8.1 9.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -211,17 +221,32 @@
                   </button>
                 </div>
 
-                <!-- Real In-App Style Strip (3 widths + 5 main swatches) -->
-                <div class="snp-style-strip" role="group" aria-label="[[strokeStyleLabel]]">
+                <!-- Real In-App Text Style Strip (Font + Size + Color) -->
+                <div class="snp-style-strip" id="markup-text-strip" role="group" aria-label="[[textStyleLabel]]">
+                  <button type="button" class="text-font-btn" id="markup-font-btn" aria-label="[[fontFamilyLabel]]">[[systemFontLabel]] ▾</button>
+                  <span class="snp-sep snp-sep-sm" aria-hidden="true"></span>
+                  <button type="button" class="text-size-btn mono" data-text-size="13" aria-pressed="false">14</button>
+                  <button type="button" class="text-size-btn mono" data-text-size="16" aria-pressed="true">18</button>
+                  <button type="button" class="text-size-btn mono" data-text-size="20" aria-pressed="false">24</button>
+                  <span class="snp-sep snp-sep-sm" aria-hidden="true"></span>
+                  <button type="button" class="swatch-btn text-swatch-btn" data-text-color="#EB3741" aria-pressed="true" aria-label="[[redLabel]]" style="--sw:#EB3741"></button>
+                  <button type="button" class="swatch-btn text-swatch-btn" data-text-color="#5145CD" aria-pressed="false" aria-label="[[indigoLabel]]" style="--sw:#5145CD"></button>
+                  <button type="button" class="swatch-btn text-swatch-btn" data-text-color="#28A662" aria-pressed="false" aria-label="[[greenLabel]]" style="--sw:#28A662"></button>
+                  <button type="button" class="swatch-btn text-swatch-btn" data-text-color="#F4B52C" aria-pressed="false" aria-label="[[amberLabel]]" style="--sw:#F4B52C"></button>
+                  <button type="button" class="swatch-btn text-swatch-btn" data-text-color="#20232A" aria-pressed="false" aria-label="[[blackLabel]]" style="--sw:#20232A"></button>
+                </div>
+
+                <!-- Real In-App Shape Style Strip (3 widths + 5 main swatches) -->
+                <div class="snp-style-strip" id="markup-shape-strip" role="group" aria-label="[[strokeStyleLabel]]" hidden>
                   <button type="button" class="width-btn" data-width="1.8" aria-pressed="false" aria-label="[[thinStrokeLabel]]"><i class="w-dot w-sm"></i></button>
                   <button type="button" class="width-btn" data-width="2.6" aria-pressed="true" aria-label="[[mediumStrokeLabel]]"><i class="w-dot w-md"></i></button>
                   <button type="button" class="width-btn" data-width="3.8" aria-pressed="false" aria-label="[[thickStrokeLabel]]"><i class="w-dot w-lg"></i></button>
                   <span class="snp-sep snp-sep-sm" aria-hidden="true"></span>
-                  <button type="button" class="swatch-btn" data-color="#EB3741" aria-pressed="true" aria-label="[[redLabel]]" style="--sw:#EB3741"></button>
-                  <button type="button" class="swatch-btn" data-color="#2488E8" aria-pressed="false" aria-label="[[blueLabel]]" style="--sw:#2488E8"></button>
-                  <button type="button" class="swatch-btn" data-color="#28A662" aria-pressed="false" aria-label="[[greenLabel]]" style="--sw:#28A662"></button>
-                  <button type="button" class="swatch-btn" data-color="#F4B52C" aria-pressed="false" aria-label="[[amberLabel]]" style="--sw:#F4B52C"></button>
-                  <button type="button" class="swatch-btn" data-color="#20232A" aria-pressed="false" aria-label="[[blackLabel]]" style="--sw:#20232A"></button>
+                  <button type="button" class="swatch-btn shape-swatch-btn" data-color="#EB3741" aria-pressed="true" aria-label="[[redLabel]]" style="--sw:#EB3741"></button>
+                  <button type="button" class="swatch-btn shape-swatch-btn" data-color="#2488E8" aria-pressed="false" aria-label="[[blueLabel]]" style="--sw:#2488E8"></button>
+                  <button type="button" class="swatch-btn shape-swatch-btn" data-color="#28A662" aria-pressed="false" aria-label="[[greenLabel]]" style="--sw:#28A662"></button>
+                  <button type="button" class="swatch-btn shape-swatch-btn" data-color="#F4B52C" aria-pressed="false" aria-label="[[amberLabel]]" style="--sw:#F4B52C"></button>
+                  <button type="button" class="swatch-btn shape-swatch-btn" data-color="#20232A" aria-pressed="false" aria-label="[[blackLabel]]" style="--sw:#20232A"></button>
                 </div>
               </div>
             </div>
@@ -317,6 +342,70 @@
               </div>
             </div>
           </div>
+
+          <!-- PANEL 06: Today's Recent Captures (Local, Clears at Midnight) -->
+          <div class="wb-panel" data-panel="recents" id="recents-panel" role="tabpanel" aria-labelledby="recents-tab" hidden>
+            <div class="recents-window">
+              <div class="recents-bar">
+                <span class="recents-title">[[recentsWindowTitle]]</span>
+                <span class="recents-badge mono">[[recentsBadge]]</span>
+              </div>
+              <ul class="recents-list">
+                <li class="recent-row">
+                  <div class="recent-thumb">
+                    <svg viewBox="0 0 120 68" width="120" height="68" id="recent-sample-1" aria-hidden="true">
+                      <rect width="120" height="68" fill="#ffffff"/>
+                      <path d="M8 52 L34 48 L58 46 L78 18 L108 44" fill="none" stroke="#5145CD" stroke-width="2"/>
+                      <rect x="68" y="10" width="42" height="18" rx="2" fill="none" stroke="#EB3741" stroke-width="1.8"/>
+                    </svg>
+                  </div>
+                  <div class="recent-info">
+                    <div class="recent-time">[[recentsJustNow]] <span class="recent-latest mono">[[recentsLatestBadge]]</span></div>
+                    <div class="recent-meta mono">1418 × 724 · 109 KB</div>
+                  </div>
+                  <div class="recent-actions">
+                    <button type="button" class="recent-btn recent-copy-btn" data-recent-sample="recent-sample-1">[[previewCopyBtn]]</button>
+                    <span class="recent-btn recent-btn-static">[[previewSaveBtn]]</span>
+                  </div>
+                </li>
+                <li class="recent-row">
+                  <div class="recent-thumb">
+                    <svg viewBox="0 0 120 68" width="120" height="68" id="recent-sample-2" aria-hidden="true">
+                      <rect width="120" height="68" fill="#17192b"/>
+                      <rect x="14" y="14" width="42" height="5" rx="1.5" fill="#a5b4fc"/>
+                      <rect x="14" y="27" width="76" height="8" rx="1.5" fill="#ffffff"/>
+                      <rect x="14" y="43" width="54" height="5" rx="1.5" fill="#94a3b8"/>
+                    </svg>
+                  </div>
+                  <div class="recent-info">
+                    <div class="recent-time">[[recentsMinsAgo]]</div>
+                    <div class="recent-meta mono">920 × 456 · 84 KB</div>
+                  </div>
+                  <div class="recent-actions">
+                    <button type="button" class="recent-btn recent-copy-btn" data-recent-sample="recent-sample-2">[[previewCopyBtn]]</button>
+                    <span class="recent-btn recent-btn-static">[[previewSaveBtn]]</span>
+                  </div>
+                </li>
+                <li class="recent-row">
+                  <div class="recent-thumb">
+                    <svg viewBox="0 0 120 68" width="120" height="68" id="recent-sample-3" aria-hidden="true">
+                      <rect width="120" height="68" fill="#fafaf8"/>
+                      <rect x="14" y="16" width="84" height="10" rx="2" fill="#dcdcd6"/>
+                      <rect x="14" y="34" width="60" height="12" rx="2" fill="#111111"/>
+                    </svg>
+                  </div>
+                  <div class="recent-info">
+                    <div class="recent-time">[[recentsHourAgo]]</div>
+                    <div class="recent-meta mono">1280 × 720 · 162 KB</div>
+                  </div>
+                  <div class="recent-actions">
+                    <button type="button" class="recent-btn recent-copy-btn" data-recent-sample="recent-sample-3">[[previewCopyBtn]]</button>
+                    <span class="recent-btn recent-btn-static">[[previewSaveBtn]]</span>
+                  </div>
+                </li>
+              </ul>
+            </div>
+          </div>
         </div>
 
         <div class="wb-foot">
@@ -353,6 +442,12 @@
           <h2><a href="#workbench" data-jump="ocr">[[spec04Title]]</a></h2>
           <p>[[spec04Body]]</p>
           <a class="text-link" href="[[guidePath]]#ocr">[[specOcrGuide]] <span aria-hidden="true">→</span></a>
+        </article>
+        <article class="spec-card">
+          <span class="spec-tag mono">[[specRecentsTag]]</span>
+          <h2><a href="#workbench" data-jump="recents">[[specRecentsTitle]]</a></h2>
+          <p>[[specRecentsBody]]</p>
+          <a class="text-link" href="[[guidePath]]#recents">[[specRecentsGuide]] <span aria-hidden="true">→</span></a>
         </article>
       </section>
 

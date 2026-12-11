@@ -13,13 +13,23 @@ const capStage = document.getElementById('cap-stage');
 const capBox = document.getElementById('cap-box');
 const capBadge = document.getElementById('cap-badge');
 const capFlash = document.getElementById('cap-flash');
+const capToolbarWrap = document.getElementById('cap-toolbar-wrap');
 const capReset = document.getElementById('cap-reset');
 const capConfirm = document.getElementById('cap-confirm');
 
-// Panel 02: Markup elements
+// Panel 02: Markup elements (Shapes + Text)
+const markupDemo = document.getElementById('markup-demo');
 const markupRect = document.getElementById('markup-rect');
-const swatchBtns = [...document.querySelectorAll('.swatch-btn')];
+const markupText = document.getElementById('markup-text');
+const markupToolShape = document.getElementById('markup-tool-shape');
+const markupToolText = document.getElementById('markup-tool-text');
+const markupShapeStrip = document.getElementById('markup-shape-strip');
+const markupTextStrip = document.getElementById('markup-text-strip');
+const markupFontBtn = document.getElementById('markup-font-btn');
+const swatchBtns = [...document.querySelectorAll('.shape-swatch-btn')];
 const widthBtns = [...document.querySelectorAll('.width-btn')];
+const textSizeBtns = [...document.querySelectorAll('.text-size-btn')];
+const textSwatchBtns = [...document.querySelectorAll('.text-swatch-btn')];
 
 // Panel 03: Redaction elements
 const redactionDemo = document.getElementById('redaction-demo');
@@ -37,11 +47,15 @@ const previewCopyBtn = document.getElementById('preview-copy-btn');
 // Panel 05: OCR elements
 const ocrCopyBtn = document.getElementById('ocr-copy-btn');
 
+// Panel 06: Recents elements
+const recentCopyBtns = [...document.querySelectorAll('.recent-copy-btn')];
+
 const defaultSel = { x: 0.11, y: 0.22, w: 0.79, h: 0.57 };
 const windowSel = { x: 0.04, y: 0.08, w: 0.92, h: 0.84 };
 
 let activeStep = 'capture';
 let captureMode = 'region';
+let markupTool = 'text';
 let selection = { ...defaultSel };
 let drag = null;
 
@@ -55,6 +69,29 @@ function updateSelectionBox() {
   const w = Math.round(s.w * 1280);
   const h = Math.round(s.h * 720);
   capBadge.textContent = `${w} × ${h}`;
+
+  if (capToolbarWrap) {
+    const rightPct = Math.min(44, Math.max(2, (1 - (s.x + s.w)) * 100));
+    capToolbarWrap.style.right = `${rightPct.toFixed(2)}%`;
+  }
+}
+
+function setMarkupTool(next) {
+  markupTool = next === 'shape' ? 'shape' : 'text';
+  if (markupDemo) markupDemo.dataset.markupTool = markupTool;
+  if (markupToolText) {
+    markupToolText.setAttribute?.('aria-pressed', String(markupTool === 'text'));
+    markupToolText.classList?.toggle('snp-btn-active', markupTool === 'text');
+  }
+  if (markupToolShape) {
+    markupToolShape.setAttribute?.('aria-pressed', String(markupTool === 'shape'));
+    markupToolShape.classList?.toggle('snp-btn-active', markupTool === 'shape');
+  }
+  if (markupTextStrip) markupTextStrip.hidden = markupTool !== 'text';
+  if (markupShapeStrip) markupShapeStrip.hidden = markupTool !== 'shape';
+  if (activeStep === 'markup') {
+    statusEl.textContent = markupTool === 'text' ? copy.markupTextHint : copy.markupHint;
+  }
 }
 
 function setStep(next) {
@@ -72,7 +109,7 @@ function setStep(next) {
     shortcutEl.textContent = copy.shortcutCapture;
     updateSelectionBox();
   } else if (next === 'markup') {
-    statusEl.textContent = copy.markupHint;
+    statusEl.textContent = markupTool === 'text' ? copy.markupTextHint : copy.markupHint;
     shortcutEl.textContent = copy.shortcutMarkup;
   } else if (next === 'redact') {
     statusEl.textContent = copy.redactHint;
@@ -88,6 +125,9 @@ function setStep(next) {
   } else if (next === 'ocr') {
     statusEl.textContent = copy.ocrHint;
     shortcutEl.textContent = copy.shortcutOcr;
+  } else if (next === 'recents') {
+    statusEl.textContent = copy.recentsHint;
+    shortcutEl.textContent = copy.shortcutRecents;
   }
 }
 
@@ -126,6 +166,7 @@ for (const jumper of document.querySelectorAll('[data-jump]')) {
     if (featureLink && (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)) return;
     if (featureLink) event.preventDefault();
     event.stopPropagation();
+    if (jumper.dataset.markupTool) setMarkupTool(jumper.dataset.markupTool);
     setStep(jumper.dataset.jump);
     if (featureLink) {
       document.getElementById('workbench').scrollIntoView({
@@ -190,7 +231,34 @@ capReset.addEventListener('click', (event) => {
   setCaptureMode(captureMode);
 });
 
-// Panel 02: Live markup color & stroke width preview
+// Panel 02: Live markup shape & text style preview
+markupToolShape?.addEventListener('click', () => setMarkupTool('shape'));
+markupToolText?.addEventListener('click', () => setMarkupTool('text'));
+
+const textFonts = [
+  { id: 'system', label: copy.systemFont || 'System Font' },
+  { id: 'mono', label: 'SF Mono' },
+  { id: 'serif', label: 'Georgia' },
+];
+let textFontIndex = 0;
+markupFontBtn?.addEventListener('click', () => {
+  textFontIndex = (textFontIndex + 1) % textFonts.length;
+  const font = textFonts[textFontIndex];
+  markupFontBtn.textContent = `${font.label} ▾`;
+  if (markupText) markupText.dataset.font = font.id;
+});
+for (const sb of textSizeBtns) {
+  sb.addEventListener('click', () => {
+    for (const b of textSizeBtns) b.setAttribute('aria-pressed', String(b === sb));
+    if (markupText) markupText.style.fontSize = `${sb.dataset.textSize}px`;
+  });
+}
+for (const sw of textSwatchBtns) {
+  sw.addEventListener('click', () => {
+    for (const b of textSwatchBtns) b.setAttribute('aria-pressed', String(b === sw));
+    if (markupText) markupText.style.color = sw.dataset.textColor;
+  });
+}
 for (const sw of swatchBtns) {
   sw.addEventListener('click', () => {
     for (const b of swatchBtns) b.setAttribute('aria-pressed', String(b === sw));
@@ -240,8 +308,8 @@ pinBtn.addEventListener('click', () => {
   statusEl.textContent = nextPinned ? copy.previewPinnedHint : copy.previewHint;
 });
 
-async function previewPNG() {
-  const sample = document.getElementById('preview-sample');
+async function svgSamplePNG(sampleId) {
+  const sample = document.getElementById(sampleId);
   const svg = new XMLSerializer().serializeToString(sample);
   const image = new Image();
   image.src = 'data:image/svg+xml,' + encodeURIComponent(svg);
@@ -284,11 +352,17 @@ function bindCopy(button, label, write) {
 
 bindCopy(previewCopyBtn, copy.previewCopy, () => {
   // Keep the write inside the click gesture while the PNG is generated.
-  return navigator.clipboard.write([new ClipboardItem({ 'image/png': previewPNG() })]);
+  return navigator.clipboard.write([new ClipboardItem({ 'image/png': svgSamplePNG('preview-sample') })]);
 });
 bindCopy(ocrCopyBtn, copy.copyAll, () => navigator.clipboard.writeText(
   document.getElementById('ocr-sample').textContent.trim(),
 ));
+for (const btn of recentCopyBtns) {
+  bindCopy(btn, copy.previewCopy, () => (
+    navigator.clipboard.write([new ClipboardItem({ 'image/png': svgSamplePNG(btn.dataset.recentSample) })])
+  ));
+}
 
 // Initialize
+setMarkupTool('text');
 setStep('capture');

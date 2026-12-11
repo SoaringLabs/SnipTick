@@ -163,11 +163,12 @@ test('the guide and its navigation work from static HTML, with the demo confined
     const features = home.match(/<section class="spec-grid"[^>]*>([\s\S]+?)<\/section>/)[1];
     assert.deepEqual(
       [...features.matchAll(/<h2><a href="#workbench" data-jump="([^"]+)">/g)].map(([, step]) => step),
-      ['capture', 'markup', 'redact', 'preview', 'ocr'],
+      ['capture', 'markup', 'redact', 'preview', 'ocr', 'recents'],
       route.path,
     );
     assert.ok(features.includes(`href="${route.guide}#redact"`), route.path);
     assert.ok(features.includes(`href="${route.guide}#ocr"`), route.path);
+    assert.ok(features.includes(`href="${route.guide}#recents"`), route.path);
     assert.match(home, /class="nav-cell nav-meta mono">macOS 13\.0/, route.path);
     assert.match(guide, /macOS 13\.0/, route.guide);
     const demo = home.match(/<script src="(\/demo\.([a-f0-9]{12})\.js)" defer><\/script>/);
@@ -176,7 +177,7 @@ test('the guide and its navigation work from static HTML, with the demo confined
     assert.ok(guide.includes(`href="${route.path}#workbench"`), route.guide);
     assert.ok(guide.includes(`href="${release}"`), route.guide);
     assert.doesNotMatch(guide, /\/demo(?:\.[a-f0-9]{12})?\.js|\/homebrew\.js|id="demo-copy"|id="brew-command"/);
-    for (const id of ['install', 'capture', 'redact', 'save', 'ocr', 'shortcut']) {
+    for (const id of ['install', 'capture', 'redact', 'save', 'ocr', 'recents', 'shortcut']) {
       assert.ok(guide.includes(`href="#${id}"`) && guide.includes(`id="${id}"`), route.guide);
     }
     const images = [...guide.matchAll(/<img src="(\/assets\/guide-[^"]+)".+?loading="lazy".+?alt="[^"]+"/g)];
@@ -194,18 +195,23 @@ test('all localizations include demo feedback and accessible demo control names'
     assert.deepEqual(Object.keys(demo).sort(), Object.keys(englishDemo).sort(), lang);
     for (const [key, value] of Object.entries(demo)) assert.ok(value.trim(), `${lang}: ${key}`);
     assert.match(html, /data-step="redact"[^>]*aria-controls="redact-panel"/, lang);
+    assert.match(html, /data-step="recents"[^>]*aria-controls="recents-panel"/, lang);
     for (const step of ['capture', 'markup']) {
       const panel = html.split(`data-panel="${step}"`)[1].split('data-panel=')[0];
       assert.match(panel, /<button[^>]*data-jump="redact"[^>]*aria-label="[^"]+"/, `${lang}: ${step}`);
     }
+    assert.match(html, /data-jump="markup" data-markup-tool="text"[^>]*aria-label="[^"]+"/, lang);
     assert.match(html, /data-panel="redact" id="redact-panel"[^>]*hidden/, lang);
+    assert.match(html, /data-panel="recents" id="recents-panel"[^>]*hidden/, lang);
     assert.match(html, /data-mask-style="mosaic" aria-pressed="true"/, lang);
     assert.match(html, /data-mask-style="solid" aria-pressed="false"/, lang);
     if (lang === 'en') continue;
     assert.notEqual(demo.captureHint, englishDemo.captureHint, lang);
+    assert.notEqual(demo.markupTextHint, englishDemo.markupTextHint, lang);
     assert.notEqual(demo.ocrHint, englishDemo.ocrHint, lang);
     assert.notEqual(demo.redactHint, englishDemo.redactHint, lang);
-    assert.doesNotMatch(html, /aria-label="(?:Reset|Confirm|Stroke style|Pin preview)"/, lang);
+    assert.notEqual(demo.recentsHint, englishDemo.recentsHint, lang);
+    assert.doesNotMatch(html, /aria-label="(?:Reset|Confirm|Stroke style|Text style|Pin preview)"/, lang);
   }
 });
 
@@ -396,6 +402,88 @@ test('the workbench copies the preview as PNG and OCR as text, with failure feed
     assert.equal(button.textContent, copy.copyFailed);
   }
   assert.deepEqual(writes, [blob, text]);
+});
+
+test('the markup workbench toggles between text and shape tools and updates text styles', async () => {
+  const html = await htmlFor('/');
+  const src = html.match(/<script src="(\/demo\.[a-f0-9]+\.js)" defer>/)[1];
+  const script = await readFile(join(output, src), 'utf8');
+  const copy = JSON.parse(html.match(/id="demo-copy" type="application\/json">([^<]+)<\/script>/)[1]);
+  const makeControl = (dataset = {}) => ({
+    dataset,
+    style: {},
+    hidden: false,
+    textContent: '',
+    handlers: {},
+    attributes: {},
+    classes: new Set(),
+    classList: {
+      toggle(name, force) {
+        if (force) this.owner.classes.add(name);
+        else this.owner.classes.delete(name);
+      },
+    },
+    addEventListener(type, handler) { this.handlers[type] = handler; },
+    setAttribute(key, value) { this.attributes[key] = value; },
+    getAttribute(key) { return this.attributes[key]; },
+    querySelectorAll: () => [],
+  });
+  const elements = new Map();
+  const getElement = (id) => {
+    if (!elements.has(id)) {
+      const node = makeControl();
+      node.classList.owner = node;
+      elements.set(id, node);
+    }
+    return elements.get(id);
+  };
+  getElement('demo-copy').textContent = JSON.stringify(copy);
+  const markupTab = makeControl({ step: 'markup' });
+  const recentsTab = makeControl({ step: 'recents' });
+  const fontSize24 = makeControl({ textSize: '20' });
+  const indigoSwatch = makeControl({ textColor: '#5145CD' });
+  runInNewContext(script, {
+    document: {
+      getElementById: getElement,
+      querySelectorAll(selector) {
+        if (selector === '.wb-tab') return [markupTab, recentsTab];
+        if (selector === '.text-size-btn') return [fontSize24];
+        if (selector === '.text-swatch-btn') return [indigoSwatch];
+        return [];
+      },
+    },
+    matchMedia: () => ({ matches: false }),
+  });
+
+  // Lower-right toolbar alignment is applied on initial selection.
+  assert.equal(getElement('cap-toolbar-wrap').style.right, '10.00%');
+
+  // Switch to Markup tab (starts in Text mode).
+  markupTab.handlers.click();
+  assert.equal(getElement('wb-status').textContent, copy.markupTextHint);
+  assert.equal(getElement('markup-text-strip').hidden, false);
+  assert.equal(getElement('markup-shape-strip').hidden, true);
+
+  // Cycle font, size, and color on inline text annotation.
+  getElement('markup-font-btn').handlers.click();
+  assert.equal(getElement('markup-text').dataset.font, 'mono');
+  assert.equal(getElement('markup-font-btn').textContent, 'SF Mono ▾');
+  fontSize24.handlers.click();
+  assert.equal(getElement('markup-text').style.fontSize, '20px');
+  indigoSwatch.handlers.click();
+  assert.equal(getElement('markup-text').style.color, '#5145CD');
+
+  // Switch to Shape tool.
+  getElement('markup-tool-shape').handlers.click();
+  assert.equal(getElement('markup-demo').dataset.markupTool, 'shape');
+  assert.equal(getElement('markup-text-strip').hidden, true);
+  assert.equal(getElement('markup-shape-strip').hidden, false);
+  assert.equal(getElement('wb-status').textContent, copy.markupHint);
+
+  // Switch to Recents tab.
+  recentsTab.handlers.click();
+  assert.equal(getElement('wb-status').textContent, copy.recentsHint);
+  assert.equal(getElement('wb-shortcut').textContent, copy.shortcutRecents);
 });
 
 test('PostHog tracks pageviews and download activations on every locale when configured', async (t) => {
