@@ -1,8 +1,19 @@
 #pragma once
 
 #import <AppKit/AppKit.h>
+#import <QuartzCore/QuartzCore.h>
 #include <stdint.h>
 #import "redaction.h"
+
+// Render the same resize grips in both phases of a manual region screenshot.
+@interface SNPRegionHandlesLayer : CALayer
+// The rectangle is in the layer's unflipped coordinates. An empty rectangle hides the grips.
+- (void)updateForSelectionRect:(CGRect)rect appearance:(NSAppearance *)appearance scale:(CGFloat)scale;
+@end
+
+#ifdef SNP_ENABLE_TEST_SUPPORT
+bool SNPTestInitialRegionHandles(void);
+#endif
 
 typedef NS_ENUM(NSInteger, SNPMarkupShape) {
     SNPMarkupShapeRectangle = 0,
@@ -81,12 +92,17 @@ typedef NS_ENUM(NSInteger, SNPMarkupAction) {
     SNPMarkupActionRecognizeText,
 };
 
+// The selected image is borrowed for the duration of the callback.
 typedef void (^SNPMarkupCompletion)(SNPMarkupAction action,
+                                    CGImageRef image,
                                     NSArray<SNPMarkupOutline *> *outlines,
                                     NSArray<SNPRedactionMark *> *redactions,
                                     NSArray<SNPMarkupTextAnnotation *> *textAnnotations,
                                     CGFloat imageShortSide);
 
-BOOL SNPShowMarkupEditor(NSPanel *selectionPanel, NSArray<NSPanel *> *otherPanels, CGRect selectionFrame, SNPMarkupCompletion completion);
+// Frozen images keyed by panel window number enable translation for a manually selected region.
+BOOL SNPShowMarkupEditor(NSPanel *selectionPanel, NSArray<NSPanel *> *otherPanels, CGRect selectionFrame,
+                         NSDictionary<NSNumber *, id> *frozenPanelImages, SNPMarkupCompletion completion);
+CGImageRef SNPCopyDetachedRegionImage(CGImageRef source, CGRect pixels) CF_RETURNS_RETAINED;
 void SNPSetMarkupImage(CGImageRef image);
 void SNPCancelMarkupEditor(void);

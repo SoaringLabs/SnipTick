@@ -43,7 +43,6 @@ typedef struct {
 
 @interface SNPMarkupCapture : NSObject
 @property (nonatomic) CGDirectDisplayID displayID;
-@property (nonatomic, strong) id image;
 @property (nonatomic, copy) NSString *error;
 @end
 
@@ -221,7 +220,7 @@ static NSColor *SelectionAccent(NSAppearance *appearance) {
 
 static NSMutableDictionary<NSNumber *, SNPSelectionPanel *> *panels;
 static void CancelSelection(void);
-static void FinishRegionSelection(NSScreen *screen, CGRect region);
+static void FinishRegionSelection(NSScreen *screen, CGRect region, BOOL canMove);
 static void FinishWindowSelection(NSScreen *screen);
 static void SetSelectionMode(SNPSelectionMode mode);
 static void HighlightWindowAt(CGPoint mouse);
@@ -314,6 +313,7 @@ static NSDictionary *SizeBadgeAttributes(void) {
     CALayer *_windowTint;
     CALayer *_shadowOutline;
     CALayer *_accentOutline;
+    SNPRegionHandlesLayer *_regionHandles;
     SNPSelectionBadgeView *_guideBadge;
     SNPSelectionBadgeView *_sizeBadge;
     SNPSelectionMode _guideMode;
@@ -355,6 +355,8 @@ static NSDictionary *SizeBadgeAttributes(void) {
     [overlayLayer addSublayer:_shadowOutline];
     _accentOutline = [CALayer layer];
     [overlayLayer addSublayer:_accentOutline];
+    _regionHandles = [SNPRegionHandlesLayer layer];
+    [overlayLayer addSublayer:_regionHandles];
 
     _guideBadge = [[SNPSelectionBadgeView alloc] initWithFrame:NSZeroRect];
     [self addSubview:_guideBadge];
@@ -401,6 +403,9 @@ static NSDictionary *SizeBadgeAttributes(void) {
     [CATransaction setDisableActions:YES];
     _frozenBackground.frame = self.bounds;
     _frozenBackground.contents = image;
+    if (!image) {
+        [_regionHandles updateForSelectionRect:CGRectZero appearance:self.effectiveAppearance scale:_regionHandles.contentsScale];
+    }
     [CATransaction commit];
 }
 
@@ -465,6 +470,13 @@ static NSDictionary *SizeBadgeAttributes(void) {
         _accentOutline.borderWidth = windowMode ? 2 : 1;
         _accentOutline.frame = windowMode ? selection : CGRectInset(selection, -0.5, -0.5);
     }
+
+    BOOL showHandles = selecting && !windowMode && self.dragging &&
+                       CGRectGetWidth(selection) >= 2.0 && CGRectGetHeight(selection) >= 2.0;
+    _regionHandles.frame = overlayBounds;
+    [_regionHandles updateForSelectionRect:(showHandles ? hole : CGRectZero)
+                               appearance:self.effectiveAppearance
+                                    scale:(self.window ? self.window.backingScaleFactor : 1.0)];
 
     NSRect bounds = self.bounds;
     BOOL showGuide = self.showsModeGuide && !self.dragging;
@@ -580,7 +592,7 @@ static NSDictionary *SizeBadgeAttributes(void) {
         windowPressed = NO;
         HighlightWindowAt(targetPoint);
         if (highlightedMenu) {
-            FinishRegionSelection(self.window.screen, self.selection);
+            FinishRegionSelection(self.window.screen, self.selection, NO);
         } else if (highlightedWindow != kCGNullWindowID) {
             FinishWindowSelection(self.window.screen);
         } else {
@@ -589,7 +601,7 @@ static NSDictionary *SizeBadgeAttributes(void) {
         return;
     }
     if (!self.dragging) return;
-    FinishRegionSelection(self.window.screen, self.selection);
+    FinishRegionSelection(self.window.screen, self.selection, YES);
 }
 
 - (void)rightMouseDown:(NSEvent *)event {
@@ -623,6 +635,40 @@ static NSDictionary *SizeBadgeAttributes(void) {
     self.moving = NO;
 }
 @end
+
+#ifdef SNP_ENABLE_TEST_SUPPORT
+bool SNPTestInitialRegionHandles(void) {
+    SNPSelectionView *view = [[SNPSelectionView alloc] initWithFrame:CGRectMake(0, 0, 400, 300)];
+    SNPRegionHandlesLayer *handles = (SNPRegionHandlesLayer *)view.subviews.firstObject.layer.sublayers.lastObject;
+    if (![handles isKindOfClass:SNPRegionHandlesLayer.class]) return false;
+
+    SNPSelectionMode previousMode = selectionMode;
+    BOOL wasSelecting = selecting;
+    @try {
+        selecting = YES;
+        selectionMode = SNPSelectionModeRegion;
+        view.dragging = YES;
+        [view updateOverlay];
+        if (!handles.hidden) return false;
+
+        view.selection = CGRectMake(60, 50, 120, 90);
+        [view updateOverlay];
+        if (handles.hidden) return false;
+
+        selectionMode = SNPSelectionModeWindow;
+        [view updateOverlay];
+        if (!handles.hidden) return false;
+
+        selectionMode = SNPSelectionModeRegion;
+        view.dragging = NO;
+        [view updateOverlay];
+        return handles.hidden;
+    } @finally {
+        selecting = wasSelecting;
+        selectionMode = previousMode;
+    }
+}
+#endif
 
 static void RefreshDesktopTop(void) {
     NSScreen *primary = NSScreen.screens.firstObject;
@@ -2367,7 +2413,8 @@ static void EncodeCapture(CGImageRef image,
     });
 }
 
-static SNPMarkupCapture *BeginMarkupCapture(NSScreen *screen, CGRect selectionFrame, SNPWindowSnapshot *keptWindow) {
+static SNPMarkupCapture *BeginMarkupCapture(NSScreen *screen, CGRect selectionFrame,
+                                            SNPWindowSnapshot *keptWindow, BOOL canMove) {
     NSNumber *display = screen ? DisplayID(screen) : nil;
     SNPSelectionPanel *panel = display ? panels[display] : nil;
     if (!panel) {
@@ -2380,6 +2427,14 @@ static SNPMarkupCapture *BeginMarkupCapture(NSScreen *screen, CGRect selectionFr
     capture.displayID = display.unsignedIntValue;
     activeMarkupCapture = capture;
     capturing = YES;
+    // Hand the frozen displays to the region editor before discarding selection state.
+    NSMutableDictionary<NSNumber *, id> *frozenPanelImages = canMove ? [NSMutableDictionary dictionary] : nil;
+    if (canMove) {
+        for (NSNumber *displayID in panels) {
+            id image = selectionSnapshot.displays[displayID];
+            if (image) frozenPanelImages[@(panels[displayID].windowNumber)] = image;
+        }
+    }
     ResetSelectionStateKeepingWindow(keptWindow);
 
     NSMutableArray<NSPanel *> *otherPanels = [NSMutableArray array];
@@ -2389,16 +2444,17 @@ static SNPMarkupCapture *BeginMarkupCapture(NSScreen *screen, CGRect selectionFr
         if (candidate != panel) [otherPanels addObject:candidate];
     }
     // Swap the contents of the visible panels synchronously. The capture source is supplied separately.
-    if (!SNPShowMarkupEditor(panel, otherPanels, selectionFrame, ^(SNPMarkupAction action,
+    if (!SNPShowMarkupEditor(panel, otherPanels, selectionFrame, frozenPanelImages, ^(SNPMarkupAction action,
+                                                                   CGImageRef image,
                                                                    NSArray<SNPMarkupOutline *> *outlines,
                                                                    NSArray<SNPRedactionMark *> *redactions,
                                                                    NSArray<SNPMarkupTextAnnotation *> *textAnnotations,
                                                                    CGFloat imageShortSide) {
         if (activeMarkupCapture != capture) return;
         activeMarkupCapture = nil;
-        if (action == SNPMarkupActionRecognizeText && capture.image) {
+        if (action == SNPMarkupActionRecognizeText && image) {
             if (outlines.count > 0 || redactions.count > 0 || textAnnotations.count > 0) {
-                CGImageRef sourceImage = (__bridge CGImageRef)capture.image;
+                CGImageRef sourceImage = image;
                 CGImageRetain(sourceImage);
                 dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
                     CGImageRef flattened = CopyImageWithMarkupAndRedactions(sourceImage, outlines, redactions, textAnnotations, imageShortSide);
@@ -2416,16 +2472,17 @@ static SNPMarkupCapture *BeginMarkupCapture(NSScreen *screen, CGRect selectionFr
                     });
                 });
             } else {
+                id snapshot = (__bridge id)image;
                 // AppKit is still handling the mouse event on the selection panel.
                 // Let it finish moving focus before presenting the text window.
                 dispatch_async(dispatch_get_main_queue(), ^{
                     capturing = NO;
                     SNPSelectionCompletedForText();
-                    SNPShowScreenshotTextWindow((__bridge CGImageRef)capture.image, screen);
+                    SNPShowScreenshotTextWindow((__bridge CGImageRef)snapshot, screen);
                 });
             }
-        } else if (action == SNPMarkupActionCopyImage && capture.image) {
-            EncodeCapture((__bridge CGImageRef)capture.image, outlines, redactions, textAnnotations, imageShortSide, capture.displayID);
+        } else if (action == SNPMarkupActionCopyImage && image) {
+            EncodeCapture(image, outlines, redactions, textAnnotations, imageShortSide, capture.displayID);
         } else if (capture.error) {
             [keptWindow cancel];
             ReturnCapture(nil, nil, 0, 0, 0, 0, capture.displayID, 0, capture.error);
@@ -2455,7 +2512,6 @@ static void SupplyMarkupCapture(SNPMarkupCapture *capture, CGImageRef image, NSS
             SNPCancelMarkupEditor();
             return;
         }
-        capture.image = snapshot;
         SNPSetMarkupImage((__bridge CGImageRef)snapshot);
     };
     if (NSThread.isMainThread) deliver();
@@ -2866,7 +2922,7 @@ static BOOL CanDetachBitmapFormat(CGImageRef image, size_t *outBytesPerPixel) {
     return NO;
 }
 
-static CGImageRef CopyDetachedRegionImage(CGImageRef source, CGRect pixels) CF_RETURNS_RETAINED {
+CGImageRef SNPCopyDetachedRegionImage(CGImageRef source, CGRect pixels) {
     CGImageRef cropped = CGImageCreateWithImageInRect(source, pixels);
     if (!cropped) return NULL;
 
@@ -2939,7 +2995,7 @@ static CGImageRef CopyDetachedRegionImage(CGImageRef source, CGRect pixels) CF_R
     return detached;
 }
 
-static void FinishRegionSelection(NSScreen *screen, CGRect region) {
+static void FinishRegionSelection(NSScreen *screen, CGRect region, BOOL canMove) {
     id frozenImage = screen ? selectionSnapshot.displays[DisplayID(screen)] : nil;
     if (!frozenImage) {
         CancelSelection();
@@ -2964,12 +3020,12 @@ static void FinishRegionSelection(NSScreen *screen, CGRect region) {
     CGRect screenFrame = CGRectOffset(region, CGRectGetMinX(displayFrame), 0);
     screenFrame.origin.y = CGRectGetMaxY(displayFrame) - CGRectGetMaxY(region);
     CGImageRetain(source);
-    SNPMarkupCapture *capture = BeginMarkupCapture(screen, screenFrame, nil);
+    SNPMarkupCapture *capture = BeginMarkupCapture(screen, screenFrame, nil, canMove);
     if (!capture) {
         CGImageRelease(source);
         return;
     }
-    CGImageRef selection = CopyDetachedRegionImage(source, pixels);
+    CGImageRef selection = SNPCopyDetachedRegionImage(source, pixels);
     CGImageRelease(source);
     SupplyMarkupCapture(capture, selection, nil);
     if (selection) CGImageRelease(selection);
@@ -2977,7 +3033,7 @@ static void FinishRegionSelection(NSScreen *screen, CGRect region) {
 
 static void FinishWindowSelection(NSScreen *screen) {
     SNPWindowSnapshot *snapshot = selectionSnapshot.windows[@(highlightedWindow)];
-    SNPMarkupCapture *capture = BeginMarkupCapture(screen, highlightedFrame, snapshot);
+    SNPMarkupCapture *capture = BeginMarkupCapture(screen, highlightedFrame, snapshot, NO);
     if (!capture) return;
     if (!snapshot) {
         SupplyMarkupCapture(capture, NULL, SNPLocalized(@"The selected window closed or couldn’t be captured."));
