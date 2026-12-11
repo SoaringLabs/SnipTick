@@ -8,7 +8,7 @@
 
 **Fast, lightweight screenshots for Mac.**
 
-Press <kbd>⌥⇧4</kbd> to capture a region or window. Mark up the image, redact sensitive details, pin a preview, or extract text. Press Return to copy the full-resolution image.
+Press <kbd>⌥⇧4</kbd> to freeze the screen and capture a region or window. Annotate with shapes or text, redact sensitive details, revisit today’s captures, pin a preview, or extract text. Press Return to copy the full-resolution image.
 
 [**Download for Mac**](https://github.com/SoaringLabs/SnipTick/releases/latest) · [Website](https://sniptick.soaring-labs.com/) · [Quick start](#quick-start) · [Changelog](CHANGELOG.en.md)
 
@@ -32,11 +32,12 @@ Press <kbd>⌥⇧4</kbd> to capture a region or window. Mark up the image, redac
 2. **Select.** Press `⌥⇧4`, then drag over a region or click a highlighted window. You can also choose **Screenshot** from the menu bar.
 3. **Paste.** Press `Return` or click the checkmark to copy the full-resolution PNG. Use `⌘V` to paste it into a chat, document, or issue.
 
-## Markup, redaction, previews, and text recognition
+## Markup, redaction, previews, recent captures, and OCR
 
-- **Mark a detail.** Draw rectangles or ellipses before confirming. Each shape remembers its last stroke color and width.
+- **Mark up with shapes and text.** Draw rectangles or ellipses, or add inline text directly inside the selection with searchable local fonts and adjustable size and color. Each tool remembers its last style.
 - **Hide sensitive details.** Choose **Redact** in the capture toolbar, select a mosaic or solid mask, and drag over the details you want to hide. On-device text recognition can suggest areas to cover. Review the masks, then press Return to copy the result. [How AI-assisted redaction handles your selection](https://sniptick.soaring-labs.com/guide/#redact)
 - **Work from the preview.** The preview appears on the display you captured. Copy the image again, save a full-resolution PNG, or drag the thumbnail into an app that accepts images. Hover to pause the timer, pin the card to keep it on screen, or click the thumbnail to zoom in.
+- **Reopen today’s captures.** Open **Recent Captures** from the menu bar to inspect, copy, save, or delete screenshots taken earlier today. History stays on your Mac and clears automatically at local midnight.
 - **Copy text from an image.** Choose **Recognize Text** in the capture toolbar to review and edit the result beside the screenshot. Choose **Copy Text** in the preview menu to copy it directly. Recognition for English and Simplified Chinese runs on your Mac. [Read the screenshot OCR guide](https://sniptick.soaring-labs.com/guide/#ocr)
 
 <details>
@@ -54,10 +55,10 @@ Press <kbd>⌥⇧4</kbd> to capture a region or window. Mark up the image, redac
 
 ## Tips
 
-- Hold `Space` while dragging to move the selection. To capture an open menu, press the capture shortcut while the menu is open.
+- SnipTick freezes the screen when capture starts, so open menus and dynamic content stay in place while you select. Hold `Space` while dragging to move the selection.
 - Press `⌘Z` to undo the last mark. Press `Esc` or right-click to cancel the capture.
 - Open the preview card’s More menu to open the image in macOS Preview or show the system share menu.
-- In Settings, you can change the capture shortcut and interface language, toggle the capture sound and launch at login, and check for updates manually. Choose English, Simplified Chinese, or the system language.
+- In Settings, you can change the capture shortcut (key combination or double-tap modifier), default save folder, interface language, and appearance (System, Light, or Dark), switch verified AI models manually, toggle capture sound and launch at login, and check for updates.
 - If macOS asks you to reopen SnipTick after granting permission, quit it from the menu bar and open it again.
 
 ## Build from source
