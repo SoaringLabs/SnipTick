@@ -1783,6 +1783,8 @@ static CGPathRef SNPCreateRegionCornerPath(NSUInteger cornerIndex, CGFloat armX,
     return dark ? [NSColor colorWithWhite:1.0 alpha:0.14] : [NSColor colorWithWhite:0.0 alpha:0.11];
 }
 
+- (CALayer *)surfaceShadowLayer { return self.layer; }
+
 - (void)layout {
     [super layout];
     if (!CGRectIsEmpty(self.bounds)) {
@@ -1791,7 +1793,7 @@ static CGPathRef SNPCreateRegionCornerPath(NSUInteger cornerIndex, CGFloat armX,
                                                            cornerRadius,
                                                            cornerRadius,
                                                            NULL);
-        self.layer.shadowPath = shadowPath;
+        self.surfaceShadowLayer.shadowPath = shadowPath;
         CGPathRelease(shadowPath);
     }
 }
@@ -1848,10 +1850,10 @@ static CGPathRef SNPCreateRegionCornerPath(NSUInteger cornerIndex, CGFloat armX,
     _surfaceView.layer.borderColor = borderColor.CGColor;
     _surfaceView.layer.borderWidth = highContrast ? 1.5 : 1.0;
 
-    self.layer.shadowColor = NSColor.blackColor.CGColor;
-    self.layer.shadowOpacity = dark ? 0.42f : 0.16f;
-    self.layer.shadowRadius = dark ? 12.0 : 10.0;
-    self.layer.shadowOffset = CGSizeMake(0.0, dark ? -4.0 : -3.0);
+    self.surfaceShadowLayer.shadowColor = NSColor.blackColor.CGColor;
+    self.surfaceShadowLayer.shadowOpacity = dark ? 0.42f : 0.16f;
+    self.surfaceShadowLayer.shadowRadius = dark ? 12.0 : 10.0;
+    self.surfaceShadowLayer.shadowOffset = CGSizeMake(0.0, dark ? -4.0 : -3.0);
 }
 
 - (void)refreshAppearance {
@@ -2032,38 +2034,73 @@ typedef NS_ENUM(NSInteger, SNPRedactionStatusTone) {
 
 static NSString *const SNPRedactionDotPulseKey = @"redactionDotPulse";
 
-// Draw icon and caption as one template so AppKit applies the same tint in
-// dark mode, on press and while the action is disabled.
-static NSImage *SNPScrollActionImage(NSString *caption) {
-    NSDictionary *attributes = @{NSFontAttributeName: [NSFont systemFontOfSize:11.5 weight:NSFontWeightSemibold],
-                                 NSForegroundColorAttributeName: NSColor.blackColor};
-    NSSize text = [caption sizeWithAttributes:attributes];
-    NSImage *image = [NSImage imageWithSize:NSMakeSize(caption ? 20 + ceil(text.width) : 16, 18) flipped:YES
+static NSImage *SNPScrollActionImage(void) {
+    NSImage *image = [NSImage imageWithSize:NSMakeSize(16, 18) flipped:YES
         drawingHandler:^BOOL(NSRect rect) {
             [NSColor.blackColor setStroke];
             NSBezierPath *path = [NSBezierPath bezierPath];
             path.lineWidth = 1.5;
             path.lineCapStyle = NSLineCapStyleRound;
             path.lineJoinStyle = NSLineJoinStyleRound;
-            if (!caption) {
-                [path appendBezierPathWithRoundedRect:NSMakeRect(2, 3, 12, 7) xRadius:1.6 yRadius:1.6];
-                [path moveToPoint:NSMakePoint(8, 6)];
-                [path lineToPoint:NSMakePoint(8, 15)];
-                [path moveToPoint:NSMakePoint(5, 12)];
-                [path lineToPoint:NSMakePoint(8, 15)];
-                [path lineToPoint:NSMakePoint(11, 12)];
-            } else {
-                path.lineWidth = 2;
-                [path moveToPoint:NSMakePoint(3, 9)];
-                [path lineToPoint:NSMakePoint(6.5, 12.5)];
-                [path lineToPoint:NSMakePoint(13, 5.5)];
-            }
+            [path appendBezierPathWithRoundedRect:NSMakeRect(2, 3, 12, 7) xRadius:1.6 yRadius:1.6];
+            [path moveToPoint:NSMakePoint(8, 6)];
+            [path lineToPoint:NSMakePoint(8, 15)];
+            [path moveToPoint:NSMakePoint(5, 12)];
+            [path lineToPoint:NSMakePoint(8, 15)];
+            [path lineToPoint:NSMakePoint(11, 12)];
             [path stroke];
-            [caption drawAtPoint:NSMakePoint(20, floor((NSHeight(rect) - text.height) / 2)) withAttributes:attributes];
             return YES;
         }];
     image.template = YES;
     return image;
+}
+
+static NSImageSymbolConfiguration *SNPActionSymbol(BOOL primary) {
+    return [NSImageSymbolConfiguration configurationWithPointSize:13.5
+        weight:primary ? NSFontWeightSemibold : NSFontWeightMedium];
+}
+
+static SNPMarkupIconButton *SNPToolbarButton(NSString *symbolName, NSImageSymbolConfiguration *symbolConfig,
+                                              NSButtonType buttonType, SNPMarkupButtonRole role) {
+    SNPMarkupIconButton *button = [[SNPMarkupIconButton alloc] initWithFrame:NSZeroRect];
+    button.translatesAutoresizingMaskIntoConstraints = NO;
+    [button setButtonType:buttonType];
+    button.buttonRole = role;
+
+    NSImage *symbol = symbolName.length ? [NSImage imageWithSystemSymbolName:symbolName accessibilityDescription:nil] : nil;
+    if (symbol) {
+        NSImage *configured = [symbol imageWithSymbolConfiguration:symbolConfig] ?: symbol;
+        configured.template = YES;
+        button.image = configured;
+    }
+
+    [button.heightAnchor constraintEqualToConstant:SNPMarkupButtonSize].active = YES;
+
+    return button;
+}
+
+// Both modes pin the same action group to the selection’s right edge.
+static NSStackView *SNPInstallToolbar(NSView *surface, NSArray<NSView *> *views, NSArray<NSView *> *dividers) {
+    NSStackView *stack = [NSStackView stackViewWithViews:views];
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    stack.orientation = NSUserInterfaceLayoutOrientationHorizontal;
+    stack.alignment = NSLayoutAttributeCenterY;
+    stack.spacing = 3;
+    stack.detachesHiddenViews = NO;
+    stack.edgeInsets = NSEdgeInsetsMake(0, SNPMarkupToolbarEdgeInsetX, 0, SNPMarkupToolbarEdgeInsetX);
+    for (NSView *divider in dividers) {
+        NSUInteger index = [views indexOfObjectIdenticalTo:divider];
+        [stack setCustomSpacing:5 afterView:views[index - 1]];
+        [stack setCustomSpacing:5 afterView:divider];
+    }
+    [surface addSubview:stack];
+    [NSLayoutConstraint activateConstraints:@[
+        [stack.leadingAnchor constraintEqualToAnchor:surface.leadingAnchor],
+        [stack.trailingAnchor constraintEqualToAnchor:surface.trailingAnchor],
+        [stack.topAnchor constraintEqualToAnchor:surface.topAnchor constant:4],
+        [stack.bottomAnchor constraintEqualToAnchor:surface.bottomAnchor constant:-4],
+    ]];
+    return stack;
 }
 
 @interface SNPMarkupToolbarView : SNPMarkupFloatingSurfaceView
@@ -2100,10 +2137,8 @@ static NSImage *SNPScrollActionImage(NSString *caption) {
 
     NSImageSymbolConfiguration *toolConfig =
         [NSImageSymbolConfiguration configurationWithPointSize:14.0 weight:NSFontWeightMedium];
-    NSImageSymbolConfiguration *actionConfig =
-        [NSImageSymbolConfiguration configurationWithPointSize:13.5 weight:NSFontWeightMedium];
-    NSImageSymbolConfiguration *confirmConfig =
-        [NSImageSymbolConfiguration configurationWithPointSize:13.5 weight:NSFontWeightSemibold];
+    NSImageSymbolConfiguration *actionConfig = SNPActionSymbol(NO);
+    NSImageSymbolConfiguration *confirmConfig = SNPActionSymbol(YES);
 
     _rectangleButton = [self makeIconButtonWithSymbolName:@"rectangle"
                                              symbolConfig:toolConfig
@@ -2156,7 +2191,7 @@ static NSImage *SNPScrollActionImage(NSString *caption) {
                                          symbolConfig:actionConfig
                                            buttonType:NSButtonTypeMomentaryPushIn
                                                  role:SNPMarkupButtonRoleNeutral];
-    _scrollButton.image = SNPScrollActionImage(nil);
+    _scrollButton.image = SNPScrollActionImage();
     _scrollButton.hint = SNPMarkupLocalized(@"Scrolling Screenshot");
     _scrollButton.accessibilityLabel = _scrollButton.hint;
     _scrollButton.enabled = NO;
@@ -2175,28 +2210,10 @@ static NSImage *SNPScrollActionImage(NSString *caption) {
     _confirmButton.hint = SNPMarkupLocalized(@"Copy Screenshot");
     _confirmButton.accessibilityLabel = SNPMarkupLocalized(@"Copy");
 
-    _stack = [NSStackView stackViewWithViews:@[
+    _stack = SNPInstallToolbar(self.surfaceView, @[
         _rectangleButton, _circleButton, _redactButton, _textButton, _undoButton,
         _separator, _recognizeTextButton, _scrollButton, _actionSeparator, _cancelButton, _confirmButton,
-    ]];
-    _stack.translatesAutoresizingMaskIntoConstraints = NO;
-    _stack.orientation = NSUserInterfaceLayoutOrientationHorizontal;
-    _stack.alignment = NSLayoutAttributeCenterY;
-    _stack.spacing = 3.0;
-    _stack.detachesHiddenViews = NO;
-    _stack.edgeInsets = NSEdgeInsetsMake(4.0, SNPMarkupToolbarEdgeInsetX, 4.0, SNPMarkupToolbarEdgeInsetX);
-    [_stack setCustomSpacing:5.0 afterView:_scrollButton];
-    [_stack setCustomSpacing:5.0 afterView:_actionSeparator];
-    [_stack setCustomSpacing:5.0 afterView:_undoButton];
-    [_stack setCustomSpacing:5.0 afterView:_separator];
-    [self.surfaceView addSubview:_stack];
-
-    [NSLayoutConstraint activateConstraints:@[
-        [_stack.leadingAnchor constraintEqualToAnchor:self.surfaceView.leadingAnchor],
-        [_stack.trailingAnchor constraintEqualToAnchor:self.surfaceView.trailingAnchor],
-        [_stack.topAnchor constraintEqualToAnchor:self.surfaceView.topAnchor],
-        [_stack.bottomAnchor constraintEqualToAnchor:self.surfaceView.bottomAnchor],
-    ]];
+    ], @[_separator, _actionSeparator]);
 
     [self updateForActiveTool:SNPMarkupToolNone hasMarkup:NO];
     return self;
@@ -2206,20 +2223,7 @@ static NSImage *SNPScrollActionImage(NSString *caption) {
                                          symbolConfig:(NSImageSymbolConfiguration *)symbolConfig
                                            buttonType:(NSButtonType)buttonType
                                                  role:(SNPMarkupButtonRole)role {
-    SNPMarkupIconButton *button = [[SNPMarkupIconButton alloc] initWithFrame:NSZeroRect];
-    button.translatesAutoresizingMaskIntoConstraints = NO;
-    [button setButtonType:buttonType];
-    button.buttonRole = role;
-
-    NSImage *symbol = symbolName.length ? [NSImage imageWithSystemSymbolName:symbolName accessibilityDescription:nil] : nil;
-    if (symbol) {
-        NSImage *configured = [symbol imageWithSymbolConfiguration:symbolConfig] ?: symbol;
-        configured.template = YES;
-        button.image = configured;
-    }
-
-    [button.heightAnchor constraintEqualToConstant:SNPMarkupButtonSize].active = YES;
-
+    SNPMarkupIconButton *button = SNPToolbarButton(symbolName, symbolConfig, buttonType, role);
     __weak typeof(self) weakSelf = self;
     button.onRightClick = ^{
         __strong typeof(weakSelf) strongSelf = weakSelf;
@@ -2330,7 +2334,7 @@ static NSImage *SNPScrollActionImage(NSString *caption) {
     NSImageView *_indicator;
     NSTextField *_status;
     NSTextField *_height;
-    NSView *_divider;
+    NSView *_statusDivider, *_divider;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -2355,92 +2359,47 @@ static NSImage *SNPScrollActionImage(NSString *caption) {
         if ([message sizeWithAttributes:attributes].width > [_status.stringValue sizeWithAttributes:attributes].width)
             _status.stringValue = message;
     }
-    _previewButton = [self button:@"sidebar.right" label:SNPMarkupLocalized(@"Toggle Long Screenshot Preview") primary:NO];
-    [_previewButton setButtonType:NSButtonTypePushOnPushOff];
-    ((SNPMarkupIconButton *)_previewButton).buttonRole = SNPMarkupButtonRoleToggleAccent;
-    _cancelButton = [self button:@"xmark" label:SNPMarkupLocalized(@"Cancel Screenshot") primary:NO];
-    _confirmButton = [self button:@"checkmark" label:SNPMarkupLocalized(@"Finish Scrolling Screenshot") primary:YES];
-    _confirmButton.image = SNPScrollActionImage(SNPMarkupLocalized(@"Done"));
+    _previewButton = SNPToolbarButton(@"sidebar.right", SNPActionSymbol(NO), NSButtonTypePushOnPushOff, SNPMarkupButtonRoleToggleAccent);
+    _cancelButton = SNPToolbarButton(@"xmark", SNPActionSymbol(NO), NSButtonTypeMomentaryPushIn, SNPMarkupButtonRoleNeutral);
+    _confirmButton = SNPToolbarButton(@"checkmark", SNPActionSymbol(YES), NSButtonTypeMomentaryPushIn, SNPMarkupButtonRolePrimaryAccent);
+    _previewButton.toolTip = SNPMarkupLocalized(@"Toggle Long Screenshot Preview");
+    _cancelButton.toolTip = SNPMarkupLocalized(@"Cancel Screenshot");
+    _confirmButton.toolTip = SNPMarkupLocalized(@"Finish Scrolling Screenshot");
+    for (NSButton *button in @[_previewButton, _cancelButton, _confirmButton]) {
+        button.accessibilityLabel = button.toolTip;
+    }
     _confirmButton.keyEquivalent = @"\r";
     _cancelButton.keyEquivalent = @"\e";
     _cancelButton.keyEquivalentModifierMask = 0;
     _confirmButton.keyEquivalentModifierMask = 0;
     _confirmButton.enabled = NO;
+    _statusDivider = [self makeSeparatorViewWithHeight:16];
     _divider = [self makeSeparatorViewWithHeight:16];
-    NSStackView *stack = [NSStackView stackViewWithViews:@[_indicator, _status, _height, _previewButton, _divider, _cancelButton, _confirmButton]];
-    stack.distribution = NSStackViewDistributionFill;
     [_status setContentHuggingPriority:NSLayoutPriorityDefaultLow - 1 forOrientation:NSLayoutConstraintOrientationHorizontal];
-    stack.spacing = 4;
-    stack.alignment = NSLayoutAttributeCenterY;
+    NSStackView *stack = SNPInstallToolbar(self.surfaceView, @[
+        _indicator, _status, _height, _statusDivider, _previewButton, _divider, _cancelButton, _confirmButton,
+    ], @[_statusDivider, _divider]);
     [stack setCustomSpacing:6 afterView:_indicator];
     [stack setCustomSpacing:8 afterView:_status];
-    [stack setCustomSpacing:8 afterView:_height];
-    stack.edgeInsets = NSEdgeInsetsMake(0, 12, 0, 5);
-    stack.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.surfaceView addSubview:stack];
     [NSLayoutConstraint activateConstraints:@[
-        [stack.leadingAnchor constraintEqualToAnchor:self.surfaceView.leadingAnchor],
-        [stack.trailingAnchor constraintEqualToAnchor:self.surfaceView.trailingAnchor],
-        [stack.topAnchor constraintEqualToAnchor:self.surfaceView.topAnchor constant:5],
-        [stack.bottomAnchor constraintEqualToAnchor:self.surfaceView.bottomAnchor constant:-5],
-        [_indicator.widthAnchor constraintEqualToConstant:13],
+        [_indicator.widthAnchor constraintEqualToConstant:18],
         [_indicator.heightAnchor constraintEqualToConstant:13],
         [_height.widthAnchor constraintEqualToConstant:ceil(_height.intrinsicContentSize.width)],
-        [_previewButton.heightAnchor constraintEqualToConstant:SNPMarkupButtonSize],
-        [_cancelButton.heightAnchor constraintEqualToConstant:SNPMarkupButtonSize],
-        [_confirmButton.heightAnchor constraintEqualToConstant:SNPMarkupButtonSize],
-        [_confirmButton.widthAnchor constraintEqualToConstant:_confirmButton.image.size.width + 16],
-        [_previewButton.widthAnchor constraintEqualToConstant:SNPMarkupButtonSize],
-        [_cancelButton.widthAnchor constraintEqualToConstant:SNPMarkupButtonSize],
     ]];
     [self refreshAppearance];
     return self;
 }
 
-- (void)layout {
-    [super layout];
-    if (CGRectGetWidth(self.bounds) > 1.0 && CGRectGetHeight(self.bounds) > 1.0) {
-        CGFloat inset = 0.5;
-        CGRect shadowRect = CGRectInset(self.bounds, inset, inset);
-        CGFloat cornerRadius = MAX(0.0, [self surfaceCornerRadius] - inset);
-        CGPathRef shadowPath = CGPathCreateWithRoundedRect(shadowRect,
-                                                           cornerRadius,
-                                                           cornerRadius,
-                                                           NULL);
-        _shadowView.layer.shadowPath = shadowPath;
-        CGPathRelease(shadowPath);
-    }
-}
+// Draw the shared shadow in the click-through overlay, outside the button window.
+- (CALayer *)surfaceShadowLayer { return _shadowView.layer; }
 
 - (void)refreshSurfaceAppearance {
     [super refreshSurfaceAppearance];
-    // Scroll controls float in their own borderless panel without a window shadow;
-    // keep the surface completely borderless and rely only on a soft ambient shadow.
-    self.surfaceView.layer.borderWidth = 0.0;
-    self.surfaceView.layer.borderColor = NULL;
-    self.layer.borderWidth = 0.0;
-    self.layer.borderColor = NULL;
-    NSAppearance *appearance = self.effectiveAppearance;
-    BOOL dark = SNPMarkupIsDarkAppearance(appearance);
-    self.layer.shadowOpacity = 0;
-    _shadowView.layer.shadowColor = NSColor.blackColor.CGColor;
-    _shadowView.layer.shadowOpacity = dark ? 0.36f : 0.14f;
-    _shadowView.layer.shadowRadius = dark ? 12.0 : 10.0;
-    _shadowView.layer.shadowOffset = CGSizeMake(0.0, dark ? -4.0 : -3.0);
-    _divider.layer.backgroundColor = [self separatorColorForAppearance:appearance].CGColor;
+    _divider.layer.backgroundColor = [self separatorColorForAppearance:self.effectiveAppearance].CGColor;
+    _statusDivider.layer.backgroundColor = _divider.layer.backgroundColor;
     [(SNPMarkupIconButton *)_previewButton refreshAppearance];
     [(SNPMarkupIconButton *)_cancelButton refreshAppearance];
     [(SNPMarkupIconButton *)_confirmButton refreshAppearance];
-}
-
-- (NSButton *)button:(NSString *)symbol label:(NSString *)label primary:(BOOL)primary {
-    SNPMarkupIconButton *button = [[SNPMarkupIconButton alloc] initWithFrame:NSZeroRect];
-    button.buttonRole = primary ? SNPMarkupButtonRolePrimaryAccent : SNPMarkupButtonRoleNeutral;
-    NSImageSymbolConfiguration *config = [NSImageSymbolConfiguration configurationWithPointSize:13.5 weight:NSFontWeightMedium];
-    button.image = [[NSImage imageWithSystemSymbolName:symbol accessibilityDescription:label] imageWithSymbolConfiguration:config];
-    button.accessibilityLabel = label;
-    button.toolTip = label;
-    return button;
 }
 
 - (void)setPreviewVisible:(BOOL)visible {
@@ -2458,7 +2417,7 @@ static NSImage *SNPScrollActionImage(NSString *caption) {
     _indicator.contentTintColor = warning ? NSColor.systemOrangeColor :
         (ready ? NSColor.systemGreenColor : NSColor.secondaryLabelColor);
     _height.stringValue = ready ? [height stringByAppendingString:@" px"] : @"";
-    _height.hidden = !ready;
+
     _confirmButton.enabled = ready;
 }
 @end
@@ -9170,6 +9129,22 @@ int SNPTestTextMarkupInteractions(char *errBuf, size_t errBufSize) {
             if (!toolbar.scrollButton.image || toolbar.scrollButton.image.size.width > 20 ||
                 toolbar.scrollButton.accentSelected || !toolbar.scrollButton.hint.length)
                 return SNPTestFail(errBuf, errBufSize, "scroll entry must be a neutral icon with a tooltip");
+
+            SNPScrollToolbar *scrollBar = [[SNPScrollToolbar alloc] initWithFrame:NSZeroRect];
+            for (NSView *bar in @[toolbar, scrollBar]) {
+                [bar setFrameSize:bar.fittingSize];
+                [bar layoutSubtreeIfNeeded];
+            }
+            if (NSHeight(toolbar.frame) != NSHeight(scrollBar.frame))
+                return SNPTestFail(errBuf, errBufSize, "toolbar height changed on entering scroll capture");
+            for (NSArray<NSButton *> *pair in @[@[toolbar.cancelButton, scrollBar.cancelButton],
+                                                @[toolbar.confirmButton, scrollBar.confirmButton]]) {
+                NSRect outer = [pair[0] convertRect:pair[0].bounds toView:toolbar];
+                NSRect inner = [pair[1] convertRect:pair[1].bounds toView:scrollBar];
+                if (!NSEqualRects(NSOffsetRect(outer, -NSWidth(toolbar.frame), 0),
+                                  NSOffsetRect(inner, -NSWidth(scrollBar.frame), 0)))
+                    return SNPTestFail(errBuf, errBufSize, "toolbar action moved on entering scroll capture");
+            }
 
             // 6. Canvas defaults, inline text commit on tool switch, re-edit + cancel revert, style update, delete, and chronological undo.
             SNPMarkupCanvasView *canvas = [[SNPMarkupCanvasView alloc] initWithFrame:NSMakeRect(0, 0, 600, 400)];

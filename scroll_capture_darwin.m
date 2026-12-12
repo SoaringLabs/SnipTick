@@ -602,22 +602,22 @@ int SNPTestScrollPresentation(void) {
     [bar setFrameSize:bar.fittingSize];
     [bar showStatus:@"Stitching" height:@"1,234" warning:NO];
     [bar layoutSubtreeIfNeeded];
-    if (NSHeight(bar.frame) != 40) return 11;
+    if (NSHeight(bar.frame) != 38) return 11;
+    SNPMarkupFloatingSurfaceView *sharedSurface = [[SNPMarkupFloatingSurfaceView alloc] initWithFrame:bar.frame];
     for (NSAppearanceName name in @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]) {
         bar.appearance = [NSAppearance appearanceNamed:name];
         [bar refreshAppearance];
         [bar layoutSubtreeIfNeeded];
-        if (bar.surfaceView.layer.borderWidth != 0 || bar.surfaceView.layer.borderColor != NULL ||
-            bar.layer.borderWidth != 0 || bar.layer.borderColor != NULL ||
-            bar.layer.shadowOpacity != 0 || bar.shadowView.layer.shadowOpacity <= 0 ||
-            bar.shadowView.layer.shadowRadius < 10 || !bar.shadowView.layer.shadowPath) {
-            return 13;
-        }
+        sharedSurface.appearance = bar.appearance;
+        [sharedSurface refreshAppearance];
+        if (bar.surfaceView.layer.borderWidth != sharedSurface.surfaceView.layer.borderWidth ||
+            !CGColorEqualToColor(bar.surfaceView.layer.borderColor, sharedSurface.surfaceView.layer.borderColor) ||
+            bar.surfaceView.layer.cornerRadius != sharedSurface.surfaceView.layer.cornerRadius ||
+            bar.layer.shadowOpacity != 0 || bar.shadowView.layer.shadowOpacity != sharedSurface.layer.shadowOpacity ||
+            bar.shadowView.layer.shadowRadius != sharedSurface.layer.shadowRadius || !bar.shadowView.layer.shadowPath) return 13;
     }
-    SNPMarkupFloatingSurfaceView *sharedSurface = [[SNPMarkupFloatingSurfaceView alloc] initWithFrame:NSMakeRect(0, 0, 120, 40)];
-    if (sharedSurface.surfaceView.layer.borderWidth <= 0 || !sharedSurface.surfaceView.layer.borderColor) return 14;
     for (NSButton *button in @[bar.previewButton, bar.cancelButton, bar.confirmButton]) {
-        if (NSHeight(button.frame) != 30 || NSMidY([button convertRect:button.bounds toView:bar]) != 20) return 12;
+        if (!NSEqualSizes(button.frame.size, NSMakeSize(30, 30)) || NSMidY([button convertRect:button.bounds toView:bar]) != 19) return 12;
     }
     NSRect controls = NSMakeRect(NSMaxX(region) - NSWidth(bar.frame), 428, NSWidth(bar.frame), NSHeight(bar.frame));
     NSRect toolbarScreen = NSMakeRect(NSMinX(controls), NSHeight(screen) - NSMaxY(controls),
