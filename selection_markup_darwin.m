@@ -2330,6 +2330,7 @@ static NSImage *SNPScrollActionImage(NSString *caption) {
     NSImageView *_indicator;
     NSTextField *_status;
     NSTextField *_height;
+    NSView *_divider;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -2363,9 +2364,8 @@ static NSImage *SNPScrollActionImage(NSString *caption) {
     _cancelButton.keyEquivalentModifierMask = 0;
     _confirmButton.keyEquivalentModifierMask = 0;
     _confirmButton.enabled = NO;
-    NSView *divider = [self makeSeparatorViewWithHeight:16];
-    divider.layer.backgroundColor = NSColor.separatorColor.CGColor;
-    NSStackView *stack = [NSStackView stackViewWithViews:@[_indicator, _status, _height, _previewButton, divider, _cancelButton, _confirmButton]];
+    _divider = [self makeSeparatorViewWithHeight:16];
+    NSStackView *stack = [NSStackView stackViewWithViews:@[_indicator, _status, _height, _previewButton, _divider, _cancelButton, _confirmButton]];
     stack.distribution = NSStackViewDistributionFill;
     [_status setContentHuggingPriority:NSLayoutPriorityDefaultLow - 1 forOrientation:NSLayoutConstraintOrientationHorizontal];
     stack.spacing = 4;
@@ -2391,7 +2391,43 @@ static NSImage *SNPScrollActionImage(NSString *caption) {
         [_previewButton.widthAnchor constraintEqualToConstant:SNPMarkupButtonSize],
         [_cancelButton.widthAnchor constraintEqualToConstant:SNPMarkupButtonSize],
     ]];
+    [self refreshAppearance];
     return self;
+}
+
+- (void)layout {
+    [super layout];
+    if (CGRectGetWidth(self.bounds) > 1.0 && CGRectGetHeight(self.bounds) > 1.0) {
+        CGFloat inset = 0.5;
+        CGRect shadowRect = CGRectInset(self.bounds, inset, inset);
+        CGFloat cornerRadius = MAX(0.0, [self surfaceCornerRadius] - inset);
+        CGPathRef shadowPath = CGPathCreateWithRoundedRect(shadowRect,
+                                                           cornerRadius,
+                                                           cornerRadius,
+                                                           NULL);
+        self.layer.shadowPath = shadowPath;
+        CGPathRelease(shadowPath);
+    }
+}
+
+- (void)refreshSurfaceAppearance {
+    [super refreshSurfaceAppearance];
+    // Scroll controls float in their own borderless panel without a window shadow;
+    // keep the surface completely borderless and rely only on a soft ambient shadow.
+    self.surfaceView.layer.borderWidth = 0.0;
+    self.surfaceView.layer.borderColor = NULL;
+    self.layer.borderWidth = 0.0;
+    self.layer.borderColor = NULL;
+    NSAppearance *appearance = self.effectiveAppearance;
+    BOOL dark = SNPMarkupIsDarkAppearance(appearance);
+    self.layer.shadowColor = NSColor.blackColor.CGColor;
+    self.layer.shadowOpacity = dark ? 0.36f : 0.14f;
+    self.layer.shadowRadius = dark ? 12.0 : 10.0;
+    self.layer.shadowOffset = CGSizeMake(0.0, dark ? -4.0 : -3.0);
+    _divider.layer.backgroundColor = [self separatorColorForAppearance:appearance].CGColor;
+    [(SNPMarkupIconButton *)_previewButton refreshAppearance];
+    [(SNPMarkupIconButton *)_cancelButton refreshAppearance];
+    [(SNPMarkupIconButton *)_confirmButton refreshAppearance];
 }
 
 - (NSButton *)button:(NSString *)symbol label:(NSString *)label primary:(BOOL)primary {

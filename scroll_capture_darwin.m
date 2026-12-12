@@ -40,19 +40,93 @@ static SNPScrollPanel *ScrollPanel(NSRect frame, NSScreen *screen) {
 }
 
 // Keep paper, viewport and Retina sampling at the same scale.
-static const CGFloat PreviewPaperWidth = 96;
+static const CGFloat PreviewTargetPaperWidth = 184;
+static const CGFloat PreviewMinimumPaperWidth = 96;
 static const CGFloat PreviewGutter = 17; // 5 pt inset plus the progress rail and its margins.
+static const CGFloat ScrollControlsShadowHorizontalPad = 32;
+static const CGFloat ScrollControlsShadowTopPad = 28;
+static const CGFloat ScrollControlsShadowBottomPad = 36;
+
+@interface SNPScrollControlsHostView : NSView
+@property (nonatomic, weak) NSView *toolbarView;
+@end
+
+@implementation SNPScrollControlsHostView
+- (instancetype)initWithFrame:(NSRect)frame {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+    self.wantsLayer = YES;
+    self.layer.masksToBounds = NO;
+    self.layer.backgroundColor = NULL;
+    return self;
+}
+- (NSView *)hitTest:(NSPoint)point {
+    NSView *toolbar = self.toolbarView;
+    if (!toolbar || !NSPointInRect(point, toolbar.frame)) return nil;
+    return [super hitTest:point];
+}
+@end
+
+// Give the standalone borderless controls panel transparent shadow room so
+// CoreAnimation's soft elevation shadow never clips or stacks with a window shadow.
+static NSRect ScrollControlsPanelFrame(NSRect screenFrame, NSRect toolbarScreenRect, NSRect *outToolbarInHost) {
+    NSRect padded = NSMakeRect(NSMinX(toolbarScreenRect) - ScrollControlsShadowHorizontalPad,
+                               NSMinY(toolbarScreenRect) - ScrollControlsShadowBottomPad,
+                               NSWidth(toolbarScreenRect) + ScrollControlsShadowHorizontalPad * 2,
+                               NSHeight(toolbarScreenRect) + ScrollControlsShadowTopPad + ScrollControlsShadowBottomPad);
+    NSRect panelFrame = NSIntersectionRect(padded, screenFrame);
+    if (NSIsEmptyRect(panelFrame)) panelFrame = toolbarScreenRect;
+    if (outToolbarInHost) {
+        *outToolbarInHost = NSMakeRect(NSMinX(toolbarScreenRect) - NSMinX(panelFrame),
+                                       NSMinY(toolbarScreenRect) - NSMinY(panelFrame),
+                                       NSWidth(toolbarScreenRect),
+                                       NSHeight(toolbarScreenRect));
+    }
+    return panelFrame;
+}
+
+static CGSize ScrollPreviewPixelSize(CGFloat paperWidth, CGFloat maxStripHeight, CGFloat backingScale) {
+    if (paperWidth <= 0 || maxStripHeight <= 0) return CGSizeZero;
+    CGFloat scale = MAX(2.0, backingScale);
+    return CGSizeMake(ceil(paperWidth * scale), ceil(maxStripHeight * scale));
+}
 
 // Work in the same top-left coordinate space as the selection editor. All
 // passive feedback lives in a single click-through window excluded from capture.
 static NSRect PreviewFrame(NSRect region, NSRect visible, NSRect controls, BOOL *inside) {
-    CGFloat width = PreviewPaperWidth + PreviewGutter, gap = 10;
-    CGFloat x = NSMaxX(region) + gap;
-    if (x + width > NSMaxX(visible) - 4) x = NSMinX(region) - gap - width;
-    *inside = x < NSMinX(visible) + 4;
-    if (*inside) x = MIN(NSMaxX(visible), NSMaxX(region)) - width - gap;
-    CGFloat top = MAX(NSMinY(region), NSMinY(visible) + 4);
-    CGFloat bottom = MIN(NSMaxY(region), NSMaxY(visible) - 4);
+    const CGFloat gap = 10;
+    const CGFloat margin = 4;
+    const CGFloat targetWidth = PreviewTargetPaperWidth + PreviewGutter;
+    const CGFloat minWidth = PreviewMinimumPaperWidth + PreviewGutter;
+    CGFloat rightSpace = NSMaxX(visible) - margin - (NSMaxX(region) + gap);
+    CGFloat leftSpace = (NSMinX(region) - gap) - (NSMinX(visible) + margin);
+    CGFloat width = 0, x = 0;
+    *inside = NO;
+    if (rightSpace >= targetWidth) {
+        width = targetWidth;
+        x = NSMaxX(region) + gap;
+    } else if (leftSpace >= targetWidth) {
+        width = targetWidth;
+        x = NSMinX(region) - gap - width;
+    } else if (MAX(rightSpace, leftSpace) >= minWidth) {
+        if (rightSpace >= leftSpace) {
+            width = floor(rightSpace);
+            x = NSMaxX(region) + gap;
+        } else {
+            width = floor(leftSpace);
+            x = NSMinX(region) - gap - width;
+        }
+    } else {
+        *inside = YES;
+        CGFloat insideLeft = MAX(NSMinX(visible) + margin, NSMinX(region) + gap);
+        CGFloat insideRight = MIN(NSMaxX(visible), NSMaxX(region)) - gap;
+        CGFloat available = floor(insideRight - insideLeft);
+        if (available < minWidth) return NSZeroRect;
+        width = MIN(targetWidth, available);
+        x = insideRight - width;
+    }
+    CGFloat top = MAX(NSMinY(region), NSMinY(visible) + margin);
+    CGFloat bottom = MIN(NSMaxY(region), NSMaxY(visible) - margin);
     NSRect strip = NSMakeRect(x, top, width, bottom - top);
     if (NSIntersectsRect(strip, controls)) {
         if (NSMidY(controls) < NSMidY(region)) top = NSMaxY(controls) + gap;
@@ -151,7 +225,7 @@ static NSColor *ScrollWarning(NSAppearance *appearance) {
     }
     if (self.lost) {
         CGFloat seam = NSMinY(paper) + gap;
-        NSRect warningArea = NSMakeRect(NSMinX(paper), NSMinY(paper), NSWidth(paper), gap + 16);
+        NSRect warningArea = NSMakeRect(NSMinX(paper), NSMinY(paper), NSWidth(paper), gap + 18);
         [[NSColor.textBackgroundColor colorWithAlphaComponent:0.94] setFill];
         NSRectFill(warningArea);
         [[accent colorWithAlphaComponent:0.12] setFill];
@@ -162,14 +236,17 @@ static NSColor *ScrollWarning(NSAppearance *appearance) {
         [line setLineDash:(CGFloat[]){3, 2} count:2 phase:0];
         [accent setStroke];
         [line stroke];
-        NSDictionary *attrs = @{NSFontAttributeName:[NSFont systemFontOfSize:8 weight:NSFontWeightSemibold],
+        CGFloat fontSize = NSWidth(paper) >= 140 ? 9.5 : 8.5;
+        NSDictionary *attrs = @{NSFontAttributeName:[NSFont systemFontOfSize:fontSize weight:NSFontWeightSemibold],
             NSForegroundColorAttributeName:ScrollWarning(self.effectiveAppearance)};
         NSString *anchor = NSLocalizedString(@"Last match", nil);
         NSString *missing = NSLocalizedString(@"Gap", nil);
-        [anchor drawAtPoint:NSMakePoint(round(NSMidX(paper) - [anchor sizeWithAttributes:attrs].width / 2), seam+3)
+        NSSize anchorSize = [anchor sizeWithAttributes:attrs];
+        NSSize missingSize = [missing sizeWithAttributes:attrs];
+        [anchor drawAtPoint:NSMakePoint(round(NSMidX(paper) - anchorSize.width / 2), seam + 3)
               withAttributes:attrs];
-        [missing drawAtPoint:NSMakePoint(round(NSMidX(paper) - [missing sizeWithAttributes:attrs].width / 2),
-                                        NSMinY(paper) + floor((gap - 10)/2)) withAttributes:attrs];
+        [missing drawAtPoint:NSMakePoint(round(NSMidX(paper) - missingSize.width / 2),
+                                         NSMinY(paper) + floor((gap - missingSize.height) / 2)) withAttributes:attrs];
     }
     [NSGraphicsContext restoreGraphicsState];
 }
@@ -179,6 +256,7 @@ static NSColor *ScrollWarning(NSAppearance *appearance) {
 @property (nonatomic, readonly) SNPMarkupFloatingSurfaceView *strip;
 @property (nonatomic, readonly) SNPScrollMap *map;
 @property (nonatomic, readonly) BOOL previewAvailable;
+@property (nonatomic, readonly) CGFloat previewPaperWidth;
 @property (nonatomic, readonly) CGFloat maximumStripHeight;
 - (instancetype)initWithFrame:(NSRect)frame region:(NSRect)region visible:(NSRect)visible
                      controls:(NSRect)controls pixels:(NSSize)pixels;
@@ -215,12 +293,15 @@ static NSColor *ScrollWarning(NSAppearance *appearance) {
     NSRect preview = PreviewFrame(region, visible, controls, &inside);
     _maximumStripHeight = NSHeight(preview);
     _previewAvailable = !NSIsEmptyRect(preview);
-    preview.size.height = MIN(_maximumStripHeight, 10 + MAX(18, round(PreviewPaperWidth * pixels.height / pixels.width)));
+    _previewPaperWidth = _previewAvailable ? MAX(1, NSWidth(preview) - PreviewGutter) : 0;
+    preview.size.height = _previewAvailable
+        ? MIN(_maximumStripHeight, 10 + MAX(18, round(_previewPaperWidth * pixels.height / pixels.width)))
+        : 0;
     _strip = [[SNPMarkupFloatingSurfaceView alloc] initWithFrame:preview];
     _strip.hidden = inside || !_previewAvailable;
     _map = [[SNPScrollMap alloc] initWithFrame:_strip.bounds];
     _map.translatesAutoresizingMaskIntoConstraints = NO;
-    _map.viewportHeight = MAX(6, round(PreviewPaperWidth * pixels.height / pixels.width));
+    _map.viewportHeight = _previewAvailable ? MAX(6, round(_previewPaperWidth * pixels.height / pixels.width)) : 0;
     [_strip.surfaceView addSubview:_map];
     [NSLayoutConstraint activateConstraints:@[
         [_map.leadingAnchor constraintEqualToAnchor:_strip.surfaceView.leadingAnchor],
@@ -246,13 +327,15 @@ static NSColor *ScrollWarning(NSAppearance *appearance) {
     NSColor *accent = warning ? NSColor.systemOrangeColor : SNPMarkupFrameAccent(self.effectiveAppearance);
     _outline.layer.borderColor = accent.CGColor;
     _outline.layer.shadowColor = accent.CGColor;
-    // Grow from the top edge until the latest rows need to scroll within the strip.
-    CGFloat paper = MAX(18, round(PreviewPaperWidth * height / _pixels.width));
-    CGFloat stripHeight = MIN(_maximumStripHeight, 10 + paper + (lost ? 34 : 0));
-    [_strip setFrameSize:NSMakeSize(NSWidth(_strip.frame), stripHeight)];
-    _map.lost = lost;
-    _map.capacity = capacity;
-    _map.needsDisplay = YES;
+    if (_previewAvailable) {
+        // Grow from the top edge until the latest rows need to scroll within the strip.
+        CGFloat paper = MAX(18, round(_previewPaperWidth * height / _pixels.width));
+        CGFloat stripHeight = MIN(_maximumStripHeight, 10 + paper + (lost ? 34 : 0));
+        [_strip setFrameSize:NSMakeSize(NSWidth(_strip.frame), stripHeight)];
+        _map.lost = lost;
+        _map.capacity = capacity;
+        _map.needsDisplay = YES;
+    }
     NSString *badge = lost ? [NSString stringWithFormat:NSLocalizedString(@"Lost alignment · %@ px kept", nil), formatted]
         : [NSString stringWithFormat:@"%@  ·  %.0f × %@", warning ? NSLocalizedString(@"Length limit reached", nil)
                                                                : NSLocalizedString(@"Capturing", nil), _pixels.width, formatted];
@@ -304,6 +387,7 @@ static NSColor *ScrollWarning(NSAppearance *appearance) {
     size_t _displayedHeight;
     SNPScrollResult _displayedResult;
     // Fixed before the stream starts. Preview work uses the same queue as stitching.
+    size_t _previewWidth;
     size_t _previewRows;
     BOOL _previewScheduled;
     SCStream *_stream;
@@ -332,13 +416,24 @@ static NSColor *ScrollWarning(NSAppearance *appearance) {
     _overlay = [[SNPScrollOverlay alloc] initWithFrame:bounds region:region visible:visible
                                            controls:(NSRect){pos, size} pixels:pixels];
     _border.contentView = _overlay;
-    _previewRows = (size_t)ceil(_overlay.maximumStripHeight * 2);
+    CGSize previewPixels = ScrollPreviewPixelSize(_overlay.previewPaperWidth,
+                                                  _overlay.maximumStripHeight,
+                                                  screen.backingScaleFactor);
+    _previewWidth = (size_t)previewPixels.width;
+    _previewRows = (size_t)previewPixels.height;
     [_border orderFrontRegardless];
 
-    _controls = ScrollPanel(NSMakeRect(NSMinX(frame) + pos.x, NSMaxY(frame) - pos.y - size.height,
-                                       size.width, size.height), screen);
-    _controls.hasShadow = YES;
-    _controls.contentView = _toolbar;
+    NSRect toolbarScreen = NSMakeRect(NSMinX(frame) + pos.x, NSMaxY(frame) - pos.y - size.height,
+                                      size.width, size.height);
+    NSRect toolbarInHost = NSZeroRect;
+    NSRect controlsFrame = ScrollControlsPanelFrame(frame, toolbarScreen, &toolbarInHost);
+    _controls = ScrollPanel(controlsFrame, screen);
+    SNPScrollControlsHostView *controlsHost =
+        [[SNPScrollControlsHostView alloc] initWithFrame:(NSRect){NSZeroPoint, controlsFrame.size}];
+    controlsHost.toolbarView = _toolbar;
+    _toolbar.frame = toolbarInHost;
+    [controlsHost addSubview:_toolbar];
+    _controls.contentView = controlsHost;
     _toolbar.cancelButton.target = self;
     _toolbar.cancelButton.action = @selector(cancel:);
     _toolbar.confirmButton.target = self;
@@ -434,14 +529,14 @@ static NSColor *ScrollWarning(NSAppearance *appearance) {
 // Coalesce bursts and sample the newest committed tail, including the last
 // frame before scrolling stops. Never send a borrowed stream buffer to AppKit.
 - (void)schedulePreview {
-    if (!self.previewVisible || !_previewRows || _previewScheduled) return;
+    if (!self.previewVisible || !_previewWidth || !_previewRows || _previewScheduled) return;
     _previewScheduled = YES;
     dispatch_time_t when = dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 8);
     dispatch_after(when, _samples, ^{
         self->_previewScheduled = NO;
         if (self.stopped || !self.previewVisible) return;
         @autoreleasepool {
-            CGImageRef image = [self->_stitcher copyPreviewWithWidth:(size_t)(PreviewPaperWidth * 2) maxHeight:self->_previewRows];
+            CGImageRef image = [self->_stitcher copyPreviewWithWidth:self->_previewWidth maxHeight:self->_previewRows];
             if (!image) return;
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (!self.stopped) {
@@ -551,20 +646,57 @@ int SNPTestScrollPresentation(void) {
     [bar setFrameSize:bar.fittingSize];
     [bar showStatus:@"Stitching" height:@"1,234" warning:NO];
     [bar layoutSubtreeIfNeeded];
-    if (NSHeight(bar.frame) != 40 || !bar.surfaceView.layer.borderColor) return 11;
+    if (NSHeight(bar.frame) != 40) return 11;
+    for (NSAppearanceName name in @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]) {
+        bar.appearance = [NSAppearance appearanceNamed:name];
+        [bar refreshAppearance];
+        [bar layoutSubtreeIfNeeded];
+        if (bar.surfaceView.layer.borderWidth != 0 || bar.surfaceView.layer.borderColor != NULL ||
+            bar.layer.borderWidth != 0 || bar.layer.borderColor != NULL ||
+            bar.layer.shadowOpacity <= 0 || bar.layer.shadowRadius < 10 || !bar.layer.shadowPath) {
+            return 13;
+        }
+    }
+    SNPMarkupFloatingSurfaceView *sharedSurface = [[SNPMarkupFloatingSurfaceView alloc] initWithFrame:NSMakeRect(0, 0, 120, 40)];
+    if (sharedSurface.surfaceView.layer.borderWidth <= 0 || !sharedSurface.surfaceView.layer.borderColor) return 14;
     for (NSButton *button in @[bar.previewButton, bar.cancelButton, bar.confirmButton]) {
         if (NSHeight(button.frame) != 30 || NSMidY([button convertRect:button.bounds toView:bar]) != 20) return 12;
     }
     NSRect controls = NSMakeRect(NSMaxX(region) - NSWidth(bar.frame), 428, NSWidth(bar.frame), NSHeight(bar.frame));
+    NSRect toolbarScreen = NSMakeRect(NSMinX(controls), NSHeight(screen) - NSMaxY(controls),
+                                      NSWidth(controls), NSHeight(controls));
+    NSRect toolbarInHost = NSZeroRect;
+    NSRect panelFrame = ScrollControlsPanelFrame(screen, toolbarScreen, &toolbarInHost);
+    if (panelFrame.size.width <= toolbarScreen.size.width || panelFrame.size.height <= toolbarScreen.size.height ||
+        NSMinX(panelFrame) + NSMinX(toolbarInHost) != NSMinX(toolbarScreen) ||
+        NSMinY(panelFrame) + NSMinY(toolbarInHost) != NSMinY(toolbarScreen)) return 15;
+    SNPScrollControlsHostView *host = [[SNPScrollControlsHostView alloc] initWithFrame:(NSRect){NSZeroPoint, panelFrame.size}];
+    host.toolbarView = bar;
+    bar.frame = toolbarInHost;
+    [host addSubview:bar];
+    if ([host hitTest:NSMakePoint(2, 2)] != nil ||
+        [host hitTest:NSMakePoint(NSMidX(toolbarInHost), NSMidY(toolbarInHost))] == nil) return 16;
+    SNPScrollPanel *panel = ScrollPanel(panelFrame, nil);
+    if (panel.hasShadow || panel.opaque) return 17;
+
     BOOL inside = NO;
     NSRect strip = PreviewFrame(region, screen, controls, &inside);
-    if (inside || NSMinX(strip) <= NSMaxX(region) || NSWidth(strip) != 113) return 1;
+    if (inside || NSMinX(strip) <= NSMaxX(region) || NSWidth(strip) != PreviewTargetPaperWidth + PreviewGutter) return 1;
     NSRect right = NSMakeRect(400, 60, 480, 360);
     strip = PreviewFrame(right, screen, controls, &inside);
-    if (inside || NSMaxX(strip) >= NSMinX(right)) return 2;
+    if (inside || NSMaxX(strip) >= NSMinX(right) || NSWidth(strip) != PreviewTargetPaperWidth + PreviewGutter) return 2;
+    NSRect tight = NSMakeRect(100, 60, 620, 360);
+    strip = PreviewFrame(tight, screen, controls, &inside);
+    if (inside || NSMinX(strip) <= NSMaxX(tight) || NSWidth(strip) != 166) return 18;
     NSRect internalControls = NSMakeRect(884 - NSWidth(bar.frame), 544, NSWidth(bar.frame), NSHeight(bar.frame));
     strip = PreviewFrame(screen, screen, internalControls, &inside);
-    if (!inside || NSIsEmptyRect(strip) || NSIntersectsRect(strip, internalControls)) return 3;
+    if (!inside || NSIsEmptyRect(strip) || NSWidth(strip) != PreviewTargetPaperWidth + PreviewGutter ||
+        NSIntersectsRect(strip, internalControls)) return 3;
+
+    CGSize retinaPixels = ScrollPreviewPixelSize(PreviewTargetPaperWidth, 360, 2.0);
+    CGSize narrowedPixels = ScrollPreviewPixelSize(149, 360, 1.0);
+    if (retinaPixels.width != 368 || retinaPixels.height != 720 ||
+        narrowedPixels.width != 298 || narrowedPixels.height != 720) return 19;
 
     SNPScrollStitcher *stitcher = [SNPScrollStitcher new];
     uint32_t pixels[96][64];
@@ -589,13 +721,15 @@ int SNPTestScrollPresentation(void) {
 
     SNPScrollOverlay *overlay = [[SNPScrollOverlay alloc] initWithFrame:screen region:region
         visible:screen controls:controls pixels:region.size];
-    if (!overlay.previewAvailable || overlay.strip.hidden) return 6;
-    [overlay showResult:SNPScrollLost height:960 formatted:@"960" capacity:0.1];
+    if (!overlay.previewAvailable || overlay.strip.hidden ||
+        overlay.previewPaperWidth != PreviewTargetPaperWidth ||
+        overlay.map.viewportHeight != round(PreviewTargetPaperWidth * NSHeight(region) / NSWidth(region))) return 6;
+    [overlay showResult:SNPScrollLost height:560 formatted:@"560" capacity:0.1];
     if (!overlay.map.lost) return 7;
     CGFloat warningHeight = NSHeight(overlay.strip.frame);
-    [overlay showResult:SNPScrollAdded height:1000 formatted:@"1,000" capacity:0.12];
+    [overlay showResult:SNPScrollAdded height:600 formatted:@"600" capacity:0.12];
     if (overlay.map.lost || NSHeight(overlay.strip.frame) >= warningHeight) return 8;
-    if (NSHeight(overlay.strip.frame) != 10 + round(96.0 * 1000 / NSWidth(region))) return 9;
+    if (NSHeight(overlay.strip.frame) != 10 + round(PreviewTargetPaperWidth * 600 / NSWidth(region))) return 9;
     [overlay showResult:SNPScrollAdded height:16383 formatted:@"16,383" capacity:1];
     if (NSHeight(overlay.strip.frame) != overlay.maximumStripHeight) return 10;
     return 0;
