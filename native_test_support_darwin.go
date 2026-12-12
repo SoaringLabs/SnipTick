@@ -6,6 +6,7 @@ package main
 #cgo CFLAGS: -DSNP_ENABLE_TEST_SUPPORT=1
 #include <stdlib.h>
 #include "native.h"
+#include "scroll_capture.h"
 #include "redaction.h"
 */
 import "C"
@@ -468,4 +469,17 @@ func testTextMarkupInteractions() (string, bool) {
 		return "", true
 	}
 	return C.GoString(unsafe.SliceData(buf)), false
+}
+
+func testScrollStitch(frames []byte, width, height, stride int) ([]byte, []int, int) {
+	count := len(frames) / (height * stride)
+	out := make([]byte, min(16383, count*height)*width*4)
+	heights := make([]C.int, count)
+	result := C.SNPTestScrollStitch((*C.uint8_t)(&frames[0]), C.int(count), C.int(width), C.int(height),
+		C.int(stride), &heights[0], (*C.uint8_t)(&out[0]), C.int(len(out)))
+	sizes := make([]int, count)
+	for i, h := range heights {
+		sizes[i] = int(h)
+	}
+	return out[:sizes[count-1]*width*4], sizes, int(result)
 }
