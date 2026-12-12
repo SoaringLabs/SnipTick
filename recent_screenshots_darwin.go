@@ -13,8 +13,11 @@ import (
 	"log"
 	"math"
 	"slices"
+	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 	"unsafe"
 
 	"github.com/egoist/mygo"
@@ -22,19 +25,18 @@ import (
 )
 
 const (
-	recentGridGap          float32 = 8
-	recentTileTargetWidth  float32 = 170
-	recentGridViewportPad  float32 = 9
-	recentPanePadBottom    float32 = 10
-	recentTileFootHeight   float32 = 22
+	recentTileFootHeight   float32 = 26
 	recentTileBorderWidth  float32 = 1.5
-	recentTileThumbPad     float32 = 4
+	recentTileThumbPad     float32 = 6
 	recentFooterMinHeight  float32 = 46
 	recentThumbCacheLimit          = 64
 	recentThumbConcurrency         = 2
 	recentFlushTimeout             = 2 * time.Second
 	recentMidnightMargin           = 250 * time.Millisecond
 )
+
+var iconRecentSearch = ui.MustParseSVG([]byte(`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" xmlns="http://www.w3.org/2000/svg"><circle cx="6.7" cy="6.7" r="5"/><path d="m10.4 10.4 4.1 4.1"/></svg>`))
+var iconRecentExpand = ui.MustParseSVG([]byte(`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg"><path d="M2 6V2h4m4 0h4v4m0 4v4h-4m-4 0H2v-4"/></svg>`))
 
 var iconRecentClock = ui.MustParseSVG([]byte(
 	`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg"><circle cx="8" cy="8" r="5.8"/><path d="M8 4.8V8l2.2 1.4"/></svg>`,
@@ -58,6 +60,9 @@ type recentCaptureItem struct {
 	thumbLoading bool
 	thumbFailed  bool
 	persistErr   error
+	ocrAttempts  int
+	ocrRetryAt   time.Time
+	ocr          *captureOCR
 }
 
 type recentCaptureWrite struct {
@@ -105,6 +110,9 @@ type recentCapturesController struct {
 	previewSeq       uint64
 	savingID         string
 	copyingID        string
+	searchQuery      string
+	searchCache      recentSearchCache
+	focusSearch      bool
 
 	feedbackID      string
 	feedbackKind    recentActionKind
@@ -122,6 +130,11 @@ type recentCapturesController struct {
 	midnightTimer   *time.Timer
 	midnightTimerID uint64
 	reconcileGen    uint64
+
+	ocrReadyAt time.Time
+	ocrTimer   *time.Timer
+	ocrTimerID uint64
+	ocrRunning bool
 
 	writeOnce sync.Once
 	writeCh   chan recentPersistJob
@@ -205,6 +218,7 @@ func (a *snipTick) initRecentCaptures() {
 func (a *snipTick) initRecentCapturesWithStore(store *recentCaptureStore) {
 	r := &a.recent
 	r.store = store
+	r.ocrReadyAt = time.Now().Add(recentOCRIdleDelay)
 	if r.thumbSem == nil {
 		r.thumbSem = make(chan struct{}, recentThumbConcurrency)
 	}
@@ -266,9 +280,14 @@ func (a *snipTick) persistRecentCaptureJob(job recentPersistJob) {
 			a.invalidateSettingsIfReady()
 			return
 		}
+		// A reload may already have published OCR for this saved record.
+		if job.item.record.OCRText != nil {
+			record.OCRText = job.item.record.OCRText
+		}
 		job.item.record = record
 		job.item.pendingPNG = nil
 		job.item.persistErr = nil
+		a.scheduleRecentOCR()
 		a.invalidateSettingsIfReady()
 	})
 }
@@ -296,6 +315,7 @@ func (a *snipTick) reloadRecentCaptures(now time.Time, cleanOrphans bool) {
 			if err != nil {
 				log.Printf("recent captures: load: %v", err)
 				r.loadErr = localized("Couldn’t load recent captures.")
+				r.searchCache = recentSearchCache{}
 				r.items = nil
 				r.selectedID = ""
 				a.invalidateSettingsIfReady()
@@ -303,6 +323,7 @@ func (a *snipTick) reloadRecentCaptures(now time.Time, cleanOrphans bool) {
 			}
 			r.loadErr = ""
 			r.applyLoadedRecords(records)
+			a.scheduleRecentOCR()
 			if r.viewingID != "" {
 				if r.indexByID(r.viewingID) < 0 {
 					a.hideRecentLightbox()
@@ -326,6 +347,10 @@ func (r *recentCapturesController) applyLoadedRecords(records []recentCaptureRec
 	for _, rec := range records {
 		seen[rec.ID] = struct{}{}
 		if prev, ok := existingByID[rec.ID]; ok {
+			if rec.OCRText == nil {
+				// OCR may have finished after the background reload took its snapshot.
+				rec.OCRText = prev.record.OCRText
+			}
 			prev.record = rec
 			next = append(next, prev)
 		} else {
@@ -356,6 +381,7 @@ func (r *recentCapturesController) applyLoadedRecords(records []recentCaptureRec
 		return 0
 	})
 	r.items = next
+	r.searchCache = recentSearchCache{}
 	if len(r.items) == 0 {
 		r.selectedID = ""
 		return
@@ -389,6 +415,13 @@ func (a *snipTick) reconcileRecentCaptures(now time.Time) bool {
 		return false
 	}
 
+	r.searchCache = recentSearchCache{}
+	if dateChanged {
+		r.searchQuery = ""
+		r.focusSearch = false
+		r.resetSearchPosition()
+		r.stopOCRTimer()
+	}
 	r.activeDate = today
 	r.deleteErr = ""
 	r.previewSeq++
@@ -481,6 +514,7 @@ func (a *snipTick) scheduleRecentMidnightTimer(now time.Time) {
 func (a *snipTick) shutdownRecentCaptures() {
 	a.stopRecentMidnightTimer()
 	a.stopRecentFeedbackTimer()
+	a.recent.stopOCRTimer()
 	if a.recent.viewingID != "" {
 		a.hideRecentLightbox()
 	}
@@ -496,9 +530,9 @@ func (a *snipTick) shutdownRecentCaptures() {
 	}
 }
 
-func (a *snipTick) recordRecentCapture(png, thumbPixels []byte, thumbW, thumbH, width, height int) {
+func (a *snipTick) recordRecentCapture(png, thumbPixels []byte, thumbW, thumbH, width, height int) *captureOCR {
 	if len(png) == 0 || width <= 0 || height <= 0 {
-		return
+		return nil
 	}
 	now := a.currentLocalTime()
 	a.reconcileRecentCaptures(now)
@@ -515,7 +549,7 @@ func (a *snipTick) recordRecentCapture(png, thumbPixels []byte, thumbW, thumbH, 
 		id = fmt.Sprintf("%s%s-%04d", recentCaptureIDPrefix, now.UTC().Format("20060102T150405.000000000"), len(r.items)+1)
 	}
 
-	wasOnLatest := len(r.items) == 0 || r.selectedID == "" || r.selectedIndex() == 0
+	wasOnLatest := strings.TrimSpace(r.searchQuery) == "" && r.indexByID(r.selectedID) <= 0
 
 	var bmp *ui.Bitmap
 	if thumbW > 0 && thumbH > 0 && len(thumbPixels) == thumbW*thumbH*4 {
@@ -534,10 +568,12 @@ func (a *snipTick) recordRecentCapture(png, thumbPixels []byte, thumbW, thumbH, 
 			PNGSize:    len(pngCopy),
 		},
 		pendingPNG: pngCopy,
+		ocr:        &captureOCR{},
 		bitmap:     bmp,
 	}
 
 	r.items = append([]*recentCaptureItem{item}, r.items...)
+	r.searchCache = recentSearchCache{}
 	if bmp != nil {
 		r.touchThumbLRU(id)
 	}
@@ -578,46 +614,120 @@ func (a *snipTick) recordRecentCapture(png, thumbPixels []byte, thumbW, thumbH, 
 		a.syncRecentLightboxState(time.Now())
 	}
 	a.invalidateSettingsIfReady()
+	return item.ocr
 }
 
 func (r *recentCapturesController) indexByID(id string) int {
-	if id == "" {
-		return -1
-	}
-	for i, item := range r.items {
-		if item.record.ID == id {
-			return i
+	return recentIndexByID(r.items, id)
+}
+
+func recentIndexByID(items []*recentCaptureItem, id string) int {
+	if id != "" {
+		for i, item := range items {
+			if item.record.ID == id {
+				return i
+			}
 		}
 	}
 	return -1
 }
 
+// Keep only the current query and short excerpts. Invalidate on list or OCR changes.
+type recentSearchCache struct {
+	query    string
+	items    []*recentCaptureItem
+	snippets []recentSnippet
+}
+
+type recentSnippet struct {
+	context                   []rune
+	start, length             int
+	clippedLeft, clippedRight bool
+}
+
+func (r *recentCapturesController) visibleItems() []*recentCaptureItem {
+	query := strings.TrimSpace(r.searchQuery)
+	if query == "" {
+		r.searchCache = recentSearchCache{}
+		return r.items
+	}
+	if query == r.searchCache.query {
+		return r.searchCache.items
+	}
+	cache := recentSearchCache{query: query}
+	needle := strings.ToLower(query)
+	length := utf8.RuneCountInString(needle)
+	for _, item := range r.items {
+		text := item.record.OCRText
+		if text == nil {
+			continue
+		}
+		lower := strings.ToLower(*text)
+		index := strings.Index(lower, needle)
+		if index < 0 {
+			continue
+		}
+		// Lowercasing can change UTF-8 byte lengths. Slice the original at rune boundaries.
+		start := utf8.RuneCountInString(lower[:index])
+		left, right := max(0, start-12), start+length+20
+		excerpt := make([]rune, 0, right-left)
+		pos := 0
+		clippedRight := false
+		for _, ch := range *text {
+			if pos >= right {
+				clippedRight = true
+				break
+			}
+			if pos >= left {
+				if unicode.IsSpace(ch) {
+					ch = ' '
+				}
+				excerpt = append(excerpt, ch)
+			}
+			pos++
+		}
+		cache.items = append(cache.items, item)
+		cache.snippets = append(cache.snippets, recentSnippet{context: excerpt, start: start - left, length: length, clippedLeft: left > 0, clippedRight: clippedRight})
+	}
+	r.searchCache = cache
+	return cache.items
+}
+
 func (r *recentCapturesController) selectedIndex() int {
-	if len(r.items) == 0 {
+	return r.selectedIndexIn(r.visibleItems())
+}
+
+func (r *recentCapturesController) selectedIndexIn(items []*recentCaptureItem) int {
+	if len(items) == 0 {
 		return -1
 	}
-	if idx := r.indexByID(r.selectedID); idx >= 0 {
+	if idx := recentIndexByID(items, r.selectedID); idx >= 0 {
 		return idx
 	}
-	r.selectedID = r.items[0].record.ID
+	r.selectedID = items[0].record.ID
 	return 0
 }
 
 func (r *recentCapturesController) selectedItem() *recentCaptureItem {
-	idx := r.selectedIndex()
-	if idx < 0 || idx >= len(r.items) {
+	items := r.visibleItems()
+	idx := r.selectedIndexIn(items)
+	if idx < 0 {
 		return nil
 	}
-	return r.items[idx]
+	return items[idx]
 }
 
 func (r *recentCapturesController) selectIndex(index int, focus, scroll bool) {
-	if len(r.items) == 0 {
+	r.selectIndexIn(r.visibleItems(), index, focus, scroll)
+}
+
+func (r *recentCapturesController) selectIndexIn(items []*recentCaptureItem, index int, focus, scroll bool) {
+	if len(items) == 0 {
 		r.selectedID = ""
 		return
 	}
-	clamped := max(0, min(len(r.items)-1, index))
-	r.selectedID = r.items[clamped].record.ID
+	clamped := max(0, min(len(items)-1, index))
+	r.selectedID = items[clamped].record.ID
 	if focus {
 		r.restoreFocus = true
 	}
@@ -627,31 +737,29 @@ func (r *recentCapturesController) selectIndex(index int, focus, scroll bool) {
 }
 
 func (r *recentCapturesController) navigate(dx, dy, cols int) {
-	if len(r.items) == 0 {
+	items := r.visibleItems()
+	if len(items) == 0 {
 		return
 	}
 	if cols < 1 {
 		cols = 1
 	}
-	cur := r.selectedIndex()
-	if cur < 0 {
-		cur = 0
-	}
+	cur := r.selectedIndexIn(items)
 	next := cur
 	if dx != 0 {
-		next = max(0, min(len(r.items)-1, cur+dx))
+		next = max(0, min(len(items)-1, cur+dx))
 	} else if dy < 0 {
 		if cur >= cols {
 			next = cur - cols
 		}
 	} else if dy > 0 {
 		curRow := cur / cols
-		lastRow := (len(r.items) - 1) / cols
+		lastRow := (len(items) - 1) / cols
 		if curRow < lastRow {
-			next = min(len(r.items)-1, cur+cols)
+			next = min(len(items)-1, cur+cols)
 		}
 	}
-	r.selectIndex(next, true, true)
+	r.selectIndexIn(items, next, true, true)
 }
 
 func (r *recentCapturesController) touchThumbLRU(id string) {
@@ -971,10 +1079,12 @@ func (a *snipTick) deleteRecentCapture(item *recentCaptureItem) {
 		}
 		if removed {
 			if idx := r.indexByID(id); idx >= 0 {
+				visibleIdx := recentIndexByID(r.visibleItems(), id)
 				// A menu choice can run while the grid is iterating over the old slice.
 				r.items = slices.Concat(r.items[:idx], r.items[idx+1:])
+				r.searchCache = recentSearchCache{}
 				if r.selectedID == id {
-					r.selectIndex(idx, true, true)
+					r.selectIndex(visibleIdx, true, true)
 				}
 			}
 			if idx := slices.Index(r.thumbLRU, id); idx >= 0 {
@@ -1035,12 +1145,12 @@ func withCLightboxState(st recentLightboxState, fn func(*C.SNPRecentLightboxStat
 
 func (a *snipTick) buildRecentLightboxState(item *recentCaptureItem, idx int, now time.Time) recentLightboxState {
 	r := &a.recent
-	total := len(r.items)
+	total := len(r.visibleItems())
 	timeText := item.record.CapturedAt.Format("15:04")
 	st := recentLightboxState{
 		Title:     fmt.Sprintf(localized("Screenshot at %s"), timeText),
 		Specs:     fmt.Sprintf("%d × %d · %d / %d", item.record.Width, item.record.Height, idx+1, total),
-		IsLatest:  idx == 0,
+		IsLatest:  len(r.items) > 0 && item == r.items[0],
 		CanPrev:   idx > 0,
 		CanNext:   idx >= 0 && idx < total-1,
 		CopyState: C.SNPRecentActionIdle,
@@ -1121,12 +1231,13 @@ func (a *snipTick) syncRecentLightboxState(now time.Time) {
 	if r.viewingID == "" {
 		return
 	}
-	idx := r.indexByID(r.viewingID)
+	items := r.visibleItems()
+	idx := recentIndexByID(items, r.viewingID)
 	if idx < 0 {
 		a.hideRecentLightbox()
 		return
 	}
-	state := a.buildRecentLightboxState(r.items[idx], idx, now)
+	state := a.buildRecentLightboxState(items[idx], idx, now)
 	if r.lightboxSyncFn != nil {
 		r.lightboxSyncFn(state)
 		return
@@ -1185,7 +1296,8 @@ func (a *snipTick) openRecentLargePreview(item *recentCaptureItem) {
 		if a.quitting || a.capturing || a.settingsPage != settingsRecent || r.previewSeq != seq {
 			return
 		}
-		idx := r.indexByID(itemID)
+		items := r.visibleItems()
+		idx := recentIndexByID(items, itemID)
 		if idx < 0 {
 			return
 		}
@@ -1199,7 +1311,7 @@ func (a *snipTick) openRecentLargePreview(item *recentCaptureItem) {
 		r.selectedID = itemID
 		r.scrollSelected = true
 		r.restoreFocus = false
-		if !a.showNativeRecentLightbox(r.items[idx], idx, data, time.Now()) {
+		if !a.showNativeRecentLightbox(items[idx], idx, data, time.Now()) {
 			r.viewingID = ""
 			r.setFeedback(itemID, recentActionPreview, localized("Couldn’t open screenshot."), true, previewSaveFeedback, a.currentLocalTime())
 		}
@@ -1213,13 +1325,11 @@ func (a *snipTick) stepRecentLightbox(delta int) {
 		return
 	}
 	r := &a.recent
-	if r.viewingID == "" || len(r.items) == 0 || a.capturing || a.settingsPage != settingsRecent {
+	items := r.visibleItems()
+	if r.viewingID == "" || a.capturing || a.settingsPage != settingsRecent {
 		return
 	}
-	cur := r.selectedIndex()
-	if cur < 0 {
-		cur = r.indexByID(r.viewingID)
-	}
+	cur := r.selectedIndexIn(items)
 	if cur < 0 {
 		a.hideRecentLightbox()
 		return
@@ -1229,11 +1339,11 @@ func (a *snipTick) stepRecentLightbox(delta int) {
 	case -2:
 		next = 0
 	case 2:
-		next = len(r.items) - 1
+		next = len(items) - 1
 	default:
-		next = max(0, min(len(r.items)-1, cur+delta))
+		next = max(0, min(len(items)-1, cur+delta))
 	}
-	target := r.items[next]
+	target := items[next]
 	if target.deleting || localDateKey(target.record.CapturedAt.In(now.Location())) != localDateKey(now) {
 		return
 	}
@@ -1259,7 +1369,8 @@ func (a *snipTick) stepRecentLightbox(delta int) {
 		if a.quitting || a.capturing || a.settingsPage != settingsRecent || r.previewSeq != seq || r.viewingID == "" {
 			return
 		}
-		idx := r.indexByID(targetID)
+		items := r.visibleItems()
+		idx := recentIndexByID(items, targetID)
 		if idx < 0 {
 			return
 		}
@@ -1274,7 +1385,7 @@ func (a *snipTick) stepRecentLightbox(delta int) {
 		}
 		r.viewingID = targetID
 		fbNow := time.Now()
-		if !a.showNativeRecentLightbox(r.items[idx], idx, data, fbNow) {
+		if !a.showNativeRecentLightbox(items[idx], idx, data, fbNow) {
 			r.setFeedback(r.viewingID, recentActionPreview, localized("Couldn’t open screenshot."), true, previewSaveFeedback, fbNow)
 			a.scheduleRecentFeedbackReset(previewSaveFeedback)
 			a.syncRecentLightboxState(fbNow)
@@ -1347,8 +1458,115 @@ func (a *snipTick) recentLargePreviewClosed() {
 	}
 }
 
-func recentGridColumns(gridWidth float32) int {
-	return max(2, int((gridWidth+recentGridGap)/(recentTileTargetWidth+recentGridGap)))
+func recentRetention(c *ui.Context, p dsPalette) {
+	ui.Row(c).AlignItems(ui.Center).Gap(4).Shrink(0).Children(func() {
+		ui.Icon(c, iconRecentClock).Size(12, 12).TextColor(p.textTertiary).AccessHidden(true)
+		ui.Text(c, localized("Cleared daily at midnight")).FontSize(11).TextColor(p.textTertiary).SingleLine()
+	})
+}
+
+func (r *recentCapturesController) resetSearchPosition() {
+	r.gridScroll.Y = 0
+	r.restoreFocus = false
+	r.scrollSelected = false
+}
+
+func (r *recentCapturesController) clearSearch() {
+	r.searchQuery = ""
+	r.resetSearchPosition()
+	r.focusSearch = true
+}
+
+func (r *recentCapturesController) recentHeader(c *ui.Context, p dsPalette, count, selected int, narrow bool) {
+	header := ui.Row(c).Padding(11, 16).AlignItems(ui.Center).Gap(10).Justify(ui.SpaceBetween)
+	if narrow {
+		header.Column().AlignItems(ui.Stretch).Padding(9, 12).Gap(7)
+	}
+	header.Shrink(0).Background(p.bgWindow).BorderWidth(0, 0, 1, 0).BorderColor(p.hairline).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(8).MinWidth(0).Children(func() {
+			ui.Text(c, localized("Recent Captures")).FontSize(13.5).FontWeight(620).TextColor(p.textPrimary).SingleLine()
+			if len(r.items) == 0 {
+				return
+			}
+			if strings.TrimSpace(r.searchQuery) != "" {
+				ui.Text(c, fmt.Sprintf(localized("Found %d / %d"), count, len(r.items))).Padding(2, 6).Radius(5).Background(p.accentSoft).FontSize(11).FontWeight(600).TextColor(p.accent).SingleLine()
+			} else {
+				ui.Text(c, fmt.Sprintf(localized("%d / %d"), selected+1, count)).FontSize(dsTypeMeta).FontFeatures("tnum").TextColor(p.textTertiary).SingleLine()
+			}
+		})
+		if len(r.items) == 0 && r.searchQuery == "" {
+			recentRetention(c, p)
+			return
+		}
+		if r.viewingID == "" {
+			c.OnWindowShortcut(ui.Cmd, ui.KeyF, func() { r.focusSearch = true; r.restoreFocus = false })
+			if r.searchQuery != "" {
+				c.OnWindowShortcut(0, ui.KeyEscape, r.clearSearch)
+			}
+		}
+		box := ui.Row(c.Key("search")).Height(28).Radius(7).AlignItems(ui.Center).Shrink(0)
+		focused := box.FocusWithin() || r.focusSearch
+		if narrow {
+			box.FillWidth()
+		} else {
+			width := float32(248)
+			if focused {
+				width = 274
+			}
+			if !c.Preferences().ReduceMotion {
+				width = box.Animate("width", width, 180*time.Millisecond)
+			}
+			box.Width(width)
+		}
+		box.Children(func() {
+			label := localized("Search Screenshot Text")
+			field := dsTextInput(c.Key("query"), &r.searchQuery, false, false).Fill().Height(28).Radius(7).Padding(0, 32, 0, 27).
+				Label(label).Placeholder(label).OnChange(r.resetSearchPosition).FocusRing(false).Background(p.surfaceControl)
+			if r.focusSearch {
+				field.Focus(ui.FocusOptions{PreventScroll: true})
+				r.focusSearch = false
+			}
+			color, border := p.textTertiary, p.borderControl
+			if focused || r.searchQuery != "" {
+				color = p.accent
+				border = p.accent.Alpha(.5)
+			}
+			if focused {
+				border = p.accent
+				field.Shadow(0, 0, 0, 2.5, p.accentSoft)
+			}
+			field.Border(1, border)
+			ui.Icon(c, iconRecentSearch).Absolute().Left(8).Top(7.5).Size(13, 13).TextColor(color).IgnoreInput(true).AccessHidden(true)
+			if r.searchQuery != "" {
+				clear := ui.ButtonBase(c.Key("clear")).Absolute().Right(5).Top(5).Size(18, 18).Center().Radius(9).Label(localized("Clear Search")).Tooltip(localized("Clear Search")).Background(p.surfaceMeta)
+				clear.Children(func() { ui.Icon(c, iconClose).Size(9, 9).TextColor(p.textSecondary).AccessHidden(true) })
+				if clear.Clicked() {
+					r.clearSearch()
+					field.Focus()
+				}
+			} else if !focused {
+				ui.Text(c, "⌘F").Absolute().Right(6).Top(6).Height(16).Padding(1, 5).Radius(4).Background(p.surfaceMeta).FontSize(10).FontWeight(600).TextColor(p.textTertiary).IgnoreInput(true).AccessHidden(true)
+			}
+		})
+	})
+}
+
+func (r *recentCapturesController) noRecentMatches(c *ui.Context, p dsPalette) {
+	pending := r.ocrRunning || r.nextOCR(r.activeDate, time.Now()) != nil
+	title := localized("No Matching Screenshots")
+	detail := fmt.Sprintf(localized("None of today’s %d screenshots contain “%s”."), len(r.items), strings.TrimSpace(r.searchQuery))
+	ui.Column(c).Fill().Center().Gap(8).Padding(12).Background(p.surfaceRecessed).Children(func() {
+		if pending {
+			title = localized("Recognizing Text…")
+			detail = localized("Results update as text recognition finishes.")
+			ui.Spinner(c).Size(18, 18).TextColor(p.accent)
+		} else {
+			ui.Box(c).Size(44, 44).Radius(11).Center().Background(p.surfaceCard).Border(1, p.hairline).Children(func() { ui.Icon(c, iconRecentSearch).Size(22, 22).TextColor(p.textTertiary) })
+		}
+		ui.Text(c, title).Role(ui.RoleStatus).FontSize(14).FontWeight(600).TextColor(p.textPrimary)
+		ui.Text(c, detail).MaxWidth(320).FontSize(12).TextColor(p.textSecondary).TextAlign(ui.Center).Wrap().MaxLines(2)
+		dsCompactButton(c, localized("Clear Search")).OnClick(r.clearSearch)
+	})
 }
 
 func recentRelativeTimeLabel(capturedAt, now time.Time) string {
@@ -1398,38 +1616,25 @@ func (a *snipTick) recentCapturesView(c *ui.Context) {
 		c.After(time.Minute)
 	}
 
-	winW, _ := c.Size()
-	paneW := max(float32(240), winW-settingsSidebarWidth)
-	// Inner width of the grid viewport inside gallery-card (1px border + 9px viewport padding each side).
-	gridW := max(float32(180), paneW-2*settingsContentInset-2-2*recentGridViewportPad)
-	cols := recentGridColumns(gridW)
-	r.lastCols = cols
-	tileW := (gridW - float32(cols-1)*recentGridGap) / float32(cols)
-	thumbStageH := max(float32(48), float32(math.Round(float64((tileW-2*recentTileBorderWidth)*10/16))))
+	items := r.visibleItems()
+	selectedIdx := r.selectedIndexIn(items)
 
-	selectedIdx := r.selectedIndex()
-	selectedItem := r.selectedItem()
-
-	// Keyboard navigation & shortcuts for Recent Captures (window-level fallback when not consumed by sidebar/focused controls).
-	if len(r.items) > 0 && r.viewingID == "" {
+	// Let the search field keep text editing and navigation keys while it has focus.
+	if len(items) > 0 && r.viewingID == "" && !c.FocusTakesText() {
 		c.OnWindowShortcut(0, ui.KeyLeft, func() { r.navigate(-1, 0, r.lastCols) })
 		c.OnWindowShortcut(0, ui.KeyRight, func() { r.navigate(1, 0, r.lastCols) })
 		c.OnWindowShortcut(0, ui.KeyUp, func() { r.navigate(0, -1, r.lastCols) })
 		c.OnWindowShortcut(0, ui.KeyDown, func() { r.navigate(0, 1, r.lastCols) })
 		c.OnWindowShortcut(0, ui.KeyHome, func() { r.selectIndex(0, true, true) })
-		c.OnWindowShortcut(0, ui.KeyEnd, func() { r.selectIndex(len(r.items)-1, true, true) })
+		c.OnWindowShortcut(0, ui.KeyEnd, func() { r.selectIndex(len(items)-1, true, true) })
 		c.OnWindowShortcut(0, ui.KeySpace, func() {
-			if !c.FocusTakesText() {
-				if item := r.selectedItem(); item != nil {
-					a.openRecentLargePreview(item)
-				}
+			if item := r.selectedItem(); item != nil {
+				a.openRecentLargePreview(item)
 			}
 		})
 		c.OnWindowShortcut(ui.Cmd, ui.KeyC, func() {
-			if !c.FocusTakesText() {
-				if item := r.selectedItem(); item != nil {
-					a.copyRecentCapture(item, c.Now())
-				}
+			if item := r.selectedItem(); item != nil {
+				a.copyRecentCapture(item, c.Now())
 			}
 		})
 		c.OnWindowShortcut(ui.Cmd, ui.KeyS, func() {
@@ -1439,34 +1644,14 @@ func (a *snipTick) recentCapturesView(c *ui.Context) {
 		})
 	}
 
-	ui.Column(c).Fill().Padding(settingsContentTopInset, settingsContentInset, recentPanePadBottom).
-		Gap(settingsSectionGap).Children(func() {
-		// Header: Title + count/position on left, retention policy note on right.
-		ui.Row(c).Shrink(0).Padding(0, settingsSectionHeaderInset).
-			AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
-			ui.Row(c).AlignItems(ui.Baseline).Gap(8).MinWidth(0).Children(func() {
-				settingsSectionTitle(c, localized("Recent Captures")).SingleLine()
-				if len(r.items) > 0 && selectedIdx >= 0 {
-					ui.Text(c, fmt.Sprintf(localized("%d / %d"), selectedIdx+1, len(r.items))).
-						FontSize(dsTypeMeta).FontWeight(500).FontFeatures("tnum").
-						TextColor(p.textTertiary).SingleLine()
-				}
-			})
-			ui.Row(c).AlignItems(ui.Center).Gap(5).Shrink(0).Children(func() {
-				ui.Icon(c, iconRecentClock).Size(12, 12).Shrink(0).TextColor(p.textTertiary).AccessHidden(true)
-				ui.Text(c, localized("Cleared daily at midnight")).
-					FontSize(dsTypeMeta).TextColor(p.textTertiary).SingleLine()
-			})
-		})
-
+	ui.Column(c).Fill().Children(func() {
+		winW, _ := c.Size()
+		r.recentHeader(c, p, len(items), selectedIdx, winW < 620)
 		if r.deleteErr != "" {
 			ui.Text(c, r.deleteErr).Role(ui.RoleStatus).FontSize(dsTypeCaption).TextColor(p.danger).Wrap()
 		}
 
-		// Main Gallery Card: Scrollable grid viewport + docked selection footer.
-		ui.Column(c).Grow(1).MinHeight(0).Radius(dsRadiusMD).Clip().
-			Background(p.surfaceCard).Border(1, p.hairline).
-			Shadow(0, 1, 2, 0, p.shadowContact).Children(func() {
+		ui.Column(c).Grow(1).MinHeight(0).Clip().Children(func() {
 			switch {
 			case r.loading && len(r.items) == 0:
 				a.recentLoadingState(c, p)
@@ -1474,41 +1659,60 @@ func (a *snipTick) recentCapturesView(c *ui.Context) {
 				a.recentErrorState(c, p)
 			case len(r.items) == 0:
 				a.recentEmptyState(c, p)
+			case len(items) == 0:
+				r.noRecentMatches(c, p)
 			default:
-				a.recentGridViewport(c, p, cols, tileW, thumbStageH, selectedIdx)
-				if selectedItem != nil {
-					a.recentSelectionFooter(c, p, selectedItem, selectedIdx == 0, now)
+				a.recentGridViewport(c, p, items, selectedIdx)
+				if selectedIdx >= 0 {
+					selected := items[selectedIdx]
+					a.recentSelectionFooter(c, p, selected, selected == r.items[0], now)
 				}
 			}
 		})
 	})
 }
 
-func (a *snipTick) recentGridViewport(c *ui.Context, p dsPalette, cols int, tileW, thumbStageH float32, selectedIdx int) {
+func (a *snipTick) recentGridViewport(c *ui.Context, p dsPalette, items []*recentCaptureItem, selectedIdx int) {
 	r := &a.recent
+	width, _ := c.Size()
+	cols := 3
+	gap, padX, padY := float32(10), float32(14), float32(12)
+	if width < 720 {
+		cols = 2
+		gap = 8
+	}
+	if width < 620 {
+		padX, padY = 10, 9
+	}
+	if width >= 940 {
+		cols = 4
+	}
+	r.lastCols = cols
+	tileW := (width - settingsSidebarWidth - 2*padX - gap*float32(cols-1)) / float32(cols)
+	thumbStageH := float32(math.Round(float64((tileW - 2*recentTileBorderWidth) * 10 / 16)))
 	stageBg := ui.Hex("#f0f1f5")
 	if p.dark {
-		stageBg = p.surfaceRecessed
+		stageBg = ui.Hex("#1e1f25")
 	}
 	scroll := ui.Scroll(c).Grow(1).MinHeight(0).TrackScroll(&r.gridScroll).Background(stageBg)
 	scroll.Children(func() {
-		ui.Grid(c).Columns(cols).Gap(recentGridGap).Padding(recentGridViewportPad).
+		ui.Grid(c).Columns(cols).Gap(gap).Padding(padY, padX).
 			Role(ui.RoleListBox).Label(localized("Recent Captures")).Children(func() {
-			for i, item := range r.items {
-				a.recentGridTile(c, p, item, i, i == selectedIdx, tileW, thumbStageH, cols)
+			for i, item := range items {
+				a.recentGridTile(c, p, item, i, len(items), i == selectedIdx, tileW, thumbStageH, cols)
 			}
 		})
 	})
 }
 
-func (a *snipTick) recentGridTile(c *ui.Context, p dsPalette, item *recentCaptureItem, index int, selected bool, tileW, thumbStageH float32, cols int) {
+func (a *snipTick) recentGridTile(c *ui.Context, p dsPalette, item *recentCaptureItem, index, total int, selected bool, tileW, thumbStageH float32, cols int) {
 	r := &a.recent
 	if item.bitmap == nil && !item.thumbLoading && !item.thumbFailed {
 		a.ensureRecentThumbnail(item)
 	}
 
 	timeText := item.record.CapturedAt.Format("15:04")
-	isLatest := index == 0
+	isLatest := item == r.items[0]
 	accessLabel := fmt.Sprintf("%s, %d × %d px", timeText, item.record.Width, item.record.Height)
 	if isLatest {
 		accessLabel += ", " + localized("Latest")
@@ -1516,9 +1720,8 @@ func (a *snipTick) recentGridTile(c *ui.Context, p dsPalette, item *recentCaptur
 
 	card := ui.ButtonBase(c.Key(item.record.ID)).
 		Role(ui.RoleOption).Label(accessLabel).AccessSelected(selected).
-		Column().FillWidth().Radius(8).Clip().
-		Background(p.surfaceCard).Cursor(ui.CursorPointer).
-		Transition(dsColorTransition(dsDurMicro))
+		Column().FillWidth().Radius(9).Clip().
+		Background(p.surfaceCard).Cursor(ui.CursorPointer)
 
 	if card.Clicked() {
 		r.selectIndex(index, true, true)
@@ -1532,10 +1735,12 @@ func (a *snipTick) recentGridTile(c *ui.Context, p dsPalette, item *recentCaptur
 	card.OnShortcut(0, ui.KeyUp, func() { r.navigate(0, -1, cols) })
 	card.OnShortcut(0, ui.KeyDown, func() { r.navigate(0, 1, cols) })
 	card.OnShortcut(0, ui.KeyHome, func() { r.selectIndex(0, true, true) })
-	card.OnShortcut(0, ui.KeyEnd, func() { r.selectIndex(len(r.items)-1, true, true) })
+	card.OnShortcut(0, ui.KeyEnd, func() { r.selectIndex(total-1, true, true) })
 	card.OnShortcut(0, ui.KeySpace, func() { a.openRecentLargePreview(item) })
 	card.OnShortcut(0, ui.KeyEnter, func() { a.openRecentLargePreview(item) })
 	dsContextMenu(c, card, func(menu *ui.Menu) {
+		previewChosen := dsContextMenuItem(menu, localized("Open Large Screenshot Preview"), iconRecentExpand, p.textSecondary).
+			Disabled(item.deleting || r.loadingPreviewID != "" || a.capturing).Chosen()
 		copyChosen := dsContextMenuItem(menu, localized("Copy Image"), iconCopy, p.textSecondary).
 			Shortcut(ui.Cmd, ui.KeyC).Disabled(item.deleting || r.copyingID != "").Chosen()
 		saveChosen := dsContextMenuItem(menu, localized("Save Screenshot"), iconSave, p.textSecondary).
@@ -1548,16 +1753,18 @@ func (a *snipTick) recentGridTile(c *ui.Context, p dsPalette, item *recentCaptur
 			a.deleteRecentCapture(item)
 			return
 		}
-		if !copyChosen && !saveChosen {
+		if !previewChosen && !copyChosen && !saveChosen {
 			return
 		}
-		currentIndex := r.indexByID(item.record.ID)
+		currentIndex := recentIndexByID(r.visibleItems(), item.record.ID)
 		if currentIndex < 0 {
 			return
 		}
 		r.selectIndex(currentIndex, true, true)
 		now := a.currentLocalTime()
-		if copyChosen {
+		if previewChosen {
+			a.openRecentLargePreview(item)
+		} else if copyChosen {
 			a.copyRecentCapture(item, now)
 		} else {
 			a.saveRecentCapture(item, now)
@@ -1579,15 +1786,26 @@ func (a *snipTick) recentGridTile(c *ui.Context, p dsPalette, item *recentCaptur
 	if p.dark {
 		borderColor = ui.RGBA(255, 255, 255, 0.12)
 	}
-	switch {
-	case selected:
+	hovered := card.Hovered()
+	showZoom := selected || hovered
+	reduceMotion := c.Preferences().ReduceMotion
+	var hover, reveal float32
+	if hovered {
+		hover = 1
+	}
+	if showZoom {
+		reveal = 1
+	}
+	if !reduceMotion {
+		hover = card.Animate("hover", hover, dsDurBase)
+		reveal = card.Animate("zoomReveal", reveal, dsDurFast)
+	}
+	if selected {
 		borderColor = p.accent
-		card.Shadow(0, 0, 0, 2, p.accentSoft)
-	case card.Hovered():
-		borderColor = p.accent.Alpha(0.48)
-		card.Shadow(0, 2, 6, 0, p.shadowContact)
-	default:
-		card.Shadow(0, 1, 2, 0, p.shadowContact)
+		card.Shadow(0, 0, 0, 2.5+hover*0.5, p.accentSoft)
+	} else {
+		borderColor = borderColor.Mix(p.accent.Alpha(0.48), hover)
+		card.Shadow(0, 1+2*hover, 2+8*hover, 0, p.shadowContact)
 	}
 	card.Border(recentTileBorderWidth, borderColor)
 
@@ -1626,10 +1844,38 @@ func (a *snipTick) recentGridTile(c *ui.Context, p dsPalette, item *recentCaptur
 			} else {
 				ui.Icon(c, iconImagePlaceholder).Size(20, 20).TextColor(p.textTertiary.Alpha(0.6)).AccessHidden(true)
 			}
+			if showZoom || reveal > 0 {
+				label := localized("Open Large Screenshot Preview")
+				zoom := ui.ButtonBase(c.Key("zoom")).Absolute().Top(6).Right(6).Size(24, 24).
+					Radius(6).Center().Shadow(0, 1, 3, 0, p.shadowContact).
+					Label(label).Tooltip(label + " (Space)").Opacity(reveal).
+					IgnoreInput(!showZoom).AccessHidden(!showZoom)
+				bg, stroke, ink := p.surfaceControl, p.hairline, p.textPrimary
+				scale := float32(1)
+				if zoom.Hovered() {
+					bg, stroke, ink = p.surfaceControlHover, p.accent.Alpha(0.48), p.accent
+					scale = 1.06
+				}
+				if zoom.Pressed() {
+					bg, scale = p.surfaceControlPressed, 0.94
+				}
+				if !reduceMotion {
+					scale = zoom.Animate("scale", scale, dsDurMicro) * (0.94 + 0.06*reveal)
+					zoom.Scale(scale, scale).Transition(dsColorTransition(dsDurMicro))
+				}
+				zoom.Background(bg).Border(1, stroke).Children(func() {
+					ui.Icon(c, iconRecentExpand).Size(12, 12).TextColor(ink).AccessHidden(true)
+				})
+				if zoom.Clicked() {
+					r.selectIndex(index, false, true)
+					a.openRecentLargePreview(item)
+				}
+			}
 		})
-
-		// Compact tile footer: time only + Latest pill on index 0.
-		ui.Row(c).FillWidth().Height(recentTileFootHeight).Shrink(0).Padding(0, 7).Gap(4).
+		if index < len(r.searchCache.snippets) {
+			recentMatchRibbon(c, p, r.searchCache.snippets[index], tileW)
+		}
+		ui.Row(c).FillWidth().Height(recentTileFootHeight).Shrink(0).Padding(0, 8).Gap(6).
 			AlignItems(ui.Center).Justify(ui.SpaceBetween).Background(p.surfaceCard).Children(func() {
 			timeColor, timeWeight := p.textSecondary, 550
 			if selected {
@@ -1643,9 +1889,58 @@ func (a *snipTick) recentGridTile(c *ui.Context, p dsPalette, item *recentCaptur
 					ui.Text(c, localized("Latest")).FontSize(9.5).FontWeight(650).
 						TextColor(p.accent).SingleLine().AccessHidden(true)
 				})
+			} else if hover > 0 {
+				ui.Text(c, fmt.Sprintf("%d×%d", item.record.Width, item.record.Height)).
+					Font(dsFontMono).FontSize(10).TextColor(p.textTertiary).Opacity(hover).SingleLine().AccessHidden(true)
+
 			}
 		})
 	})
+}
+
+func recentMatchRibbon(c *ui.Context, p dsPalette, snippet recentSnippet, width float32) {
+	runes, start, length := snippet.context, snippet.start, snippet.length
+	padding := max(0, min(12, (int(width/11)-length-3)/2))
+	left := max(0, start-padding)
+	before := string(runes[left:start])
+	after := string(runes[start+length:])
+	if (snippet.clippedLeft || left > 0) && padding > 0 {
+		before = "…" + before
+	}
+	if snippet.clippedRight {
+		after += "…"
+	}
+	ui.Row(c).FillWidth().Height(23).Padding(0, 8).AlignItems(ui.Center).Clip().Background(p.surfaceRecessed).BorderWidth(0, 0, 1, 0).BorderColor(p.hairline).Children(func() {
+		ui.RichText(c,
+			ui.Span{Text: before},
+			ui.Span{Text: string(runes[start : start+length]), Color: p.accent, Weight: 600, Background: p.accentSoft, Radius: 3, PaddingX: 2},
+			ui.Span{Text: after},
+		).FontSize(11).TextColor(p.textSecondary).MinWidth(0).SingleLine()
+	})
+}
+
+func recentFooterButton(c *ui.Context, p dsPalette, icon *ui.SVG, label, tip string, compact, disabled bool) ui.Element {
+	btn := dsGhostButton(c, 26, 9).Label(label).Tooltip(tip).Disabled(disabled).Row().Gap(5).AlignItems(ui.Center)
+	if compact {
+		btn.Width(28).Padding(0)
+	}
+	if icon != iconRecentExpand {
+		bg := p.surfaceControl
+		if btn.Hovered() {
+			bg = p.surfaceControlHover
+		}
+		if btn.Pressed() {
+			bg = p.surfaceControlPressed
+		}
+		btn.Background(bg).Border(1, p.borderControl).Shadow(0, 1, 2, 0, p.shadowContact)
+	}
+	btn.Children(func() {
+		ui.Icon(c, icon).Size(13, 13).TextColor(p.textPrimary).AccessHidden(true)
+		if !compact {
+			ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(p.textPrimary).SingleLine()
+		}
+	})
+	return btn
 }
 
 func (a *snipTick) recentSelectionFooter(c *ui.Context, p dsPalette, item *recentCaptureItem, isLatest bool, now time.Time) {
@@ -1654,7 +1949,19 @@ func (a *snipTick) recentSelectionFooter(c *ui.Context, p dsPalette, item *recen
 	relText := recentRelativeTimeLabel(item.record.CapturedAt, now)
 	specsText := fmt.Sprintf("%d × %d · %s", item.record.Width, item.record.Height, formatByteSize(item.record.PNGSize))
 
-	ui.Row(c).Shrink(0).MinHeight(recentFooterMinHeight).Padding(7, 10).Gap(10).
+	width, _ := c.Size()
+	compact := width < 620
+	feedback, feedbackColor := "", p.textSecondary
+	if r.savingID == item.record.ID {
+		feedback = localized("Saving…")
+	} else if r.feedbackID == item.record.ID && r.feedbackKind != recentActionNone {
+		feedback, feedbackColor = r.feedbackText, p.success
+		if r.feedbackFailed {
+			feedbackColor = p.danger
+		}
+	}
+
+	ui.Row(c).Shrink(0).MinHeight(recentFooterMinHeight).Padding(7, 14).Gap(7).
 		AlignItems(ui.Center).Justify(ui.SpaceBetween).
 		Background(p.surfaceCard).BorderWidth(1, 0, 0, 0).BorderColor(p.hairline).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
@@ -1671,20 +1978,32 @@ func (a *snipTick) recentSelectionFooter(c *ui.Context, p dsPalette, item *recen
 				ui.Text(c, "· "+relText).FontSize(dsTypeMeta).TextColor(p.textSecondary).
 					MinWidth(0).SingleLine()
 			})
+			if width < 720 && feedback != "" {
+				ui.Text(c, feedback).FontSize(dsTypeCaption).TextColor(feedbackColor).SingleLine()
+				return
+			}
 			ui.Text(c, specsText).Font(dsFontMono).FontSize(10.5).FontFeatures("tnum").
 				TextColor(p.textTertiary).SingleLine()
 		})
 
-		switch {
-		case r.savingID == item.record.ID:
-			ui.Text(c, localized("Saving…")).FontSize(dsTypeCaption).TextColor(p.textSecondary).SingleLine()
-		case r.feedbackID == item.record.ID && r.feedbackKind != recentActionNone:
-			color := p.success
-			if r.feedbackFailed {
-				color = p.danger
+		if width >= 720 {
+			if feedback != "" {
+				ui.Text(c, feedback).FontSize(dsTypeCaption).TextColor(feedbackColor).SingleLine()
+			} else {
+				recentRetention(c, p)
 			}
-			ui.Text(c, r.feedbackText).FontSize(dsTypeCaption).TextColor(color).SingleLine()
 		}
+		busy := item.deleting || a.capturing
+		if recentFooterButton(c.Key("preview"), p, iconRecentExpand, localized("Preview"), localized("Open Large Screenshot Preview")+" (Space)", compact, busy || r.loadingPreviewID != "").Clicked() {
+			a.openRecentLargePreview(item)
+		}
+		if recentFooterButton(c.Key("copy"), p, iconCopy, localized("Copy"), localized("Copy Image")+" (⌘C)", compact, busy || r.copyingID != "").Clicked() {
+			a.copyRecentCapture(item, c.Now())
+		}
+		if recentFooterButton(c.Key("save"), p, iconSave, localized("Save"), localized("Save Screenshot")+" (⌘S)", compact, busy || r.savingID != "").Clicked() {
+			a.saveRecentCapture(item, c.Now())
+		}
+
 	})
 }
 

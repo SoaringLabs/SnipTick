@@ -5,6 +5,7 @@ package main
 /*
 #include <stdlib.h>
 #include "redaction.h"
+#include "native.h"
 */
 import "C"
 
@@ -25,14 +26,29 @@ func runLocalRedactionOnCGImage(ctx context.Context, imagePtr C.uintptr_t) ([]re
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	var count C.size_t
-	var failed C.bool
-	ptr := C.SNPCopyLocalRedactionRects(imagePtr, &count, &failed)
-	if ptr != nil {
-		defer C.free(unsafe.Pointer(ptr))
+	var size C.size_t
+	ptr := C.SNPCopyOCRPNG(imagePtr, &size)
+	if ptr == nil {
+		return nil, errors.New("couldn't encode selection for local redaction")
 	}
+	png := C.GoBytes(ptr, C.int(size))
+	C.free(ptr)
+	result := localOCR.request(ctx, ocrRedact, png)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
+	}
+	if !result.OK {
+		return nil, errors.New("local redaction OCR failed")
+	}
+	return result.Regions, nil
+}
+
+func localRedactionFromPNG(png []byte) ([]redactionCandidate, error) {
+	var count C.size_t
+	var failed C.bool
+	ptr := (*C.SNPRedactionRect)(C.SNPCopyLocalRedactionRectsFromPNG(unsafe.Pointer(unsafe.SliceData(png)), C.size_t(len(png)), &count, &failed))
+	if ptr != nil {
+		defer C.free(unsafe.Pointer(ptr))
 	}
 	if bool(failed) {
 		return nil, errors.New("local redaction OCR failed")

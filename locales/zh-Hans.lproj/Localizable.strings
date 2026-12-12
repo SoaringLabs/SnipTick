@@ -76,7 +76,7 @@
 "Not Authorized" = "未授权";
 "Open in Preview" = "用「预览」打开";
 "Open Login Items" = "打开登录项";
-"Open Large Screenshot Preview" = "查看截图大图";
+"Open Large Screenshot Preview" = "查看大图";
 "Open System Settings" = "打开系统设置";
 "Capture Sound" = "截图成功提示音";
 "Pin" = "固定";
@@ -89,6 +89,9 @@
 "Quit SnipTick Dev" = "退出 SnipTick Dev";
 "Rebuild SnipTick Dev to update it." = "重新构建 SnipTick Dev 即可更新。";
 "Recognizing Text…" = "正在识别文字…";
+"Search Screenshot Text" = "搜索截图文字";
+"Clear Search" = "清除搜索";
+"No Matching Screenshots" = "没有匹配的截图";
 "Recognize Text" = "识别文字";
 "Recognized Text" = "识别结果";
 "Record Screenshot Shortcut" = "录制截图快捷键";
@@ -297,6 +300,10 @@
 "Auto cleared" = "已撤回自动";
 
 /* Recent Captures */
+"Preview" = "预览";
+"Found %d / %d" = "找到 %d / %d 张";
+"None of today’s %d screenshots contain “%s”." = "在今日 %d 张截图中未找到包含「%s」的文字。";
+"Results update as text recognition finishes." = "正在为今日截图建立文字索引，识别完成后会自动更新匹配结果。";
 "Recent Captures" = "最近截图";
 "Recents" = "最近截图";
 "Cleared daily at midnight" = "每天 0 点清空";

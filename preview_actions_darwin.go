@@ -77,7 +77,7 @@ func (s *previewStack) copyScreenshotText(a *snipTick, item *previewItem) {
 	item.actionFailed = false
 	s.refreshScreenshotAction(a, item)
 	go func() {
-		result, ok := recognizeScreenshotText(item.png)
+		result, ok := item.ocr.read(func() (string, bool) { return recognizeScreenshotText(item.png) })
 		mygo.RunOnMain(func() {
 			s.reading = nil
 			if a.quitting || !item.leaveAt.IsZero() {
@@ -107,15 +107,6 @@ func (s *previewStack) copyScreenshotText(a *snipTick, item *previewItem) {
 			s.showScreenshotActionFeedback(a, item, label, failed)
 		})
 	}()
-}
-
-func recognizeScreenshotText(png []byte) (string, bool) {
-	text := C.SNPCopyRecognizedScreenshotText(unsafe.Pointer(unsafe.SliceData(png)), C.size_t(len(png)))
-	if text == nil {
-		return "", false
-	}
-	defer C.free(unsafe.Pointer(text))
-	return C.GoString(text), true
 }
 
 func (s *previewStack) runScreenshotSystemAction(a *snipTick, item *previewItem, share bool, anchor ui.Rect) {

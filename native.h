@@ -63,6 +63,9 @@ void SNPUpdateRecentLightboxState(const SNPRecentLightboxState *state);
 void SNPHideRecentLightbox(void);
 SNPClipboardResult SNPWriteClipboard(const void *bytes, int size);
 char *SNPCopyRecognizedScreenshotText(const void *bytes, size_t size);
+char *SNPCopyRecognizedRecentScreenshotText(const char *path);
+void *SNPCopyLocalRedactionRectsFromPNG(const void *bytes, size_t len, size_t *outCount, bool *outFailed);
+void *SNPCopyOCRPNG(uintptr_t imagePtr, size_t *length);
 long SNPScreenshotClipboardChangeCount(void);
 SNPClipboardResult SNPWriteRecognizedScreenshotText(const char *text, long expectedChangeCount);
 void SNPOpenScreenshotInPreview(const char *path);
@@ -134,7 +137,6 @@ bool SNPTestSizeBadgeFrame(double screenW, double screenH,
                            double avoidX, double avoidY, double avoidW, double avoidH,
                            double *outX, double *outY, double *outW, double *outH, bool *outInside);
 int SNPTestMarkupSizeBadge(char *errBuf, size_t errBufSize);
-void *SNPCopyLocalRedactionRectsFromPNG(const void *bytes, size_t len, size_t *outCount, bool *outFailed);
 void *SNPCopyTestCloudPNGFromPNG(const void *bytes, size_t len, size_t *outLen);
 void *SNPCopyTestPNG(int kind, int width, int height, size_t *outLen);
 void *SNPCopyCustomTestPNG(const void *pixels, size_t pixelLen,

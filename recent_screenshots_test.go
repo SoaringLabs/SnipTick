@@ -92,6 +92,143 @@ func TestRecentCapturesNamespaceIsolation(t *testing.T) {
 	}
 }
 
+func TestRecentCaptureOCRMetadataSurvivesReloadAndExpiresWithImage(t *testing.T) {
+	now := time.Date(2026, time.December, 9, 12, 0, 0, 0, time.Local)
+	store := newRecentCaptureStore(t.TempDir())
+	data := testCopyPNG(0, 64, 40)
+	first, err := store.Save("cap-ocr-text", now, data, nil, 0, 0, 64, 40, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := store.Save("cap-ocr-empty", now.Add(time.Second), data, nil, 0, 0, 64, 40, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := store.ReconcileAndLoad(now, false)
+	if err != nil || len(loaded) != 2 || loaded[0].OCRText != nil || loaded[1].OCRText != nil {
+		t.Fatalf("existing records should load as pending OCR: %v, %v", loaded, err)
+	}
+
+	want := "Checkout 订单"
+	if err := store.WriteOCRText(first, want, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.WriteOCRText(second, "", now); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err = store.ReconcileAndLoad(now, false)
+	if err != nil || len(loaded) != 2 || loaded[0].ID != second.ID || loaded[1].ID != first.ID ||
+		loaded[0].OCRText == nil || *loaded[0].OCRText != "" || loaded[1].OCRText == nil || *loaded[1].OCRText != want {
+		t.Fatalf("expected unrecognized and recognized records to round trip: %v, %v", loaded, err)
+	}
+	got, err := store.ReadPNG(loaded[1])
+	if err != nil || !bytes.Equal(got, data) {
+		t.Fatalf("writing OCR changed the saved image: %v", err)
+	}
+	if removed, err := store.Delete(first); !removed || err != nil {
+		t.Fatalf("delete failed: %t, %v", removed, err)
+	}
+	if err := store.WriteOCRText(first, want, now); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("late OCR should not recreate deleted metadata: %v", err)
+	}
+	tomorrow := now.AddDate(0, 0, 1)
+	if err := store.WriteOCRText(second, want, tomorrow); !errors.Is(err, errRecentCaptureExpired) {
+		t.Fatalf("late OCR should not write an expired capture: %v", err)
+	}
+	loaded, err = store.ReconcileAndLoad(tomorrow, true)
+	if err != nil || len(loaded) != 0 {
+		t.Fatalf("expected midnight cleanup to include OCR metadata: %v, %v", loaded, err)
+	}
+}
+
+func TestRecentCapturesUISearchUsesOCRForFilteringAndLightbox(t *testing.T) {
+	now := time.Date(2026, time.December, 9, 12, 0, 0, 0, time.Local)
+	a, _ := testRecentAppWithClock(t, &now)
+	r := &a.recent
+	r.items = testMakeRecentItems(t, now, 4)
+	r.items[1].record.OCRText = new("Checkout 订单")
+	r.items[2].record.OCRText = new("发票")
+	r.items[3].record.OCRText = new("Different CHECKOUT")
+
+	var states []recentLightboxState
+	r.lightboxShowFn = func(_ []byte, state recentLightboxState) bool {
+		states = append(states, state)
+		return true
+	}
+	view := ui.NewTesterWith(a.settingsView, settingsWindowWidth, settingsWindowHeight(), ui.TesterOptions{
+		Now: now, Preferences: ui.Preferences{ReduceMotion: true},
+	})
+	search, found := view.AccessByRole(ui.RoleTextField, localized("Search Screenshot Text"))
+	if !found {
+		t.Fatal("missing search field")
+	}
+	view.ClickAt(search.Bounds.X+12, search.Bounds.Y+search.Bounds.H/2)
+	view.Type("  checkout ")
+	if got := r.visibleItems(); !slices.Equal(got, []*recentCaptureItem{r.items[1], r.items[3]}) {
+		t.Fatalf("expected two case-insensitive matches, got %v", got)
+	}
+	view.Key(0, ui.KeyRight)
+	if r.selectedItem() != r.items[1] {
+		t.Fatal("editing the search field moved the gallery selection")
+	}
+	clickButton := func(label string) {
+		t.Helper()
+		btn, ok := view.AccessByRole(ui.RoleButton, localized(label))
+		if !ok {
+			t.Fatalf("missing %s button", label)
+		}
+		view.ClickAt(btn.Bounds.X+btn.Bounds.W/2, btn.Bounds.Y+btn.Bounds.H/2)
+	}
+	var copied bool
+	var saved *recentCaptureItem
+	r.copyFn = func([]byte) clipboardResult { copied = true; return clipboardCopied }
+	r.saveFn = func(item *recentCaptureItem, _ []byte) (bool, error) { saved = item; return true, nil }
+	clickButton("Copy")
+	if !copied || r.feedbackID != r.items[1].record.ID {
+		t.Fatal("copy did not target the first matching screenshot")
+	}
+	clickButton("Save")
+	if saved != r.items[1] {
+		t.Fatal("save did not target the first matching screenshot")
+	}
+	clickButton("Preview")
+	a.stepRecentLightbox(1)
+	if len(states) != 2 || !states[0].CanNext || states[0].IsLatest ||
+		!states[1].CanPrev || states[1].CanNext || r.viewingID != r.items[3].record.ID {
+		t.Fatalf("lightbox should navigate only search results: %+v", states)
+	}
+	a.recentLargePreviewClosed()
+	view.Frame()
+	clear, found := view.AccessByRole(ui.RoleButton, localized("Clear Search"))
+	if !found {
+		t.Fatal("missing inline clear action")
+	}
+	view.ClickAt(clear.Bounds.X+9, clear.Bounds.Y+9)
+	view.Type("发票")
+	if got := r.visibleItems(); !slices.Equal(got, []*recentCaptureItem{r.items[2]}) {
+		t.Fatalf("expected one Chinese match after clearing the first search, got %v", got)
+	}
+	view.Type("随机")
+	if !view.HasText(localized("No Matching Screenshots")) {
+		t.Fatal("missing empty search result feedback")
+	}
+	view.Key(0, ui.KeyEscape)
+	if r.searchQuery != "" {
+		t.Fatal("Escape should clear the search")
+	}
+	view.SetSize(480, 500)
+	view.Key(ui.Cmd, ui.KeyF)
+	view.Type("发票")
+	clickButton("Save")
+	if saved != r.items[2] {
+		t.Fatal("compact save button did not target the matching screenshot")
+	}
+	clickButton("Open Large Screenshot Preview")
+	if r.viewingID != r.items[2].record.ID {
+		t.Fatal("tile preview did not open the matching screenshot")
+	}
+}
+
 func TestRecentCaptureStoreRoundTripPreservesComposedPNGAndMetadata(t *testing.T) {
 	loc := time.FixedZone("CST", 8*3600)
 	t1 := time.Date(2026, time.December, 9, 10, 15, 0, 0, loc)
@@ -609,12 +746,12 @@ func TestRecentCapturesUIGrid4x3AndDockedFooter(t *testing.T) {
 		previousY = tab.Bounds.Y
 	}
 
-	// Header shows count and localized retention note.
+	// The header shows the count and the footer shows retention.
 	if !view.HasText(fmt.Sprintf(localized("%d / %d"), 1, 14)) {
 		t.Fatalf("missing count header %q", fmt.Sprintf(localized("%d / %d"), 1, 14))
 	}
 	if !view.HasText(localized("Cleared daily at midnight")) {
-		t.Fatal("missing retention policy text in header")
+		t.Fatal("missing retention policy text in footer")
 	}
 
 	// Collect all rendered option tiles and verify 4 columns and 3 full unclipped rows above docked footer.
@@ -644,9 +781,9 @@ func TestRecentCapturesUIGrid4x3AndDockedFooter(t *testing.T) {
 			}
 		}
 	}
-	for _, label := range []string{"Preview", "Save Screenshot", "Copy Image"} {
-		if _, found := view.AccessByRole(ui.RoleButton, localized(label)); found {
-			t.Fatalf("unexpected docked footer action %q", label)
+	for _, label := range []string{"Preview", "Save", "Copy"} {
+		if _, found := view.AccessByRole(ui.RoleButton, localized(label)); !found {
+			t.Fatalf("missing docked footer action %q", label)
 		}
 	}
 	item := a.recent.items[0].record
@@ -771,7 +908,7 @@ func TestRecentCapturesUIKeyboardNavigationLiveColumnsPreviewAndActions(t *testi
 	// Context actions operate on the right-clicked capture, including when it is not selected.
 	tile2 := tiles[2].Bounds
 	view.RightClickAt(tile2.X+tile2.W/2, tile2.Y+tile2.H/2)
-	if got := view.Menu(); !slices.Equal(got, []string{localized("Copy Image"), localized("Save Screenshot"), "-", localized("Delete")}) {
+	if got := view.Menu(); !slices.Equal(got, []string{localized("Open Large Screenshot Preview"), localized("Copy Image"), localized("Save Screenshot"), "-", localized("Delete")}) {
 		t.Fatalf("unexpected capture menu: %v", got)
 	}
 	if err := view.ChooseMenuItem(localized("Save Screenshot")); err != nil {
@@ -1114,5 +1251,116 @@ func TestRecentCapturesZhHansLocalizationStrings(t *testing.T) {
 		if !strings.Contains(content, pair) {
 			t.Errorf("missing zh-Hans localization entry: %s", pair)
 		}
+	}
+}
+
+func TestRecentTileHoverAndZoom(t *testing.T) {
+	for _, reduced := range []bool{false, true} {
+		t.Run(fmt.Sprintf("reduceMotion=%t", reduced), func(t *testing.T) {
+			now := time.Date(2026, 12, 9, 16, 42, 0, 0, time.UTC)
+			a, _ := testRecentAppWithClock(t, &now)
+			a.recent.items = testMakeRecentItems(t, now, 2)
+			a.recent.lightboxShowFn = func([]byte, recentLightboxState) bool { return true }
+			view := ui.NewTesterWith(a.settingsView, 880, 620, ui.TesterOptions{Now: now, Preferences: ui.Preferences{ReduceMotion: reduced}})
+			item := a.recent.items[1].record
+			b, ok := view.Find(fmt.Sprintf("%s, %d × %d px", item.CapturedAt.Format("15:04"), item.Width, item.Height))
+			if !ok {
+				t.Fatal("missing second tile")
+			}
+			view.Advance(time.Second)
+			checkMotion := func() {
+				t.Helper()
+				view.Advance(30 * time.Millisecond)
+				frame := bytes.Clone(view.Image().Pix)
+				view.Advance(dsDurBase)
+				if bytes.Equal(frame, view.Image().Pix) != reduced {
+					t.Fatal("unexpected hover animation")
+				}
+			}
+			view.Move(b.X+b.W/2, b.Y+b.H/2)
+			checkMotion()
+			x, y := b.X+b.W-19, b.Y+19
+			view.Move(x, y)
+			checkMotion()
+			view.ClickAt(x, y)
+			if a.recent.viewingID != item.ID {
+				t.Fatal("hover preview did not open the hovered screenshot")
+			}
+		})
+	}
+}
+
+func TestRecentOCRRetryScheduling(t *testing.T) {
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.Local)
+	day := localDateKey(now)
+	r := recentCapturesController{items: testMakeRecentItems(t, now, 2)}
+	fresh, old := r.items[0], r.items[1]
+	for _, item := range r.items {
+		item.record.PNGPath = item.record.ID + ".png"
+	}
+	transient := errors.New("temporary failure")
+	r.finishOCR(old, "", transient, now)
+	if r.nextOCR(day, now) != fresh {
+		t.Fatal("retry blocked a ready capture")
+	}
+	r.finishOCR(fresh, "", nil, now)
+	for _, delay := range []time.Duration{time.Second, 2 * time.Second} {
+		next := r.nextOCR(day, now)
+		if next != old || !next.ocrRetryAt.Equal(now.Add(delay)) {
+			t.Fatalf("wrong retry after %v", delay)
+		}
+		now = now.Add(delay)
+		r.finishOCR(old, "", transient, now)
+	}
+	if r.nextOCR(day, now) != nil {
+		t.Fatal("retry limit exceeded")
+	}
+	for _, err := range []error{os.ErrNotExist, errRecentCaptureExpired} {
+		old.ocrAttempts = 0
+		r.finishOCR(old, "", err, now)
+		if r.nextOCR(day, now) != nil {
+			t.Fatal("deleted or expired capture requeued")
+		}
+	}
+}
+
+func TestRecentSearchCacheLifecycle(t *testing.T) {
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.Local)
+	a, _ := testRecentAppWithClock(t, &now)
+	r := &a.recent
+	r.store = nil
+	r.items = testMakeRecentItems(t, now, 2)
+	r.searchQuery = "checkout"
+	if len(r.visibleItems()) != 0 {
+		t.Fatal("pending OCR matched")
+	}
+	r.finishOCR(r.items[0], "", errors.New("transient"), now)
+	r.finishOCR(r.items[0], "İ中文 Checkout 订单", nil, now.Add(time.Second))
+	if len(r.visibleItems()) != 1 {
+		t.Fatal("stale empty results after retry")
+	}
+	s := r.searchCache.snippets[0]
+	if string(s.context[s.start:s.start+s.length]) != "Checkout" {
+		t.Fatal("incorrect Unicode highlight")
+	}
+	if allocs := testing.AllocsPerRun(50, func() { r.visibleItems() }); allocs != 0 {
+		t.Fatalf("cached filter allocations: %v", allocs)
+	}
+	r.searchQuery = "订单"
+	if len(r.visibleItems()) != 1 || r.searchCache.query != "订单" {
+		t.Fatal("query change not applied")
+	}
+	a.deleteRecentCapture(r.items[0])
+	if len(r.visibleItems()) != 0 {
+		t.Fatal("deleted result remained cached")
+	}
+	r.focusSearch = true
+	r.gridScroll.Y = 30
+	now = now.AddDate(0, 0, 1)
+	a.reconcileRecentCaptures(now)
+	a.stopRecentMidnightTimer()
+	r.items = testMakeRecentItems(t, now, 1)
+	if r.searchQuery != "" || r.focusSearch || r.gridScroll.Y != 0 || r.searchCache.query != "" || len(r.visibleItems()) != 1 {
+		t.Fatal("stale search after midnight")
 	}
 }

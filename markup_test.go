@@ -22,6 +22,10 @@ func init() {
 }
 
 func TestMain(m *testing.M) {
+	if len(os.Args) == 2 && os.Args[1] == ocrWorkerArg {
+		runOCRWorker()
+		return
+	}
 	exitCode := make(chan int, 1)
 	go func() {
 		exitCode <- m.Run()

@@ -48,6 +48,8 @@ type recentCaptureMetadata struct {
 	ThumbFile   string    `json:"thumb_file,omitempty"`
 	ThumbWidth  int       `json:"thumb_width,omitempty"`
 	ThumbHeight int       `json:"thumb_height,omitempty"`
+	// Missing means pending. An empty string means recognition found no text.
+	OCRText *string `json:"ocr_text,omitempty"`
 }
 
 type recentCaptureRecord struct {
@@ -61,6 +63,7 @@ type recentCaptureRecord struct {
 	ThumbPath   string
 	ThumbWidth  int
 	ThumbHeight int
+	OCRText     *string
 }
 
 type recentCaptureStore struct {
@@ -340,6 +343,7 @@ func (s *recentCaptureStore) ReconcileAndLoad(now time.Time, cleanOrphans bool) 
 			ThumbPath:   thumbPath,
 			ThumbWidth:  thumbW,
 			ThumbHeight: thumbH,
+			OCRText:     meta.OCRText,
 		})
 	}
 
@@ -398,6 +402,47 @@ func (s *recentCaptureStore) ReadPNG(record recentCaptureRecord) ([]byte, error)
 		return nil, errors.New("empty screenshot file")
 	}
 	return data, nil
+}
+
+func (s *recentCaptureStore) WriteOCRText(record recentCaptureRecord, text string, now time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.now != nil {
+		now = s.now()
+	}
+	day := localDateKey(now)
+	if record.LocalDate != day || localDateKey(record.CapturedAt.In(now.Location())) != day {
+		return errRecentCaptureExpired
+	}
+	dir := filepath.Join(s.root, recentCaptureDayDirPrefix+day)
+	if s.root == "" || !isSafeCaptureBasename(record.ID, "") || record.PNGPath != filepath.Join(dir, record.ID+".png") {
+		return errors.New("invalid recent capture path")
+	}
+	if info, err := os.Lstat(record.PNGPath); err != nil {
+		return err
+	} else if !info.Mode().IsRegular() {
+		return errors.New("invalid recent capture image")
+	}
+
+	name := record.ID + ".json"
+	raw, err := os.ReadFile(filepath.Join(dir, name))
+	if err != nil {
+		return err
+	}
+	var meta recentCaptureMetadata
+	if err := json.Unmarshal(raw, &meta); err != nil {
+		return err
+	}
+	if !validRecentCaptureMetadata(meta) || meta.ID != record.ID || !meta.CapturedAt.Equal(record.CapturedAt) {
+		return errors.New("invalid recent capture metadata")
+	}
+	meta.OCRText = &text
+	raw, err = json.Marshal(meta)
+	if err != nil {
+		return err
+	}
+	return writeAtomicPrivateFile(dir, name, raw)
 }
 
 // Delete reports whether the image is gone, even if removing its metadata failed.
