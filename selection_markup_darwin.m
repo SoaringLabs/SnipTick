@@ -2109,6 +2109,7 @@ static NSStackView *SNPInstallToolbar(NSView *surface, NSArray<NSView *> *views,
 }
 
 @interface SNPMarkupToolbarView : SNPMarkupFloatingSurfaceView
+- (instancetype)initWithFrame:(NSRect)frame showsScrollButton:(BOOL)showsScrollButton;
 @property (nonatomic, readonly) SNPMarkupIconButton *rectangleButton;
 @property (nonatomic, readonly) SNPMarkupIconButton *circleButton;
 @property (nonatomic, readonly) SNPMarkupIconButton *redactButton;
@@ -2133,7 +2134,7 @@ static NSStackView *SNPInstallToolbar(NSView *surface, NSArray<NSView *> *views,
     SNPRedactionStatusTone _redactStatusTone;
 }
 
-- (instancetype)initWithFrame:(NSRect)frame {
+- (instancetype)initWithFrame:(NSRect)frame showsScrollButton:(BOOL)showsScrollButton {
     self = [super initWithFrame:frame];
     if (!self) return nil;
     [self setAccessibilityElement:NO];
@@ -2215,10 +2216,15 @@ static NSStackView *SNPInstallToolbar(NSView *surface, NSArray<NSView *> *views,
     _confirmButton.hint = SNPMarkupLocalized(@"Copy Screenshot");
     _confirmButton.accessibilityLabel = SNPMarkupLocalized(@"Copy");
 
-    _stack = SNPInstallToolbar(self.surfaceView, @[
+    // Omit unsupported actions before computing the stack's divider spacing and fitting size.
+    _scrollButton.hidden = !showsScrollButton;
+    NSMutableArray<NSView *> *items = [@[
         _rectangleButton, _circleButton, _redactButton, _textButton, _undoButton,
-        _separator, _recognizeTextButton, _scrollButton, _actionSeparator, _cancelButton, _confirmButton,
-    ], @[_separator, _actionSeparator]);
+        _separator, _recognizeTextButton,
+    ] mutableCopy];
+    if (showsScrollButton) [items addObject:_scrollButton];
+    [items addObjectsFromArray:@[_actionSeparator, _cancelButton, _confirmButton]];
+    _stack = SNPInstallToolbar(self.surfaceView, items, @[_separator, _actionSeparator]);
 
     [self updateForActiveTool:SNPMarkupToolNone hasMarkup:NO];
     return self;
@@ -6620,7 +6626,7 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
     _sizeBadgeView.hidden = YES;
     [rootView addSubview:_sizeBadgeView];
 
-    _toolbarView = [[SNPMarkupToolbarView alloc] initWithFrame:NSZeroRect];
+    _toolbarView = [[SNPMarkupToolbarView alloc] initWithFrame:NSZeroRect showsScrollButton:regionSource != NULL];
     __weak typeof(self) weakSelf = self;
     _toolbarView.onRightClick = ^{
         __strong typeof(weakSelf) strongSelf = weakSelf;
@@ -6641,7 +6647,6 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
     _toolbarView.undoButton.action = @selector(undoMarkupAction:);
     _toolbarView.recognizeTextButton.target = self;
     _toolbarView.recognizeTextButton.action = @selector(recognizeTextAction:);
-    _toolbarView.scrollButton.hidden = !regionSource;
     _toolbarView.scrollButton.target = self;
     _toolbarView.scrollButton.action = @selector(scrollCaptureAction:);
     _toolbarView.cancelButton.target = self;
@@ -8529,6 +8534,12 @@ int SNPTestMarkupRegionMove(char *errBuf, size_t errBufSize) {
         if (!windowToolbar.scrollButton.hidden) {
             return SNPTestFail(errBuf, errBufSize, "a window capture must not offer region scrolling");
         }
+        [windowToolbar layoutSubtreeIfNeeded];
+        CGFloat expectedWidth = SNPMarkupToolbarStandardWidth - SNPMarkupButtonSize - SNPMarkupToolbarButtonSpacing;
+        CGFloat gap = NSMinX(windowToolbar.cancelButton.frame) - NSMaxX(windowToolbar.recognizeTextButton.frame);
+        if (NSWidth(windowToolbar.frame) != expectedWidth || gap != 2 * SNPMarkupToolbarDividerSpacing + 1) {
+            return SNPTestFail(errBuf, errBufSize, "window toolbar reserved space for the hidden scroll button");
+        }
         SNPMarkupBackdropView *windowBackdrop = (SNPMarkupBackdropView *)panel.contentView.subviews.firstObject;
         SNPMarkupCanvasView *windowCanvas = panel.contentView.subviews[1];
         [windowCanvas mouseMoved:SNPTestRegionMouse(NSEventTypeMouseMoved, windowCanvas, NSMakePoint(40, 29))];
@@ -9227,7 +9238,7 @@ int SNPTestTextMarkupInteractions(char *errBuf, size_t errBufSize) {
             }
 
             // 5. Toolbar groups: annotation, capture modes, exit and copy.
-            SNPMarkupToolbarView *toolbar = [[SNPMarkupToolbarView alloc] initWithFrame:NSMakeRect(0, 0, 400, 44)];
+            SNPMarkupToolbarView *toolbar = [[SNPMarkupToolbarView alloc] initWithFrame:NSMakeRect(0, 0, 400, 44) showsScrollButton:YES];
             NSStackView *stack = nil;
             for (NSView *sub in toolbar.surfaceView.subviews) {
                 if ([sub isKindOfClass:[NSStackView class]]) {
