@@ -99,3 +99,100 @@ func TestScrollPreviewPlacementTailAndRecovery(t *testing.T) {
 		t.Fatalf("native scroll presentation check %d failed", failure)
 	}
 }
+
+func TestScrollStitchFeed(t *testing.T) {
+	const row = scrollWidth * 4
+	doc := scrollDocument(600)
+	for _, scenario := range []string{"fixed-columns", "hover", "video", "playing-in-place", "combined"} {
+		t.Run(scenario, func(t *testing.T) {
+			start := bytes.Clone(doc[:scrollHeight*row])
+			delta := 32
+			if scenario == "playing-in-place" {
+				delta = 0
+			}
+			next := bytes.Clone(doc[delta*row : (delta+scrollHeight)*row])
+			for y := 0; y < scrollHeight; y++ {
+				i := y * row
+				if scenario == "fixed-columns" || scenario == "combined" {
+					copy(next[i:i+40*4], start[i:i+40*4])
+					copy(next[i+120*4:i+row], start[i+120*4:i+row])
+				}
+				if (scenario == "hover" || scenario == "combined") && y >= 68 && y < 148 {
+					for x := 40; x < 120; x++ {
+						next[i+x*4] ^= 4
+					}
+				}
+				if (scenario == "video" || scenario == "playing-in-place" || scenario == "combined") && y >= 76 && y < 136 {
+					copy(next[i+40*4:i+120*4], doc[i+320*row+40*4:i+320*row+120*4])
+				}
+			}
+			_, heights, result := testScrollStitch(append(start, next...), scrollWidth, scrollHeight, row)
+			if heights[1] != scrollHeight+delta || result == 2 {
+				t.Fatalf("scroll %d px: result=%d, heights=%v", delta, result, heights)
+			}
+		})
+	}
+}
+
+// A moving gradient in a media card can produce more row votes than the text.
+func TestScrollStitchFeedGradient(t *testing.T) {
+	const row = scrollWidth * 4
+	doc := scrollDocument(420)
+	var frames []byte
+	for i, delta := range []int{0, 32} {
+		frame := bytes.Clone(doc[delta*row : (delta+scrollHeight)*row])
+		for y := 48 - delta; y < 190-delta; y++ {
+			for x := 0; x < scrollWidth; x++ {
+				v := byte(y + delta + i*48 + x/16)
+				p := frame[y*row+x*4:]
+				p[0], p[1], p[2] = v, v, v
+			}
+		}
+		frames = append(frames, frame...)
+	}
+	got, heights, result := testScrollStitch(frames, scrollWidth, scrollHeight, row)
+	if result != 0 || heights[1] != 272 || !bytes.Equal(got[190*row:], doc[190*row:272*row]) {
+		t.Fatalf("moving gradient displaced feed, result=%d heights=%v", result, heights)
+	}
+	card := got[48*row : 190*row]
+	if !bytes.Equal(card, frames[48*row:190*row]) && !bytes.Equal(card, frames[(scrollHeight+16)*row:(scrollHeight+158)*row]) {
+		t.Fatal("seam split the animated card across two playback frames")
+	}
+}
+
+func TestScrollStitchRejectsUnrelatedFrameWithMovingWidget(t *testing.T) {
+	const row = scrollWidth * 4
+	doc := scrollDocument(720)
+	next := bytes.Clone(doc[480*row:])
+	copy(next[96*row:144*row], doc[128*row:176*row])
+	got, _, result := testScrollStitch(append(bytes.Clone(doc[:240*row]), next...), scrollWidth, scrollHeight, row)
+	if result != 2 || !bytes.Equal(got, doc[:240*row]) {
+		t.Fatalf("unrelated frame accepted, result=%d", result)
+	}
+}
+
+func TestScrollStitchStationaryFeedWithPanningMedia(t *testing.T) {
+	const row = scrollWidth * 4
+	doc := scrollDocument(300)
+	frame := bytes.Clone(doc[:scrollHeight*row])
+	copy(frame[60*row:164*row], doc[76*row:180*row])
+	got, _, result := testScrollStitch(append(bytes.Clone(doc[:scrollHeight*row]), frame...), scrollWidth, scrollHeight, row)
+	if result != 1 || !bytes.Equal(got, doc[:scrollHeight*row]) {
+		t.Fatalf("panning video moved stationary feed, result=%d", result)
+	}
+}
+
+func TestScrollStitchAnimatedCardEdges(t *testing.T) {
+	const row = scrollWidth * 4
+	doc := scrollDocument(480)
+	frame := bytes.Clone(doc[:scrollHeight*row])
+	for y := 20; y < 90; y++ {
+		for _, x := range []int{10, 148} {
+			copy(frame[y*row+x*4:y*row+(x+2)*4], doc[(y+240)*row+x*4:])
+		}
+	}
+	got, _, result := testScrollStitch(append(bytes.Clone(doc[:scrollHeight*row]), frame...), scrollWidth, scrollHeight, row)
+	if result != 1 || !bytes.Equal(got, doc[:scrollHeight*row]) {
+		t.Fatalf("animated card edges interrupted capture, result=%d", result)
+	}
+}

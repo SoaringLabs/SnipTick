@@ -2,34 +2,118 @@
 
 // Each band is independent so a blinking caret or a hover change in one column
 // needn't spoil the entire row. Ignore the edges, including transient scrollbars.
-typedef struct { uint32_t band[3]; } RowSignature;
+enum { BandCount = 12, SamplesPerBand = 8 };
+typedef struct {
+    uint32_t band[BandCount];
+    uint32_t raw;
+    unsigned detailMask;
+} RowSignature;
 
 static void SampleRows(RowSignature *rows, const uint8_t *pixels, size_t w, size_t h, size_t stride) {
+    bool hasDetail = false;
     for (size_t y = 0; y < h; y++) {
-        for (int b = 0; b < 3; b++) {
+        rows[y].detailMask = 0;
+        uint32_t raw = 2166136261u;
+        for (int b = 0; b < BandCount; b++) {
             uint32_t hash = 2166136261u;
-            for (int i = 0; i < 32; i++) {
-                size_t x = (4 + 32 * b + i) * w / 104;
+            bool detail = false;
+            int previous = 0;
+            for (int i = 0; i < SamplesPerBand; i++) {
+                size_t x = (4 + SamplesPerBand * b + i) * w / (8 + BandCount * SamplesPerBand);
                 const uint8_t *p = pixels + stride * y + 4 * x;
+                // A smooth animated gradient can vote for a plausible but unrelated
+                // displacement. Anchor the feed on local contrast, such as glyph edges.
+                int luma = (p[0] + 2*p[1] + p[2]) / 4;
+                if (i && abs(luma - previous) >= 24) detail = true;
+                previous = luma;
                 hash = (hash ^ (p[0] | p[1] << 8 | p[2] << 16)) * 16777619u;
             }
+            raw = (raw ^ hash) * 16777619u;
             rows[y].band[b] = hash;
+            if (detail) rows[y].detailMask |= 1u << b;
+            hasDetail |= detail;
+        }
+        rows[y].raw = raw;
+    }
+    // Low-contrast documents may have no horizontal edges at all.
+    if (!hasDetail) return;
+    for (size_t y = 0; y < h; y++) {
+        for (int b = 0; b < BandCount; b++) {
+            if (!(rows[y].detailMask & (1u << b))) rows[y].band[b] = 0;
         }
     }
 }
 
-// Count exact matches in portions that actually changed. Stationary chrome and
-// blank rows must not vote for an offset just because they're present everywhere.
-static int ScrollOffset(const RowSignature *last, const RowSignature *next, int h) {
+// Verify the candidate across the overlap, not just its middle (which may
+// contain a playing video). Only bands that actually moved can confirm it.
+// Prefer a seam near the center, but avoid cutting through a changing card.
+static bool FindSeam(const RowSignature *last, const RowSignature *next,
+                     int overlap, int offset, int *seam) {
+    enum { Sections = 12 };
+    int good[Sections] = {0}, bad[Sections] = {0};
+    unsigned columns = 0;
+    for (int y = 0; y < overlap; y++) {
+        int section = y * Sections / overlap;
+        for (int b = 0; b < BandCount; b++) {
+            uint32_t value = next[y].band[b];
+            if (value == last[y].band[b]) continue;
+            if (value == last[y + offset].band[b]) {
+                good[section]++;
+                columns |= 1u << b;
+            } else {
+                bad[section]++;
+            }
+        }
+    }
+
+    int supported = 0, matches = 0, misses = 0, bestDistance = overlap;
+    for (int i = 0; i < Sections; i++) {
+        matches += good[i];
+        misses += bad[i];
+        if (good[i] < 2 || good[i] < 2 * bad[i]) continue;
+        supported++;
+        // Stay away from sticky headers and footers at the overlap edges.
+        if (i == 0 || i == Sections - 1) continue;
+        int candidate = (2 * i + 1) * overlap / (2 * Sections);
+        int distance = abs(candidate - overlap / 2);
+        if (distance < bestDistance) {
+            bestDistance = distance;
+            *seam = candidate;
+        }
+    }
+    if (supported < 3 || bestDistance == overlap || __builtin_popcount(columns) < 2 ||
+        matches < MAX(6, overlap / 8) || matches * 2 < misses) return false;
+
+    // Keep an animated card in one piece when possible. Even smooth colors
+    // omitted from voting must agree across the actual cut.
+    int run = 0;
+    bestDistance = overlap;
+    for (int y = overlap / 8; y < overlap - overlap / 8; y++) {
+        run = next[y].raw == last[y + offset].raw ? run + 1 : 0;
+        if (run < 6) continue;
+        int candidate = y - 2;
+        int distance = abs(candidate - overlap / 2);
+        if (distance < bestDistance) {
+            *seam = candidate;
+            bestDistance = distance;
+        }
+    }
+    return true;
+}
+
+static int ScrollOffset(const RowSignature *last, const RowSignature *next, int h, int *seam) {
     int changes = 0, changedBands = 0;
+    unsigned moving = 0;
     for (int y = 0; y < h; y++) {
         int n = 0;
-        for (int b = 0; b < 3; b++) n += last[y].band[b] != next[y].band[b];
+        for (int b = 0; b < BandCount; b++) {
+            if (last[y].band[b] == next[y].band[b]) continue;
+            n++;
+            moving |= 1u << b;
+        }
         if (n) changes++;
         changedBands += n;
     }
-    // A caret, a hover highlight or another small animation should neither
-    // grow the image nor ask the user to scroll back on an otherwise still page.
     if (changedBands <= MAX(9, h/6)) return 0;
 
     // Index distinctive rows only. Repeated whitespace, rules and identical
@@ -43,18 +127,30 @@ static int ScrollOffset(const RowSignature *last, const RowSignature *next, int 
         free(votes);
         return -1;
     }
-    for (int b = 0; b < 3; b++) {
+    // Look for unchanged landmarks in the same columns as a playing clip.
+    // Ignore edge chrome and fixed sidebars when deciding the feed is still.
+    unsigned stationary[2] = {0};
+    for (int b = 0; b < BandCount; b++) {
         memset(index, 0, slots * sizeof(int));
         for (int y = 0; y < h; y++) {
             uint32_t hash = last[y].band[b];
+            if (!hash) continue;
             int slot = (hash ^ (hash >> 16)) & (slots - 1);
             index[slot] = index[slot] ? -1 : y+1;
         }
         for (int y = 0; y < h; y++) {
             uint32_t hash = next[y].band[b];
+            if (!hash) continue;
             int slot = (hash ^ (hash >> 16)) & (slots - 1);
             int from = index[slot] - 1;
-            if (from >= 0 && from != y && hash == last[from].band[b]) votes[h+from-y]++;
+            if (from < 0 || hash != last[from].band[b]) continue;
+            if (from != y) {
+                votes[h+from-y]++;
+            } else if (y >= h/6 && y < h/3) {
+                stationary[0] |= 1u << b;
+            } else if (y >= 2*h/3 && y < 5*h/6) {
+                stationary[1] |= 1u << b;
+            }
         }
     }
     int best = 0, second = 0, offset = 0;
@@ -69,22 +165,17 @@ static int ScrollOffset(const RowSignature *last, const RowSignature *next, int 
     }
     free(index);
     free(votes);
-    if (best < MAX(5, changes/32) || second*2 >= best) return -1;
-    if (offset < 0) return 0; // Returning to earlier content: keep prompting to scroll down.
+    // Thin moving edges (e.g. the two sides of an animated card) can span
+    // many rows while leaving the surrounding post completely unchanged.
+    if (!best && changes < h/2 && changedBands <= h * BandCount / 16 &&
+        __builtin_popcount(stationary[0] | stationary[1]) >= 2) return 0;
+    unsigned stable = stationary[0] & stationary[1] & moving;
+    if (changes < 2*h/3 && __builtin_popcount(stable) >= 2 &&
+        __builtin_popcount(stable) * 2 >= __builtin_popcount(moving)) return 0;
+    if (best < MAX(5, changes/32) || second * 2 >= best) return -1;
+    if (offset < 0) return 0;
     if (offset > 2*h/3) return -1;
-
-    // Verify the full overlap around the seam. Matching a small moving element
-    // inside a mostly different page isn't evidence the whole region scrolled.
-    int overlap = h - offset, compared = 0, matched = 0;
-    for (int y = overlap/4; y < overlap - overlap/4; y++) {
-        for (int b = 0; b < 3; b++) {
-            uint32_t value = next[y].band[b];
-            if (value == last[y].band[b] && value == next[y+offset].band[b]) continue;
-            compared++;
-            if (value == last[y+offset].band[b]) matched++;
-        }
-    }
-    return matched >= 4 && matched * 4 >= compared * 3 ? offset : -1;
+    return FindSeam(last, next, h - offset, offset, seam) ? offset : -1;
 }
 
 @implementation SNPScrollStitcher {
@@ -106,15 +197,15 @@ static int ScrollOffset(const RowSignature *last, const RowSignature *next, int 
         _previous = [NSMutableData dataWithLength:_current.length];
     }
     SampleRows(_current.mutableBytes, pixels, w, h, stride);
-    int delta = _height ? ScrollOffset(_previous.bytes, _current.bytes, (int)h) : (int)h;
+    int seam = 0;
+    int delta = _height ? ScrollOffset(_previous.bytes, _current.bytes, (int)h, &seam) : (int)h;
     if (delta == 0) return SNPScrollStill;
     if (delta < 0) return SNPScrollLost;
     size_t newHeight = _height + delta;
     if (newHeight > self.maximumHeight) return SNPScrollLimit;
 
-    // Replace the tail at the middle of the overlap. This keeps the first
+    // Replace the tail at the verified seam. This keeps the first
     // header and the latest footer, without duplicating either at every join.
-    size_t seam = (h - delta) / 2;
     _pixels.length = newHeight * w * 4;
     uint8_t *out = _pixels.mutableBytes;
     for (size_t y = seam; y < h; y++) {
