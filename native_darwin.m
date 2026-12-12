@@ -331,7 +331,7 @@ static NSDictionary *GuideDetailAttributes(void) {
     _overlay.layer = overlayLayer;
     _overlay.wantsLayer = YES;
     [self addSubview:_overlay];
-    CGColorRef shadeColor = [NSColor colorWithWhite:0 alpha:0.23].CGColor;
+    CGColorRef shadeColor = SNPSelectionShadeColor().CGColor;
     for (NSUInteger i = 0; i < 4; i++) {
         _shade[i] = [CALayer layer];
         _shade[i].backgroundColor = shadeColor;

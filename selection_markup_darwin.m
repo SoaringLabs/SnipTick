@@ -13,8 +13,6 @@ static const uint32_t SNPMarkupAccentDarkRGB = 0xA5B4FC;
 static const uint32_t SNPMarkupAccentPressedLightRGB = 0x4338B8;
 static const uint32_t SNPMarkupAccentPressedDarkRGB = 0xC7D2FE;
 
-static const CGFloat SNPMarkupShadeOpacity = 0.23;
-
 static const CGFloat SNPMarkupWidthPresets[] = { 1.0, 2.0, 4.0 };
 static const NSUInteger SNPMarkupWidthPresetCount = sizeof(SNPMarkupWidthPresets) / sizeof(SNPMarkupWidthPresets[0]);
 static const CGFloat SNPMarkupDefaultStrokeWidth = 1.0;
@@ -1561,7 +1559,7 @@ static CGPathRef SNPCreateRegionCornerPath(NSUInteger cornerIndex, CGFloat armX,
     self.layer = root;
     self.wantsLayer = YES;
 
-    CGColorRef shadeColor = [NSColor colorWithWhite:0 alpha:SNPMarkupShadeOpacity].CGColor;
+    CGColorRef shadeColor = SNPSelectionShadeColor().CGColor;
     for (NSUInteger i = 0; i < 4; i++) {
         _shade[i] = [CALayer layer];
         _shade[i].backgroundColor = shadeColor;
@@ -6334,7 +6332,7 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
         shade.autoresizingMask = kCALayerWidthSizable | kCALayerHeightSizable;
         [self.layer addSublayer:shade];
     }
-    shade.backgroundColor = [NSColor colorWithWhite:0 alpha:SNPMarkupShadeOpacity].CGColor;
+    shade.backgroundColor = SNPSelectionShadeColor().CGColor;
     return self;
 }
 

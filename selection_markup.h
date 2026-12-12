@@ -5,6 +5,11 @@
 #include <stdint.h>
 #import "redaction.h"
 
+// Keep selection, markup and live scrolling at the same background brightness.
+static inline NSColor *SNPSelectionShadeColor(void) {
+    return [NSColor colorWithWhite:0 alpha:0.23];
+}
+
 // Render the same resize grips in both phases of a manual region screenshot.
 @interface SNPRegionHandlesLayer : CALayer
 // The rectangle is in the layer's unflipped coordinates. An empty rectangle hides the grips.

@@ -232,6 +232,15 @@ static NSColor *ScrollWarning(NSAppearance *appearance) {
 }
 - (BOOL)isFlipped { return YES; }
 
+- (void)drawRect:(NSRect)dirtyRect {
+    // The live app stays visible through the hole. AppKit draws the controls above this shade.
+    NSBezierPath *shade = [NSBezierPath bezierPathWithRect:self.bounds];
+    shade.windingRule = NSWindingRuleEvenOdd;
+    [shade appendBezierPathWithRect:_region];
+    [SNPSelectionShadeColor() setFill];
+    [shade fill];
+}
+
 - (instancetype)initWithFrame:(NSRect)frame region:(NSRect)region visible:(NSRect)visible
                      controls:(NSRect)controls pixels:(NSSize)pixels {
     self = [super initWithFrame:frame];
@@ -340,6 +349,7 @@ static NSColor *ScrollWarning(NSAppearance *appearance) {
 
 @implementation SNPScrollSession {
     SNPScrollPanel *_border, *_controls;
+    NSMutableArray<SNPScrollPanel *> *_otherShades;
     SNPScrollToolbar *_toolbar;
     SNPScrollOverlay *_overlay;
     NSNumberFormatter *_formatter;
@@ -387,6 +397,16 @@ static NSColor *ScrollWarning(NSAppearance *appearance) {
     [_overlay addSubview:_toolbar.surfaceBackdropView];
     [_toolbar.surfaceBackdropView layoutSubtreeIfNeeded];
     [_border orderFrontRegardless];
+    // Match the selection editor on additional displays without consuming mouse events.
+    _otherShades = [NSMutableArray array];
+    for (NSScreen *other in NSScreen.screens) {
+        if (NSIntersectsRect(other.frame, frame)) continue;
+        SNPScrollPanel *shade = ScrollPanel(other.frame, other);
+        shade.ignoresMouseEvents = YES;
+        shade.backgroundColor = SNPSelectionShadeColor();
+        [_otherShades addObject:shade];
+        [shade orderFrontRegardless];
+    }
 
     NSRect toolbarScreen = NSMakeRect(NSMinX(frame) + pos.x, NSMaxY(frame) - pos.y - size.height,
                                       size.width, size.height);
@@ -585,6 +605,8 @@ static NSColor *ScrollWarning(NSAppearance *appearance) {
     self.completion = nil;
     [_controls orderOut:nil];
     [_border orderOut:nil];
+    for (SNPScrollPanel *shade in _otherShades) [shade orderOut:nil];
+    _otherShades = nil;
     [_stream stopCaptureWithCompletionHandler:nil];
     _stream = nil;
     if (finish) {
@@ -730,6 +752,17 @@ int SNPTestScrollPresentation(void) {
 
     SNPScrollOverlay *overlay = [[SNPScrollOverlay alloc] initWithFrame:screen region:region
         visible:screen controls:controls pixels:region.size];
+    // Render the overlay alone to verify that neither live pixels nor corners are double-shaded.
+    NSBitmapImageRep *bitmap = [overlay bitmapImageRepForCachingDisplayInRect:screen];
+    [overlay cacheDisplayInRect:screen toBitmapImageRep:bitmap];
+    if (!bitmap || [[bitmap colorAtX:bitmap.pixelsWide / 3 y:bitmap.pixelsHigh / 2] alphaComponent] != 0) return 40;
+    NSInteger w = bitmap.pixelsWide, h = bitmap.pixelsHigh;
+    NSPoint samples[] = {{5, 5}, {w/2, 5}, {5, h/2}, {w-5, h/2}, {w/2, h-5}};
+    for (NSUInteger i = 0; i < sizeof(samples)/sizeof(samples[0]); i++) {
+        NSPoint point = samples[i];
+        CGFloat alpha = [[bitmap colorAtX:point.x y:point.y] alphaComponent];
+        if (fabs(alpha - 0.23) > 0.005) return 41;
+    }
     if (!overlay.previewAvailable || overlay.strip.hidden ||
         overlay.previewPaperWidth != PreviewTargetPaperWidth ||
         overlay.map.viewportHeight != round(PreviewTargetPaperWidth * NSHeight(region) / NSWidth(region))) return 6;
