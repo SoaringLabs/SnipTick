@@ -1726,7 +1726,6 @@ static CGPathRef SNPCreateRegionCornerPath(NSUInteger cornerIndex, CGFloat armX,
     _surfaceView.layer.cornerRadius = cornerRadius;
     _surfaceView.layer.cornerCurve = kCACornerCurveContinuous;
     _surfaceView.layer.masksToBounds = YES;
-    _surfaceView.layer.borderWidth = 1.0;
     [self addSubview:_surfaceView];
 
     _opaqueBackdrop = [[NSView alloc] initWithFrame:NSZeroRect];
@@ -1756,6 +1755,9 @@ static CGPathRef SNPCreateRegionCornerPath(NSUInteger cornerIndex, CGFloat armX,
         [_surfaceTintView.topAnchor constraintEqualToAnchor:_surfaceView.topAnchor],
         [_surfaceTintView.bottomAnchor constraintEqualToAnchor:_surfaceView.bottomAnchor],
     ]];
+    // A new window may already match the effective appearance, so AppKit
+    // need not send an appearance change before the first draw.
+    [self refreshSurfaceAppearance];
     return self;
 }
 
@@ -2032,18 +2034,18 @@ static NSString *const SNPRedactionDotPulseKey = @"redactionDotPulse";
 
 // Draw icon and caption as one template so AppKit applies the same tint in
 // dark mode, on press and while the action is disabled.
-static NSImage *SNPCaptionedAction(NSString *caption, BOOL scroll) {
+static NSImage *SNPScrollActionImage(NSString *caption) {
     NSDictionary *attributes = @{NSFontAttributeName: [NSFont systemFontOfSize:11.5 weight:NSFontWeightSemibold],
                                  NSForegroundColorAttributeName: NSColor.blackColor};
     NSSize text = [caption sizeWithAttributes:attributes];
-    NSImage *image = [NSImage imageWithSize:NSMakeSize(20 + ceil(text.width), 18) flipped:YES
+    NSImage *image = [NSImage imageWithSize:NSMakeSize(caption ? 20 + ceil(text.width) : 16, 18) flipped:YES
         drawingHandler:^BOOL(NSRect rect) {
             [NSColor.blackColor setStroke];
             NSBezierPath *path = [NSBezierPath bezierPath];
             path.lineWidth = 1.5;
             path.lineCapStyle = NSLineCapStyleRound;
             path.lineJoinStyle = NSLineJoinStyleRound;
-            if (scroll) {
+            if (!caption) {
                 [path appendBezierPathWithRoundedRect:NSMakeRect(2, 3, 12, 7) xRadius:1.6 yRadius:1.6];
                 [path moveToPoint:NSMakePoint(8, 6)];
                 [path lineToPoint:NSMakePoint(8, 15)];
@@ -2153,10 +2155,8 @@ static NSImage *SNPCaptionedAction(NSString *caption, BOOL scroll) {
     _scrollButton = [self makeIconButtonWithSymbolName:nil
                                          symbolConfig:actionConfig
                                            buttonType:NSButtonTypeMomentaryPushIn
-                                                 role:SNPMarkupButtonRoleToggleAccent];
-    _scrollButton.image = SNPCaptionedAction(SNPMarkupLocalized(@"Scroll"), YES);
-    _scrollButton.accentSelected = YES;
-    [_scrollButton.widthAnchor constraintEqualToConstant:_scrollButton.image.size.width + 16].active = YES;
+                                                 role:SNPMarkupButtonRoleNeutral];
+    _scrollButton.image = SNPScrollActionImage(nil);
     _scrollButton.hint = SNPMarkupLocalized(@"Scrolling Screenshot");
     _scrollButton.accessibilityLabel = _scrollButton.hint;
     _scrollButton.enabled = NO;
@@ -2341,19 +2341,23 @@ static NSImage *SNPCaptionedAction(NSString *caption, BOOL scroll) {
     [_indicator setAccessibilityElement:NO];
     _status = [NSTextField labelWithString:@""];
     _status.font = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
-    _height = [NSTextField labelWithString:@""];
-    _height.font = [NSFont monospacedDigitSystemFontOfSize:12 weight:NSFontWeightRegular];
+    _height = [NSTextField labelWithString:@"16,383 px"];
+    _height.font = [NSFont monospacedDigitSystemFontOfSize:12 weight:NSFontWeightMedium];
     _height.textColor = NSColor.secondaryLabelColor;
-    _height.alignment = NSTextAlignmentCenter;
-    _height.wantsLayer = YES;
-    _height.layer.cornerRadius = 5;
-    _height.layer.backgroundColor = [NSColor.grayColor colorWithAlphaComponent:0.10].CGColor;
+    _height.alignment = NSTextAlignmentRight;
+    // Reserve the longest localized status so the actions stay put on a warning.
+    for (NSString *message in @[SNPMarkupLocalized(@"Stitching"), SNPMarkupLocalized(@"Scroll back a little"),
+                                SNPMarkupLocalized(@"Length limit reached")]) {
+        NSDictionary *attributes = @{NSFontAttributeName:_status.font};
+        if ([message sizeWithAttributes:attributes].width > [_status.stringValue sizeWithAttributes:attributes].width)
+            _status.stringValue = message;
+    }
     _previewButton = [self button:@"sidebar.right" label:SNPMarkupLocalized(@"Toggle Long Screenshot Preview") primary:NO];
     [_previewButton setButtonType:NSButtonTypePushOnPushOff];
     ((SNPMarkupIconButton *)_previewButton).buttonRole = SNPMarkupButtonRoleToggleAccent;
     _cancelButton = [self button:@"xmark" label:SNPMarkupLocalized(@"Cancel Screenshot") primary:NO];
     _confirmButton = [self button:@"checkmark" label:SNPMarkupLocalized(@"Finish Scrolling Screenshot") primary:YES];
-    _confirmButton.image = SNPCaptionedAction(SNPMarkupLocalized(@"Done"), NO);
+    _confirmButton.image = SNPScrollActionImage(SNPMarkupLocalized(@"Done"));
     _confirmButton.keyEquivalent = @"\r";
     _cancelButton.keyEquivalent = @"\e";
     _cancelButton.keyEquivalentModifierMask = 0;
@@ -2364,25 +2368,28 @@ static NSImage *SNPCaptionedAction(NSString *caption, BOOL scroll) {
     NSStackView *stack = [NSStackView stackViewWithViews:@[_indicator, _status, _height, _previewButton, divider, _cancelButton, _confirmButton]];
     stack.distribution = NSStackViewDistributionFill;
     [_status setContentHuggingPriority:NSLayoutPriorityDefaultLow - 1 forOrientation:NSLayoutConstraintOrientationHorizontal];
-    stack.spacing = 3;
+    stack.spacing = 4;
     stack.alignment = NSLayoutAttributeCenterY;
-    [stack setCustomSpacing:5 afterView:_height];
-    [stack setCustomSpacing:5 afterView:_indicator];
-    stack.edgeInsets = NSEdgeInsetsMake(4, 12, 4, 5);
+    [stack setCustomSpacing:6 afterView:_indicator];
+    [stack setCustomSpacing:8 afterView:_status];
+    [stack setCustomSpacing:8 afterView:_height];
+    stack.edgeInsets = NSEdgeInsetsMake(0, 12, 0, 5);
     stack.translatesAutoresizingMaskIntoConstraints = NO;
     [self.surfaceView addSubview:stack];
     [NSLayoutConstraint activateConstraints:@[
         [stack.leadingAnchor constraintEqualToAnchor:self.surfaceView.leadingAnchor],
         [stack.trailingAnchor constraintEqualToAnchor:self.surfaceView.trailingAnchor],
-        [stack.topAnchor constraintEqualToAnchor:self.surfaceView.topAnchor],
-        [stack.bottomAnchor constraintEqualToAnchor:self.surfaceView.bottomAnchor],
+        [stack.topAnchor constraintEqualToAnchor:self.surfaceView.topAnchor constant:5],
+        [stack.bottomAnchor constraintEqualToAnchor:self.surfaceView.bottomAnchor constant:-5],
         [_indicator.widthAnchor constraintEqualToConstant:13],
         [_indicator.heightAnchor constraintEqualToConstant:13],
-        [_height.widthAnchor constraintEqualToConstant:74],
-        [_height.heightAnchor constraintEqualToConstant:18],
+        [_height.widthAnchor constraintEqualToConstant:ceil(_height.intrinsicContentSize.width)],
+        [_previewButton.heightAnchor constraintEqualToConstant:SNPMarkupButtonSize],
+        [_cancelButton.heightAnchor constraintEqualToConstant:SNPMarkupButtonSize],
+        [_confirmButton.heightAnchor constraintEqualToConstant:SNPMarkupButtonSize],
         [_confirmButton.widthAnchor constraintEqualToConstant:_confirmButton.image.size.width + 16],
-        [_previewButton.widthAnchor constraintEqualToConstant:30],
-        [_cancelButton.widthAnchor constraintEqualToConstant:30],
+        [_previewButton.widthAnchor constraintEqualToConstant:SNPMarkupButtonSize],
+        [_cancelButton.widthAnchor constraintEqualToConstant:SNPMarkupButtonSize],
     ]];
     return self;
 }
@@ -2390,7 +2397,8 @@ static NSImage *SNPCaptionedAction(NSString *caption, BOOL scroll) {
 - (NSButton *)button:(NSString *)symbol label:(NSString *)label primary:(BOOL)primary {
     SNPMarkupIconButton *button = [[SNPMarkupIconButton alloc] initWithFrame:NSZeroRect];
     button.buttonRole = primary ? SNPMarkupButtonRolePrimaryAccent : SNPMarkupButtonRoleNeutral;
-    button.image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:label];
+    NSImageSymbolConfiguration *config = [NSImageSymbolConfiguration configurationWithPointSize:13.5 weight:NSFontWeightMedium];
+    button.image = [[NSImage imageWithSystemSymbolName:symbol accessibilityDescription:label] imageWithSymbolConfiguration:config];
     button.accessibilityLabel = label;
     button.toolTip = label;
     return button;
@@ -9119,6 +9127,10 @@ int SNPTestTextMarkupInteractions(char *errBuf, size_t errBufSize) {
                 arranged[10] != toolbar.confirmButton) {
                 return SNPTestFail(errBuf, errBufSize, "toolbar icon order mismatch");
             }
+
+            if (!toolbar.scrollButton.image || toolbar.scrollButton.image.size.width > 20 ||
+                toolbar.scrollButton.accentSelected || !toolbar.scrollButton.hint.length)
+                return SNPTestFail(errBuf, errBufSize, "scroll entry must be a neutral icon with a tooltip");
 
             // 6. Canvas defaults, inline text commit on tool switch, re-edit + cancel revert, style update, delete, and chronological undo.
             SNPMarkupCanvasView *canvas = [[SNPMarkupCanvasView alloc] initWithFrame:NSMakeRect(0, 0, 600, 400)];

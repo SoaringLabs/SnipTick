@@ -352,7 +352,6 @@
 "Couldn’t start scrolling capture." = "无法启动滚动截图。";
 "Select a larger area to scroll" = "选区太小，请扩大后再滚动截图";
 "Start scrolling before adding markup" = "请在标注前使用滚动截图";
-"Scroll" = "滚动";
 "Done" = "完成";
 "Toggle Long Screenshot Preview" = "展开或收起长图缩略条";
 "Stitching" = "正在拼接";
