@@ -352,6 +352,7 @@ static NSColor *ScrollWarning(NSAppearance *appearance) {
     SCStream *_stream;
     dispatch_queue_t _samples;
     SNPScrollStitcher *_stitcher;
+    id _accessibilityObserver;
     BOOL _ready;
     BOOL _atLimit; // sample queue only
 }
@@ -380,16 +381,19 @@ static NSColor *ScrollWarning(NSAppearance *appearance) {
                                                   screen.backingScaleFactor);
     _previewWidth = (size_t)previewPixels.width;
     _previewRows = (size_t)previewPixels.height;
+    // Keep the frosted card, border, and drop shadow in the passive fullscreen overlay
+    // so it shares SNPMarkupToolbarView's exact rendering path while keeping the active panel tight.
+    _toolbar.surfaceBackdropView.frame = (NSRect){pos, size};
+    [_overlay addSubview:_toolbar.surfaceBackdropView];
+    [_toolbar.surfaceBackdropView layoutSubtreeIfNeeded];
     [_border orderFrontRegardless];
 
     NSRect toolbarScreen = NSMakeRect(NSMinX(frame) + pos.x, NSMaxY(frame) - pos.y - size.height,
                                       size.width, size.height);
-    // A nil view hit-test cannot forward events across windows to the target app.
-    // Keep all shadow pixels in the passive overlay and the active panel tight.
-    _toolbar.shadowView.frame = (NSRect){pos, size};
-    [_overlay addSubview:_toolbar.shadowView];
     _controls = ScrollPanel(toolbarScreen, screen);
     _controls.contentView = _toolbar;
+    [_toolbar layoutSubtreeIfNeeded];
+    [_toolbar refreshAppearance];
     _toolbar.cancelButton.target = self;
     _toolbar.cancelButton.action = @selector(cancel:);
     _toolbar.confirmButton.target = self;
@@ -401,10 +405,22 @@ static NSColor *ScrollWarning(NSAppearance *appearance) {
     [_toolbar setPreviewVisible:self.previewVisible];
     [_toolbar showStatus:NSLocalizedString(@"Preparing Screenshot…", nil) height:nil warning:NO];
     [_controls orderFrontRegardless];
+    [_controls orderWindow:NSWindowAbove relativeTo:_border.windowNumber];
     [_controls makeKeyWindow];
 
-    CGDirectDisplayID displayID = [screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
     __weak typeof(self) weakSelf = self;
+    _accessibilityObserver = [NSWorkspace.sharedWorkspace.notificationCenter
+        addObserverForName:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
+                    object:nil
+                     queue:NSOperationQueue.mainQueue
+                usingBlock:^(NSNotification *note) {
+                    SNPScrollSession *session = weakSelf;
+                    if (!session || session.stopped) return;
+                    [session->_toolbar refreshAppearance];
+                    [session->_overlay.strip refreshAppearance];
+                }];
+
+    CGDirectDisplayID displayID = [screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 8*NSEC_PER_SEC), dispatch_get_main_queue(), ^{
         SNPScrollSession *session = weakSelf;
         if (session && !session->_ready) [session end:NO error:ScrollError()];
@@ -561,6 +577,10 @@ static NSColor *ScrollWarning(NSAppearance *appearance) {
 - (void)end:(BOOL)finish error:(NSError *)error {
     if (self.stopped) return;
     self.stopped = YES;
+    if (_accessibilityObserver) {
+        [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:_accessibilityObserver];
+        _accessibilityObserver = nil;
+    }
     void (^completion)(CGImageRef, NSError *) = self.completion;
     self.completion = nil;
     [_controls orderOut:nil];
@@ -602,7 +622,13 @@ int SNPTestScrollPresentation(void) {
     [bar setFrameSize:bar.fittingSize];
     [bar showStatus:@"Stitching" height:@"1,234" warning:NO];
     [bar layoutSubtreeIfNeeded];
-    if (NSHeight(bar.frame) != 38) return 11;
+    if (NSWidth(bar.frame) != 320 || NSHeight(bar.frame) != 38) return 11;
+    // Interactive toolbar view must remain transparent (no backdrop/border/shadow in the tight panel).
+    if (bar.layer.shadowOpacity != 0 || bar.layer.borderWidth != 0 || bar.layer.backgroundColor != NULL) return 13;
+    for (NSView *sub in bar.subviews) {
+        if ([sub isKindOfClass:[NSVisualEffectView class]]) return 14;
+    }
+    SNPMarkupFloatingSurfaceView *backdrop = bar.surfaceBackdropView;
     SNPMarkupFloatingSurfaceView *sharedSurface = [[SNPMarkupFloatingSurfaceView alloc] initWithFrame:bar.frame];
     for (NSAppearanceName name in @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]) {
         bar.appearance = [NSAppearance appearanceNamed:name];
@@ -610,14 +636,51 @@ int SNPTestScrollPresentation(void) {
         [bar layoutSubtreeIfNeeded];
         sharedSurface.appearance = bar.appearance;
         [sharedSurface refreshAppearance];
-        if (bar.surfaceView.layer.borderWidth != sharedSurface.surfaceView.layer.borderWidth ||
-            !CGColorEqualToColor(bar.surfaceView.layer.borderColor, sharedSurface.surfaceView.layer.borderColor) ||
-            bar.surfaceView.layer.cornerRadius != sharedSurface.surfaceView.layer.cornerRadius ||
-            bar.layer.shadowOpacity != 0 || bar.shadowView.layer.shadowOpacity != sharedSurface.layer.shadowOpacity ||
-            bar.shadowView.layer.shadowRadius != sharedSurface.layer.shadowRadius || !bar.shadowView.layer.shadowPath) return 13;
+        [sharedSurface layoutSubtreeIfNeeded];
+        if (!NSEqualSizes(backdrop.frame.size, bar.frame.size) ||
+            backdrop.surfaceView.layer.borderWidth != sharedSurface.surfaceView.layer.borderWidth ||
+            !CGColorEqualToColor(backdrop.surfaceView.layer.borderColor, sharedSurface.surfaceView.layer.borderColor) ||
+            backdrop.surfaceView.layer.cornerRadius != sharedSurface.surfaceView.layer.cornerRadius ||
+            backdrop.layer.masksToBounds ||
+            backdrop.layer.shadowOpacity != sharedSurface.layer.shadowOpacity ||
+            backdrop.layer.shadowRadius != sharedSurface.layer.shadowRadius ||
+            !CGSizeEqualToSize(backdrop.layer.shadowOffset, sharedSurface.layer.shadowOffset) ||
+            !backdrop.layer.shadowPath) return 13;
     }
     for (NSButton *button in @[bar.previewButton, bar.cancelButton, bar.confirmButton]) {
-        if (!NSEqualSizes(button.frame.size, NSMakeSize(30, 30)) || NSMidY([button convertRect:button.bounds toView:bar]) != 19) return 12;
+        if (!NSEqualSizes(button.frame.size, NSMakeSize(30, 30)) ||
+            NSMidY([button convertRect:button.bounds toView:bar]) != 19 ||
+            !button.toolTip.length || !button.accessibilityLabel.length) return 12;
+    }
+    if (![bar.cancelButton.keyEquivalent isEqualToString:@"\e"] ||
+        ![bar.confirmButton.keyEquivalent isEqualToString:@"\r"]) return 15;
+    [bar setPreviewVisible:YES];
+    if (bar.previewButton.state != NSControlStateValueOn) return 16;
+    [bar setPreviewVisible:NO];
+    if (bar.previewButton.state != NSControlStateValueOff) return 16;
+    // Verify Chinese and English statuses keep paired status+height with no truncation or button drift.
+    for (NSArray *item in @[@[@"Preparing Screenshot\u2026", @"", @NO],
+                            @[@"Stitching", @"950", @NO],
+                            @[@"Scroll back a little", @"1,110", @YES],
+                            @[@"Length limit reached", @"16,383", @YES],
+                            @[@"正在准备截图\u2026", @"", @NO],
+                            @[@"正在拼接", @"950", @NO],
+                            @[@"请往回滚一点", @"1,110", @YES],
+                            @[@"已达到长度上限", @"16,383", @YES]]) {
+        NSString *st = item[0];
+        NSString *ht = ((NSString *)item[1]).length ? item[1] : nil;
+        [bar showStatus:st height:ht warning:[item[2] boolValue]];
+        [bar layoutSubtreeIfNeeded];
+        if (bar.confirmButton.enabled != (ht != nil)) return 20;
+        NSRect indRect = [bar.indicatorView convertRect:bar.indicatorView.bounds toView:bar];
+        NSRect labelRect = [bar.statusLabel convertRect:bar.statusLabel.bounds toView:bar];
+        NSRect previewRect = [bar.previewButton convertRect:bar.previewButton.bounds toView:bar];
+        NSRect divRect = [bar.dividerView convertRect:bar.dividerView.bounds toView:bar];
+        if (NSMidY(indRect) != 19 || fabs(NSMidY(labelRect) - 19) > 1.0 || NSMidY(divRect) != 19) return 21;
+        if (NSMinX(labelRect) - NSMaxX(indRect) > 5.0 ||
+            ceil(bar.statusLabel.cell.cellSize.width) > NSWidth(labelRect) + 0.5 ||
+            NSMaxX(labelRect) + 4.5 > NSMinX(previewRect)) return 22;
+        if (NSMinX(previewRect) != 211 || NSMinX(divRect) != 246) return 23;
     }
     NSRect controls = NSMakeRect(NSMaxX(region) - NSWidth(bar.frame), 428, NSWidth(bar.frame), NSHeight(bar.frame));
     NSRect toolbarScreen = NSMakeRect(NSMinX(controls), NSHeight(screen) - NSMaxY(controls),

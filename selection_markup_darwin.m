@@ -62,7 +62,15 @@ static const CGFloat SNPMarkupScreenMargin = 12.0;
 static const CGFloat SNPMarkupInsideMargin = 16.0;
 static const CGFloat SNPMarkupToolbarCornerRadius = 9.0;
 static const CGFloat SNPMarkupToolbarEdgeInsetX = 5.0;
+static const CGFloat SNPMarkupToolbarVerticalInset = 4.0;
+static const CGFloat SNPMarkupToolbarButtonSpacing = 3.0;
+static const CGFloat SNPMarkupToolbarDividerSpacing = 5.0;
 static const CGFloat SNPMarkupButtonSize = 30.0;
+static const CGFloat SNPMarkupToolbarStandardWidth =
+    2.0 * SNPMarkupToolbarEdgeInsetX +
+    9.0 * SNPMarkupButtonSize +
+    6.0 * SNPMarkupToolbarButtonSpacing +
+    2.0 * (2.0 * SNPMarkupToolbarDividerSpacing + 1.0);
 static const CGFloat SNPMarkupSwatchSize = 24.0;
 static const CGFloat SNPMarkupButtonCornerRadius = 6.0;
 
@@ -1783,8 +1791,6 @@ static CGPathRef SNPCreateRegionCornerPath(NSUInteger cornerIndex, CGFloat armX,
     return dark ? [NSColor colorWithWhite:1.0 alpha:0.14] : [NSColor colorWithWhite:0.0 alpha:0.11];
 }
 
-- (CALayer *)surfaceShadowLayer { return self.layer; }
-
 - (void)layout {
     [super layout];
     if (!CGRectIsEmpty(self.bounds)) {
@@ -1793,7 +1799,7 @@ static CGPathRef SNPCreateRegionCornerPath(NSUInteger cornerIndex, CGFloat armX,
                                                            cornerRadius,
                                                            cornerRadius,
                                                            NULL);
-        self.surfaceShadowLayer.shadowPath = shadowPath;
+        self.layer.shadowPath = shadowPath;
         CGPathRelease(shadowPath);
     }
 }
@@ -1850,10 +1856,10 @@ static CGPathRef SNPCreateRegionCornerPath(NSUInteger cornerIndex, CGFloat armX,
     _surfaceView.layer.borderColor = borderColor.CGColor;
     _surfaceView.layer.borderWidth = highContrast ? 1.5 : 1.0;
 
-    self.surfaceShadowLayer.shadowColor = NSColor.blackColor.CGColor;
-    self.surfaceShadowLayer.shadowOpacity = dark ? 0.42f : 0.16f;
-    self.surfaceShadowLayer.shadowRadius = dark ? 12.0 : 10.0;
-    self.surfaceShadowLayer.shadowOffset = CGSizeMake(0.0, dark ? -4.0 : -3.0);
+    self.layer.shadowColor = NSColor.blackColor.CGColor;
+    self.layer.shadowOpacity = dark ? 0.42f : 0.16f;
+    self.layer.shadowRadius = dark ? 12.0 : 10.0;
+    self.layer.shadowOffset = CGSizeMake(0.0, dark ? -4.0 : -3.0);
 }
 
 - (void)refreshAppearance {
@@ -2074,6 +2080,7 @@ static SNPMarkupIconButton *SNPToolbarButton(NSString *symbolName, NSImageSymbol
         button.image = configured;
     }
 
+    [button.widthAnchor constraintEqualToConstant:SNPMarkupButtonSize].active = YES;
     [button.heightAnchor constraintEqualToConstant:SNPMarkupButtonSize].active = YES;
 
     return button;
@@ -2085,20 +2092,20 @@ static NSStackView *SNPInstallToolbar(NSView *surface, NSArray<NSView *> *views,
     stack.translatesAutoresizingMaskIntoConstraints = NO;
     stack.orientation = NSUserInterfaceLayoutOrientationHorizontal;
     stack.alignment = NSLayoutAttributeCenterY;
-    stack.spacing = 3;
+    stack.spacing = SNPMarkupToolbarButtonSpacing;
     stack.detachesHiddenViews = NO;
     stack.edgeInsets = NSEdgeInsetsMake(0, SNPMarkupToolbarEdgeInsetX, 0, SNPMarkupToolbarEdgeInsetX);
     for (NSView *divider in dividers) {
         NSUInteger index = [views indexOfObjectIdenticalTo:divider];
-        [stack setCustomSpacing:5 afterView:views[index - 1]];
-        [stack setCustomSpacing:5 afterView:divider];
+        [stack setCustomSpacing:SNPMarkupToolbarDividerSpacing afterView:views[index - 1]];
+        [stack setCustomSpacing:SNPMarkupToolbarDividerSpacing afterView:divider];
     }
     [surface addSubview:stack];
     [NSLayoutConstraint activateConstraints:@[
         [stack.leadingAnchor constraintEqualToAnchor:surface.leadingAnchor],
         [stack.trailingAnchor constraintEqualToAnchor:surface.trailingAnchor],
-        [stack.topAnchor constraintEqualToAnchor:surface.topAnchor constant:4],
-        [stack.bottomAnchor constraintEqualToAnchor:surface.bottomAnchor constant:-4],
+        [stack.topAnchor constraintEqualToAnchor:surface.topAnchor constant:SNPMarkupToolbarVerticalInset],
+        [stack.bottomAnchor constraintEqualToAnchor:surface.bottomAnchor constant:-SNPMarkupToolbarVerticalInset],
     ]];
     return stack;
 }
@@ -2330,42 +2337,81 @@ static NSStackView *SNPInstallToolbar(NSView *surface, NSArray<NSView *> *views,
 }
 @end
 
+@interface SNPScrollIndicatorView : NSImageView
+@end
+
+@implementation SNPScrollIndicatorView
+- (NSEdgeInsets)alignmentRectInsets { return NSEdgeInsetsZero; }
+@end
+
 @implementation SNPScrollToolbar {
+    NSView *_statusCluster;
     NSImageView *_indicator;
-    NSTextField *_status;
-    NSTextField *_height;
-    NSView *_statusDivider, *_divider;
+    NSTextField *_statusLabel;
+    NSView *_spacer;
+    NSView *_divider;
+    NSString *_statusText;
+    NSString *_heightText;
+    BOOL _warning;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
     self = [super initWithFrame:frame];
     if (!self) return nil;
-    _shadowView = [[NSView alloc] initWithFrame:frame];
-    _shadowView.wantsLayer = YES;
+    self.wantsLayer = YES;
     self.accessibilityRole = NSAccessibilityToolbarRole;
     self.accessibilityLabel = SNPMarkupLocalized(@"Scrolling Screenshot");
-    _indicator = [[NSImageView alloc] initWithFrame:NSZeroRect];
+
+    // Render the frosted surface, border, and drop shadow through the exact same
+    // SNPMarkupFloatingSurfaceView path as SNPMarkupToolbarView inside the passive overlay.
+    _surfaceBackdropView = [[SNPMarkupFloatingSurfaceView alloc] initWithFrame:frame];
+    [_surfaceBackdropView setAccessibilityElement:NO];
+
+    _statusCluster = [[NSView alloc] initWithFrame:NSZeroRect];
+    _statusCluster.translatesAutoresizingMaskIntoConstraints = NO;
+
+    _indicator = [[SNPScrollIndicatorView alloc] initWithFrame:NSZeroRect];
+    _indicator.translatesAutoresizingMaskIntoConstraints = NO;
+    _indicator.imageScaling = NSImageScaleNone;
+    _indicator.imageAlignment = NSImageAlignCenter;
     [_indicator setAccessibilityElement:NO];
-    _status = [NSTextField labelWithString:@""];
-    _status.font = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
-    _height = [NSTextField labelWithString:@"16,383 px"];
-    _height.font = [NSFont monospacedDigitSystemFontOfSize:12 weight:NSFontWeightMedium];
-    _height.textColor = NSColor.secondaryLabelColor;
-    _height.alignment = NSTextAlignmentRight;
-    // Reserve the longest localized status so the actions stay put on a warning.
-    for (NSString *message in @[SNPMarkupLocalized(@"Stitching"), SNPMarkupLocalized(@"Scroll back a little"),
-                                SNPMarkupLocalized(@"Length limit reached")]) {
-        NSDictionary *attributes = @{NSFontAttributeName:_status.font};
-        if ([message sizeWithAttributes:attributes].width > [_status.stringValue sizeWithAttributes:attributes].width)
-            _status.stringValue = message;
-    }
+    [_statusCluster addSubview:_indicator];
+
+    _statusLabel = [NSTextField labelWithString:@""];
+    _statusLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    _statusLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    _statusLabel.maximumNumberOfLines = 1;
+    [_statusLabel setContentHuggingPriority:NSLayoutPriorityDefaultHigh forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [_statusLabel setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [_statusCluster addSubview:_statusLabel];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [_statusCluster.heightAnchor constraintEqualToConstant:SNPMarkupButtonSize],
+        [_indicator.leadingAnchor constraintEqualToAnchor:_statusCluster.leadingAnchor constant:3.0],
+        [_indicator.centerYAnchor constraintEqualToAnchor:_statusCluster.centerYAnchor],
+        [_indicator.widthAnchor constraintEqualToConstant:14.0],
+        [_indicator.heightAnchor constraintEqualToConstant:14.0],
+        [_statusLabel.leadingAnchor constraintEqualToAnchor:_indicator.trailingAnchor constant:3.0],
+        [_statusLabel.trailingAnchor constraintEqualToAnchor:_statusCluster.trailingAnchor],
+        [_statusLabel.centerYAnchor constraintEqualToAnchor:_statusCluster.centerYAnchor],
+    ]];
+
+    _spacer = [[NSView alloc] initWithFrame:NSZeroRect];
+    _spacer.translatesAutoresizingMaskIntoConstraints = NO;
+    [_spacer.widthAnchor constraintGreaterThanOrEqualToConstant:5.0].active = YES;
+    [_spacer setContentHuggingPriority:1.0 forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [_spacer setContentCompressionResistancePriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationHorizontal];
+
     _previewButton = SNPToolbarButton(@"sidebar.right", SNPActionSymbol(NO), NSButtonTypePushOnPushOff, SNPMarkupButtonRoleToggleAccent);
     _cancelButton = SNPToolbarButton(@"xmark", SNPActionSymbol(NO), NSButtonTypeMomentaryPushIn, SNPMarkupButtonRoleNeutral);
     _confirmButton = SNPToolbarButton(@"checkmark", SNPActionSymbol(YES), NSButtonTypeMomentaryPushIn, SNPMarkupButtonRolePrimaryAccent);
     _previewButton.toolTip = SNPMarkupLocalized(@"Toggle Long Screenshot Preview");
     _cancelButton.toolTip = SNPMarkupLocalized(@"Cancel Screenshot");
     _confirmButton.toolTip = SNPMarkupLocalized(@"Finish Scrolling Screenshot");
-    for (NSButton *button in @[_previewButton, _cancelButton, _confirmButton]) {
+    for (SNPMarkupIconButton *button in @[(SNPMarkupIconButton *)_previewButton,
+                                          (SNPMarkupIconButton *)_cancelButton,
+                                          (SNPMarkupIconButton *)_confirmButton]) {
+        button.hint = button.toolTip;
         button.accessibilityLabel = button.toolTip;
     }
     _confirmButton.keyEquivalent = @"\r";
@@ -2373,33 +2419,110 @@ static NSStackView *SNPInstallToolbar(NSView *surface, NSArray<NSView *> *views,
     _cancelButton.keyEquivalentModifierMask = 0;
     _confirmButton.keyEquivalentModifierMask = 0;
     _confirmButton.enabled = NO;
-    _statusDivider = [self makeSeparatorViewWithHeight:16];
-    _divider = [self makeSeparatorViewWithHeight:16];
-    [_status setContentHuggingPriority:NSLayoutPriorityDefaultLow - 1 forOrientation:NSLayoutConstraintOrientationHorizontal];
-    NSStackView *stack = SNPInstallToolbar(self.surfaceView, @[
-        _indicator, _status, _height, _statusDivider, _previewButton, _divider, _cancelButton, _confirmButton,
-    ], @[_statusDivider, _divider]);
-    [stack setCustomSpacing:6 afterView:_indicator];
-    [stack setCustomSpacing:8 afterView:_status];
-    [NSLayoutConstraint activateConstraints:@[
-        [_indicator.widthAnchor constraintEqualToConstant:18],
-        [_indicator.heightAnchor constraintEqualToConstant:13],
-        [_height.widthAnchor constraintEqualToConstant:ceil(_height.intrinsicContentSize.width)],
-    ]];
+
+    _divider = [_surfaceBackdropView makeSeparatorViewWithHeight:16.0];
+    NSStackView *stack = SNPInstallToolbar(self, @[
+        _statusCluster, _spacer, _previewButton, _divider, _cancelButton, _confirmButton,
+    ], @[_divider]);
+    [stack setCustomSpacing:0.0 afterView:_statusCluster];
+    [stack setCustomSpacing:0.0 afterView:_spacer];
+    [self.widthAnchor constraintEqualToConstant:SNPMarkupToolbarStandardWidth].active = YES;
+
     [self refreshAppearance];
     return self;
 }
 
-// Draw the shared shadow in the click-through overlay, outside the button window.
-- (CALayer *)surfaceShadowLayer { return _shadowView.layer; }
+- (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
 
-- (void)refreshSurfaceAppearance {
-    [super refreshSurfaceAppearance];
-    _divider.layer.backgroundColor = [self separatorColorForAppearance:self.effectiveAppearance].CGColor;
-    _statusDivider.layer.backgroundColor = _divider.layer.backgroundColor;
-    [(SNPMarkupIconButton *)_previewButton refreshAppearance];
-    [(SNPMarkupIconButton *)_cancelButton refreshAppearance];
-    [(SNPMarkupIconButton *)_confirmButton refreshAppearance];
+- (void)resetCursorRects {
+    [super resetCursorRects];
+    [self addCursorRect:self.bounds cursor:NSCursor.arrowCursor];
+}
+
+// Consume clicks on non-button toolbar areas so they never leak to the target app.
+- (void)mouseDown:(NSEvent *)event {
+    [self.window makeKeyWindow];
+}
+
+- (void)mouseDragged:(NSEvent *)event {}
+- (void)mouseUp:(NSEvent *)event {}
+
+- (void)setAppearance:(NSAppearance *)appearance {
+    [super setAppearance:appearance];
+    _surfaceBackdropView.appearance = appearance;
+}
+
+- (void)layout {
+    [super layout];
+    if (!_surfaceBackdropView.superview && !CGRectIsEmpty(self.bounds)) {
+        _surfaceBackdropView.frame = self.bounds;
+        [_surfaceBackdropView layoutSubtreeIfNeeded];
+    }
+}
+
+- (void)updateStatusPresentationForAppearance:(NSAppearance *)appearance {
+    BOOL dark = SNPMarkupIsDarkAppearance(appearance);
+    BOOL highContrast = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast;
+    BOOL ready = _heightText.length > 0;
+    NSColor *warningColor = SNPMarkupColorFromRGB(dark ? 0xFBBF24 : 0xB45309, 1.0);
+
+    NSImageSymbolConfiguration *iconConfig =
+        [NSImageSymbolConfiguration configurationWithPointSize:_warning ? 11.0 : 7.0
+                                                        weight:_warning ? NSFontWeightSemibold : NSFontWeightMedium];
+    _indicator.image = [[NSImage imageWithSystemSymbolName:_warning ? @"exclamationmark.triangle.fill" : @"circle.fill"
+                                  accessibilityDescription:nil] imageWithSymbolConfiguration:iconConfig];
+    _indicator.contentTintColor = _warning ? warningColor :
+        (ready ? NSColor.systemGreenColor : NSColor.secondaryLabelColor);
+
+    NSFont *statusFont = [NSFont systemFontOfSize:11.0 weight:NSFontWeightMedium];
+    NSFont *heightFont = [NSFont monospacedDigitSystemFontOfSize:11.0 weight:NSFontWeightMedium];
+    NSColor *statusColor = _warning ? warningColor : NSColor.labelColor;
+    NSColor *sepColor = highContrast ? NSColor.labelColor : NSColor.tertiaryLabelColor;
+    NSColor *heightColor = highContrast ? NSColor.labelColor : NSColor.secondaryLabelColor;
+
+    NSMutableAttributedString *text = [[NSMutableAttributedString alloc] init];
+    if (_statusText.length > 0) {
+        [text appendAttributedString:[[NSAttributedString alloc] initWithString:_statusText
+                                                                     attributes:@{
+            NSFontAttributeName: statusFont,
+            NSForegroundColorAttributeName: statusColor,
+        }]];
+    }
+    if (ready) {
+        if (text.length > 0) {
+            [text appendAttributedString:[[NSAttributedString alloc] initWithString:@"\u2009\u00B7\u2009"
+                                                                         attributes:@{
+                NSFontAttributeName: statusFont,
+                NSForegroundColorAttributeName: sepColor,
+            }]];
+        }
+        [text appendAttributedString:[[NSAttributedString alloc] initWithString:[_heightText stringByAppendingString:@" px"]
+                                                                     attributes:@{
+            NSFontAttributeName: heightFont,
+            NSForegroundColorAttributeName: heightColor,
+        }]];
+    }
+    _statusLabel.attributedStringValue = text;
+}
+
+- (void)refreshAppearance {
+    if (_surfaceBackdropView.appearance != self.appearance) {
+        _surfaceBackdropView.appearance = self.appearance;
+    }
+    [_surfaceBackdropView refreshAppearance];
+    NSAppearance *appearance = self.effectiveAppearance;
+    [appearance performAsCurrentDrawingAppearance:^{
+        _divider.layer.backgroundColor = [_surfaceBackdropView separatorColorForAppearance:appearance].CGColor;
+        [self updateStatusPresentationForAppearance:appearance];
+        [(SNPMarkupIconButton *)_previewButton refreshAppearance];
+        [(SNPMarkupIconButton *)_cancelButton refreshAppearance];
+        [(SNPMarkupIconButton *)_confirmButton refreshAppearance];
+    }];
+}
+
+- (void)viewDidChangeEffectiveAppearance {
+    [super viewDidChangeEffectiveAppearance];
+    [self refreshAppearance];
 }
 
 - (void)setPreviewVisible:(BOOL)visible {
@@ -2408,18 +2531,21 @@ static NSStackView *SNPInstallToolbar(NSView *surface, NSArray<NSView *> *views,
 }
 
 - (void)showStatus:(NSString *)status height:(NSString *)height warning:(BOOL)warning {
-    BOOL ready = height.length > 0;
-    _status.stringValue = status;
-    _status.textColor = warning ? NSColor.systemOrangeColor : NSColor.labelColor;
-    _indicator.image = [[NSImage imageWithSystemSymbolName:warning ? @"exclamationmark.triangle.fill" : @"circle.fill"
-                                  accessibilityDescription:nil] imageWithSymbolConfiguration:
-                        [NSImageSymbolConfiguration configurationWithPointSize:warning ? 11 : 7 weight:NSFontWeightMedium]];
-    _indicator.contentTintColor = warning ? NSColor.systemOrangeColor :
-        (ready ? NSColor.systemGreenColor : NSColor.secondaryLabelColor);
-    _height.stringValue = ready ? [height stringByAppendingString:@" px"] : @"";
-
-    _confirmButton.enabled = ready;
+    _statusText = [status copy];
+    _heightText = [height copy];
+    _warning = warning;
+    _confirmButton.enabled = height.length > 0;
+    NSAppearance *appearance = self.effectiveAppearance;
+    [appearance performAsCurrentDrawingAppearance:^{
+        [self updateStatusPresentationForAppearance:appearance];
+    }];
 }
+
+#ifdef SNP_ENABLE_TEST_SUPPORT
+- (NSTextField *)statusLabel { return _statusLabel; }
+- (NSImageView *)indicatorView { return _indicator; }
+- (NSView *)dividerView { return _divider; }
+#endif
 @end
 
 @interface SNPMarkupStyleStripView : SNPMarkupFloatingSurfaceView
@@ -9135,15 +9261,48 @@ int SNPTestTextMarkupInteractions(char *errBuf, size_t errBufSize) {
                 [bar setFrameSize:bar.fittingSize];
                 [bar layoutSubtreeIfNeeded];
             }
-            if (NSHeight(toolbar.frame) != NSHeight(scrollBar.frame))
-                return SNPTestFail(errBuf, errBufSize, "toolbar height changed on entering scroll capture");
-            for (NSArray<NSButton *> *pair in @[@[toolbar.cancelButton, scrollBar.cancelButton],
-                                                @[toolbar.confirmButton, scrollBar.confirmButton]]) {
+            if (!NSEqualSizes(toolbar.frame.size, scrollBar.frame.size))
+                return SNPTestFail(errBuf, errBufSize, "toolbar size changed on entering scroll capture");
+            CGRect testScreen = CGRectMake(0, 0, 1440, 900);
+            CGRect testRegion = CGRectMake(240, 140, 560, 380);
+            CGPoint outerOrigin = SNPMarkupComputeToolbarOrigin(testScreen, testScreen, testRegion, toolbar.frame.size);
+            CGPoint scrollOrigin = SNPMarkupComputeToolbarOrigin(testScreen, testScreen, testRegion, scrollBar.frame.size);
+            if (!CGPointEqualToPoint(outerOrigin, scrollOrigin))
+                return SNPTestFail(errBuf, errBufSize, "toolbar origin shifted on entering scroll capture");
+            NSView *outerActionDivider = arranged[8];
+            for (NSArray<NSView *> *pair in @[@[toolbar.scrollButton, scrollBar.previewButton],
+                                              @[outerActionDivider, scrollBar.dividerView],
+                                              @[toolbar.cancelButton, scrollBar.cancelButton],
+                                              @[toolbar.confirmButton, scrollBar.confirmButton]]) {
                 NSRect outer = [pair[0] convertRect:pair[0].bounds toView:toolbar];
                 NSRect inner = [pair[1] convertRect:pair[1].bounds toView:scrollBar];
-                if (!NSEqualRects(NSOffsetRect(outer, -NSWidth(toolbar.frame), 0),
-                                  NSOffsetRect(inner, -NSWidth(scrollBar.frame), 0)))
-                    return SNPTestFail(errBuf, errBufSize, "toolbar action moved on entering scroll capture");
+                if (!NSEqualRects(outer, inner))
+                    return SNPTestFail(errBuf, errBufSize, "toolbar right group geometry drifted on entering scroll capture");
+            }
+            NSArray<NSArray *> *statusCases = @[
+                @[@"Preparing Screenshot\u2026", @"", @NO],
+                @[@"Stitching", @"950", @NO],
+                @[@"Scroll back a little", @"1,110", @YES],
+                @[@"Length limit reached", @"16,383", @YES],
+                @[@"正在准备截图\u2026", @"", @NO],
+                @[@"正在拼接", @"950", @NO],
+                @[@"请往回滚一点", @"1,110", @YES],
+                @[@"已达到长度上限", @"16,383", @YES],
+            ];
+            for (NSArray *item in statusCases) {
+                NSString *st = item[0];
+                NSString *ht = ((NSString *)item[1]).length ? item[1] : nil;
+                BOOL warn = [item[2] boolValue];
+                [scrollBar showStatus:st height:ht warning:warn];
+                [scrollBar layoutSubtreeIfNeeded];
+                if (!NSEqualSizes(scrollBar.fittingSize, toolbar.frame.size))
+                    return SNPTestFail(errBuf, errBufSize, "scroll toolbar size drifted across localized status");
+                NSRect labelRect = [scrollBar.statusLabel convertRect:scrollBar.statusLabel.bounds toView:scrollBar];
+                NSRect previewRect = [scrollBar.previewButton convertRect:scrollBar.previewButton.bounds toView:scrollBar];
+                if (ceil(scrollBar.statusLabel.cell.cellSize.width) > NSWidth(labelRect) + 0.5)
+                    return SNPTestFail(errBuf, errBufSize, "scroll toolbar status truncated in localized state");
+                if (NSMaxX(labelRect) + 4.5 > NSMinX(previewRect))
+                    return SNPTestFail(errBuf, errBufSize, "scroll toolbar status collided with preview button");
             }
 
             // 6. Canvas defaults, inline text commit on tool switch, re-edit + cancel revert, style update, delete, and chronological undo.

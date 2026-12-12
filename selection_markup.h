@@ -140,12 +140,21 @@ NSColor *SNPMarkupFrameAccent(NSAppearance *appearance);
 CGPoint SNPMarkupComputeToolbarOrigin(CGRect screenBounds, CGRect visibleFlipped,
                                       CGRect imageRect, CGSize toolbarSize);
 
-@interface SNPScrollToolbar : SNPMarkupFloatingSurfaceView
-// Mounted in the click-through overlay behind the toolbar window.
-@property (nonatomic, readonly) NSView *shadowView;
+@interface SNPScrollToolbar : NSView
+// Visible frosted card and drop shadow mounted in the click-through overlay behind the toolbar window.
+@property (nonatomic, readonly) SNPMarkupFloatingSurfaceView *surfaceBackdropView;
 @property (nonatomic, readonly) NSButton *cancelButton;
 @property (nonatomic, readonly) NSButton *confirmButton;
 @property (nonatomic, readonly) NSButton *previewButton;
+- (void)refreshAppearance;
 - (void)setPreviewVisible:(BOOL)visible;
 - (void)showStatus:(NSString *)status height:(NSString *)height warning:(BOOL)warning;
 @end
+
+#ifdef SNP_ENABLE_TEST_SUPPORT
+@interface SNPScrollToolbar (SNPTestSupport)
+@property (nonatomic, readonly) NSTextField *statusLabel;
+@property (nonatomic, readonly) NSImageView *indicatorView;
+@property (nonatomic, readonly) NSView *dividerView;
+@end
+#endif
