@@ -141,6 +141,8 @@ CGPoint SNPMarkupComputeToolbarOrigin(CGRect screenBounds, CGRect visibleFlipped
                                       CGRect imageRect, CGSize toolbarSize);
 
 @interface SNPScrollToolbar : SNPMarkupFloatingSurfaceView
+// Mounted in the click-through overlay behind the toolbar window.
+@property (nonatomic, readonly) NSView *shadowView;
 @property (nonatomic, readonly) NSButton *cancelButton;
 @property (nonatomic, readonly) NSButton *confirmButton;
 @property (nonatomic, readonly) NSButton *previewButton;

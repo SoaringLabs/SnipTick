@@ -2336,6 +2336,8 @@ static NSImage *SNPScrollActionImage(NSString *caption) {
 - (instancetype)initWithFrame:(NSRect)frame {
     self = [super initWithFrame:frame];
     if (!self) return nil;
+    _shadowView = [[NSView alloc] initWithFrame:frame];
+    _shadowView.wantsLayer = YES;
     self.accessibilityRole = NSAccessibilityToolbarRole;
     self.accessibilityLabel = SNPMarkupLocalized(@"Scrolling Screenshot");
     _indicator = [[NSImageView alloc] initWithFrame:NSZeroRect];
@@ -2405,7 +2407,7 @@ static NSImage *SNPScrollActionImage(NSString *caption) {
                                                            cornerRadius,
                                                            cornerRadius,
                                                            NULL);
-        self.layer.shadowPath = shadowPath;
+        _shadowView.layer.shadowPath = shadowPath;
         CGPathRelease(shadowPath);
     }
 }
@@ -2420,10 +2422,11 @@ static NSImage *SNPScrollActionImage(NSString *caption) {
     self.layer.borderColor = NULL;
     NSAppearance *appearance = self.effectiveAppearance;
     BOOL dark = SNPMarkupIsDarkAppearance(appearance);
-    self.layer.shadowColor = NSColor.blackColor.CGColor;
-    self.layer.shadowOpacity = dark ? 0.36f : 0.14f;
-    self.layer.shadowRadius = dark ? 12.0 : 10.0;
-    self.layer.shadowOffset = CGSizeMake(0.0, dark ? -4.0 : -3.0);
+    self.layer.shadowOpacity = 0;
+    _shadowView.layer.shadowColor = NSColor.blackColor.CGColor;
+    _shadowView.layer.shadowOpacity = dark ? 0.36f : 0.14f;
+    _shadowView.layer.shadowRadius = dark ? 12.0 : 10.0;
+    _shadowView.layer.shadowOffset = CGSizeMake(0.0, dark ? -4.0 : -3.0);
     _divider.layer.backgroundColor = [self separatorColorForAppearance:appearance].CGColor;
     [(SNPMarkupIconButton *)_previewButton refreshAppearance];
     [(SNPMarkupIconButton *)_cancelButton refreshAppearance];

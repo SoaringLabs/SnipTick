@@ -43,47 +43,6 @@ static SNPScrollPanel *ScrollPanel(NSRect frame, NSScreen *screen) {
 static const CGFloat PreviewTargetPaperWidth = 184;
 static const CGFloat PreviewMinimumPaperWidth = 96;
 static const CGFloat PreviewGutter = 17; // 5 pt inset plus the progress rail and its margins.
-static const CGFloat ScrollControlsShadowHorizontalPad = 32;
-static const CGFloat ScrollControlsShadowTopPad = 28;
-static const CGFloat ScrollControlsShadowBottomPad = 36;
-
-@interface SNPScrollControlsHostView : NSView
-@property (nonatomic, weak) NSView *toolbarView;
-@end
-
-@implementation SNPScrollControlsHostView
-- (instancetype)initWithFrame:(NSRect)frame {
-    self = [super initWithFrame:frame];
-    if (!self) return nil;
-    self.wantsLayer = YES;
-    self.layer.masksToBounds = NO;
-    self.layer.backgroundColor = NULL;
-    return self;
-}
-- (NSView *)hitTest:(NSPoint)point {
-    NSView *toolbar = self.toolbarView;
-    if (!toolbar || !NSPointInRect(point, toolbar.frame)) return nil;
-    return [super hitTest:point];
-}
-@end
-
-// Give the standalone borderless controls panel transparent shadow room so
-// CoreAnimation's soft elevation shadow never clips or stacks with a window shadow.
-static NSRect ScrollControlsPanelFrame(NSRect screenFrame, NSRect toolbarScreenRect, NSRect *outToolbarInHost) {
-    NSRect padded = NSMakeRect(NSMinX(toolbarScreenRect) - ScrollControlsShadowHorizontalPad,
-                               NSMinY(toolbarScreenRect) - ScrollControlsShadowBottomPad,
-                               NSWidth(toolbarScreenRect) + ScrollControlsShadowHorizontalPad * 2,
-                               NSHeight(toolbarScreenRect) + ScrollControlsShadowTopPad + ScrollControlsShadowBottomPad);
-    NSRect panelFrame = NSIntersectionRect(padded, screenFrame);
-    if (NSIsEmptyRect(panelFrame)) panelFrame = toolbarScreenRect;
-    if (outToolbarInHost) {
-        *outToolbarInHost = NSMakeRect(NSMinX(toolbarScreenRect) - NSMinX(panelFrame),
-                                       NSMinY(toolbarScreenRect) - NSMinY(panelFrame),
-                                       NSWidth(toolbarScreenRect),
-                                       NSHeight(toolbarScreenRect));
-    }
-    return panelFrame;
-}
 
 static CGSize ScrollPreviewPixelSize(CGFloat paperWidth, CGFloat maxStripHeight, CGFloat backingScale) {
     if (paperWidth <= 0 || maxStripHeight <= 0) return CGSizeZero;
@@ -425,15 +384,12 @@ static NSColor *ScrollWarning(NSAppearance *appearance) {
 
     NSRect toolbarScreen = NSMakeRect(NSMinX(frame) + pos.x, NSMaxY(frame) - pos.y - size.height,
                                       size.width, size.height);
-    NSRect toolbarInHost = NSZeroRect;
-    NSRect controlsFrame = ScrollControlsPanelFrame(frame, toolbarScreen, &toolbarInHost);
-    _controls = ScrollPanel(controlsFrame, screen);
-    SNPScrollControlsHostView *controlsHost =
-        [[SNPScrollControlsHostView alloc] initWithFrame:(NSRect){NSZeroPoint, controlsFrame.size}];
-    controlsHost.toolbarView = _toolbar;
-    _toolbar.frame = toolbarInHost;
-    [controlsHost addSubview:_toolbar];
-    _controls.contentView = controlsHost;
+    // A nil view hit-test cannot forward events across windows to the target app.
+    // Keep all shadow pixels in the passive overlay and the active panel tight.
+    _toolbar.shadowView.frame = (NSRect){pos, size};
+    [_overlay addSubview:_toolbar.shadowView];
+    _controls = ScrollPanel(toolbarScreen, screen);
+    _controls.contentView = _toolbar;
     _toolbar.cancelButton.target = self;
     _toolbar.cancelButton.action = @selector(cancel:);
     _toolbar.confirmButton.target = self;
@@ -653,7 +609,8 @@ int SNPTestScrollPresentation(void) {
         [bar layoutSubtreeIfNeeded];
         if (bar.surfaceView.layer.borderWidth != 0 || bar.surfaceView.layer.borderColor != NULL ||
             bar.layer.borderWidth != 0 || bar.layer.borderColor != NULL ||
-            bar.layer.shadowOpacity <= 0 || bar.layer.shadowRadius < 10 || !bar.layer.shadowPath) {
+            bar.layer.shadowOpacity != 0 || bar.shadowView.layer.shadowOpacity <= 0 ||
+            bar.shadowView.layer.shadowRadius < 10 || !bar.shadowView.layer.shadowPath) {
             return 13;
         }
     }
@@ -665,19 +622,8 @@ int SNPTestScrollPresentation(void) {
     NSRect controls = NSMakeRect(NSMaxX(region) - NSWidth(bar.frame), 428, NSWidth(bar.frame), NSHeight(bar.frame));
     NSRect toolbarScreen = NSMakeRect(NSMinX(controls), NSHeight(screen) - NSMaxY(controls),
                                       NSWidth(controls), NSHeight(controls));
-    NSRect toolbarInHost = NSZeroRect;
-    NSRect panelFrame = ScrollControlsPanelFrame(screen, toolbarScreen, &toolbarInHost);
-    if (panelFrame.size.width <= toolbarScreen.size.width || panelFrame.size.height <= toolbarScreen.size.height ||
-        NSMinX(panelFrame) + NSMinX(toolbarInHost) != NSMinX(toolbarScreen) ||
-        NSMinY(panelFrame) + NSMinY(toolbarInHost) != NSMinY(toolbarScreen)) return 15;
-    SNPScrollControlsHostView *host = [[SNPScrollControlsHostView alloc] initWithFrame:(NSRect){NSZeroPoint, panelFrame.size}];
-    host.toolbarView = bar;
-    bar.frame = toolbarInHost;
-    [host addSubview:bar];
-    if ([host hitTest:NSMakePoint(2, 2)] != nil ||
-        [host hitTest:NSMakePoint(NSMidX(toolbarInHost), NSMidY(toolbarInHost))] == nil) return 16;
-    SNPScrollPanel *panel = ScrollPanel(panelFrame, nil);
-    if (panel.hasShadow || panel.opaque) return 17;
+    SNPScrollPanel *panel = ScrollPanel(toolbarScreen, nil);
+    if (panel.hasShadow || panel.opaque || !NSEqualRects(panel.frame, toolbarScreen)) return 17;
 
     BOOL inside = NO;
     NSRect strip = PreviewFrame(region, screen, controls, &inside);
