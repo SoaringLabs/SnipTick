@@ -853,19 +853,13 @@ static void SNPMarkupResolveControlVisuals(NSAppearance *appearance,
     if (!enabled) {
         ink = dark ? [NSColor colorWithWhite:1.0 alpha:0.26] : [NSColor colorWithWhite:0.0 alpha:0.25];
     } else if (role == SNPMarkupButtonRolePrimaryAccent) {
-        if (pressed) {
-            fill = SNPMarkupAccentColor(appearance, dark ? 0.34 : 0.26);
-            border = SNPMarkupAccentColor(appearance, highContrast ? 0.65 : (dark ? 0.42 : 0.36));
-            ink = SNPMarkupAccentPressedInkColor(appearance);
-        } else if (hovered) {
-            fill = SNPMarkupAccentColor(appearance, dark ? 0.25 : 0.19);
-            border = SNPMarkupAccentColor(appearance, highContrast ? 0.58 : (dark ? 0.36 : 0.30));
-            ink = SNPMarkupAccentColor(appearance, 1.0);
-        } else {
-            fill = SNPMarkupAccentColor(appearance, dark ? 0.16 : 0.12);
-            border = SNPMarkupAccentColor(appearance, highContrast ? 0.50 : (dark ? 0.26 : 0.22));
-            ink = SNPMarkupAccentColor(appearance, 1.0);
+        fill = SNPMarkupFrameAccent(appearance);
+        if (pressed || hovered) {
+            fill = [fill blendedColorWithFraction:pressed ? 0.19 : 0.09
+                                         ofColor:dark ? NSColor.whiteColor : NSColor.blackColor];
         }
+        ink = dark ? SNPMarkupColorFromRGB(0x171334, 1) : NSColor.whiteColor;
+        border = [ink colorWithAlphaComponent:highContrast ? 0.65 : 0.12];
     } else if (role == SNPMarkupButtonRoleToggleAccent && selected) {
         if (pressed) {
             fill = SNPMarkupAccentColor(appearance, dark ? 0.34 : 0.26);
@@ -1699,7 +1693,6 @@ static CGPathRef SNPCreateRegionCornerPath(NSUInteger cornerIndex, CGFloat armX,
 @end
 
 @interface SNPMarkupFloatingSurfaceView ()
-@property (nonatomic, readonly) NSView *surfaceView;
 @property (nonatomic, copy) void (^onRightClick)(void);
 - (CGFloat)surfaceCornerRadius;
 - (NSView *)makeSeparatorViewWithHeight:(CGFloat)height;
@@ -2037,6 +2030,40 @@ typedef NS_ENUM(NSInteger, SNPRedactionStatusTone) {
 
 static NSString *const SNPRedactionDotPulseKey = @"redactionDotPulse";
 
+// Draw icon and caption as one template so AppKit applies the same tint in
+// dark mode, on press and while the action is disabled.
+static NSImage *SNPCaptionedAction(NSString *caption, BOOL scroll) {
+    NSDictionary *attributes = @{NSFontAttributeName: [NSFont systemFontOfSize:11.5 weight:NSFontWeightSemibold],
+                                 NSForegroundColorAttributeName: NSColor.blackColor};
+    NSSize text = [caption sizeWithAttributes:attributes];
+    NSImage *image = [NSImage imageWithSize:NSMakeSize(20 + ceil(text.width), 18) flipped:YES
+        drawingHandler:^BOOL(NSRect rect) {
+            [NSColor.blackColor setStroke];
+            NSBezierPath *path = [NSBezierPath bezierPath];
+            path.lineWidth = 1.5;
+            path.lineCapStyle = NSLineCapStyleRound;
+            path.lineJoinStyle = NSLineJoinStyleRound;
+            if (scroll) {
+                [path appendBezierPathWithRoundedRect:NSMakeRect(2, 3, 12, 7) xRadius:1.6 yRadius:1.6];
+                [path moveToPoint:NSMakePoint(8, 6)];
+                [path lineToPoint:NSMakePoint(8, 15)];
+                [path moveToPoint:NSMakePoint(5, 12)];
+                [path lineToPoint:NSMakePoint(8, 15)];
+                [path lineToPoint:NSMakePoint(11, 12)];
+            } else {
+                path.lineWidth = 2;
+                [path moveToPoint:NSMakePoint(3, 9)];
+                [path lineToPoint:NSMakePoint(6.5, 12.5)];
+                [path lineToPoint:NSMakePoint(13, 5.5)];
+            }
+            [path stroke];
+            [caption drawAtPoint:NSMakePoint(20, floor((NSHeight(rect) - text.height) / 2)) withAttributes:attributes];
+            return YES;
+        }];
+    image.template = YES;
+    return image;
+}
+
 @interface SNPMarkupToolbarView : SNPMarkupFloatingSurfaceView
 @property (nonatomic, readonly) SNPMarkupIconButton *rectangleButton;
 @property (nonatomic, readonly) SNPMarkupIconButton *circleButton;
@@ -2055,6 +2082,7 @@ static NSString *const SNPRedactionDotPulseKey = @"redactionDotPulse";
 
 @implementation SNPMarkupToolbarView {
     NSStackView *_stack;
+    NSView *_actionSeparator;
     NSView *_separator;
     CALayer *_redactStatusDot;
     NSString *_redactStatusText;
@@ -2121,10 +2149,14 @@ static NSString *const SNPRedactionDotPulseKey = @"redactionDotPulse";
     _recognizeTextButton.hint = SNPMarkupLocalized(@"Recognize Text");
     _recognizeTextButton.accessibilityLabel = SNPMarkupLocalized(@"Recognize Text");
 
-    _scrollButton = [self makeIconButtonWithSymbolName:@"arrow.up.and.down"
+    _actionSeparator = [self makeSeparatorViewWithHeight:16.0];
+    _scrollButton = [self makeIconButtonWithSymbolName:nil
                                          symbolConfig:actionConfig
                                            buttonType:NSButtonTypeMomentaryPushIn
-                                                 role:SNPMarkupButtonRoleNeutral];
+                                                 role:SNPMarkupButtonRoleToggleAccent];
+    _scrollButton.image = SNPCaptionedAction(SNPMarkupLocalized(@"Scroll"), YES);
+    _scrollButton.accentSelected = YES;
+    [_scrollButton.widthAnchor constraintEqualToConstant:_scrollButton.image.size.width + 16].active = YES;
     _scrollButton.hint = SNPMarkupLocalized(@"Scrolling Screenshot");
     _scrollButton.accessibilityLabel = _scrollButton.hint;
     _scrollButton.enabled = NO;
@@ -2144,7 +2176,8 @@ static NSString *const SNPRedactionDotPulseKey = @"redactionDotPulse";
     _confirmButton.accessibilityLabel = SNPMarkupLocalized(@"Copy");
 
     _stack = [NSStackView stackViewWithViews:@[
-        _rectangleButton, _circleButton, _redactButton, _textButton, _undoButton, _separator, _recognizeTextButton, _scrollButton, _cancelButton, _confirmButton,
+        _rectangleButton, _circleButton, _redactButton, _textButton, _undoButton,
+        _separator, _recognizeTextButton, _scrollButton, _actionSeparator, _cancelButton, _confirmButton,
     ]];
     _stack.translatesAutoresizingMaskIntoConstraints = NO;
     _stack.orientation = NSUserInterfaceLayoutOrientationHorizontal;
@@ -2152,6 +2185,8 @@ static NSString *const SNPRedactionDotPulseKey = @"redactionDotPulse";
     _stack.spacing = 3.0;
     _stack.detachesHiddenViews = NO;
     _stack.edgeInsets = NSEdgeInsetsMake(4.0, SNPMarkupToolbarEdgeInsetX, 4.0, SNPMarkupToolbarEdgeInsetX);
+    [_stack setCustomSpacing:5.0 afterView:_scrollButton];
+    [_stack setCustomSpacing:5.0 afterView:_actionSeparator];
     [_stack setCustomSpacing:5.0 afterView:_undoButton];
     [_stack setCustomSpacing:5.0 afterView:_separator];
     [self.surfaceView addSubview:_stack];
@@ -2183,10 +2218,7 @@ static NSString *const SNPRedactionDotPulseKey = @"redactionDotPulse";
         button.image = configured;
     }
 
-    [NSLayoutConstraint activateConstraints:@[
-        [button.widthAnchor constraintEqualToConstant:SNPMarkupButtonSize],
-        [button.heightAnchor constraintEqualToConstant:SNPMarkupButtonSize],
-    ]];
+    [button.heightAnchor constraintEqualToConstant:SNPMarkupButtonSize].active = YES;
 
     __weak typeof(self) weakSelf = self;
     button.onRightClick = ^{
@@ -2285,6 +2317,7 @@ static NSString *const SNPRedactionDotPulseKey = @"redactionDotPulse";
         [self refreshRedactionDotForAppearance:appearance];
         [_textButton refreshAppearance];
         [_undoButton refreshAppearance];
+        _actionSeparator.layer.backgroundColor = _separator.layer.backgroundColor;
         [_recognizeTextButton refreshAppearance];
         [_scrollButton refreshAppearance];
         [_cancelButton refreshAppearance];
@@ -2294,6 +2327,7 @@ static NSString *const SNPRedactionDotPulseKey = @"redactionDotPulse";
 @end
 
 @implementation SNPScrollToolbar {
+    NSImageView *_indicator;
     NSTextField *_status;
     NSTextField *_height;
 }
@@ -2301,25 +2335,39 @@ static NSString *const SNPRedactionDotPulseKey = @"redactionDotPulse";
 - (instancetype)initWithFrame:(NSRect)frame {
     self = [super initWithFrame:frame];
     if (!self) return nil;
+    self.accessibilityRole = NSAccessibilityToolbarRole;
+    self.accessibilityLabel = SNPMarkupLocalized(@"Scrolling Screenshot");
+    _indicator = [[NSImageView alloc] initWithFrame:NSZeroRect];
+    [_indicator setAccessibilityElement:NO];
     _status = [NSTextField labelWithString:@""];
     _status.font = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
     _height = [NSTextField labelWithString:@""];
     _height.font = [NSFont monospacedDigitSystemFontOfSize:12 weight:NSFontWeightRegular];
     _height.textColor = NSColor.secondaryLabelColor;
-    _height.alignment = NSTextAlignmentRight;
+    _height.alignment = NSTextAlignmentCenter;
+    _height.wantsLayer = YES;
+    _height.layer.cornerRadius = 5;
+    _height.layer.backgroundColor = [NSColor.grayColor colorWithAlphaComponent:0.10].CGColor;
+    _previewButton = [self button:@"sidebar.right" label:SNPMarkupLocalized(@"Toggle Long Screenshot Preview") primary:NO];
+    [_previewButton setButtonType:NSButtonTypePushOnPushOff];
+    ((SNPMarkupIconButton *)_previewButton).buttonRole = SNPMarkupButtonRoleToggleAccent;
     _cancelButton = [self button:@"xmark" label:SNPMarkupLocalized(@"Cancel Screenshot") primary:NO];
     _confirmButton = [self button:@"checkmark" label:SNPMarkupLocalized(@"Finish Scrolling Screenshot") primary:YES];
+    _confirmButton.image = SNPCaptionedAction(SNPMarkupLocalized(@"Done"), NO);
     _confirmButton.keyEquivalent = @"\r";
     _cancelButton.keyEquivalent = @"\e";
+    _cancelButton.keyEquivalentModifierMask = 0;
+    _confirmButton.keyEquivalentModifierMask = 0;
     _confirmButton.enabled = NO;
     NSView *divider = [self makeSeparatorViewWithHeight:16];
     divider.layer.backgroundColor = NSColor.separatorColor.CGColor;
-    NSStackView *stack = [NSStackView stackViewWithViews:@[_status, _height, divider, _cancelButton, _confirmButton]];
+    NSStackView *stack = [NSStackView stackViewWithViews:@[_indicator, _status, _height, _previewButton, divider, _cancelButton, _confirmButton]];
     stack.distribution = NSStackViewDistributionFill;
     [_status setContentHuggingPriority:NSLayoutPriorityDefaultLow - 1 forOrientation:NSLayoutConstraintOrientationHorizontal];
     stack.spacing = 3;
     stack.alignment = NSLayoutAttributeCenterY;
-    [stack setCustomSpacing:8 afterView:_height];
+    [stack setCustomSpacing:5 afterView:_height];
+    [stack setCustomSpacing:5 afterView:_indicator];
     stack.edgeInsets = NSEdgeInsetsMake(4, 12, 4, 5);
     stack.translatesAutoresizingMaskIntoConstraints = NO;
     [self.surfaceView addSubview:stack];
@@ -2328,7 +2376,13 @@ static NSString *const SNPRedactionDotPulseKey = @"redactionDotPulse";
         [stack.trailingAnchor constraintEqualToAnchor:self.surfaceView.trailingAnchor],
         [stack.topAnchor constraintEqualToAnchor:self.surfaceView.topAnchor],
         [stack.bottomAnchor constraintEqualToAnchor:self.surfaceView.bottomAnchor],
-        [_height.widthAnchor constraintEqualToConstant:67],
+        [_indicator.widthAnchor constraintEqualToConstant:13],
+        [_indicator.heightAnchor constraintEqualToConstant:13],
+        [_height.widthAnchor constraintEqualToConstant:74],
+        [_height.heightAnchor constraintEqualToConstant:18],
+        [_confirmButton.widthAnchor constraintEqualToConstant:_confirmButton.image.size.width + 16],
+        [_previewButton.widthAnchor constraintEqualToConstant:30],
+        [_cancelButton.widthAnchor constraintEqualToConstant:30],
     ]];
     return self;
 }
@@ -2342,11 +2396,23 @@ static NSString *const SNPRedactionDotPulseKey = @"redactionDotPulse";
     return button;
 }
 
-- (void)showStatus:(NSString *)status height:(size_t)height warning:(BOOL)warning {
+- (void)setPreviewVisible:(BOOL)visible {
+    _previewButton.state = visible ? NSControlStateValueOn : NSControlStateValueOff;
+    ((SNPMarkupIconButton *)_previewButton).accentSelected = visible;
+}
+
+- (void)showStatus:(NSString *)status height:(NSString *)height warning:(BOOL)warning {
+    BOOL ready = height.length > 0;
     _status.stringValue = status;
     _status.textColor = warning ? NSColor.systemOrangeColor : NSColor.labelColor;
-    _height.stringValue = height ? [NSString stringWithFormat:@"%zu px", height] : @"";
-    _confirmButton.enabled = height > 0;
+    _indicator.image = [[NSImage imageWithSystemSymbolName:warning ? @"exclamationmark.triangle.fill" : @"circle.fill"
+                                  accessibilityDescription:nil] imageWithSymbolConfiguration:
+                        [NSImageSymbolConfiguration configurationWithPointSize:warning ? 11 : 7 weight:NSFontWeightMedium]];
+    _indicator.contentTintColor = warning ? NSColor.systemOrangeColor :
+        (ready ? NSColor.systemGreenColor : NSColor.secondaryLabelColor);
+    _height.stringValue = ready ? [height stringByAppendingString:@" px"] : @"";
+    _height.hidden = !ready;
+    _confirmButton.enabled = ready;
 }
 @end
 
@@ -6453,6 +6519,7 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
     _toolbarView.confirmButton.target = self;
     _toolbarView.confirmButton.action = @selector(confirmAction:);
     // Keep the toolbar as a sibling above the canvas so canvas accessibility never hides toolbar buttons.
+    [_toolbarView setFrameSize:_toolbarView.fittingSize];
     [rootView addSubview:_toolbarView];
 
     _styleStripView = [[SNPMarkupStyleStripView alloc] initWithFrame:NSZeroRect];
@@ -6475,6 +6542,7 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
         [strongSelf saveActiveToolStyle];
         [strongSelf refreshPendingPayload];
     };
+    [_styleStripView setFrameSize:_styleStripView.fittingSize];
     [rootView addSubview:_styleStripView];
 
     _redactionStripView = [[SNPMarkupRedactionStripView alloc] initWithFrame:NSZeroRect];
@@ -6508,6 +6576,7 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
             [strongSelf->_selectionPanel makeFirstResponder:strongSelf->_canvasView];
         }
     };
+    [_redactionStripView setFrameSize:_redactionStripView.fittingSize];
     [rootView addSubview:_redactionStripView];
 
     _textStyleStripView = [[SNPMarkupTextStyleStripView alloc] initWithFrame:NSZeroRect];
@@ -6535,6 +6604,7 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
         [strongSelf refreshTextStyleStrip];
         [strongSelf refreshPendingPayload];
     };
+    [_textStyleStripView setFrameSize:_textStyleStripView.fittingSize];
     [rootView addSubview:_textStyleStripView];
 
     _fontSizePopupView = [[SNPMarkupFontSizePopupView alloc] initWithFrame:NSZeroRect];
@@ -6941,7 +7011,6 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
                 screenBounds:(CGRect)screenBounds
               visibleFlipped:(CGRect)visibleFlipped {
     if (!strip) return;
-    [strip layoutSubtreeIfNeeded];
     NSSize size = strip.fittingSize;
     size.width = ceil(MAX(1.0, size.width));
     size.height = ceil(MAX(1.0, size.height));
@@ -7051,7 +7120,6 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
 }
 
 - (void)layoutToolbarAndKeyLoop {
-    [_toolbarView layoutSubtreeIfNeeded];
     NSSize size = _toolbarView.fittingSize;
     size.width = ceil(MAX(1.0, size.width));
     size.height = ceil(MAX(1.0, size.height));
@@ -9028,7 +9096,7 @@ int SNPTestTextMarkupInteractions(char *errBuf, size_t errBufSize) {
                 return SNPTestFail(errBuf, errBufSize, "Cmd+Z when not editing must undo markup");
             }
 
-            // 5. Toolbar icon ordering: □ ○ redaction T undo separator OCR cancel checkmark.
+            // 5. Toolbar groups: annotation, capture modes, exit and copy.
             SNPMarkupToolbarView *toolbar = [[SNPMarkupToolbarView alloc] initWithFrame:NSMakeRect(0, 0, 400, 44)];
             NSStackView *stack = nil;
             for (NSView *sub in toolbar.surfaceView.subviews) {
@@ -9039,7 +9107,7 @@ int SNPTestTextMarkupInteractions(char *errBuf, size_t errBufSize) {
             }
             if (!stack) return SNPTestFail(errBuf, errBufSize, "toolbar stack missing");
             NSArray<NSView *> *arranged = stack.arrangedSubviews;
-            if (arranged.count != 10) return SNPTestFail(errBuf, errBufSize, "unexpected toolbar button count");
+            if (arranged.count != 11) return SNPTestFail(errBuf, errBufSize, "unexpected toolbar button count");
             if (arranged[0] != toolbar.rectangleButton ||
                 arranged[1] != toolbar.circleButton ||
                 arranged[2] != toolbar.redactButton ||
@@ -9047,8 +9115,8 @@ int SNPTestTextMarkupInteractions(char *errBuf, size_t errBufSize) {
                 arranged[4] != toolbar.undoButton ||
                 arranged[6] != toolbar.recognizeTextButton ||
                 arranged[7] != toolbar.scrollButton ||
-                arranged[8] != toolbar.cancelButton ||
-                arranged[9] != toolbar.confirmButton) {
+                arranged[9] != toolbar.cancelButton ||
+                arranged[10] != toolbar.confirmButton) {
                 return SNPTestFail(errBuf, errBufSize, "toolbar icon order mismatch");
             }
 

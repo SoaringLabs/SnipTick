@@ -483,3 +483,7 @@ func testScrollStitch(frames []byte, width, height, stride int) ([]byte, []int, 
 	}
 	return out[:sizes[count-1]*width*4], sizes, int(result)
 }
+
+func testScrollPresentation() int {
+	return int(C.SNPTestScrollPresentation())
+}

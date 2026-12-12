@@ -12,6 +12,7 @@
 @end
 
 @interface SNPMarkupFloatingSurfaceView : NSView
+@property (nonatomic, readonly) NSView *surfaceView;
 - (void)refreshAppearance;
 @end
 
@@ -142,5 +143,7 @@ CGPoint SNPMarkupComputeToolbarOrigin(CGRect screenBounds, CGRect visibleFlipped
 @interface SNPScrollToolbar : SNPMarkupFloatingSurfaceView
 @property (nonatomic, readonly) NSButton *cancelButton;
 @property (nonatomic, readonly) NSButton *confirmButton;
-- (void)showStatus:(NSString *)status height:(size_t)height warning:(BOOL)warning;
+@property (nonatomic, readonly) NSButton *previewButton;
+- (void)setPreviewVisible:(BOOL)visible;
+- (void)showStatus:(NSString *)status height:(NSString *)height warning:(BOOL)warning;
 @end

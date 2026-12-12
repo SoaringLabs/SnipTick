@@ -91,3 +91,11 @@ func TestScrollStitchSmallAnimation(t *testing.T) {
 		t.Fatalf("caret movement should leave capture idle, result %d", result)
 	}
 }
+
+func TestScrollPreviewPlacementTailAndRecovery(t *testing.T) {
+	var failure int
+	runOnMainThread(func() { failure = testScrollPresentation() })
+	if failure != 0 {
+		t.Fatalf("native scroll presentation check %d failed", failure)
+	}
+}

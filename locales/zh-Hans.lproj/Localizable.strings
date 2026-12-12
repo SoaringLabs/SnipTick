@@ -352,3 +352,13 @@
 "Couldn’t start scrolling capture." = "无法启动滚动截图。";
 "Select a larger area to scroll" = "选区太小，请扩大后再滚动截图";
 "Start scrolling before adding markup" = "请在标注前使用滚动截图";
+"Scroll" = "滚动";
+"Done" = "完成";
+"Toggle Long Screenshot Preview" = "展开或收起长图缩略条";
+"Stitching" = "正在拼接";
+"Capturing" = "拼接中";
+"Scroll down inside the frame" = "框内向下滚动";
+"Scroll up slowly to reconnect" = "向上轻滚，回到上次衔接处";
+"Lost alignment · %@ px kept" = "衔接中断 · 已保留 %@ px";
+"Last match" = "上次衔接";
+"Gap" = "跳帧";

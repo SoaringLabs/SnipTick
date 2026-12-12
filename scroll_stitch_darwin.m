@@ -110,7 +110,7 @@ static int ScrollOffset(const RowSignature *last, const RowSignature *next, int 
     if (delta == 0) return SNPScrollStill;
     if (delta < 0) return SNPScrollLost;
     size_t newHeight = _height + delta;
-    if (newHeight > 16383 || newHeight*w > 32*1024*1024) return SNPScrollLimit;
+    if (newHeight > self.maximumHeight) return SNPScrollLimit;
 
     // Replace the tail at the middle of the overlap. This keeps the first
     // header and the latest footer, without duplicating either at every join.
@@ -125,6 +125,37 @@ static int ScrollOffset(const RowSignature *last, const RowSignature *next, int 
     _previous = _current;
     _current = old;
     return SNPScrollAdded;
+}
+
+- (size_t)maximumHeight {
+    return _width ? MIN(16383, (32 * 1024 * 1024) / _width) : 0;
+}
+
+- (CGImageRef)copyPreviewWithWidth:(size_t)width maxHeight:(size_t)maxHeight {
+    if (!_height || !width || !maxHeight) return NULL;
+    width = MIN(width, _width);
+    size_t height = MIN(maxHeight, MAX(1, lround((double)_height * width / _width)));
+    size_t rows = MIN(_height, MAX(1, lround((double)height * _width / width)));
+    // Borrow the backing rows only during this synchronous draw. Creating a
+    // CFData snapshot of the full capture here would copy up to 128 MiB per frame.
+    const uint8_t *base = (const uint8_t *)_pixels.bytes + (_height - rows) * _width * 4;
+    CGDataProviderRef source = CGDataProviderCreateWithData(NULL, base, rows * _width * 4, NULL);
+    CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGBitmapInfo layout = kCGBitmapByteOrder32Little | kCGImageAlphaNoneSkipFirst;
+    CGImageRef tail = CGImageCreate(_width, rows, 8, 32, _width*4, rgb, layout, source, NULL,
+                                    true, kCGRenderingIntentDefault);
+    CGContextRef thumb = CGBitmapContextCreate(NULL, width, height, 8, 0, rgb, layout);
+    CGImageRef result = NULL;
+    if (tail && thumb) {
+        CGContextSetInterpolationQuality(thumb, kCGInterpolationLow);
+        CGContextDrawImage(thumb, CGRectMake(0, 0, width, height), tail);
+        result = CGBitmapContextCreateImage(thumb);
+    }
+    CGContextRelease(thumb);
+    CGImageRelease(tail);
+    CGColorSpaceRelease(rgb);
+    CGDataProviderRelease(source);
+    return result;
 }
 
 - (CGImageRef)takeImage {
