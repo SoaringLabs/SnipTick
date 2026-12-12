@@ -68,6 +68,10 @@ type snipTick struct {
 var app snipTick
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == ocrWorkerArg {
+		runOCRWorker()
+		return
+	}
 	if len(os.Args) == 5 && os.Args[1] == "--install-staged-update" {
 		if err := finishStagedUpdate(os.Args[2], os.Args[3], os.Args[4]); err != nil {
 			log.Printf("finish update: %v", err)
@@ -264,6 +268,7 @@ func (a *snipTick) beginCapture(fromShortcut bool, mode C.SNPSelectionMode) {
 	cancelAllRedactionScans()
 	a.prepareRedactionAI()
 	a.capturing = true
+	a.recent.stopOCRTimer()
 	C.SNPHideLargePreview()
 	if len(a.previews.items) > 0 {
 		a.previews.resumeCountdowns(a, time.Now())
@@ -328,7 +333,7 @@ func (a *snipTick) stopRecording() {
 }
 
 func (a *snipTick) result(png, thumbPixels []byte, thumbW, thumbH, width, height int, display uint, clipboard clipboardResult, message string) {
-	a.capturing = false
+	a.finishCapture()
 	if message != "" {
 		log.Print("capture: ", message)
 		a.status = localized("Couldn’t take a screenshot. Try again.")
@@ -340,10 +345,8 @@ func (a *snipTick) result(png, thumbPixels []byte, thumbW, thumbH, width, height
 	if a.prefs.CaptureSound {
 		C.SNPPlayCaptureSound()
 	}
-	if len(png) > 0 && width > 0 && height > 0 {
-		a.recordRecentCapture(png, thumbPixels, thumbW, thumbH, width, height)
-	}
-	a.previews.add(a, png, thumbPixels, thumbW, thumbH, width, height, display, clipboard)
+	shared := a.recordRecentCapture(png, thumbPixels, thumbW, thumbH, width, height)
+	a.previews.add(a, png, thumbPixels, thumbW, thumbH, width, height, display, clipboard, shared)
 }
 
 type clipboardResult = C.SNPClipboardResult
@@ -410,14 +413,14 @@ func SNPShortcutRecordInvalid() {
 
 //export SNPSelectionCancelled
 func SNPSelectionCancelled() {
-	app.capturing = false
+	app.finishCapture()
 	app.cancelRedactionAIPreparation()
 	app.previews.syncWindow(&app)
 }
 
 //export SNPSelectionCompletedForText
 func SNPSelectionCompletedForText() {
-	app.capturing = false
+	app.finishCapture()
 	app.cancelRedactionAIPreparation()
 }
 

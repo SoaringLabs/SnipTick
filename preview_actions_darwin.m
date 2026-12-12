@@ -59,8 +59,15 @@ static NSString *RecognizeScreenshotText(VNImageRequestHandler *handler) {
 }
 
 NSString *SNPRecognizeScreenshotImage(CGImageRef image) {
-    VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:image options:@{}];
-    return RecognizeScreenshotText(handler);
+    size_t length = 0;
+    void *png = SNPCopyOCRPNG((uintptr_t)image, &length);
+    if (!png) return nil;
+    char *text = SNPWorkerRecognizeSelection(png, length);
+    free(png);
+    if (!text) return nil;
+    NSString *result = [NSString stringWithUTF8String:text];
+    free(text);
+    return result;
 }
 
 char *SNPCopyRecognizedScreenshotText(const void *bytes, size_t size) {
@@ -70,6 +77,26 @@ char *SNPCopyRecognizedScreenshotText(const void *bytes, size_t size) {
         VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithData:png options:@{}];
         NSString *text = RecognizeScreenshotText(handler);
         return text ? strdup(text.UTF8String) : NULL;
+    }
+}
+
+char *SNPCopyRecognizedRecentScreenshotText(const char *path) {
+    @autoreleasepool {
+        NSURL *file = [NSURL fileURLWithFileSystemRepresentation:path isDirectory:NO relativeToURL:nil];
+        dispatch_semaphore_t done = dispatch_semaphore_create(0);
+        __block char *result = NULL;
+        dispatch_block_t recognize = dispatch_block_create_with_qos_class(DISPATCH_BLOCK_ENFORCE_QOS_CLASS,
+            QOS_CLASS_UTILITY, 0, ^{
+                @autoreleasepool {
+                    VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithURL:file options:@{}];
+                    NSString *text = RecognizeScreenshotText(handler);
+                    if (text) result = strdup(text.UTF8String);
+                }
+                dispatch_semaphore_signal(done);
+            });
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), recognize);
+        dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+        return result;
     }
 }
 

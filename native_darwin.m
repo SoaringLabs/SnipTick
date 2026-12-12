@@ -1881,6 +1881,44 @@ static NSData *PNGData(CGImageRef image) {
     return fast ?: ImageIOPNGData(image);
 }
 
+void *SNPCopyOCRPNG(uintptr_t imagePtr, size_t *length) {
+    @autoreleasepool {
+        NSData *png = PNGData((CGImageRef)imagePtr);
+        if (!png.length) return NULL;
+        void *result = malloc(png.length);
+        if (!result) return NULL;
+        memcpy(result, png.bytes, png.length);
+        *length = png.length;
+        return result;
+    }
+}
+
+void *SNPCopyLocalRedactionRectsFromPNG(const void *bytes, size_t len, size_t *outCount, bool *outFailed) {
+    if (outCount) *outCount = 0;
+    if (outFailed) *outFailed = false;
+    if (!bytes || len == 0) {
+        if (outFailed) *outFailed = true;
+        return NULL;
+    }
+    @autoreleasepool {
+        NSData *sourceData = [NSData dataWithBytesNoCopy:(void *)bytes length:len freeWhenDone:NO];
+        CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)sourceData, NULL);
+        if (!source) {
+            if (outFailed) *outFailed = true;
+            return NULL;
+        }
+        CGImageRef img = CGImageSourceCreateImageAtIndex(source, 0, NULL);
+        CFRelease(source);
+        if (!img) {
+            if (outFailed) *outFailed = true;
+            return NULL;
+        }
+        SNPRedactionRect *rects = SNPCopyLocalRedactionRects((uintptr_t)img, outCount, outFailed);
+        CGImageRelease(img);
+        return rects;
+    }
+}
+
 static BOOL DrawMarkupOutline(CGContextRef context, CGColorSpaceRef sRGB, CGSize imageSize,
                               CGFloat pixelsPerPoint, SNPMarkupOutline *outline) {
     if (!isfinite(outline.strokeWidth) || outline.strokeWidth <= 0) return NO;
@@ -2090,32 +2128,6 @@ void *SNPCopyComposedPNG(const void *bytes, size_t len,
 
 void *SNPCopyMarkedPNG(const void *bytes, size_t len, const SNPMarkupTestOutline *outlines, size_t count, int *outLen) {
     return SNPCopyComposedPNG(bytes, len, outlines, count, NULL, 0, outLen);
-}
-
-void *SNPCopyLocalRedactionRectsFromPNG(const void *bytes, size_t len, size_t *outCount, bool *outFailed) {
-    if (outCount) *outCount = 0;
-    if (outFailed) *outFailed = false;
-    if (!bytes || len == 0) {
-        if (outFailed) *outFailed = true;
-        return NULL;
-    }
-    @autoreleasepool {
-        NSData *sourceData = [NSData dataWithBytesNoCopy:(void *)bytes length:len freeWhenDone:NO];
-        CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)sourceData, NULL);
-        if (!source) {
-            if (outFailed) *outFailed = true;
-            return NULL;
-        }
-        CGImageRef img = CGImageSourceCreateImageAtIndex(source, 0, NULL);
-        CFRelease(source);
-        if (!img) {
-            if (outFailed) *outFailed = true;
-            return NULL;
-        }
-        SNPRedactionRect *rects = SNPCopyLocalRedactionRects((uintptr_t)img, outCount, outFailed);
-        CGImageRelease(img);
-        return rects;
-    }
 }
 
 void *SNPCopyTestCloudPNGFromPNG(const void *bytes, size_t len, size_t *outLen) {

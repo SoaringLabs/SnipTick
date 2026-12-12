@@ -190,6 +190,7 @@ func paletteForPreview(dark bool) previewPalette {
 }
 
 type previewItem struct {
+	ocr                        *captureOCR
 	id                         uint64
 	png                        []byte
 	bitmap                     *ui.Bitmap
@@ -241,7 +242,7 @@ func bitmapFromPremultipliedRGBA(pixels []byte, width, height int) *ui.Bitmap {
 	})
 }
 
-func (s *previewStack) add(a *snipTick, png, thumbPixels []byte, thumbW, thumbH, width, height int, display uint, clipboard clipboardResult) {
+func (s *previewStack) add(a *snipTick, png, thumbPixels []byte, thumbW, thumbH, width, height int, display uint, clipboard clipboardResult, shared *captureOCR) {
 	now := time.Now()
 	s.nextID++
 	dimensions := fmt.Sprintf("%d × %d", width, height)
@@ -250,6 +251,7 @@ func (s *previewStack) add(a *snipTick, png, thumbPixels []byte, thumbW, thumbH,
 		meta = fmt.Sprintf("%s · %s", dimensions, formatByteSize(len(png)))
 	}
 	item := &previewItem{
+		ocr:        shared,
 		id:         s.nextID,
 		png:        png,
 		bitmap:     bitmapFromPremultipliedRGBA(thumbPixels, thumbW, thumbH),
