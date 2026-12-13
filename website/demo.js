@@ -59,6 +59,91 @@ let markupTool = 'text';
 let selection = { ...defaultSel };
 let drag = null;
 
+const scrollFrame = document.getElementById('scroll-frame');
+const scrollCaptions = document.querySelectorAll('[data-scroll-caption]');
+const scrollPreview = document.getElementById('scroll-preview');
+const stitched = document.getElementById('stitched');
+const scrollActions = document.getElementById('scroll-actions');
+const scrollFinish = document.getElementById('scroll-finish');
+const scrollReset = document.getElementById('scroll-reset');
+const resetLabel = scrollReset.textContent;
+const scrollStart = document.getElementById('cap-scroll');
+let capturedHeight = 0;
+let finished = false;
+
+function captureHint() {
+  if (captureMode === 'scroll') return finished ? copy.scrollDone : copy.scrollHint;
+  return captureMode === 'window' ? copy.windowHint : copy.captureHint;
+}
+
+// Measure the furthest exposed row in the sample SVG, independent of viewport scale.
+function updateStitch() {
+  if (captureMode !== 'scroll' || finished || !scrollFrame.clientHeight) return;
+  const { clientHeight, clientWidth } = scrollFrame;
+  // Crop the sample horizontally for tall selections so there is always room to scroll.
+  const width = Math.min(640, Math.max(1, Math.round(1280 * clientWidth / clientHeight)));
+  const bounds = [(640 - width) / 2, 0, width].join(' ');
+  const source = scrollFrame.firstElementChild;
+  if (source.getAttribute('viewBox') !== bounds + ' 1920') {
+    source.setAttribute('viewBox', bounds + ' 1920');
+    // Keep captions inside the cropped artwork on portrait screens.
+    for (const caption of scrollCaptions) {
+      const y = caption.dataset.scrollCaption;
+      caption.setAttribute('transform', `translate(320 ${y}) scale(${width / 640}) translate(-320 -${y})`);
+    }
+  }
+  const { scrollTop, scrollHeight } = scrollFrame;
+  const bottom = Math.min(1, (scrollTop + clientHeight) / scrollHeight);
+  capturedHeight = Math.max(capturedHeight, Math.round(1920 * bottom));
+  stitched.setAttribute('viewBox', bounds + ' ' + capturedHeight);
+  stitched.style.aspectRatio = width + ' / ' + capturedHeight;
+  capBadge.textContent = Math.round(selection.w * 1280) + ' × ' +
+    Math.round(selection.h * 720 * capturedHeight / 1920 * scrollHeight / clientHeight);
+  if (scrollTop > 0) scrollFinish.disabled = false;
+}
+
+function finishScroll() {
+  if (scrollFinish.disabled || captureMode !== 'scroll') return;
+  updateStitch();
+  finished = true;
+  capStage.hidden = true;
+  scrollPreview.classList.add('is-result');
+  scrollFinish.hidden = true;
+  scrollReset.textContent = copy.retryScroll;
+  statusEl.textContent = copy.scrollDone;
+  scrollReset.focus({ preventScroll: true });
+  scrollPreview.scrollIntoView({ block: 'nearest' });
+}
+
+scrollFrame.addEventListener('scroll', updateStitch);
+if (typeof ResizeObserver !== 'undefined') new ResizeObserver(updateStitch).observe(scrollFrame);
+scrollFinish.addEventListener('click', finishScroll);
+scrollStart.addEventListener('click', () => setCaptureMode('scroll'));
+scrollReset.addEventListener('click', () => {
+  setCaptureMode('region');
+  capStage.focus({ preventScroll: true });
+});
+
+const search = document.getElementById('recent-search');
+const clearSearch = document.getElementById('recent-clear');
+const noResults = document.getElementById('recent-empty');
+const rows = [...document.querySelectorAll('.recent-row')];
+function filterRecents() {
+  const query = search.value.trim().toLowerCase();
+  for (const row of rows) {
+    const text = row.querySelector('svg text').textContent;
+    row.hidden = !text.toLowerCase().includes(query);
+  }
+  clearSearch.hidden = !search.value;
+  noResults.hidden = rows.some(row => !row.hidden);
+}
+search.addEventListener('input', filterRecents);
+clearSearch.addEventListener('click', () => {
+  search.value = '';
+  filterRecents();
+  search.focus();
+});
+
 function updateSelectionBox() {
   const s = captureMode === 'window' ? windowSel : selection;
   capBox.style.left = `${s.x * 100}%`;
@@ -71,8 +156,14 @@ function updateSelectionBox() {
   capBadge.textContent = `${w} × ${h}`;
 
   if (capToolbarWrap) {
-    const rightPct = Math.min(44, Math.max(2, (1 - (s.x + s.w)) * 100));
-    capToolbarWrap.style.right = `${rightPct.toFixed(2)}%`;
+    const rightPct = Math.max(2, (1 - (s.x + s.w)) * 100);
+    const above = s.y + s.h > 0.85 && s.y > 0.17;
+    capBadge.style.top = s.y < 0.1 || (above && s.y < 0.25) ? '7px' : '-28px';
+    capBadge.style.left = s.x > 0.58 ? 'auto' : '0';
+    capBadge.style.right = s.x > 0.58 ? '0' : 'auto';
+    capToolbarWrap.style.top = above ? '8px' : 'auto';
+    capToolbarWrap.style.bottom = above ? 'auto' : '14px';
+    capToolbarWrap.style.setProperty?.('--toolbar-right', `${rightPct.toFixed(2)}%`);
   }
 }
 
@@ -95,6 +186,7 @@ function setMarkupTool(next) {
 }
 
 function setStep(next) {
+  drag = null;
   activeStep = next;
   for (const t of tabs) {
     t.setAttribute('aria-selected', String(t.dataset.step === next));
@@ -105,9 +197,10 @@ function setStep(next) {
   cmodeGroup.hidden = next !== 'capture';
 
   if (next === 'capture') {
-    statusEl.textContent = captureMode === 'window' ? copy.windowHint : copy.captureHint;
+    statusEl.textContent = captureHint();
     shortcutEl.textContent = copy.shortcutCapture;
     updateSelectionBox();
+    updateStitch();
   } else if (next === 'markup') {
     statusEl.textContent = markupTool === 'text' ? copy.markupTextHint : copy.markupHint;
     shortcutEl.textContent = copy.shortcutMarkup;
@@ -132,15 +225,32 @@ function setStep(next) {
 }
 
 function setCaptureMode(next) {
+  drag = null;
   captureMode = next;
+  finished = false;
+  capturedHeight = 0;
+  const scrolling = next === 'scroll';
+  capStage.hidden = false;
+  capStage.tabIndex = scrolling ? -1 : 0;
+  scrollFrame.hidden = scrollPreview.hidden = scrollActions.hidden = !scrolling;
+  scrollPreview.classList.remove('is-result');
+  scrollFinish.disabled = true;
+  scrollFinish.hidden = false;
+  scrollReset.textContent = resetLabel;
+  capToolbarWrap.hidden = scrolling;
+  scrollStart.hidden = next !== 'region';
   capStage.dataset.mode = next;
-  capStage.setAttribute('aria-label', next === 'window' ? copy.windowAria : copy.regionAria);
+  capStage.setAttribute('aria-label', scrolling ? copy.scrollLabel : next === 'window' ? copy.windowAria : copy.regionAria);
   for (const b of cmodeBtns) {
     b.setAttribute('aria-pressed', String(b.dataset.cmode === next));
   }
-  if (next === 'region') selection = { ...defaultSel };
   updateSelectionBox();
-  statusEl.textContent = next === 'window' ? copy.windowHint : copy.captureHint;
+  statusEl.textContent = captureHint();
+  if (scrolling) {
+    scrollFrame.scrollTop = 0;
+    updateStitch();
+    scrollFrame.focus({ preventScroll: true });
+  }
 }
 
 function confirmCapture() {
@@ -178,28 +288,48 @@ for (const jumper of document.querySelectorAll('[data-jump]')) {
 }
 
 // Interactive drag-to-select on Panel 01
+const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+function moveSelection(s, dx, dy) {
+  return { ...s, x: clamp(s.x + dx, 0, 1 - s.w), y: clamp(s.y + dy, 0, 1 - s.h) };
+}
+
+function resizeSelection(s, edge, dx, dy) {
+  const left = edge.includes('w') ? clamp(s.x + dx, 0, s.x + s.w - 0.1) : s.x;
+  const top = edge.includes('n') ? clamp(s.y + dy, 0, s.y + s.h - 0.1) : s.y;
+  const right = edge.includes('e') ? clamp(s.x + s.w + dx, left + 0.1, 1) : s.x + s.w;
+  const bottom = edge.includes('s') ? clamp(s.y + s.h + dy, top + 0.1, 1) : s.y + s.h;
+  return { x: left, y: top, w: right - left, h: bottom - top };
+}
+
 capStage.addEventListener('pointerdown', (event) => {
   if (event.target.closest('.cap-toolbar-wrap')) return;
   if (captureMode !== 'region' || !event.isPrimary || event.button !== 0) return;
   const rect = capStage.getBoundingClientRect();
   drag = {
-    id: event.pointerId,
-    rect,
-    sx: Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width)),
-    sy: Math.min(1, Math.max(0, (event.clientY - rect.top) / rect.height)),
+    id: event.pointerId, rect, initial: selection,
+    action: event.target.dataset.edge || (capBox.contains(event.target) ? 'move' : 'draw'),
+    sx: clamp((event.clientX - rect.left) / rect.width, 0, 1),
+    sy: clamp((event.clientY - rect.top) / rect.height, 0, 1),
   };
   capStage.focus({ preventScroll: true });
-  try { capStage.setPointerCapture(event.pointerId); } catch {}
+  capStage.setPointerCapture(event.pointerId);
 });
 
 capStage.addEventListener('pointermove', (event) => {
   if (!drag || event.pointerId !== drag.id) return;
-  const x = Math.min(1, Math.max(0, (event.clientX - drag.rect.left) / drag.rect.width));
-  const y = Math.min(1, Math.max(0, (event.clientY - drag.rect.top) / drag.rect.height));
-  const w = Math.abs(x - drag.sx);
-  const h = Math.abs(y - drag.sy);
-  if (w < 0.06 || h < 0.08) return;
-  selection = { x: Math.min(x, drag.sx), y: Math.min(y, drag.sy), w, h };
+  const { initial, action, sx, sy, rect } = drag;
+  const x = clamp((event.clientX - rect.left) / rect.width, 0, 1);
+  const y = clamp((event.clientY - rect.top) / rect.height, 0, 1);
+  if (action === 'move') {
+    selection = moveSelection(initial, x - sx, y - sy);
+  } else if (action === 'draw') {
+    const w = Math.abs(x - sx);
+    const h = Math.abs(y - sy);
+    if (w < 0.1 || h < 0.1) return;
+    selection = { x: Math.min(x, sx), y: Math.min(y, sy), w, h };
+  } else {
+    selection = resizeSelection(initial, action, x - sx, y - sy);
+  }
   updateSelectionBox();
 });
 
@@ -212,13 +342,23 @@ capStage.addEventListener('pointercancel', stopDrag);
 capStage.addEventListener('lostpointercapture', stopDrag);
 
 capStage.addEventListener('keydown', (event) => {
-  if (activeStep !== 'capture') return;
+  if (activeStep !== 'capture' || event.target.closest('button')) return;
+  if (captureMode === 'region' && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
+    event.preventDefault();
+    const dx = (Number(event.key === 'ArrowRight') - Number(event.key === 'ArrowLeft')) / 128;
+    const dy = (Number(event.key === 'ArrowDown') - Number(event.key === 'ArrowUp')) / 72;
+    selection = event.shiftKey ? resizeSelection(selection, 'se', dx, dy) : moveSelection(selection, dx, dy);
+    updateSelectionBox();
+    return;
+  }
   if (event.key === 'Enter') {
     event.preventDefault();
-    confirmCapture();
+    if (captureMode === 'scroll') finishScroll();
+    else confirmCapture();
   } else if (event.key === 'Escape') {
     event.preventDefault();
-    setCaptureMode(captureMode);
+    if (captureMode === 'scroll') scrollReset.click();
+    else capReset.click();
   }
 });
 
@@ -228,6 +368,7 @@ capConfirm.addEventListener('click', (event) => {
 });
 capReset.addEventListener('click', (event) => {
   event.stopPropagation();
+  selection = { ...defaultSel };
   setCaptureMode(captureMode);
 });
 

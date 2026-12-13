@@ -5,6 +5,7 @@ import { locales } from './copy.mjs';
 const site = 'https://sniptick.soaring-labs.com';
 const organization = 'https://github.com/SoaringLabs';
 const repository = organization + '/SnipTick';
+const version = '0.5.1';
 const releaseUrl = repository + '/releases/latest';
 const homebrewCommand = 'brew install --cask soaringlabs/tap/sniptick';
 const file = (path) => new URL(path, import.meta.url);
@@ -92,6 +93,8 @@ function structuredData({ locale, copy }, canonical, isHome) {
         name: 'SnipTick',
         url: site + '/',
         description: copy.description,
+        softwareVersion: version,
+        downloadUrl: releaseUrl,
         applicationCategory: 'UtilitiesApplication',
         operatingSystem: 'macOS 13.0 or later',
         processorRequirements: 'Apple silicon or Intel',
@@ -146,6 +149,7 @@ for (const { template, isHome, pages } of routeGroups) {
       homePath: locale.path,
       guidePath: locale.path + 'guide/',
       shareUrl: site + '/assets/share-' + locale.shareImage + '.jpg',
+      version,
       releaseUrl,
       homebrewCommand,
       stylesheetPath,
