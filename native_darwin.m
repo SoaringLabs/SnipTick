@@ -196,7 +196,6 @@ static NSColor *SelectionAccent(NSAppearance *appearance) {
 @interface SNPSelectionView : NSView
 @property BOOL dragging;
 @property BOOL moving;
-@property(nonatomic) BOOL showsModeGuide;
 @property(nonatomic) BOOL showsWindowSizeBadge;
 @property(nonatomic) CGSize windowPixelSizeOverride;
 @property CGPoint anchor;
@@ -207,12 +206,6 @@ static NSColor *SelectionAccent(NSAppearance *appearance) {
 - (void)updateOverlay;
 - (void)refreshBadgeAppearance;
 - (void)setFrozenImage:(id)image;
-@end
-
-@interface SNPSelectionBadgeView : NSView
-@property (nonatomic, strong) NSAttributedString *title;
-@property (nonatomic, strong) NSAttributedString *detail;
-- (CGFloat)preferredWidth;
 @end
 
 @interface SNPSelectionPanel : NSPanel
@@ -233,72 +226,6 @@ static void ObserveMenuShortcuts(void);
 static void FreezeSelection(SNPSelectionMode mode, NSArray<NSScreen *> *screens, NSArray<NSDictionary *> *windows,
                             NSArray<NSDictionary *> *menus, BOOL preserveMenus);
 
-static NSDictionary *GuideTitleAttributes(void) {
-    static NSDictionary *attrs;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        attrs = @{
-            NSFontAttributeName: [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold],
-            NSForegroundColorAttributeName: NSColor.whiteColor
-        };
-    });
-    return attrs;
-}
-
-static NSDictionary *GuideDetailAttributes(void) {
-    static NSDictionary *attrs;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        attrs = @{
-            NSFontAttributeName: [NSFont systemFontOfSize:11],
-            NSForegroundColorAttributeName: [NSColor colorWithWhite:0.88 alpha:1]
-        };
-    });
-    return attrs;
-}
-
-@implementation SNPSelectionBadgeView {
-    NSSize _titleSize;
-    NSSize _detailSize;
-    CGFloat _preferredWidth;
-}
-
-- (BOOL)isFlipped { return YES; }
-
-- (void)recomputeMetrics {
-    _preferredWidth = _detail ? MAX(234, ceil(_detailSize.width) + 24) : ceil(_titleSize.width) + 16;
-}
-
-- (void)setTitle:(NSAttributedString *)title {
-    _title = title;
-    _titleSize = title ? title.size : NSZeroSize;
-    [self recomputeMetrics];
-}
-
-- (void)setDetail:(NSAttributedString *)detail {
-    _detail = detail;
-    _detailSize = detail ? detail.size : NSZeroSize;
-    [self recomputeMetrics];
-}
-
-- (CGFloat)preferredWidth {
-    return _preferredWidth;
-}
-
-- (void)drawRect:(NSRect)dirtyRect {
-    BOOL guide = _detail != nil;
-    CGFloat radius = guide ? 9 : 6;
-    [[NSColor colorWithWhite:0.09 alpha:(guide ? 0.94 : 0.92)] setFill];
-    [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:radius yRadius:radius] fill];
-    if (guide) {
-        [_title drawAtPoint:NSMakePoint(round(NSMidX(self.bounds) - _titleSize.width / 2), 7)];
-        [_detail drawAtPoint:NSMakePoint(round(NSMidX(self.bounds) - _detailSize.width / 2), 27)];
-    } else {
-        [_title drawAtPoint:NSMakePoint(8, (NSHeight(self.bounds) - _titleSize.height) / 2)];
-    }
-}
-@end
-
 @implementation SNPSelectionView {
     CALayer *_frozenBackground;
     NSView *_overlay;
@@ -307,9 +234,7 @@ static NSDictionary *GuideDetailAttributes(void) {
     CALayer *_shadowOutline;
     CALayer *_accentOutline;
     SNPRegionHandlesLayer *_regionHandles;
-    SNPSelectionBadgeView *_guideBadge;
     SNPSelectionSizeBadgeView *_sizeBadge;
-    SNPSelectionMode _guideMode;
     CGColorRef _accentColor;
     CGColorRef _tintColor;
     CGSize _frozenPixelSize;
@@ -323,7 +248,7 @@ static NSDictionary *GuideDetailAttributes(void) {
     _frozenBackground.contentsGravity = kCAGravityResize;
     [self.layer addSublayer:_frozenBackground];
 
-    // Keep the full-screen surfaces in the compositor. Only the small badges draw pixels.
+    // Keep the full-screen surfaces in the compositor. Only the size badge draws pixels.
     _overlay = [[NSView alloc] initWithFrame:self.bounds];
     _overlay.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     CALayer *overlayLayer = [CALayer layer];
@@ -348,8 +273,6 @@ static NSDictionary *GuideDetailAttributes(void) {
     _regionHandles = [SNPRegionHandlesLayer layer];
     [overlayLayer addSublayer:_regionHandles];
 
-    _guideBadge = [[SNPSelectionBadgeView alloc] initWithFrame:NSZeroRect];
-    [self addSubview:_guideBadge];
     _sizeBadge = [[SNPSelectionSizeBadgeView alloc] initWithFrame:NSZeroRect];
     _sizeBadge.hidden = YES;
     [self addSubview:_sizeBadge];
@@ -384,11 +307,6 @@ static NSDictionary *GuideDetailAttributes(void) {
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
 - (NSView *)hitTest:(NSPoint)point { return [super hitTest:point] ? self : nil; }
 
-- (void)setShowsModeGuide:(BOOL)showsModeGuide {
-    _showsModeGuide = showsModeGuide;
-    if (showsModeGuide) _guideBadge.needsDisplay = YES;
-}
-
 - (void)setFrozenImage:(id)image {
     if (image) {
         CGImageRef cgImage = (__bridge CGImageRef)image;
@@ -412,12 +330,12 @@ static NSDictionary *GuideDetailAttributes(void) {
 
 - (void)setFrameSize:(NSSize)newSize {
     [super setFrameSize:newSize];
-    if (_guideBadge) [self updateOverlay];
+    if (_sizeBadge) [self updateOverlay];
 }
 
 - (void)viewDidChangeEffectiveAppearance {
     [super viewDidChangeEffectiveAppearance];
-    if (_guideBadge) {
+    if (_sizeBadge) {
         [self refreshAccentColors];
         [_sizeBadge refreshAppearance];
         [self updateOverlay];
@@ -481,36 +399,6 @@ static NSDictionary *GuideDetailAttributes(void) {
                                     scale:(self.window ? self.window.backingScaleFactor : 1.0)];
 
     NSRect bounds = self.bounds;
-    BOOL showGuide = self.showsModeGuide && !self.dragging;
-    _guideBadge.hidden = !showGuide;
-    if (showGuide) {
-        if (!_guideBadge.title || _guideMode != selectionMode) {
-            _guideMode = selectionMode;
-            NSString *title;
-            NSString *detail;
-            switch (selectionMode) {
-                case SNPSelectionModeAutomatic:
-                    title = SNPLocalized(@"Screenshot");
-                    detail = SNPLocalized(@"Click a window · Drag to select an area · Esc to cancel");
-                    break;
-                case SNPSelectionModeWindow:
-                    title = SNPLocalized(@"Window Screenshot");
-                    detail = SNPLocalized(@"Click a window · Space to switch modes · Esc to cancel");
-                    break;
-                case SNPSelectionModeRegion:
-                    title = SNPLocalized(@"Area Screenshot");
-                    detail = SNPLocalized(@"Drag to select an area · Space to switch modes · Esc to cancel");
-                    break;
-            }
-            _guideBadge.title = [[NSAttributedString alloc] initWithString:title attributes:GuideTitleAttributes()];
-            _guideBadge.detail = [[NSAttributedString alloc] initWithString:detail attributes:GuideDetailAttributes()];
-            _guideBadge.needsDisplay = YES;
-        }
-        CGFloat width = _guideBadge.preferredWidth;
-        NSRect guideFrame = NSMakeRect(round(NSMidX(bounds) - width / 2), NSMinY(bounds) + 56, width, 48);
-        if (!NSEqualRects(_guideBadge.frame, guideFrame)) _guideBadge.frame = guideFrame;
-    }
-
     BOOL showSize = hasSelection && (!windowMode || self.showsWindowSizeBadge);
     NSInteger pixelWidth = 0;
     NSInteger pixelHeight = 0;
@@ -542,13 +430,8 @@ static NSDictionary *GuideDetailAttributes(void) {
                                             CGRectGetHeight(vf));
             }
         }
-        CGRect avoidRects[1];
-        NSUInteger avoidCount = 0;
-        if (showGuide && !CGRectIsEmpty(_guideBadge.frame)) {
-            avoidRects[avoidCount++] = _guideBadge.frame;
-        }
         CGRect sizeFrame = SNPComputeSizeBadgeFrame(bounds, visibleFlipped, self.selection,
-                                                    badgeSize, avoidRects, avoidCount, NULL);
+                                                    badgeSize, NULL, 0, NULL);
         if (CGRectIsEmpty(sizeFrame)) {
             _sizeBadge.hidden = YES;
         } else {
@@ -1053,7 +936,6 @@ static void ShowSelection(SNPSelectionMode mode) {
         [view setFrozenImage:selectionSnapshot.displays[display]];
         view.dragging = NO;
         view.moving = NO;
-        view.showsModeGuide = panel == active;
         view.showsWindowSizeBadge = NO;
         view.windowPixelSizeOverride = CGSizeZero;
         [view refreshBadgeAppearance];
