@@ -211,7 +211,17 @@ static NSColor *ScrollWarning(NSAppearance *appearance) {
 }
 @end
 
+// Match dsPopoverTransition. Reduced motion keeps only the short linear fade.
+static void ConfigurePreviewMotion(NSAnimationContext *context, BOOL opening, BOOL reduced) {
+    context.duration = reduced ? 0.09 : (opening ? 0.15 : 0.11);
+    context.timingFunction = reduced ? [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear]
+        : opening ? [CAMediaTimingFunction functionWithControlPoints:0.2 :0.85 :0.3 :1]
+                  : [CAMediaTimingFunction functionWithControlPoints:0.32 :0 :0.67 :0];
+}
+
 @interface SNPScrollOverlay : NSView
+- (void)presentPreview:(BOOL)visible;
+- (void)animatePreviewTransform:(BOOL)opening context:(NSAnimationContext *)context;
 @property (nonatomic, readonly) SNPMarkupFloatingSurfaceView *strip;
 @property (nonatomic, readonly) SNPScrollMap *map;
 @property (nonatomic, readonly) BOOL previewAvailable;
@@ -228,7 +238,7 @@ static NSColor *ScrollWarning(NSAppearance *appearance) {
     NSView *_outline;
     SNPScrollLabel *_badge, *_cue;
     NSImageView *_wheel;
-    BOOL _started;
+    BOOL _started, _previewExpanded;
 }
 - (BOOL)isFlipped { return YES; }
 
@@ -267,6 +277,8 @@ static NSColor *ScrollWarning(NSAppearance *appearance) {
         : 0;
     _strip = [[SNPMarkupFloatingSurfaceView alloc] initWithFrame:preview];
     _strip.hidden = inside || !_previewAvailable;
+    _previewExpanded = !_strip.hidden;
+    _strip.alphaValue = 0; // Wait for the first thumbnail, never flash an empty surface.
     _map = [[SNPScrollMap alloc] initWithFrame:_strip.bounds];
     _map.translatesAutoresizingMaskIntoConstraints = NO;
     _map.viewportHeight = _previewAvailable ? MAX(6, round(_previewPaperWidth * pixels.height / pixels.width)) : 0;
@@ -287,6 +299,43 @@ static NSColor *ScrollWarning(NSAppearance *appearance) {
         [self addSubview:item];
     }
     return self;
+}
+
+- (void)animatePreviewTransform:(BOOL)opening context:(NSAnimationContext *)context {
+    CALayer *layer = _strip.layer;
+    NSString *key = @"SnipTick.ScrollPreview";
+    if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+        [layer removeAnimationForKey:key];
+        return;
+    }
+    CGFloat scale = opening ? 0.96 : 0.97;
+    CATransform3D compact = CATransform3DMakeScale(scale, scale, 1);
+    compact.m42 = opening ? -4 : -3;
+    CATransform3D start = opening ? compact : CATransform3DIdentity;
+    if ([layer animationForKey:key] && layer.presentationLayer) start = layer.presentationLayer.transform;
+    CABasicAnimation *motion = [CABasicAnimation animationWithKeyPath:@"transform"];
+    motion.fromValue = [NSValue valueWithCATransform3D:start];
+    motion.toValue = [NSValue valueWithCATransform3D:opening ? CATransform3DIdentity : compact];
+    motion.duration = context.duration;
+    motion.timingFunction = context.timingFunction;
+    [layer addAnimation:motion forKey:key];
+}
+
+- (void)presentPreview:(BOOL)visible {
+    _previewExpanded = visible;
+    if (visible) _strip.hidden = NO;
+    if (!_map.thumbnail) {
+        _strip.hidden = !visible;
+        return;
+    }
+    [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
+        ConfigurePreviewMotion(context, visible, NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion);
+        [self animatePreviewTransform:visible context:context];
+        self->_strip.animator.alphaValue = visible ? 1 : 0;
+    } completionHandler:^{
+        // A second click can reverse the fade before this completion runs.
+        if (!self->_previewExpanded) self->_strip.hidden = YES;
+    }];
 }
 
 - (void)showResult:(SNPScrollResult)result height:(size_t)height formatted:(NSString *)formatted capacity:(CGFloat)capacity {
@@ -310,7 +359,7 @@ static NSColor *ScrollWarning(NSAppearance *appearance) {
     NSSize size = [_badge update:badge symbol:warning ? @"exclamationmark.triangle.fill" : @"circle.fill"
                          color:warning ? accent : NSColor.systemGreenColor warning:warning];
     CGRect avoid[] = {_controls, _strip.frame};
-    _badge.frame = SNPComputeSizeBadgeFrame(self.bounds, _visible, _region, size, avoid, _strip.hidden ? 1 : 2, NULL);
+    _badge.frame = SNPComputeSizeBadgeFrame(self.bounds, _visible, _region, size, avoid, _previewExpanded ? 2 : 1, NULL);
     _badge.hidden = NSIsEmptyRect(_badge.frame);
 
     BOOL began = !_started && height > _pixels.height;
@@ -336,13 +385,13 @@ static NSColor *ScrollWarning(NSAppearance *appearance) {
     if (NSIntersectsRect(target, _controls)) target.origin.y = NSMinY(_controls) - hintSize.height - 8;
     if (NSIntersectsRect(target, _badge.frame)) target.origin.y = NSMaxY(_badge.frame) + 8;
     _cue.hidden = !NSContainsRect(area, target) || NSIntersectsRect(target, _controls) ||
-                  (!_strip.hidden && NSIntersectsRect(target, _strip.frame));
+                  (_previewExpanded && NSIntersectsRect(target, _strip.frame));
     _cue.frame = target;
     if (!lost && !_cue.hidden && NSHeight(area) >= 120) {
         _wheel.frame = NSMakeRect(NSMaxX(area) - 32, round(NSMidY(area) - 13), 18, 26);
         _wheel.contentTintColor = accent;
         _wheel.hidden = NSIntersectsRect(_wheel.frame, _controls) ||
-            (!_strip.hidden && NSIntersectsRect(_wheel.frame, _strip.frame));
+            (_previewExpanded && NSIntersectsRect(_wheel.frame, _strip.frame));
     }
 }
 @end
@@ -358,7 +407,7 @@ static NSColor *ScrollWarning(NSAppearance *appearance) {
     // Fixed before the stream starts. Preview work uses the same queue as stitching.
     size_t _previewWidth;
     size_t _previewRows;
-    BOOL _previewScheduled;
+    BOOL _previewScheduled, _hasSampledPreview;
     SCStream *_stream;
     dispatch_queue_t _samples;
     SNPScrollStitcher *_stitcher;
@@ -396,7 +445,6 @@ static NSColor *ScrollWarning(NSAppearance *appearance) {
     _toolbar.surfaceBackdropView.frame = (NSRect){pos, size};
     [_overlay addSubview:_toolbar.surfaceBackdropView];
     [_toolbar.surfaceBackdropView layoutSubtreeIfNeeded];
-    [_border orderFrontRegardless];
     // Match the selection editor on additional displays without consuming mouse events.
     _otherShades = [NSMutableArray array];
     for (NSScreen *other in NSScreen.screens) {
@@ -405,7 +453,6 @@ static NSColor *ScrollWarning(NSAppearance *appearance) {
         shade.ignoresMouseEvents = YES;
         shade.backgroundColor = SNPSelectionShadeColor();
         [_otherShades addObject:shade];
-        [shade orderFrontRegardless];
     }
 
     NSRect toolbarScreen = NSMakeRect(NSMinX(frame) + pos.x, NSMaxY(frame) - pos.y - size.height,
@@ -424,6 +471,11 @@ static NSColor *ScrollWarning(NSAppearance *appearance) {
     self.previewVisible = !_overlay.strip.hidden;
     [_toolbar setPreviewVisible:self.previewVisible];
     [_toolbar showStatus:NSLocalizedString(@"Preparing Screenshot…", nil) height:nil warning:NO];
+    // Prepare both backing stores before ordering any of the live panels.
+    [_border displayIfNeeded];
+    [_controls displayIfNeeded];
+    for (SNPScrollPanel *shade in _otherShades) [shade orderFrontRegardless];
+    [_border orderFrontRegardless];
     [_controls orderFrontRegardless];
     [_controls orderWindow:NSWindowAbove relativeTo:_border.windowNumber];
     [_controls makeKeyWindow];
@@ -445,7 +497,6 @@ static NSColor *ScrollWarning(NSAppearance *appearance) {
         SNPScrollSession *session = weakSelf;
         if (session && !session->_ready) [session end:NO error:ScrollError()];
     });
-    [CATransaction flush];
     [SCShareableContent getShareableContentExcludingDesktopWindows:NO onScreenWindowsOnly:NO
         completionHandler:^(SCShareableContent *content, NSError *error) {
             dispatch_async(dispatch_get_main_queue(), ^{
@@ -508,8 +559,8 @@ static NSColor *ScrollWarning(NSAppearance *appearance) {
 
 - (void)togglePreview:(id)sender {
     if (!_overlay.previewAvailable) return;
-    _overlay.strip.hidden = !_overlay.strip.hidden;
-    self.previewVisible = !_overlay.strip.hidden;
+    self.previewVisible = !self.previewVisible;
+    [_overlay presentPreview:self.previewVisible];
     [_toolbar setPreviewVisible:self.previewVisible];
     if (self.previewVisible) dispatch_async(_samples, ^{ [self schedulePreview]; });
     if (_ready) {
@@ -523,17 +574,20 @@ static NSColor *ScrollWarning(NSAppearance *appearance) {
 - (void)schedulePreview {
     if (!self.previewVisible || !_previewWidth || !_previewRows || _previewScheduled) return;
     _previewScheduled = YES;
-    dispatch_time_t when = dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 8);
+    dispatch_time_t when = _hasSampledPreview ? dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 8) : DISPATCH_TIME_NOW;
     dispatch_after(when, _samples, ^{
         self->_previewScheduled = NO;
         if (self.stopped || !self.previewVisible) return;
         @autoreleasepool {
             CGImageRef image = [self->_stitcher copyPreviewWithWidth:self->_previewWidth maxHeight:self->_previewRows];
             if (!image) return;
+            self->_hasSampledPreview = YES;
             dispatch_async(dispatch_get_main_queue(), ^{
-                if (!self.stopped) {
+                if (!self.stopped && self.previewVisible) {
+                    BOOL first = !self->_overlay.map.thumbnail;
                     self->_overlay.map.thumbnail = [[NSImage alloc] initWithCGImage:image size:NSZeroSize];
                     self->_overlay.map.needsDisplay = YES;
+                    if (first) [self->_overlay presentPreview:YES];
                 }
                 CGImageRelease(image);
             });
@@ -603,12 +657,32 @@ static NSColor *ScrollWarning(NSAppearance *appearance) {
     }
     void (^completion)(CGImageRef, NSError *) = self.completion;
     self.completion = nil;
-    [_controls orderOut:nil];
-    [_border orderOut:nil];
-    for (SNPScrollPanel *shade in _otherShades) [shade orderOut:nil];
-    _otherShades = nil;
     [_stream stopCaptureWithCompletionHandler:nil];
     _stream = nil;
+    _controls.ignoresMouseEvents = YES;
+    void (^dismiss)(void) = ^{
+        [self->_controls orderOut:nil];
+        [self->_border orderOut:nil];
+        for (SNPScrollPanel *shade in self->_otherShades) [shade orderOut:nil];
+        activeScroll = nil;
+        [self completeCapture:finish error:error completion:completion];
+    };
+    if (!_overlay.map.thumbnail || _overlay.strip.hidden || error) {
+        dismiss();
+        return;
+    }
+    // Fade the passive panel as a unit so the preview and its shadow leave together.
+    [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
+        ConfigurePreviewMotion(context, NO, NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion);
+        [self->_overlay animatePreviewTransform:NO context:context];
+        self->_controls.animator.alphaValue = 0;
+        self->_border.animator.alphaValue = 0;
+        for (SNPScrollPanel *shade in self->_otherShades) shade.animator.alphaValue = 0;
+    } completionHandler:dismiss];
+}
+
+- (void)completeCapture:(BOOL)finish error:(NSError *)error
+             completion:(void (^)(CGImageRef, NSError *))completion {
     if (finish) {
         // Finish behind any in-flight frame without blocking the AppKit event loop.
         dispatch_async(_samples, ^{
@@ -621,7 +695,6 @@ static NSColor *ScrollWarning(NSAppearance *appearance) {
     } else {
         completion(NULL, error);
     }
-    activeScroll = nil;
 }
 @end
 
@@ -763,6 +836,26 @@ int SNPTestScrollPresentation(void) {
         CGFloat alpha = [[bitmap colorAtX:point.x y:point.y] alphaComponent];
         if (fabs(alpha - 0.23) > 0.005) return 41;
     }
+    if (overlay.strip.alphaValue != 0) return 42;
+    [overlay presentPreview:NO];
+    if (!overlay.strip.hidden) return 43;
+    [overlay presentPreview:YES];
+    if (overlay.strip.alphaValue != 0) return 44;
+    overlay.map.thumbnail = [[NSImage alloc] initWithSize:NSMakeSize(20, 20)];
+    [overlay presentPreview:YES];
+    [overlay presentPreview:NO];
+    [overlay presentPreview:YES];
+    if (overlay.strip.hidden || overlay.strip.alphaValue != 1) return 45;
+    [NSAnimationContext beginGrouping];
+    NSAnimationContext *motion = NSAnimationContext.currentContext;
+    ConfigurePreviewMotion(motion, YES, NO);
+    BOOL timing = motion.duration == 0.15;
+    ConfigurePreviewMotion(motion, NO, NO);
+    timing &= motion.duration == 0.11;
+    ConfigurePreviewMotion(motion, YES, YES);
+    timing &= motion.duration == 0.09;
+    [NSAnimationContext endGrouping];
+    if (!timing) return 46;
     if (!overlay.previewAvailable || overlay.strip.hidden ||
         overlay.previewPaperWidth != PreviewTargetPaperWidth ||
         overlay.map.viewportHeight != round(PreviewTargetPaperWidth * NSHeight(region) / NSWidth(region))) return 6;

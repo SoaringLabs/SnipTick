@@ -7754,7 +7754,12 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
 
 - (void)scrollCaptureAction:(id)sender {
     if (!_toolbarView.scrollButton.enabled || ![self canAdjustRegion] || _regionDragging) return;
-    [self finishWithAction:SNPMarkupActionScroll outlines:@[] redactions:@[] textAnnotations:@[]];
+    // The completion installs the live shade synchronously. Commit both window
+    // changes together so the unshaded desktop never gets its own frame.
+    [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
+        context.duration = 0;
+        [self finishWithAction:SNPMarkupActionScroll outlines:@[] redactions:@[] textAnnotations:@[]];
+    } completionHandler:nil];
 }
 
 - (void)recognizeTextAction:(id)sender {
@@ -7882,7 +7887,7 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
     _cloudScanning = NO;
 }
 
-- (void)disposeOverlay {
+- (void)disposeOverlayForAction:(SNPMarkupAction)action {
     [self cancelRedactionSession];
     [_canvasView stopWipeAnimation];
     [_canvasView setSourceImage:NULL];
@@ -7936,7 +7941,7 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
     _textStyleStripView = nil;
     _fontSizePopupView = nil;
     _fontPickerView = nil;
-    [CATransaction flush];
+    if (action != SNPMarkupActionScroll) [CATransaction flush];
     [NSCursor.arrowCursor set];
 }
 
@@ -7954,7 +7959,7 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
     SNPMarkupCompletion completion = _completion;
     _completion = nil;
     id snapshot = action == SNPMarkupActionCancel ? nil : (__bridge id)_image;
-    [self disposeOverlay];
+    [self disposeOverlayForAction:action];
     if (activeMarkupController == self) {
         activeMarkupController = nil;
     }
