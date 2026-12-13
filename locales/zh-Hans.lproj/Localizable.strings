@@ -3,7 +3,6 @@
 "Allow %s to record your screen in System Settings. Reopen the app if prompted." = "在系统设置中允许 %s 读取屏幕。授权后如有系统提示，请重新打开应用。";
 "Allowed" = "已授权";
 "Amber" = "琥珀色";
-"Area Screenshot" = "区域截图";
 "Black" = "黑色";
 "Blue" = "蓝色";
 "Cancel" = "取消";
@@ -15,8 +14,6 @@
 "Choose Folder…" = "选择文件夹…";
 "Circle" = "圆形";
 "Circle Style" = "圆形样式";
-"Click a window · Drag to select an area · Esc to cancel" = "点击截取窗口 · 拖动截取区域 · Esc 取消";
-"Click a window · Space to switch modes · Esc to cancel" = "点击窗口 · 空格切换模式 · Esc 取消";
 "Clipboard Write Failed" = "剪贴板写入失败";
 "Close" = "关闭";
 "Copied" = "已复制";
@@ -56,7 +53,6 @@
 "Fit to Window" = "适应窗口";
 "Follow System" = "跟随系统";
 "Green" = "绿色";
-"Drag to select an area · Space to switch modes · Esc to cancel" = "拖动选择区域 · 空格切换模式 · Esc 取消";
 "Try another shortcut" = "请换一个快捷键";
 "Installing…" = "安装中…";
 "Key" = "键";
@@ -145,7 +141,6 @@
 "Visit the SnipTick website" = "访问 SnipTick 官网";
 "Website ↗" = "官网 ↗";
 "White" = "白色";
-"Window Screenshot" = "窗口截图";
 "You’re up to date." = "当前没有可用更新。";
 "Zoom In" = "放大";
 "Zoom Out" = "缩小";
