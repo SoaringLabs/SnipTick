@@ -173,12 +173,39 @@ func TestScrollStitchRejectsUnrelatedFrameWithMovingWidget(t *testing.T) {
 
 func TestScrollStitchStationaryFeedWithPanningMedia(t *testing.T) {
 	const row = scrollWidth * 4
-	doc := scrollDocument(300)
-	frame := bytes.Clone(doc[:scrollHeight*row])
-	copy(frame[60*row:164*row], doc[76*row:180*row])
-	got, _, result := testScrollStitch(append(bytes.Clone(doc[:scrollHeight*row]), frame...), scrollWidth, scrollHeight, row)
-	if result != 1 || !bytes.Equal(got, doc[:scrollHeight*row]) {
-		t.Fatalf("panning video moved stationary feed, result=%d", result)
+	doc := scrollDocument(800)
+	for _, card := range []struct{ top, height int }{{60, 104}, {24, 104}, {112, 104}, {40, 160}, {24, 192}} {
+		var frames []byte
+		for step := 0; step < 5; step++ {
+			frame := bytes.Clone(doc[:scrollHeight*row])
+			start := 300 + step*16
+			copy(frame[card.top*row:(card.top+card.height)*row], doc[start*row:])
+			frames = append(frames, frame...)
+		}
+		got, heights, result := testScrollStitch(frames, scrollWidth, scrollHeight, row)
+		if result != 1 || !bytes.Equal(got, frames[:scrollHeight*row]) {
+			t.Errorf("stationary feed with card %+v: result=%d heights=%v", card, result, heights)
+		}
+	}
+}
+
+func TestScrollStitchBeyondPreviousFrameAndReturn(t *testing.T) {
+	const row = scrollWidth * 4
+	doc := scrollDocument(800)
+	var frames []byte
+	for _, y := range []int{0, 100, 200, 300, 200, 100, 0} {
+		frames = append(frames, doc[y*row:(y+scrollHeight)*row]...)
+	}
+	got, _, result := testScrollStitch(frames, scrollWidth, scrollHeight, row)
+	if result != 2 || !bytes.Equal(got, doc[:540*row]) {
+		t.Fatal("overshoot must preserve the last match")
+	}
+	for _, y := range []int{300, 350} {
+		frames = append(frames, doc[y*row:(y+scrollHeight)*row]...)
+	}
+	got, _, result = testScrollStitch(frames, scrollWidth, scrollHeight, row)
+	if result != 0 || !bytes.Equal(got, doc[:590*row]) {
+		t.Fatal("return to last match did not resume cleanly")
 	}
 }
 

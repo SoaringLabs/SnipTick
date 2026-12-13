@@ -9296,11 +9296,11 @@ int SNPTestTextMarkupInteractions(char *errBuf, size_t errBufSize) {
             NSArray<NSArray *> *statusCases = @[
                 @[@"Preparing Screenshot\u2026", @"", @NO],
                 @[@"Stitching", @"950", @NO],
-                @[@"Scroll back a little", @"1,110", @YES],
+                @[@"Return to last match", @"1,110", @YES],
                 @[@"Length limit reached", @"16,383", @YES],
                 @[@"正在准备截图\u2026", @"", @NO],
                 @[@"正在拼接", @"950", @NO],
-                @[@"请往回滚一点", @"1,110", @YES],
+                @[@"请滚回上次衔接处", @"1,110", @YES],
                 @[@"已达到长度上限", @"16,383", @YES],
             ];
             for (NSArray *item in statusCases) {

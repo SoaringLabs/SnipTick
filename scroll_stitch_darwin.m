@@ -175,6 +175,26 @@ static int ScrollOffset(const RowSignature *last, const RowSignature *next, int 
     if (best < MAX(5, changes/32) || second * 2 >= best) return -1;
     if (offset < 0) return 0;
     if (offset > 2*h/3) return -1;
+
+    // A panning video can cover either or both stationary landmark windows.
+    // Look for detail that stayed put in the moving columns. Ignore edge
+    // chrome and repeated rows that also agree with the proposed scroll.
+    int fixed = 0;
+    for (int b = 0; b < BandCount; b++) {
+        if (!(moving & (1u << b))) continue;
+        int fixedRows = 0;
+        for (int y = h/12; y < h-h/12; y++) {
+            if (!(next[y].detailMask & (1u << b))) continue;
+            uint32_t hash = next[y].band[b];
+            if (hash != last[y].band[b]) continue;
+            if (y + offset < h && hash == last[y + offset].band[b]) continue;
+            if (++fixedRows >= MAX(4, h/32)) {
+                fixed++;
+                break;
+            }
+        }
+    }
+    if (fixed >= 2 && fixed * 2 > __builtin_popcount(moving)) return 0;
     return FindSeam(last, next, h - offset, offset, seam) ? offset : -1;
 }
 

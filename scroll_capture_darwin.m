@@ -12,6 +12,7 @@
 @property (nonatomic, copy) void (^completion)(CGImageRef, NSError *);
 @property (atomic) BOOL stopped;
 @property (atomic) BOOL previewVisible;
+@property (atomic) NSUInteger previewGeneration;
 @end
 
 static SNPScrollSession *activeScroll;
@@ -376,9 +377,9 @@ static void ConfigurePreviewMotion(NSAnimationContext *context, BOOL opening, BO
     _wheel.hidden = YES;
     if (_cue.hidden) return;
     _cue.alphaValue = 1;
-    NSString *hint = lost ? NSLocalizedString(@"Scroll up slowly to reconnect", nil)
+    NSString *hint = lost ? NSLocalizedString(@"Scroll to the last match to reconnect", nil)
                           : NSLocalizedString(@"Scroll down inside the frame", nil);
-    NSSize hintSize = [_cue update:hint symbol:lost ? @"arrow.up" : @"arrow.down" color:accent warning:lost];
+    NSSize hintSize = [_cue update:hint symbol:lost ? @"arrow.up.and.down" : @"arrow.down" color:accent warning:lost];
     NSRect area = NSIntersectionRect(_region, _visible);
     CGFloat y = lost ? NSMinY(area) + 12 : NSMaxY(area) - hintSize.height - 12;
     NSRect target = NSMakeRect(round(NSMidX(area)-hintSize.width/2), y, hintSize.width, hintSize.height);
@@ -408,6 +409,7 @@ static void ConfigurePreviewMotion(NSAnimationContext *context, BOOL opening, BO
     size_t _previewWidth;
     size_t _previewRows;
     BOOL _previewScheduled, _hasSampledPreview;
+    BOOL _awaitingPreview; // main thread only
     SCStream *_stream;
     dispatch_queue_t _samples;
     SNPScrollStitcher *_stitcher;
@@ -469,6 +471,7 @@ static void ConfigurePreviewMotion(NSAnimationContext *context, BOOL opening, BO
     _toolbar.previewButton.action = @selector(togglePreview:);
     _toolbar.previewButton.enabled = _overlay.previewAvailable;
     self.previewVisible = !_overlay.strip.hidden;
+    _awaitingPreview = self.previewVisible;
     [_toolbar setPreviewVisible:self.previewVisible];
     [_toolbar showStatus:NSLocalizedString(@"Preparing Screenshot…", nil) height:nil warning:NO];
     // Prepare both backing stores before ordering any of the live panels.
@@ -558,40 +561,59 @@ static void ConfigurePreviewMotion(NSAnimationContext *context, BOOL opening, BO
 }
 
 - (void)togglePreview:(id)sender {
-    if (!_overlay.previewAvailable) return;
+    if (self.stopped || !_overlay.previewAvailable) return;
     self.previewVisible = !self.previewVisible;
-    [_overlay presentPreview:self.previewVisible];
+    NSUInteger generation = ++self.previewGeneration;
     [_toolbar setPreviewVisible:self.previewVisible];
-    if (self.previewVisible) dispatch_async(_samples, ^{ [self schedulePreview]; });
+    _awaitingPreview = self.previewVisible;
+    if (self.previewVisible) {
+        // Do not reveal the previous tail, even for the first animation frame.
+        dispatch_async(_samples, ^{ [self samplePreview:generation]; });
+    } else {
+        [_overlay presentPreview:NO];
+        [self refreshOverlay];
+    }
+}
+
+- (void)refreshOverlay {
     if (_ready) {
         [_overlay showResult:_displayedResult height:_displayedHeight formatted:[_formatter stringFromNumber:@(_displayedHeight)]
                    capacity:_overlay.map.capacity];
     }
 }
 
-// Coalesce bursts and sample the newest committed tail, including the last
-// frame before scrolling stops. Never send a borrowed stream buffer to AppKit.
+- (void)displayPreview:(NSImage *)thumbnail generation:(NSUInteger)generation {
+    if (self.stopped || !self.previewVisible || generation != self.previewGeneration) return;
+    _overlay.map.thumbnail = thumbnail;
+    _overlay.map.needsDisplay = YES;
+    if (_awaitingPreview) {
+        _awaitingPreview = NO;
+        [_overlay presentPreview:YES];
+        [self refreshOverlay];
+    }
+}
+
+- (void)samplePreview:(NSUInteger)generation {
+    if (self.stopped || !self.previewVisible || generation != self.previewGeneration) return;
+    @autoreleasepool {
+        CGImageRef image = [_stitcher copyPreviewWithWidth:_previewWidth maxHeight:_previewRows];
+        if (!image) return;
+        _hasSampledPreview = YES;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self displayPreview:[[NSImage alloc] initWithCGImage:image size:NSZeroSize] generation:generation];
+            CGImageRelease(image);
+        });
+    }
+}
+
+// Coalesce bursts, but let reopening sample the latest tail immediately.
 - (void)schedulePreview {
     if (!self.previewVisible || !_previewWidth || !_previewRows || _previewScheduled) return;
     _previewScheduled = YES;
     dispatch_time_t when = _hasSampledPreview ? dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 8) : DISPATCH_TIME_NOW;
     dispatch_after(when, _samples, ^{
         self->_previewScheduled = NO;
-        if (self.stopped || !self.previewVisible) return;
-        @autoreleasepool {
-            CGImageRef image = [self->_stitcher copyPreviewWithWidth:self->_previewWidth maxHeight:self->_previewRows];
-            if (!image) return;
-            self->_hasSampledPreview = YES;
-            dispatch_async(dispatch_get_main_queue(), ^{
-                if (!self.stopped && self.previewVisible) {
-                    BOOL first = !self->_overlay.map.thumbnail;
-                    self->_overlay.map.thumbnail = [[NSImage alloc] initWithCGImage:image size:NSZeroSize];
-                    self->_overlay.map.needsDisplay = YES;
-                    if (first) [self->_overlay presentPreview:YES];
-                }
-                CGImageRelease(image);
-            });
-        }
+        [self samplePreview:self.previewGeneration];
     });
 }
 
@@ -627,7 +649,7 @@ static void ConfigurePreviewMotion(NSAnimationContext *context, BOOL opening, BO
             self->_displayedHeight = height;
             self->_displayedResult = result;
             NSString *message = NSLocalizedString(@"Stitching", nil);
-            if (result == SNPScrollLost) message = NSLocalizedString(@"Scroll back a little", nil);
+            if (result == SNPScrollLost) message = NSLocalizedString(@"Return to last match", nil);
             if (result == SNPScrollLimit) {
                 message = NSLocalizedString(@"Length limit reached", nil);
                 [self->_stream stopCaptureWithCompletionHandler:nil];
@@ -696,6 +718,28 @@ static void ConfigurePreviewMotion(NSAnimationContext *context, BOOL opening, BO
         completion(NULL, error);
     }
 }
+#ifdef SNP_ENABLE_TEST_SUPPORT
+- (BOOL)testReopeningPreview:(SNPScrollOverlay *)overlay {
+    _overlay = overlay;
+    _samples = dispatch_queue_create("SnipTick.TestPreview", DISPATCH_QUEUE_SERIAL);
+    self.previewVisible = YES;
+    NSImage *original = overlay.map.thumbnail;
+    [self togglePreview:nil];
+    [self togglePreview:nil];
+    NSUInteger previous = self.previewGeneration;
+    [self togglePreview:nil];
+    [self togglePreview:nil];
+    // Inject completions in reverse order, without starting ScreenCaptureKit.
+    NSImage *stale = [[NSImage alloc] initWithSize:NSMakeSize(20, 30)];
+    NSImage *latest = [[NSImage alloc] initWithSize:NSMakeSize(20, 40)];
+    [self displayPreview:stale generation:previous];
+    if (overlay.map.thumbnail != original || overlay.strip.alphaValue != 0) return NO;
+    [self displayPreview:latest generation:self.previewGeneration];
+    [self displayPreview:stale generation:previous];
+    return overlay.map.thumbnail == latest && !overlay.strip.hidden && overlay.strip.alphaValue == 1;
+}
+#endif
+
 @end
 
 void SNPBeginScrollCapture(NSScreen *screen, CGRect region, CGSize pixels,
@@ -756,11 +800,11 @@ int SNPTestScrollPresentation(void) {
     // Verify Chinese and English statuses keep paired status+height with no truncation or button drift.
     for (NSArray *item in @[@[@"Preparing Screenshot\u2026", @"", @NO],
                             @[@"Stitching", @"950", @NO],
-                            @[@"Scroll back a little", @"1,110", @YES],
+                            @[@"Return to last match", @"1,110", @YES],
                             @[@"Length limit reached", @"16,383", @YES],
                             @[@"正在准备截图\u2026", @"", @NO],
                             @[@"正在拼接", @"950", @NO],
-                            @[@"请往回滚一点", @"1,110", @YES],
+                            @[@"请滚回上次衔接处", @"1,110", @YES],
                             @[@"已达到长度上限", @"16,383", @YES]]) {
         NSString *st = item[0];
         NSString *ht = ((NSString *)item[1]).length ? item[1] : nil;
@@ -846,6 +890,7 @@ int SNPTestScrollPresentation(void) {
     [overlay presentPreview:NO];
     [overlay presentPreview:YES];
     if (overlay.strip.hidden || overlay.strip.alphaValue != 1) return 45;
+    if (![[SNPScrollSession new] testReopeningPreview:overlay]) return 47;
     [NSAnimationContext beginGrouping];
     NSAnimationContext *motion = NSAnimationContext.currentContext;
     ConfigurePreviewMotion(motion, YES, NO);
