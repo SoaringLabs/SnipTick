@@ -343,3 +343,20 @@
 "All Fonts" = "全部字体";
 "No Matching Fonts" = "未找到匹配字体";
 "Indigo" = "靛蓝色";
+
+"Scrolling Screenshot" = "滚动截图";
+"Finish Scrolling Screenshot" = "完成滚动截图";
+"Scroll down" = "向下滚动";
+"Return to last match" = "请滚回上次衔接处";
+"Length limit reached" = "已达到长度上限";
+"Couldn’t start scrolling capture." = "无法启动滚动截图。";
+"Select a larger area to scroll" = "选区太小，请扩大后再滚动截图";
+"Start scrolling before adding markup" = "请在标注前使用滚动截图";
+"Toggle Long Screenshot Preview" = "展开或收起长图缩略条";
+"Stitching" = "正在拼接";
+"Capturing" = "拼接中";
+"Scroll down inside the frame" = "框内向下滚动";
+"Scroll to the last match to reconnect" = "请滚回上次衔接处";
+"Lost alignment · %@ px kept" = "衔接中断 · 已保留 %@ px";
+"Last match" = "上次衔接";
+"Gap" = "跳帧";

@@ -21,6 +21,7 @@
 #include "redaction.h"
 #include "screenshot_text.h"
 #include "selection_markup.h"
+#include "scroll_capture.h"
 #include "_cgo_export.h"
 
 static NSString *SNPLocalized(NSString *english) {
@@ -330,7 +331,7 @@ static NSDictionary *GuideDetailAttributes(void) {
     _overlay.layer = overlayLayer;
     _overlay.wantsLayer = YES;
     [self addSubview:_overlay];
-    CGColorRef shadeColor = [NSColor colorWithWhite:0 alpha:0.23].CGColor;
+    CGColorRef shadeColor = SNPSelectionShadeColor().CGColor;
     for (NSUInteger i = 0; i < 4; i++) {
         _shade[i] = [CALayer layer];
         _shade[i].backgroundColor = shadeColor;
@@ -772,6 +773,7 @@ static void RefreshDesktopTop(void) {
 
 static void RebuildPanels(void) {
     SNPCancelMarkupEditor();
+    SNPCancelScrollCapture();
     if (selectionSnapshot) CancelSelection();
     RefreshDesktopTop();
     NSMutableDictionary *updated = [NSMutableDictionary dictionary];
@@ -848,6 +850,7 @@ void SNPPrepare(void) {
                                                                  usingBlock:^(NSNotification *note) {
         SNPHideLargePreview();
         SNPCancelMarkupEditor();
+        SNPCancelScrollCapture();
         if (selectionSnapshot) CancelSelection();
     }];
     void (^calendarOrWakeChanged)(NSNotification *) = ^(NSNotification *note) {
@@ -2647,10 +2650,22 @@ static SNPMarkupCapture *BeginMarkupCapture(NSScreen *screen, CGRect selectionFr
                                                                    NSArray<SNPMarkupOutline *> *outlines,
                                                                    NSArray<SNPRedactionMark *> *redactions,
                                                                    NSArray<SNPMarkupTextAnnotation *> *textAnnotations,
-                                                                   CGFloat imageShortSide) {
+                                                                   CGFloat imageShortSide, CGRect displayRegion) {
         if (activeMarkupCapture != capture) return;
         activeMarkupCapture = nil;
-        if (action == SNPMarkupActionRecognizeText && image) {
+        if (action == SNPMarkupActionScroll && image && canMove) {
+            CGSize pixels = CGSizeMake(CGImageGetWidth(image), CGImageGetHeight(image));
+            SNPBeginScrollCapture(screen, displayRegion, pixels, ^(CGImageRef result, NSError *error) {
+                if (result) {
+                    EncodeCapture(result, @[], @[], @[], 0, capture.displayID);
+                } else if (error) {
+                    ReturnCapture(nil, nil, 0, 0, 0, 0, capture.displayID, 0, error.localizedDescription);
+                } else {
+                    capturing = NO;
+                    SNPSelectionCancelled();
+                }
+            });
+        } else if (action == SNPMarkupActionRecognizeText && image) {
             if (outlines.count > 0 || redactions.count > 0 || textAnnotations.count > 0) {
                 CGImageRef sourceImage = image;
                 CGImageRetain(sourceImage);

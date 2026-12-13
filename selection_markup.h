@@ -5,6 +5,11 @@
 #include <stdint.h>
 #import "redaction.h"
 
+// Keep selection, markup and live scrolling at the same background brightness.
+static inline NSColor *SNPSelectionShadeColor(void) {
+    return [NSColor colorWithWhite:0 alpha:0.23];
+}
+
 // Render the same resize grips in both phases of a manual region screenshot.
 @interface SNPRegionHandlesLayer : CALayer
 // The rectangle is in the layer's unflipped coordinates. An empty rectangle hides the grips.
@@ -12,6 +17,7 @@
 @end
 
 @interface SNPMarkupFloatingSurfaceView : NSView
+@property (nonatomic, readonly) NSView *surfaceView;
 - (void)refreshAppearance;
 @end
 
@@ -116,6 +122,7 @@ typedef NS_ENUM(NSInteger, SNPMarkupAction) {
     SNPMarkupActionCancel,
     SNPMarkupActionCopyImage,
     SNPMarkupActionRecognizeText,
+    SNPMarkupActionScroll,
 };
 
 // The selected image is borrowed for the duration of the callback.
@@ -124,7 +131,8 @@ typedef void (^SNPMarkupCompletion)(SNPMarkupAction action,
                                     NSArray<SNPMarkupOutline *> *outlines,
                                     NSArray<SNPRedactionMark *> *redactions,
                                     NSArray<SNPMarkupTextAnnotation *> *textAnnotations,
-                                    CGFloat imageShortSide);
+                                    CGFloat imageShortSide,
+                                    CGRect displayRegion);
 
 // Frozen images keyed by panel window number enable translation for a manually selected region.
 BOOL SNPShowMarkupEditor(NSPanel *selectionPanel, NSArray<NSPanel *> *otherPanels, CGRect selectionFrame,
@@ -132,3 +140,26 @@ BOOL SNPShowMarkupEditor(NSPanel *selectionPanel, NSArray<NSPanel *> *otherPanel
 CGImageRef SNPCopyDetachedRegionImage(CGImageRef source, CGRect pixels) CF_RETURNS_RETAINED;
 void SNPSetMarkupImage(CGImageRef image);
 void SNPCancelMarkupEditor(void);
+
+NSColor *SNPMarkupFrameAccent(NSAppearance *appearance);
+CGPoint SNPMarkupComputeToolbarOrigin(CGRect screenBounds, CGRect visibleFlipped,
+                                      CGRect imageRect, CGSize toolbarSize);
+
+@interface SNPScrollToolbar : NSView
+// Visible frosted card and drop shadow mounted in the click-through overlay behind the toolbar window.
+@property (nonatomic, readonly) SNPMarkupFloatingSurfaceView *surfaceBackdropView;
+@property (nonatomic, readonly) NSButton *cancelButton;
+@property (nonatomic, readonly) NSButton *confirmButton;
+@property (nonatomic, readonly) NSButton *previewButton;
+- (void)refreshAppearance;
+- (void)setPreviewVisible:(BOOL)visible;
+- (void)showStatus:(NSString *)status height:(NSString *)height warning:(BOOL)warning;
+@end
+
+#ifdef SNP_ENABLE_TEST_SUPPORT
+@interface SNPScrollToolbar (SNPTestSupport)
+@property (nonatomic, readonly) NSTextField *statusLabel;
+@property (nonatomic, readonly) NSImageView *indicatorView;
+@property (nonatomic, readonly) NSView *dividerView;
+@end
+#endif
