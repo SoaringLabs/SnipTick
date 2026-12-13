@@ -132,6 +132,9 @@ test('structured data describes the free app and connects each localized guide',
     assert.equal(app.processorRequirements, 'Apple silicon or Intel');
     assert.equal(app.offers.price, 0);
     assert.equal(app.offers.url, release);
+    assert.equal(app.downloadUrl, release);
+    assert.equal(app.softwareVersion, '0.5.1');
+    assert.ok(html.includes('v' + app.softwareVersion));
     assert.deepEqual(app.softwareHelp, { '@id': site + route.guide + '#page' });
   }
 });
@@ -177,9 +180,14 @@ test('the guide and its navigation work from static HTML, with the demo confined
     assert.ok(guide.includes(`href="${route.path}#workbench"`), route.guide);
     assert.ok(guide.includes(`href="${release}"`), route.guide);
     assert.doesNotMatch(guide, /\/demo(?:\.[a-f0-9]{12})?\.js|\/homebrew\.js|id="demo-copy"|id="brew-command"/);
-    for (const id of ['install', 'capture', 'redact', 'save', 'ocr', 'recents', 'shortcut']) {
+    for (const id of ['install', 'capture', 'scroll', 'redact', 'save', 'ocr', 'recents', 'shortcut']) {
       assert.ok(guide.includes(`href="#${id}"`) && guide.includes(`id="${id}"`), route.guide);
     }
+    assert.ok(home.includes(`href="${route.guide}#scroll"`));
+    const save = guide.split('id="save"')[1].split('</section>')[0];
+    assert.match(save, /PNG[^<]*<\/p>\s*<p>[^<]*PNG[^<]*JPEG[^<]*TIFF[^<]*WebP/);
+    assert.match(home, /id="recent-search"[^>]+aria-label="[^"]+"/);
+    assert.match(home, /id="cap-scroll"[^>]+aria-label="[^"]+"/);
     const images = [...guide.matchAll(/<img src="(\/assets\/guide-[^"]+)".+?loading="lazy".+?alt="[^"]+"/g)];
     assert.equal(images.length, 2);
     await Promise.all(images.map(([, src]) => access(join(output, src))));
@@ -206,6 +214,9 @@ test('all localizations include demo feedback and accessible demo control names'
     assert.match(html, /data-mask-style="mosaic" aria-pressed="true"/, lang);
     assert.match(html, /data-mask-style="solid" aria-pressed="false"/, lang);
     if (lang === 'en') continue;
+    for (const key of ['scrollHint', 'scrollLabel', 'searchLabel', 'scrollDone', 'noResults']) {
+      assert.notEqual(demo[key], englishDemo[key], lang);
+    }
     assert.notEqual(demo.captureHint, englishDemo.captureHint, lang);
     assert.notEqual(demo.markupTextHint, englishDemo.markupTextHint, lang);
     assert.notEqual(demo.ocrHint, englishDemo.ocrHint, lang);
@@ -404,20 +415,26 @@ test('the workbench copies the preview as PNG and OCR as text, with failure feed
   assert.deepEqual(writes, [blob, text]);
 });
 
-test('the markup workbench toggles between text and shape tools and updates text styles', async () => {
+async function workbench() {
   const html = await htmlFor('/');
   const src = html.match(/<script src="(\/demo\.[a-f0-9]+\.js)" defer>/)[1];
   const script = await readFile(join(output, src), 'utf8');
   const copy = JSON.parse(html.match(/id="demo-copy" type="application\/json">([^<]+)<\/script>/)[1]);
   const makeControl = (dataset = {}) => ({
     dataset,
-    style: {},
+    style: { setProperty(name, value) { this[name] = value; } },
+    focus() {},
+    closest: () => null,
+    setPointerCapture() {},
+    scrollIntoView() {},
     hidden: false,
     textContent: '',
     handlers: {},
     attributes: {},
     classes: new Set(),
     classList: {
+      add(name) { this.owner.classes.add(name); },
+      remove(name) { this.owner.classes.delete(name); },
       toggle(name, force) {
         if (force) this.owner.classes.add(name);
         else this.owner.classes.delete(name);
@@ -442,10 +459,14 @@ test('the markup workbench toggles between text and shape tools and updates text
   const recentsTab = makeControl({ step: 'recents' });
   const fontSize24 = makeControl({ textSize: '20' });
   const indigoSwatch = makeControl({ textColor: '#5145CD' });
+  const modes = Object.fromEntries(['region', 'window', 'scroll'].map(cmode => [cmode, makeControl({ cmode })]));
+  const rows = ['504 Timeout', 'Hall B2', 'Light'].map(textContent => ({ querySelector: () => ({ textContent }) }));
   runInNewContext(script, {
     document: {
       getElementById: getElement,
       querySelectorAll(selector) {
+        if (selector === '.cmode-btn') return Object.values(modes);
+        if (selector === '.recent-row') return rows;
         if (selector === '.wb-tab') return [markupTab, recentsTab];
         if (selector === '.text-size-btn') return [fontSize24];
         if (selector === '.text-swatch-btn') return [indigoSwatch];
@@ -455,8 +476,88 @@ test('the markup workbench toggles between text and shape tools and updates text
     matchMedia: () => ({ matches: false }),
   });
 
+  return { getElement, copy, markupTab, recentsTab, fontSize24, indigoSwatch, modes, rows };
+}
+
+test('selection moves and resizes within the canvas, with keyboard and window safeguards', async () => {
+  const { getElement, modes } = await workbench();
+  const stage = getElement('cap-stage');
+  const box = getElement('cap-box');
+  const badge = getElement('cap-badge');
+  stage.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1000, height: 500 });
+  box.contains = target => target === box;
+  const drag = (target, x, y, toX, toY) => {
+    const pointer = { target, pointerId: 1, button: 0, isPrimary: true };
+    stage.handlers.pointerdown({ ...pointer, clientX: x, clientY: y });
+    stage.handlers.pointermove({ ...pointer, clientX: toX, clientY: toY });
+    stage.handlers.pointerup(pointer);
+  };
+  drag(stage, 50, 50, 550, 300);
+  assert.equal(badge.textContent, '640 × 360');
+  drag(box, 200, 200, 1050, 550);
+  assert.equal(box.style.left, '50%');
+  assert.equal(box.style.top, '50%');
+  assert.equal(getElement('cap-toolbar-wrap').style.bottom, 'auto');
+  assert.equal(badge.textContent, '640 × 360');
+  drag({ dataset: { edge: 'nw' }, closest: () => null }, 500, 250, 250, 125);
+  assert.equal(badge.textContent, '960 × 540');
+  const key = (key, shiftKey) => stage.handlers.keydown({ target: stage, key, shiftKey, preventDefault() {} });
+  key('ArrowLeft', true);
+  assert.equal(badge.textContent, '950 × 540');
+  key('ArrowRight', false);
+  assert.ok(parseFloat(box.style.left) > 25);
+  modes.window.handlers.click();
+  assert.equal(getElement('cap-scroll').hidden, true);
+  key('ArrowRight', true);
+  assert.equal(badge.textContent, '1178 × 605');
+  modes.region.handlers.click();
+  assert.equal(badge.textContent, '950 × 540');
+});
+
+test('scrolling only adds newly exposed content, then finishes and resets', async () => {
+  const { getElement, copy } = await workbench();
+  const frame = getElement('scroll-frame');
+  const preview = getElement('stitched');
+  const finish = getElement('scroll-finish');
+  Object.assign(frame, { clientHeight: 240, clientWidth: 320, scrollHeight: 960, firstElementChild: getElement('page') });
+  getElement('cap-scroll').handlers.click();
+  assert.equal(finish.disabled, true);
+  assert.equal(preview.getAttribute('viewBox'), '0 0 640 480');
+  frame.scrollTop = 240;
+  frame.handlers.scroll();
+  assert.equal(finish.disabled, false);
+  assert.equal(preview.getAttribute('viewBox'), '0 0 640 960');
+  frame.scrollTop = 20;
+  frame.handlers.scroll();
+  assert.equal(preview.getAttribute('viewBox'), '0 0 640 960');
+  finish.handlers.click();
+  assert.equal(getElement('cap-stage').hidden, true);
+  assert.equal(getElement('wb-status').textContent, copy.scrollDone);
+  getElement('scroll-reset').handlers.click();
+  assert.equal(getElement('cap-stage').hidden, false);
+  assert.equal(getElement('scroll-preview').hidden, true);
+  assert.equal(getElement('cap-toolbar-wrap').hidden, false);
+});
+
+test('recent search filters the text visible in sample images and recovers from no matches', async () => {
+  const { getElement, rows } = await workbench();
+  const search = getElement('recent-search');
+  search.value = '  tImeOut  ';
+  search.handlers.input();
+  assert.deepEqual(rows.map(row => row.hidden), [false, true, true]);
+  search.value = '404';
+  search.handlers.input();
+  assert.equal(getElement('recent-empty').hidden, false);
+  getElement('recent-clear').handlers.click();
+  assert.equal(search.value, '');
+  assert.equal(getElement('recent-empty').hidden, true);
+  assert.ok(rows.every(row => !row.hidden));
+});
+
+test('the markup workbench toggles between text and shape tools and updates text styles', async () => {
+  const { getElement, copy, markupTab, recentsTab, fontSize24, indigoSwatch } = await workbench();
   // Lower-right toolbar alignment is applied on initial selection.
-  assert.equal(getElement('cap-toolbar-wrap').style.right, '10.00%');
+  assert.equal(getElement('cap-toolbar-wrap').style['--toolbar-right'], '10.00%');
 
   // Switch to Markup tab (starts in Text mode).
   markupTab.handlers.click();
