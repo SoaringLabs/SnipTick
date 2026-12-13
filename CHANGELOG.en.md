@@ -4,6 +4,21 @@
 
 For the GitHub release description, use the [release body template](docs/release-notes-template.md) and take the English notes from the matching version below.
 
+## v0.5.1 (Build 8) · 2026-12-14
+
+Capture a long page in one image, then find it later by searching for words you remember.
+
+### New
+
+- **Scrolling screenshots.** Select a region, choose Scrolling Screenshot before adding markup, and scroll down inside the frame. Watch the live preview grow, then finish to capture one long image.
+- **Search Recent Captures.** Find today’s screenshots by the text inside them. Text recognition runs on your Mac.
+- **More save formats.** Choose PNG, JPEG, TIFF, or WebP in Settings, or switch formats when saving an individual screenshot.
+
+### Improved
+
+- Move a selected region or drag its edges and corners to resize it before adding markup. Pixel dimensions stay visible as you select, adjust, and annotate.
+- Removed the instruction banner at the top of the screen and updated the capture toolbars with consistent SF Symbols.
+
 ## v0.5.0 (Build 7) · 2026-12-11
 
 Add text to screenshots, find captures from earlier today, and capture the screen as it looked when you pressed the shortcut.
