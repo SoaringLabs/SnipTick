@@ -153,38 +153,6 @@ void SNPMarkupRecordRecentTextFontFamily(NSString *fontFamily) {
     [NSUserDefaults.standardUserDefaults setObject:[updated copy] forKey:SNPMarkupRecentTextFontsKey];
 }
 
-NSImage *SNPMarkupTextToolGlyphImage(void) {
-    NSImage *image = [NSImage imageWithSize:NSMakeSize(14.0, 14.0)
-                                    flipped:YES
-                             drawingHandler:^BOOL(NSRect dstRect) {
-        (void)dstRect;
-        [[NSColor blackColor] setStroke];
-        NSBezierPath *topBar = [NSBezierPath bezierPath];
-        topBar.lineWidth = 1.5;
-        topBar.lineCapStyle = NSLineCapStyleRound;
-        [topBar moveToPoint:NSMakePoint(2.5, 2.5)];
-        [topBar lineToPoint:NSMakePoint(11.5, 2.5)];
-        [topBar stroke];
-
-        NSBezierPath *stem = [NSBezierPath bezierPath];
-        stem.lineWidth = 1.5;
-        stem.lineCapStyle = NSLineCapStyleRound;
-        [stem moveToPoint:NSMakePoint(7.0, 2.5)];
-        [stem lineToPoint:NSMakePoint(7.0, 11.75)];
-        [stem stroke];
-
-        NSBezierPath *foot = [NSBezierPath bezierPath];
-        foot.lineWidth = 1.35;
-        foot.lineCapStyle = NSLineCapStyleRound;
-        [foot moveToPoint:NSMakePoint(5.0, 11.75)];
-        [foot lineToPoint:NSMakePoint(9.0, 11.75)];
-        [foot stroke];
-        return YES;
-    }];
-    image.template = YES;
-    return image;
-}
-
 @interface SNPMarkupTextLayoutDelegate : NSObject <NSLayoutManagerDelegate>
 @end
 

@@ -2038,45 +2038,32 @@ typedef NS_ENUM(NSInteger, SNPRedactionStatusTone) {
 
 static NSString *const SNPRedactionDotPulseKey = @"redactionDotPulse";
 
-static NSImage *SNPScrollActionImage(void) {
-    NSImage *image = [NSImage imageWithSize:NSMakeSize(16, 18) flipped:YES
-        drawingHandler:^BOOL(NSRect rect) {
-            [NSColor.blackColor setStroke];
-            NSBezierPath *path = [NSBezierPath bezierPath];
-            path.lineWidth = 1.5;
-            path.lineCapStyle = NSLineCapStyleRound;
-            path.lineJoinStyle = NSLineJoinStyleRound;
-            [path appendBezierPathWithRoundedRect:NSMakeRect(2, 3, 12, 7) xRadius:1.6 yRadius:1.6];
-            [path moveToPoint:NSMakePoint(8, 6)];
-            [path lineToPoint:NSMakePoint(8, 15)];
-            [path moveToPoint:NSMakePoint(5, 12)];
-            [path lineToPoint:NSMakePoint(8, 15)];
-            [path lineToPoint:NSMakePoint(11, 12)];
-            [path stroke];
-            return YES;
-        }];
+static NSImage *SNPToolbarImage(NSString *symbolName) {
+    NSImage *symbol = [NSImage imageWithSystemSymbolName:symbolName accessibilityDescription:nil];
+    NSImageSymbolConfiguration *config =
+        [NSImageSymbolConfiguration configurationWithPointSize:15 weight:NSFontWeightRegular];
+    if (!symbol) return nil;
+    NSImage *glyph = [symbol imageWithSymbolConfiguration:config] ?: symbol;
+    // NSButtonCell clips tall symbols on a 1x secondary display. Give the
+    // cell a fixed template canvas and draw the SF Symbol at its native size.
+    NSImage *image = [NSImage imageWithSize:NSMakeSize(24, 24) flipped:NO drawingHandler:^BOOL(NSRect rect) {
+        NSSize size = glyph.size;
+        NSRect target = NSMakeRect(floor((24 - size.width) / 2), floor((24 - size.height) / 2),
+                                   size.width, size.height);
+        [glyph drawInRect:target fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1];
+        return YES;
+    }];
     image.template = YES;
     return image;
 }
 
-static NSImageSymbolConfiguration *SNPActionSymbol(BOOL primary) {
-    return [NSImageSymbolConfiguration configurationWithPointSize:13.5
-        weight:primary ? NSFontWeightSemibold : NSFontWeightMedium];
-}
-
-static SNPMarkupIconButton *SNPToolbarButton(NSString *symbolName, NSImageSymbolConfiguration *symbolConfig,
-                                              NSButtonType buttonType, SNPMarkupButtonRole role) {
+static SNPMarkupIconButton *SNPToolbarButton(NSString *symbolName, NSButtonType buttonType, SNPMarkupButtonRole role) {
     SNPMarkupIconButton *button = [[SNPMarkupIconButton alloc] initWithFrame:NSZeroRect];
     button.translatesAutoresizingMaskIntoConstraints = NO;
     [button setButtonType:buttonType];
     button.buttonRole = role;
 
-    NSImage *symbol = symbolName.length ? [NSImage imageWithSystemSymbolName:symbolName accessibilityDescription:nil] : nil;
-    if (symbol) {
-        NSImage *configured = [symbol imageWithSymbolConfiguration:symbolConfig] ?: symbol;
-        configured.template = YES;
-        button.image = configured;
-    }
+    button.image = SNPToolbarImage(symbolName);
 
     [button.widthAnchor constraintEqualToConstant:SNPMarkupButtonSize].active = YES;
     [button.heightAnchor constraintEqualToConstant:SNPMarkupButtonSize].active = YES;
@@ -2141,27 +2128,13 @@ static NSStackView *SNPInstallToolbar(NSView *surface, NSArray<NSView *> *views,
     [self setAccessibilityRole:NSAccessibilityToolbarRole];
     [self setAccessibilityLabel:SNPMarkupLocalized(@"Markup Toolbar")];
 
-    NSImageSymbolConfiguration *toolConfig =
-        [NSImageSymbolConfiguration configurationWithPointSize:14.0 weight:NSFontWeightMedium];
-    NSImageSymbolConfiguration *actionConfig = SNPActionSymbol(NO);
-    NSImageSymbolConfiguration *confirmConfig = SNPActionSymbol(YES);
-
-    _rectangleButton = [self makeIconButtonWithSymbolName:@"rectangle"
-                                             symbolConfig:toolConfig
-                                               buttonType:NSButtonTypePushOnPushOff
-                                                     role:SNPMarkupButtonRoleToggleAccent];
+    _rectangleButton = [self makeButtonWithSymbol:@"rectangle" type:NSButtonTypePushOnPushOff role:SNPMarkupButtonRoleToggleAccent];
     _rectangleButton.accessibilityLabel = SNPMarkupLocalized(@"Rectangle");
 
-    _circleButton = [self makeIconButtonWithSymbolName:@"circle"
-                                          symbolConfig:toolConfig
-                                            buttonType:NSButtonTypePushOnPushOff
-                                                  role:SNPMarkupButtonRoleToggleAccent];
+    _circleButton = [self makeButtonWithSymbol:@"circle" type:NSButtonTypePushOnPushOff role:SNPMarkupButtonRoleToggleAccent];
     _circleButton.accessibilityLabel = SNPMarkupLocalized(@"Circle");
 
-    _redactButton = [self makeIconButtonWithSymbolName:@"eye.slash"
-                                          symbolConfig:toolConfig
-                                            buttonType:NSButtonTypePushOnPushOff
-                                                  role:SNPMarkupButtonRoleToggleAccent];
+    _redactButton = [self makeButtonWithSymbol:@"eye.slash" type:NSButtonTypePushOnPushOff role:SNPMarkupButtonRoleToggleAccent];
     _redactButton.accessibilityLabel = SNPMarkupLocalized(@"Redact");
     _redactButton.wantsLayer = YES;
     _redactStatusDot = [CALayer layer];
@@ -2169,50 +2142,30 @@ static NSStackView *SNPInstallToolbar(NSView *surface, NSArray<NSView *> *views,
     _redactStatusDot.hidden = YES;
     [_redactButton.layer addSublayer:_redactStatusDot];
 
-    _textButton = [self makeIconButtonWithSymbolName:nil
-                                        symbolConfig:toolConfig
-                                          buttonType:NSButtonTypePushOnPushOff
-                                                role:SNPMarkupButtonRoleToggleAccent];
-    _textButton.image = SNPMarkupTextToolGlyphImage();
+    _textButton = [self makeButtonWithSymbol:@"t.square" type:NSButtonTypePushOnPushOff role:SNPMarkupButtonRoleToggleAccent];
     _textButton.accessibilityLabel = SNPMarkupLocalized(@"Text");
 
-    _undoButton = [self makeIconButtonWithSymbolName:@"arrow.uturn.backward"
-                                         symbolConfig:toolConfig
-                                           buttonType:NSButtonTypeMomentaryPushIn
-                                                 role:SNPMarkupButtonRoleNeutral];
+    _undoButton = [self makeButtonWithSymbol:@"arrow.uturn.backward" type:NSButtonTypeMomentaryPushIn role:SNPMarkupButtonRoleNeutral];
     _undoButton.hint = SNPMarkupLocalized(@"Undo Last Markup");
     _undoButton.accessibilityLabel = SNPMarkupLocalized(@"Undo Last Markup");
 
     _separator = [self makeSeparatorViewWithHeight:16.0];
 
-    _recognizeTextButton = [self makeIconButtonWithSymbolName:@"text.viewfinder"
-                                               symbolConfig:actionConfig
-                                                 buttonType:NSButtonTypeMomentaryPushIn
-                                                       role:SNPMarkupButtonRoleNeutral];
+    _recognizeTextButton = [self makeButtonWithSymbol:@"text.viewfinder" type:NSButtonTypeMomentaryPushIn role:SNPMarkupButtonRoleNeutral];
     _recognizeTextButton.hint = SNPMarkupLocalized(@"Recognize Text");
     _recognizeTextButton.accessibilityLabel = SNPMarkupLocalized(@"Recognize Text");
 
     _actionSeparator = [self makeSeparatorViewWithHeight:16.0];
-    _scrollButton = [self makeIconButtonWithSymbolName:nil
-                                         symbolConfig:actionConfig
-                                           buttonType:NSButtonTypeMomentaryPushIn
-                                                 role:SNPMarkupButtonRoleNeutral];
-    _scrollButton.image = SNPScrollActionImage();
+    _scrollButton = [self makeButtonWithSymbol:@"arrow.up.and.down.square" type:NSButtonTypeMomentaryPushIn role:SNPMarkupButtonRoleNeutral];
     _scrollButton.hint = SNPMarkupLocalized(@"Scrolling Screenshot");
     _scrollButton.accessibilityLabel = _scrollButton.hint;
     _scrollButton.enabled = NO;
 
-    _cancelButton = [self makeIconButtonWithSymbolName:@"xmark"
-                                          symbolConfig:actionConfig
-                                            buttonType:NSButtonTypeMomentaryPushIn
-                                                  role:SNPMarkupButtonRoleNeutral];
+    _cancelButton = [self makeButtonWithSymbol:@"xmark" type:NSButtonTypeMomentaryPushIn role:SNPMarkupButtonRoleNeutral];
     _cancelButton.hint = SNPMarkupLocalized(@"Cancel Screenshot");
     _cancelButton.accessibilityLabel = SNPMarkupLocalized(@"Cancel");
 
-    _confirmButton = [self makeIconButtonWithSymbolName:@"checkmark"
-                                           symbolConfig:confirmConfig
-                                             buttonType:NSButtonTypeMomentaryPushIn
-                                                   role:SNPMarkupButtonRolePrimaryAccent];
+    _confirmButton = [self makeButtonWithSymbol:@"checkmark" type:NSButtonTypeMomentaryPushIn role:SNPMarkupButtonRolePrimaryAccent];
     _confirmButton.hint = SNPMarkupLocalized(@"Copy Screenshot");
     _confirmButton.accessibilityLabel = SNPMarkupLocalized(@"Copy");
 
@@ -2230,11 +2183,10 @@ static NSStackView *SNPInstallToolbar(NSView *surface, NSArray<NSView *> *views,
     return self;
 }
 
-- (SNPMarkupIconButton *)makeIconButtonWithSymbolName:(NSString *)symbolName
-                                         symbolConfig:(NSImageSymbolConfiguration *)symbolConfig
-                                           buttonType:(NSButtonType)buttonType
-                                                 role:(SNPMarkupButtonRole)role {
-    SNPMarkupIconButton *button = SNPToolbarButton(symbolName, symbolConfig, buttonType, role);
+- (SNPMarkupIconButton *)makeButtonWithSymbol:(NSString *)symbolName
+                                      type:(NSButtonType)buttonType
+                                      role:(SNPMarkupButtonRole)role {
+    SNPMarkupIconButton *button = SNPToolbarButton(symbolName, buttonType, role);
     __weak typeof(self) weakSelf = self;
     button.onRightClick = ^{
         __strong typeof(weakSelf) strongSelf = weakSelf;
@@ -2406,9 +2358,9 @@ static NSStackView *SNPInstallToolbar(NSView *surface, NSArray<NSView *> *views,
     [_spacer setContentHuggingPriority:1.0 forOrientation:NSLayoutConstraintOrientationHorizontal];
     [_spacer setContentCompressionResistancePriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationHorizontal];
 
-    _previewButton = SNPToolbarButton(@"sidebar.right", SNPActionSymbol(NO), NSButtonTypePushOnPushOff, SNPMarkupButtonRoleToggleAccent);
-    _cancelButton = SNPToolbarButton(@"xmark", SNPActionSymbol(NO), NSButtonTypeMomentaryPushIn, SNPMarkupButtonRoleNeutral);
-    _confirmButton = SNPToolbarButton(@"checkmark", SNPActionSymbol(YES), NSButtonTypeMomentaryPushIn, SNPMarkupButtonRolePrimaryAccent);
+    _previewButton = SNPToolbarButton(@"sidebar.right", NSButtonTypePushOnPushOff, SNPMarkupButtonRoleToggleAccent);
+    _cancelButton = SNPToolbarButton(@"xmark", NSButtonTypeMomentaryPushIn, SNPMarkupButtonRoleNeutral);
+    _confirmButton = SNPToolbarButton(@"checkmark", NSButtonTypeMomentaryPushIn, SNPMarkupButtonRolePrimaryAccent);
     _previewButton.toolTip = SNPMarkupLocalized(@"Toggle Long Screenshot Preview");
     _cancelButton.toolTip = SNPMarkupLocalized(@"Cancel Screenshot");
     _confirmButton.toolTip = SNPMarkupLocalized(@"Finish Scrolling Screenshot");
@@ -9266,7 +9218,7 @@ int SNPTestTextMarkupInteractions(char *errBuf, size_t errBufSize) {
                 return SNPTestFail(errBuf, errBufSize, "toolbar icon order mismatch");
             }
 
-            if (!toolbar.scrollButton.image || toolbar.scrollButton.image.size.width > 20 ||
+            if (!toolbar.scrollButton.image ||
                 toolbar.scrollButton.accentSelected || !toolbar.scrollButton.hint.length)
                 return SNPTestFail(errBuf, errBufSize, "scroll entry must be a neutral icon with a tooltip");
 
@@ -9274,6 +9226,12 @@ int SNPTestTextMarkupInteractions(char *errBuf, size_t errBufSize) {
             for (NSView *bar in @[toolbar, scrollBar]) {
                 [bar setFrameSize:bar.fittingSize];
                 [bar layoutSubtreeIfNeeded];
+            }
+            for (NSView *view in [arranged arrayByAddingObject:scrollBar.previewButton]) {
+                if (![view isKindOfClass:SNPMarkupIconButton.class]) continue;
+                NSImage *icon = ((SNPMarkupIconButton *)view).image;
+                if (!icon.isTemplate || !NSEqualSizes(icon.size, NSMakeSize(24, 24)))
+                    return SNPTestFail(errBuf, errBufSize, "toolbar needs a template symbol that fits its button");
             }
             if (!NSEqualSizes(toolbar.frame.size, scrollBar.frame.size))
                 return SNPTestFail(errBuf, errBufSize, "toolbar size changed on entering scroll capture");
