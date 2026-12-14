@@ -162,15 +162,18 @@ func TestSettingsPermissionAndShortcutFeedback(t *testing.T) {
 				bounds, found := view.Find(localized(label))
 				return found && bounds.Y >= 0 && bounds.Y+bounds.H <= float32(height)
 			}
-			for _, label := range []string{"Screenshot Shortcut", "Capture Sound"} {
+			for _, label := range []string{"Screenshot Shortcut", "Copy Color Value", "Capture Sound"} {
 				if !visible(label) {
 					t.Errorf("expected %q in the visible settings", label)
 				}
 			}
 			shortcutRow, _ := view.Find(localized("Screenshot Shortcut"))
-			soundRow, _ := view.Find(localized("Capture Sound"))
-			if distance := soundRow.Y - shortcutRow.Y; math.Abs(float64(distance-45)) > 1 {
+			colorRow, _ := view.Find(localized("Copy Color Value"))
+			if distance := colorRow.Y - shortcutRow.Y; math.Abs(float64(distance-45)) > 1 {
 				t.Errorf("expected 44-point rows with a divider, got %.1f points between labels", distance)
+			}
+			if sound, _ := view.Find(localized("Capture Sound")); math.Abs(float64(sound.Y-colorRow.Y-45)) > 1 {
+				t.Error("color copy should use a standard shortcut row")
 			}
 			if err := view.Click(localized("General")); err != nil {
 				t.Fatal(err)
@@ -319,8 +322,8 @@ func TestSettingsDoubleTapUsesShortcutRow(t *testing.T) {
 	a := snipTick{prefs: prefs, permission: true, registered: true}
 	view := ui.NewTester(a.settingsView, settingsWindowWidth, settingsWindowHeight())
 	shortcutRow, _ := view.Find(localized("Screenshot Shortcut"))
-	soundRow, _ := view.Find(localized("Capture Sound"))
-	if distance := soundRow.Y - shortcutRow.Y; math.Abs(float64(distance-45)) > 1 {
+	colorRow, _ := view.Find(localized("Copy Color Value"))
+	if distance := colorRow.Y - shortcutRow.Y; math.Abs(float64(distance-45)) > 1 {
 		t.Errorf("double tap should use the ordinary shortcut row, got %.1f points between labels", distance)
 	}
 }

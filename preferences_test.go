@@ -268,3 +268,33 @@ func containsSubstring(s, sub string) bool {
 	}
 	return false
 }
+
+func TestColorCopyKeyPreferences(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "prefs.json")
+	for _, key := range []string{"A", "Z", "0", "9", "", "Tab", "⌘C", " ", "你", "a"} {
+		p := defaultPreferences()
+		p.CaptureSound = false
+		p.ColorCopyKey = key
+		if err := savePreferences(path, p); err != nil {
+			t.Fatal(err)
+		}
+		got, err := loadPreferences(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "C"
+		switch key {
+		case "A", "Z", "0", "9":
+			want = key
+		}
+		if got.ColorCopyKey != want || got.CaptureSound || got.Shortcut != p.Shortcut {
+			t.Errorf("key %q got %q or changed unrelated settings", key, got.ColorCopyKey)
+		}
+	}
+	if err := os.WriteFile(path, []byte(`{"capture_sound":false}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := loadPreferences(path); err != nil || got.ColorCopyKey != "C" || got.CaptureSound {
+		t.Fatal("legacy preferences must default to C")
+	}
+}

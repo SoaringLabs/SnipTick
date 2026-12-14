@@ -18,6 +18,7 @@
 #include <time.h>
 #endif
 #include "native.h"
+#include "color_picker.h"
 #include "redaction.h"
 #include "screenshot_text.h"
 #include "selection_markup.h"
@@ -171,13 +172,70 @@ static BOOL highlightedMenu;
 static NSNumber *highlightedBadgeDisplay;
 static NSCursor *windowCursor;
 static NSSound *captureSound;
+static NSPanel *colorCopyToast;
+
+// Keep the corner nearest the pointer fixed, even when the loupe flipped at a screen edge.
+static NSRect ColorReceiptFrame(NSRect loupe, NSPoint pointer, NSSize size, NSRect bounds) {
+    CGFloat x = pointer.x < NSMidX(loupe) ? NSMinX(loupe) : NSMaxX(loupe) - size.width;
+    CGFloat y = pointer.y < NSMidY(loupe) ? NSMinY(loupe) : NSMaxY(loupe) - size.height;
+    return NSMakeRect(MAX(NSMinX(bounds) + 8, MIN(x, NSMaxX(bounds) - size.width - 8)),
+                      MAX(NSMinY(bounds) + 8, MIN(y, NSMaxY(bounds) - size.height - 8)),
+                      size.width, size.height);
+}
+
+static void DismissColorCopyToast(void) {
+    [colorCopyToast orderOut:nil];
+    colorCopyToast = nil;
+}
+
+static NSString *colorCopyKey = @"C";
+
+// Use the same layout-aware interpretation during recording and capture.
+static NSString *ColorKeyForEvent(NSEvent *event) {
+    if (event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl |
+                               NSEventModifierFlagOption | NSEventModifierFlagShift)) return nil;
+    NSString *chars = event.charactersIgnoringModifiers;
+    if (chars.length == 1) {
+        unichar ch = [chars characterAtIndex:0];
+        if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9'))
+            return chars.uppercaseString;
+        if (ch < 128) return nil;
+    }
+    // Fall back to the physical letter key with non-Latin input sources.
+    static const char keys[] = {
+        [kVK_ANSI_A] = 'A', [kVK_ANSI_B] = 'B', [kVK_ANSI_C] = 'C', [kVK_ANSI_D] = 'D',
+        [kVK_ANSI_E] = 'E', [kVK_ANSI_F] = 'F', [kVK_ANSI_G] = 'G', [kVK_ANSI_H] = 'H',
+        [kVK_ANSI_I] = 'I', [kVK_ANSI_J] = 'J', [kVK_ANSI_K] = 'K', [kVK_ANSI_L] = 'L',
+        [kVK_ANSI_M] = 'M', [kVK_ANSI_N] = 'N', [kVK_ANSI_O] = 'O', [kVK_ANSI_P] = 'P',
+        [kVK_ANSI_Q] = 'Q', [kVK_ANSI_R] = 'R', [kVK_ANSI_S] = 'S', [kVK_ANSI_T] = 'T',
+        [kVK_ANSI_U] = 'U', [kVK_ANSI_V] = 'V', [kVK_ANSI_W] = 'W', [kVK_ANSI_X] = 'X',
+        [kVK_ANSI_Y] = 'Y', [kVK_ANSI_Z] = 'Z', [kVK_ANSI_0] = '0', [kVK_ANSI_1] = '1',
+        [kVK_ANSI_2] = '2', [kVK_ANSI_3] = '3', [kVK_ANSI_4] = '4', [kVK_ANSI_5] = '5',
+        [kVK_ANSI_6] = '6', [kVK_ANSI_7] = '7', [kVK_ANSI_8] = '8', [kVK_ANSI_9] = '9',
+    };
+    unsigned code = event.keyCode;
+    if (code >= sizeof(keys) || !keys[code]) return nil;
+    return [NSString stringWithFormat:@"%c", keys[code]];
+}
+
+static SNPColorFormat colorPickerFormat = SNPColorFormatHEX;
+static NSNumber *activeColorPickerDisplay;
+
+static BOOL AnySelectionViewDragging(void);
+static BOOL ShouldShowColorPicker(void);
+static void HideColorPickerOnAllPanels(void);
+static void UpdateColorPickerAtScreenPoint(CGPoint mouse);
+static void RefreshSelectionCursors(void);
+static BOOL CycleColorPickerFormat(BOOL reverse, BOOL useLiveMouse);
+static BOOL CopyCurrentColorAndExit(BOOL useLiveMouse);
 
 static BOOL SelectsWindows(void) {
     return selectionMode != SNPSelectionModeRegion;
 }
 
 static NSCursor *SelectionCursor(void) {
-    if (hoverMode == SNPSelectionModeAutomatic) return NSCursor.arrowCursor;
+    if (ShouldShowColorPicker()) return SNPColorCrosshairCursor();
+    if (hoverMode == SNPSelectionModeAutomatic) return SelectsWindows() ? NSCursor.arrowCursor : NSCursor.crosshairCursor;
     return SelectsWindows() ? windowCursor : NSCursor.crosshairCursor;
 }
 
@@ -206,6 +264,13 @@ static NSColor *SelectionAccent(NSAppearance *appearance) {
 - (void)updateOverlay;
 - (void)refreshBadgeAppearance;
 - (void)setFrozenImage:(id)image;
+- (BOOL)updateColorPickerAtPoint:(CGPoint)viewPoint format:(SNPColorFormat)format;
+- (void)hideColorPicker;
+- (SNPColorLoupeView *)colorLoupe;
+- (BOOL)hasColorSample;
+- (CGPoint)colorSampleViewPoint;
+- (NSString *)currentColorPickerFormattedValue;
+- (BOOL)handleColorPickerKeyEvent:(NSEvent *)event;
 @end
 
 @interface SNPSelectionPanel : NSPanel
@@ -214,6 +279,16 @@ static NSColor *SelectionAccent(NSAppearance *appearance) {
 @implementation SNPSelectionPanel
 - (BOOL)canBecomeKeyWindow { return YES; }
 - (BOOL)canBecomeMainWindow { return NO; }
+- (void)sendEvent:(NSEvent *)event {
+    if (event.type == NSEventTypeKeyDown && selecting &&
+        [self.contentView isKindOfClass:SNPSelectionView.class] &&
+        event.keyCode == kVK_Tab) {
+        if ([(SNPSelectionView *)self.contentView handleColorPickerKeyEvent:event]) {
+            return;
+        }
+    }
+    [super sendEvent:event];
+}
 @end
 
 static NSMutableDictionary<NSNumber *, SNPSelectionPanel *> *panels;
@@ -235,6 +310,11 @@ static void FreezeSelection(SNPSelectionMode mode, NSArray<NSScreen *> *screens,
     CALayer *_accentOutline;
     SNPRegionHandlesLayer *_regionHandles;
     SNPSelectionSizeBadgeView *_sizeBadge;
+    SNPColorPickerSampler *_colorSampler;
+    SNPColorCrosshairGuideView *_crosshairGuide;
+    SNPColorLoupeView *_colorLoupe;
+    BOOL _hasColorSample;
+    CGPoint _colorSampleViewPoint;
     CGColorRef _accentColor;
     CGColorRef _tintColor;
     CGSize _frozenPixelSize;
@@ -276,6 +356,17 @@ static void FreezeSelection(SNPSelectionMode mode, NSArray<NSScreen *> *screens,
     _sizeBadge = [[SNPSelectionSizeBadgeView alloc] initWithFrame:NSZeroRect];
     _sizeBadge.hidden = YES;
     [self addSubview:_sizeBadge];
+
+    _colorSampler = [[SNPColorPickerSampler alloc] init];
+    _crosshairGuide = [[SNPColorCrosshairGuideView alloc] initWithFrame:self.bounds];
+    _crosshairGuide.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    _crosshairGuide.hidden = YES;
+    [self addSubview:_crosshairGuide];
+
+    _colorLoupe = [[SNPColorLoupeView alloc] initWithFrame:NSMakeRect(0, 0, SNPColorLoupeWidth, SNPColorLoupeHeight)];
+    _colorLoupe.hidden = YES;
+    [self addSubview:_colorLoupe];
+
     [self refreshAccentColors];
     [self updateOverlay];
     return self;
@@ -309,10 +400,14 @@ static void FreezeSelection(SNPSelectionMode mode, NSArray<NSScreen *> *screens,
 
 - (void)setFrozenImage:(id)image {
     if (image) {
+        [_colorLoupe setCopyKey:colorCopyKey];
         CGImageRef cgImage = (__bridge CGImageRef)image;
         _frozenPixelSize = CGSizeMake(CGImageGetWidth(cgImage), CGImageGetHeight(cgImage));
+        [_colorSampler setFrozenImage:cgImage];
     } else {
         _frozenPixelSize = CGSizeZero;
+        [_colorSampler setFrozenImage:NULL];
+        [self hideColorPicker];
     }
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
@@ -326,6 +421,95 @@ static void FreezeSelection(SNPSelectionMode mode, NSArray<NSScreen *> *screens,
 
 - (void)refreshBadgeAppearance {
     [_sizeBadge refreshAppearance];
+    [_colorLoupe refreshAppearance];
+}
+
+- (SNPColorLoupeView *)colorLoupe { return _colorLoupe; }
+
+- (BOOL)hasColorSample {
+    return _hasColorSample;
+}
+
+- (CGPoint)colorSampleViewPoint {
+    return _colorSampleViewPoint;
+}
+
+- (NSString *)currentColorPickerFormattedValue {
+    if (!_hasColorSample || _colorLoupe.hidden) return nil;
+    return _colorLoupe.formattedValue.length > 0 ? _colorLoupe.formattedValue : nil;
+}
+
+- (BOOL)updateColorPickerAtPoint:(CGPoint)viewPoint format:(SNPColorFormat)format {
+    if (!_colorSampler.hasImage || CGRectIsEmpty(self.bounds)) {
+        [self hideColorPicker];
+        return NO;
+    }
+    CGPoint clamped = CGPointMake(MAX(0.0, MIN(NSWidth(self.bounds), viewPoint.x)),
+                                  MAX(0.0, MIN(NSHeight(self.bounds), viewPoint.y)));
+    CGPoint pxPt = SNPColorPixelPointForViewPoint(clamped, self.bounds.size, _colorSampler.pixelSize);
+    NSInteger px = (NSInteger)llround(pxPt.x);
+    NSInteger py = (NSInteger)llround(pxPt.y);
+    uint8_t patchRGBA[11 * 8 * 4];
+    SNPColorRGB centerRGB = {0, 0, 0};
+    if (![_colorSampler samplePatchAtPixelX:px pixelY:py outCenterRGB:&centerRGB outRGBA:patchRGBA]) {
+        [self hideColorPicker];
+        return NO;
+    }
+
+    _colorSampleViewPoint = clamped;
+    _hasColorSample = YES;
+
+    [_crosshairGuide updateForCursorPoint:clamped];
+    _crosshairGuide.hidden = NO;
+
+    [_colorLoupe updateWithPatchRGBA:patchRGBA centerRGB:centerRGB pixelX:px pixelY:py format:format];
+    CGRect loupeFrame = SNPComputeColorLoupeFrame(self.bounds, clamped, NSMakeSize(SNPColorLoupeWidth, SNPColorLoupeHeight));
+    if (CGRectIsEmpty(loupeFrame)) {
+        _colorLoupe.hidden = YES;
+    } else {
+        if (!NSEqualRects(_colorLoupe.frame, loupeFrame)) {
+            _colorLoupe.frame = loupeFrame;
+        }
+        _colorLoupe.hidden = NO;
+    }
+    return YES;
+}
+
+- (void)hideColorPicker {
+    _hasColorSample = NO;
+    _crosshairGuide.hidden = YES;
+    _colorLoupe.hidden = YES;
+}
+
+- (BOOL)handleColorPickerKeyEvent:(NSEvent *)event {
+    if (!selecting || self.dragging || windowPressed) return NO;
+    NSEventModifierFlags mods = event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
+    NSEventModifierFlags disallowed = NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption;
+    if ((mods & disallowed) != 0) return NO;
+
+    BOOL inGlobalPanels = (self.window != nil && [panels.allValues containsObject:(SNPSelectionPanel *)self.window]);
+    if (event.keyCode == kVK_Tab) {
+        BOOL reverse = (mods & NSEventModifierFlagShift) != 0;
+        if (inGlobalPanels) {
+            return CycleColorPickerFormat(reverse, YES);
+        }
+        if (!_hasColorSample) return NO;
+        colorPickerFormat = SNPColorFormatNext(colorPickerFormat, reverse);
+        return [self updateColorPickerAtPoint:_colorSampleViewPoint format:colorPickerFormat];
+    }
+
+    BOOL isCopyKey = [colorCopyKey isEqualToString:ColorKeyForEvent(event)];
+    if (isCopyKey && !event.isARepeat) {
+        if (inGlobalPanels) {
+            return CopyCurrentColorAndExit(YES);
+        }
+        NSString *text = [self currentColorPickerFormattedValue];
+        if (text.length == 0) return NO;
+        SNPWriteColorTextToClipboard(text);
+        [self hideColorPicker];
+        return YES;
+    }
+    return NO;
 }
 
 - (void)setFrameSize:(NSSize)newSize {
@@ -338,6 +522,7 @@ static void FreezeSelection(SNPSelectionMode mode, NSArray<NSScreen *> *screens,
     if (_sizeBadge) {
         [self refreshAccentColors];
         [_sizeBadge refreshAppearance];
+        [_colorLoupe refreshAppearance];
         [self updateOverlay];
     }
 }
@@ -355,7 +540,9 @@ static void FreezeSelection(SNPSelectionMode mode, NSArray<NSScreen *> *screens,
 }
 
 - (void)mouseMoved:(NSEvent *)event {
-    if (selecting && SelectsWindows() && !windowPressed) HighlightWindowAt(NSEvent.mouseLocation);
+    CGPoint mouse = NSEvent.mouseLocation;
+    if (selecting && SelectsWindows() && !windowPressed) HighlightWindowAt(mouse);
+    if (selecting && !self.dragging && !windowPressed) UpdateColorPickerAtScreenPoint(mouse);
 }
 
 - (void)updateOverlay {
@@ -463,12 +650,16 @@ static void FreezeSelection(SNPSelectionMode mode, NSArray<NSScreen *> *screens,
     if (selectionMode == SNPSelectionModeAutomatic) {
         windowPressed = YES;
         windowPressPoint = [self.window convertPointToScreen:event.locationInWindow];
+        HideColorPickerOnAllPanels();
+        RefreshSelectionCursors();
         HighlightWindowAt(windowPressPoint);
         return;
     }
     self.dragging = YES;
     self.moving = NO;
     self.selection = CGRectZero;
+    HideColorPickerOnAllPanels();
+    RefreshSelectionCursors();
     [self updateOverlay];
 }
 
@@ -512,6 +703,8 @@ static void FreezeSelection(SNPSelectionMode mode, NSArray<NSScreen *> *screens,
             FinishWindowSelection(self.window.screen);
         } else {
             HighlightWindowAt(releasePoint);
+            UpdateColorPickerAtScreenPoint(releasePoint);
+            RefreshSelectionCursors();
         }
         return;
     }
@@ -537,6 +730,8 @@ static void FreezeSelection(SNPSelectionMode mode, NSArray<NSScreen *> *screens,
         } else if (!event.isARepeat && selecting && !windowPressed) {
             SetSelectionMode(SelectsWindows() ? SNPSelectionModeRegion : hoverMode);
         }
+    } else {
+        [self handleColorPickerKeyEvent:event];
     }
 }
 
@@ -645,6 +840,347 @@ bool SNPTestSelectionSizeBadge(void) {
         [view setFrozenImage:nil];
         selecting = wasSelecting;
         selectionMode = previousMode;
+    }
+}
+
+static int SNPSelectionTestFail(char *errBuf, size_t errBufSize, const char *fmt, ...) {
+    if (errBuf && errBufSize > 0) {
+        va_list ap;
+        va_start(ap, fmt);
+        vsnprintf(errBuf, errBufSize, fmt, ap);
+        va_end(ap);
+    }
+    return 1;
+}
+
+static id SNPTestSolidSRGBImage(size_t width, size_t height, uint8_t r, uint8_t g, uint8_t b) {
+    size_t bpr = width * 4;
+    uint8_t *pixels = malloc(bpr * height);
+    if (!pixels) return nil;
+    for (size_t i = 0; i < width * height; i++) {
+        pixels[i * 4 + 0] = r;
+        pixels[i * 4 + 1] = g;
+        pixels[i * 4 + 2] = b;
+        pixels[i * 4 + 3] = 255;
+    }
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef ctx = CGBitmapContextCreate(pixels, width, height, 8, bpr, space,
+                                             (CGBitmapInfo)kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    id img = ctx ? CFBridgingRelease(CGBitmapContextCreateImage(ctx)) : nil;
+    if (ctx) CGContextRelease(ctx);
+    CGColorSpaceRelease(space);
+    free(pixels);
+    return img;
+}
+
+static SNPColorLoupeView *SNPFindColorLoupe(SNPSelectionView *view) {
+    for (NSView *subview in view.subviews) {
+        if ([subview isKindOfClass:SNPColorLoupeView.class]) return (SNPColorLoupeView *)subview;
+    }
+    return nil;
+}
+
+static SNPColorCrosshairGuideView *SNPFindCrosshairGuide(SNPSelectionView *view) {
+    for (NSView *subview in view.subviews) {
+        if ([subview isKindOfClass:SNPColorCrosshairGuideView.class]) return (SNPColorCrosshairGuideView *)subview;
+    }
+    return nil;
+}
+
+static NSEvent *SNPTestKeyEvent(NSWindow *window, unsigned short keyCode, NSString *chars, NSEventModifierFlags mods) {
+    return [NSEvent keyEventWithType:NSEventTypeKeyDown
+                            location:NSZeroPoint
+                       modifierFlags:mods
+                           timestamp:0
+                        windowNumber:window.windowNumber
+                             context:nil
+                          characters:chars
+         charactersIgnoringModifiers:chars
+                           isARepeat:NO
+                             keyCode:keyCode];
+}
+
+static NSEvent *SNPTestMouseEvent(NSEventType type, NSWindow *window, NSPoint windowPoint) {
+    return [NSEvent mouseEventWithType:type
+                              location:windowPoint
+                         modifierFlags:0
+                             timestamp:0
+                          windowNumber:window.windowNumber
+                               context:nil
+                           eventNumber:0
+                            clickCount:1
+                              pressure:1.0];
+}
+
+int SNPTestColorPickerSelectionInteractions(char *errBuf, size_t errBufSize) {
+    @autoreleasepool {
+        NSMutableDictionary<NSNumber *, SNPSelectionPanel *> *savedPanels = panels;
+        SNPSelectionMode savedMode = selectionMode;
+        SNPSelectionMode savedHover = hoverMode;
+        BOOL savedSelecting = selecting;
+        BOOL savedWindowPressed = windowPressed;
+        NSString *savedCopyKey = colorCopyKey;
+        SNPColorFormat savedFormat = colorPickerFormat;
+        NSNumber *savedActiveDisplay = activeColorPickerDisplay;
+        SNPSelectionSnapshot *savedSnapshot = selectionSnapshot;
+        CGFloat savedDesktopTop = cachedDesktopTop;
+
+        __block NSMutableArray<NSString *> *copied = [NSMutableArray array];
+        __block BOOL allowWrite = NO;
+        SNPColorPickerSetClipboardTestSink(^BOOL(NSString *text) {
+            if (!allowWrite) return NO;
+            [copied addObject:text];
+            return YES;
+        });
+
+        SNPSelectionPanel *panel1 = nil;
+        SNPSelectionPanel *panel2 = nil;
+        @try {
+            // Place synthetic panels far off-screen so the live pointer never interferes with tests.
+            CGRect frame1 = CGRectMake(50000, 50000, 400, 300);
+            CGRect frame2 = CGRectMake(50400, 50000, 500, 300);
+            panel1 = [[SNPSelectionPanel alloc] initWithContentRect:frame1
+                                                          styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+                                                            backing:NSBackingStoreBuffered defer:NO];
+            panel2 = [[SNPSelectionPanel alloc] initWithContentRect:frame2
+                                                          styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+                                                            backing:NSBackingStoreBuffered defer:NO];
+            SNPSelectionView *view1 = [[SNPSelectionView alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];
+            SNPSelectionView *view2 = [[SNPSelectionView alloc] initWithFrame:NSMakeRect(0, 0, 500, 300)];
+            panel1.contentView = view1;
+            panel2.contentView = view2;
+
+            SNPColorLoupeView *loupe1 = SNPFindColorLoupe(view1);
+            SNPColorCrosshairGuideView *guide1 = SNPFindCrosshairGuide(view1);
+            SNPColorLoupeView *loupe2 = SNPFindColorLoupe(view2);
+            SNPColorCrosshairGuideView *guide2 = SNPFindCrosshairGuide(view2);
+            if (!loupe1 || !guide1 || !loupe2 || !guide2) {
+                return SNPSelectionTestFail(errBuf, errBufSize, "missing loupe or crosshair subview");
+            }
+
+            // The receipt must stay on the same side of the pointer for every loupe orientation.
+            NSRect lens = NSMakeRect(50120, 50060, 148, 152);
+            for (int corner = 0; corner < 4; corner++) {
+                BOOL right = corner & 1, above = corner & 2;
+                NSPoint cursor = NSMakePoint(right ? NSMaxX(lens) + 18 : NSMinX(lens) - 18,
+                                             above ? NSMaxY(lens) + 18 : NSMinY(lens) - 18);
+                NSRect result = ColorReceiptFrame(lens, cursor, NSMakeSize(215, 34), frame1);
+                if (!NSContainsRect(frame1, result) ||
+                    (right ? NSMaxX(result) != NSMaxX(lens) : NSMinX(result) != NSMinX(lens)) ||
+                    (above ? NSMaxY(result) != NSMaxY(lens) : NSMinY(result) != NSMinY(lens))) {
+                    return SNPSelectionTestFail(errBuf, errBufSize, "receipt anchor changed at corner %d", corner);
+                }
+            }
+
+            // Frozen images: Display 1 is Retina 2x (#3B82F6), Display 2 is 1x (#F97316).
+            id img1 = SNPTestSolidSRGBImage(800, 600, 0x3B, 0x82, 0xF6);
+            id img2 = SNPTestSolidSRGBImage(500, 300, 0xF9, 0x73, 0x16);
+            [view1 setFrozenImage:img1];
+            [view2 setFrozenImage:img2];
+
+            panels = [@{@101: panel1, @102: panel2} mutableCopy];
+            selecting = YES;
+            selectionMode = SNPSelectionModeAutomatic;
+            hoverMode = SNPSelectionModeAutomatic;
+            windowPressed = NO;
+            colorPickerFormat = SNPColorFormatHEX;
+            cachedDesktopTop = 50300;
+            selectionSnapshot = [SNPSelectionSnapshot new];
+
+            // 1. Hover Display 1 (Retina 2x): loupe & crosshair appear on Display 1, hidden on Display 2.
+            UpdateColorPickerAtScreenPoint(CGPointMake(50100.0, 50200.0)); // flipped (100, 100) -> 2x pixel (200, 200)
+            if (loupe1.hidden || guide1.hidden || !loupe2.hidden || !guide2.hidden) {
+                return SNPSelectionTestFail(errBuf, errBufSize, "display 1 hover visibility mismatch");
+            }
+            if (![loupe1.formattedValue isEqualToString:@"#3B82F6"] ||
+                ![loupe1.coordinateText isEqualToString:@"200, 200"]) {
+                return SNPSelectionTestFail(errBuf, errBufSize, "display 1 readout got val=%s coords=%s",
+                                            loupe1.formattedValue.UTF8String, loupe1.coordinateText.UTF8String);
+            }
+            if ([loupe1 hitTest:NSMakePoint(10, 10)] != nil || [guide1 hitTest:NSMakePoint(10, 10)] != nil) {
+                return SNPSelectionTestFail(errBuf, errBufSize, "loupe or crosshair must ignore hitTest");
+            }
+
+            // 2. Move cursor to Display 2 (1x): Display 1 hides, Display 2 shows #F97316.
+            UpdateColorPickerAtScreenPoint(CGPointMake(50520.0, 50220.0)); // flipped (120, 80) -> 1x pixel (120, 80)
+            if (!loupe1.hidden || !guide1.hidden || loupe2.hidden || guide2.hidden) {
+                return SNPSelectionTestFail(errBuf, errBufSize, "multi-display switch did not hide previous display");
+            }
+            if (![loupe2.formattedValue isEqualToString:@"#F97316"] ||
+                ![loupe2.coordinateText isEqualToString:@"120, 80"]) {
+                return SNPSelectionTestFail(errBuf, errBufSize, "display 2 readout got val=%s coords=%s",
+                                            loupe2.formattedValue.UTF8String, loupe2.coordinateText.UTF8String);
+            }
+
+            // 3. Tab routed via Panel 1 (still key window!) cycles format on Display 2: HEX -> RGB -> HSL -> HEX.
+            [panel1 sendEvent:SNPTestKeyEvent(panel1, kVK_Tab, @"\t", 0)];
+            if (![loupe2.formattedValue isEqualToString:@"rgb(249, 115, 22)"]) {
+                return SNPSelectionTestFail(errBuf, errBufSize, "Tab 1 got %s, want rgb(249, 115, 22)", loupe2.formattedValue.UTF8String);
+            }
+            [panel1 sendEvent:SNPTestKeyEvent(panel1, kVK_Tab, @"\t", 0)];
+            if (![loupe2.formattedValue isEqualToString:@"hsl(25, 95%, 53%)"]) {
+                return SNPSelectionTestFail(errBuf, errBufSize, "Tab 2 got %s, want hsl(25, 95%, 53%%)", loupe2.formattedValue.UTF8String);
+            }
+            [panel1 sendEvent:SNPTestKeyEvent(panel1, kVK_Tab, @"\t", 0)];
+            if (![loupe2.formattedValue isEqualToString:@"#F97316"]) {
+                return SNPSelectionTestFail(errBuf, errBufSize, "Tab 3 got %s, want #F97316", loupe2.formattedValue.UTF8String);
+            }
+            // Shift+Tab cycles backward HEX -> HSL.
+            [panel1 sendEvent:SNPTestKeyEvent(panel1, kVK_Tab, @"\x19", NSEventModifierFlagShift)];
+            if (![loupe2.formattedValue isEqualToString:@"hsl(25, 95%, 53%)"]) {
+                return SNPSelectionTestFail(errBuf, errBufSize, "Shift+Tab got %s, want hsl(25, 95%, 53%%)", loupe2.formattedValue.UTF8String);
+            }
+
+            // 4. Cmd+C must be ignored (must not copy or exit).
+            [view1 keyDown:SNPTestKeyEvent(panel1, kVK_ANSI_C, @"c", NSEventModifierFlagCommand)];
+            if (copied.count != 0 || !selecting) {
+                return SNPSelectionTestFail(errBuf, errBufSize, "Cmd+C unexpectedly triggered copy/exit");
+            }
+
+            // 5. Starting a drag hides loupe & crosshair immediately; C while dragging is ignored.
+            [view2 mouseDown:SNPTestMouseEvent(NSEventTypeLeftMouseDown, panel2, NSMakePoint(120, 220))];
+            if (!loupe2.hidden || !guide2.hidden) {
+                return SNPSelectionTestFail(errBuf, errBufSize, "mouseDown in Automatic mode did not hide loupe/crosshair");
+            }
+            [view2 mouseDragged:SNPTestMouseEvent(NSEventTypeLeftMouseDragged, panel2, NSMakePoint(180, 160))];
+            if (!view2.dragging || selectionMode != SNPSelectionModeRegion || !loupe2.hidden || !guide2.hidden) {
+                return SNPSelectionTestFail(errBuf, errBufSize, "drag did not transition cleanly with hidden loupe");
+            }
+            [view2 keyDown:SNPTestKeyEvent(panel2, kVK_ANSI_C, @"c", 0)];
+            if (copied.count != 0 || !selecting) {
+                return SNPSelectionTestFail(errBuf, errBufSize, "pressing C during drag should be ignored");
+            }
+
+            // 6. Single-click window preservation: hovering/clicking a cataloged window still highlights it.
+            view2.dragging = NO;
+            view2.selection = CGRectZero;
+            selectionMode = SNPSelectionModeAutomatic;
+            windowPressed = NO;
+            SNPWindowEntry *entry = malloc(sizeof(SNPWindowEntry));
+            entry[0] = (SNPWindowEntry){
+                .windowID = 4242,
+                .quartzBounds = CGRectMake(50450, 50, 200, 150),
+                .appKitFrame = CGRectMake(50450, 50100, 200, 150),
+                .isMenu = NO,
+            };
+            selectionSnapshot.catalog = [[SNPWindowCatalog alloc] initWithEntries:entry count:1];
+            HighlightWindowAt(CGPointMake(50520, 50180));
+            if (highlightedWindow != 4242) {
+                return SNPSelectionTestFail(errBuf, errBufSize, "window hover highlight broken: got %u", highlightedWindow);
+            }
+            // Empty desktop click (outside window) restores color picker on mouseUp.
+            [view2 mouseDown:SNPTestMouseEvent(NSEventTypeLeftMouseDown, panel2, NSMakePoint(10, 10))];
+            [view2 mouseUp:SNPTestMouseEvent(NSEventTypeLeftMouseUp, panel2, NSMakePoint(10, 10))];
+            if (loupe2.hidden || guide2.hidden) {
+                return SNPSelectionTestFail(errBuf, errBufSize, "empty desktop click did not restore loupe");
+            }
+
+            // Verify a changed preference on reused panels, including the inactive display.
+            colorCopyKey = @"7";
+            [view1 setFrozenImage:img1];
+            [view2 setFrozenImage:img2];
+            UpdateColorPickerAtScreenPoint(CGPointMake(50520.0, 50220.0));
+            if (![loupe1.hintText containsString:@"7"] || ![loupe2.hintText containsString:@"7"] ||
+                ![ColorKeyForEvent(SNPTestKeyEvent(panel1, kVK_ANSI_C, @"c", 0)) isEqualToString:@"C"] ||
+                ColorKeyForEvent(SNPTestKeyEvent(panel1, kVK_Space, @" ", 0)) ||
+                ColorKeyForEvent(SNPTestKeyEvent(panel1, kVK_Tab, @"\t", 0))) {
+                return SNPSelectionTestFail(errBuf, errBufSize, "copy key hint or validation mismatch");
+            }
+            [view1 keyDown:SNPTestKeyEvent(panel1, kVK_ANSI_C, @"c", 0)];
+            [view1 keyDown:SNPTestKeyEvent(panel1, kVK_ANSI_7, @"7", NSEventModifierFlagShift)];
+            if (copied.count || !selecting) {
+                return SNPSelectionTestFail(errBuf, errBufSize, "old key or modified key copied a color");
+            }
+            [view1 keyDown:SNPTestKeyEvent(panel1, kVK_ANSI_7, @"7", 0)];
+            if (!selecting || copied.count || ![colorCopyToast.title isEqualToString:SNPLocalized(@"Couldn’t copy color. Try again.")]) {
+                return SNPSelectionTestFail(errBuf, errBufSize, "failed copy must show an error and allow retry");
+            }
+            allowWrite = YES;
+            [view1 keyDown:SNPTestKeyEvent(panel1, kVK_ANSI_7, @"7", 0)];
+            if (copied.count != 1 || ![copied.firstObject isEqualToString:@"hsl(25, 95%, 53%)"]) {
+                return SNPSelectionTestFail(errBuf, errBufSize, "custom key copy mismatch: count=%lu val=%s",
+                                            (unsigned long)copied.count,
+                                            copied.firstObject ? copied.firstObject.UTF8String : "(nil)");
+            }
+            if (![colorCopyToast.title hasPrefix:copied.firstObject] || ![colorCopyToast.title hasSuffix:SNPLocalized(@"Copied")] || !colorCopyToast.ignoresMouseEvents ||
+                colorCopyToast.hasShadow || !NSContainsRect(panel2.frame, colorCopyToast.frame)) {
+                return SNPSelectionTestFail(errBuf, errBufSize, "missing or misplaced copy confirmation");
+            }
+            if (selecting || !loupe1.hidden || !loupe2.hidden || !guide1.hidden || !guide2.hidden) {
+                return SNPSelectionTestFail(errBuf, errBufSize, "custom key copy did not exit selection cleanly");
+            }
+
+            // Verify post-pick capsule freezes the exact sampled color (#F97316) with neutral swatch isolation,
+            // chromatic frost gradient, and colored + ambient shadows even if loupe2 later changes color.
+            uint8_t blackPatch[11 * 8 * 4];
+            memset(blackPatch, 0, sizeof(blackPatch));
+            [loupe2 updateWithPatchRGBA:blackPatch centerRGB:(SNPColorRGB){0, 0, 0} pixelX:0 pixelY:0 format:SNPColorFormatHEX];
+
+            SNPColorChromaticStyle expectedStyle = SNPComputeColorChromaticStyle(
+                (SNPColorRGB){0xF9, 0x73, 0x16},
+                NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast);
+            CAGradientLayer *capsuleGrad = nil;
+            CALayer *capsuleShell = nil;
+            NSInteger shadowLayerCount = 0;
+            NSView *capsuleSwatchRing = nil;
+            NSTextField *capsuleLabel = nil;
+            for (NSView *sub in colorCopyToast.contentView.subviews) {
+                for (CALayer *layer in sub.layer.sublayers) {
+                    if (layer.shadowPath && layer.shadowOpacity > 0.0f) shadowLayerCount++;
+                    for (CALayer *child in layer.sublayers) {
+                        if ([child isKindOfClass:CAGradientLayer.class]) {
+                            capsuleShell = layer;
+                            capsuleGrad = (CAGradientLayer *)child;
+                        }
+                    }
+                }
+                for (NSView *rsub in sub.subviews) {
+                    if ([rsub isKindOfClass:NSTextField.class]) capsuleLabel = (NSTextField *)rsub;
+                    if (fabs(NSWidth(rsub.frame) - 18.0) < 0.5 && fabs(NSHeight(rsub.frame) - 18.0) < 0.5) {
+                        capsuleSwatchRing = rsub;
+                    }
+                }
+            }
+            if (shadowLayerCount < 2 || !capsuleShell || !capsuleGrad || capsuleGrad.colors.count != 3) {
+                return SNPSelectionTestFail(errBuf, errBufSize, "capsule missing chromatic gradient or dual shadow layers");
+            }
+            if (!capsuleSwatchRing || capsuleSwatchRing.subviews.count != 1 || !capsuleLabel ||
+                ![capsuleLabel.stringValue containsString:@"✓"]) {
+                return SNPSelectionTestFail(errBuf, errBufSize, "capsule missing neutral swatch ring or checkmark label");
+            }
+            CGColorRef frozenTop = (__bridge CGColorRef)capsuleGrad.colors[0];
+            const CGFloat *topC = CGColorGetComponents(frozenTop);
+            if (CGColorGetNumberOfComponents(frozenTop) < 4 ||
+                fabs(topC[0] - expectedStyle.tintHi.r) > 0.02 ||
+                fabs(topC[1] - expectedStyle.tintHi.g) > 0.02 ||
+                fabs(topC[2] - expectedStyle.tintHi.b) > 0.02) {
+                return SNPSelectionTestFail(errBuf, errBufSize, "capsule gradient did not freeze sampled color #F97316");
+            }
+            CGColorRef frozenSwatch = capsuleSwatchRing.subviews.firstObject.layer.backgroundColor;
+            const CGFloat *swC = CGColorGetComponents(frozenSwatch);
+            if (!frozenSwatch || CGColorGetNumberOfComponents(frozenSwatch) < 4 ||
+                fabs(swC[0] - 0xF9 / 255.0) > 0.01 ||
+                fabs(swC[1] - 0x73 / 255.0) > 0.01 ||
+                fabs(swC[2] - 0x16 / 255.0) > 0.01) {
+                return SNPSelectionTestFail(errBuf, errBufSize, "capsule swatch did not preserve exact untinted sRGB #F97316");
+            }
+            return 0;
+        } @finally {
+            DismissColorCopyToast();
+            colorCopyKey = savedCopyKey;
+            SNPColorPickerSetClipboardTestSink(nil);
+            [panel1 orderOut:nil];
+            [panel2 orderOut:nil];
+            panels = savedPanels;
+            selectionMode = savedMode;
+            hoverMode = savedHover;
+            selecting = savedSelecting;
+            windowPressed = savedWindowPressed;
+            colorPickerFormat = savedFormat;
+            activeColorPickerDisplay = savedActiveDisplay;
+            selectionSnapshot = savedSnapshot;
+            cachedDesktopTop = savedDesktopTop;
+        }
     }
 }
 #endif
@@ -946,12 +1482,14 @@ static void ShowSelection(SNPSelectionMode mode) {
     [active makeFirstResponder:active.contentView];
 }
 
-void SNPBeginSelection(bool fromShortcut, SNPSelectionMode mode, uintptr_t settingsHandle) {
+void SNPBeginSelection(bool fromShortcut, SNPSelectionMode mode, uintptr_t settingsHandle, char copyKey) {
     if (selecting || capturing || panels.count == 0) {
         SNPSelectionCancelled();
         return;
     }
 
+    DismissColorCopyToast();
+    colorCopyKey = [NSString stringWithFormat:@"%c", copyKey];
     NSWindow *settingsWindow = (__bridge NSWindow *)(void *)settingsHandle;
     NSInteger number = settingsWindow.windowNumber;
     settingsWindowID = number > 0 ? (CGWindowID)number : kCGNullWindowID;
@@ -986,6 +1524,7 @@ static void ResetSelectionStateKeepingWindow(SNPWindowSnapshot *keptWindow) {
     }
     highlightedWindow = kCGNullWindowID;
     highlightedBadgeDisplay = nil;
+    activeColorPickerDisplay = nil;
 }
 
 static void ResetSelectionState(void) {
@@ -1142,6 +1681,439 @@ static void HighlightWindowAt(CGPoint mouse) {
     ApplyWindowHighlight(mouse, NO);
 }
 
+static BOOL AnySelectionViewDragging(void) {
+    for (NSNumber *display in panels) {
+        SNPSelectionPanel *panel = panels[display];
+        if (![panel.contentView isKindOfClass:SNPSelectionView.class]) continue;
+        if (((SNPSelectionView *)panel.contentView).dragging) return YES;
+    }
+    return NO;
+}
+
+static BOOL ShouldShowColorPicker(void) {
+    return selecting && !windowPressed && !AnySelectionViewDragging();
+}
+
+static void RefreshSelectionCursors(void) {
+    for (NSNumber *display in panels) {
+        SNPSelectionPanel *panel = panels[display];
+        if (![panel.contentView isKindOfClass:SNPSelectionView.class]) continue;
+        [panel invalidateCursorRectsForView:panel.contentView];
+    }
+    [SelectionCursor() set];
+}
+
+static void HideColorPickerOnAllPanels(void) {
+    activeColorPickerDisplay = nil;
+    for (NSNumber *display in panels) {
+        SNPSelectionPanel *panel = panels[display];
+        if (![panel.contentView isKindOfClass:SNPSelectionView.class]) continue;
+        [(SNPSelectionView *)panel.contentView hideColorPicker];
+    }
+}
+
+static NSNumber *DisplayContainingScreenPoint(CGPoint mouse) {
+    for (NSNumber *display in panels) {
+        SNPSelectionPanel *panel = panels[display];
+        if (CGRectContainsPoint(panel.frame, mouse)) return display;
+    }
+    // Include inclusive maxX/maxY edges so pointers pinned to the bottom/right screen border still match.
+    for (NSNumber *display in panels) {
+        SNPSelectionPanel *panel = panels[display];
+        CGRect f = panel.frame;
+        if (mouse.x >= CGRectGetMinX(f) && mouse.x <= CGRectGetMaxX(f) &&
+            mouse.y >= CGRectGetMinY(f) && mouse.y <= CGRectGetMaxY(f)) {
+            return display;
+        }
+    }
+    return nil;
+}
+
+static void UpdateColorPickerAtScreenPoint(CGPoint mouse) {
+    if (!ShouldShowColorPicker()) {
+        HideColorPickerOnAllPanels();
+        return;
+    }
+    NSNumber *targetDisplay = DisplayContainingScreenPoint(mouse);
+    if (!targetDisplay) {
+        HideColorPickerOnAllPanels();
+        return;
+    }
+    for (NSNumber *display in panels) {
+        SNPSelectionPanel *panel = panels[display];
+        if (![panel.contentView isKindOfClass:SNPSelectionView.class]) continue;
+        SNPSelectionView *view = (SNPSelectionView *)panel.contentView;
+        if ([display isEqual:targetDisplay]) {
+            CGRect pf = panel.frame;
+            CGPoint viewPoint = CGPointMake(mouse.x - CGRectGetMinX(pf),
+                                            CGRectGetMaxY(pf) - mouse.y);
+            if ([view updateColorPickerAtPoint:viewPoint format:colorPickerFormat]) {
+                activeColorPickerDisplay = display;
+            } else {
+                activeColorPickerDisplay = nil;
+            }
+        } else {
+            [view hideColorPicker];
+        }
+    }
+}
+
+static BOOL CycleColorPickerFormat(BOOL reverse, BOOL useLiveMouse) {
+    if (!ShouldShowColorPicker()) return NO;
+    colorPickerFormat = SNPColorFormatNext(colorPickerFormat, reverse);
+    if (useLiveMouse) {
+        CGPoint liveMouse = NSEvent.mouseLocation;
+        if (DisplayContainingScreenPoint(liveMouse)) {
+            UpdateColorPickerAtScreenPoint(liveMouse);
+            return YES;
+        }
+    }
+    if (activeColorPickerDisplay) {
+        SNPSelectionPanel *panel = panels[activeColorPickerDisplay];
+        if ([panel.contentView isKindOfClass:SNPSelectionView.class]) {
+            SNPSelectionView *view = (SNPSelectionView *)panel.contentView;
+            if ([view hasColorSample]) {
+                return [view updateColorPickerAtPoint:[view colorSampleViewPoint] format:colorPickerFormat];
+            }
+        }
+    }
+    return NO;
+}
+
+static const NSTimeInterval ColorReceiptDuration = 0.34;
+
+static void AddColorReceiptKeyframe(CALayer *layer, NSString *keyPath, NSArray *values, NSArray<CAMediaTimingFunction *> *timings) {
+    CAKeyframeAnimation *motion = [CAKeyframeAnimation animationWithKeyPath:keyPath];
+    motion.values = values;
+    motion.keyTimes = @[@0, @0.42, @0.66, @0.85, @1];
+    motion.timingFunctions = timings;
+    motion.duration = ColorReceiptDuration;
+    [layer addAnimation:motion forKey:keyPath];
+}
+
+static void AnimateColorReceipt(CALayer *shell, CAGradientLayer *tintGrad, CALayer *innerRim,
+                                CALayer *glowShadow, CALayer *ambientShadow,
+                                NSRect start, NSRect end) {
+    // Animate the clip, not the contents. Matching bounds origins and positions
+    // keep the loupe pixels stationary and the receipt text at its natural size.
+    NSRect frames[] = {start, NSInsetRect(end, -6, 3), NSInsetRect(end, 3, -2),
+                       NSInsetRect(end, -1, 0.6), end};
+    NSMutableArray *shellBounds = [NSMutableArray array];
+    NSMutableArray *gradBounds = [NSMutableArray array];
+    NSMutableArray *rimBounds = [NSMutableArray array];
+    NSMutableArray *centers = [NSMutableArray array];
+    NSMutableArray *shellRadii = [NSMutableArray array];
+    NSMutableArray *rimRadii = [NSMutableArray array];
+    NSMutableArray *shadowPaths = [NSMutableArray array];
+    for (NSUInteger i = 0; i < sizeof(frames) / sizeof(frames[0]); i++) {
+        NSRect rect = frames[i];
+        CGFloat radius = (i == 0) ? 12.0 : (NSHeight(rect) / 2.0);
+        [shellBounds addObject:[NSValue valueWithRect:rect]];
+        [gradBounds addObject:[NSValue valueWithRect:NSMakeRect(0, 0, NSWidth(rect), NSHeight(rect))]];
+        [rimBounds addObject:[NSValue valueWithRect:NSMakeRect(0, 0, MAX(0, NSWidth(rect) - 2), MAX(0, NSHeight(rect) - 2))]];
+        [centers addObject:[NSValue valueWithPoint:NSMakePoint(NSMidX(rect), NSMidY(rect))]];
+        [shellRadii addObject:@(radius)];
+        [rimRadii addObject:@(MAX(0.0, radius - 1.0))];
+        CGPathRef path = SNPCreateAnimatableRoundedRectPath(rect, radius);
+        [shadowPaths addObject:(__bridge id)path];
+        CGPathRelease(path);
+    }
+    CAMediaTimingFunction *compress = [CAMediaTimingFunction functionWithControlPoints:0.32 :0.0 :0.50 :1.0];
+    CAMediaTimingFunction *spring = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+    NSArray<CAMediaTimingFunction *> *timings = @[compress, spring, spring, spring];
+
+    AddColorReceiptKeyframe(shell, @"bounds", shellBounds, timings);
+    AddColorReceiptKeyframe(shell, @"position", centers, timings);
+    AddColorReceiptKeyframe(shell, @"cornerRadius", shellRadii, timings);
+
+    AddColorReceiptKeyframe(tintGrad, @"bounds", gradBounds, timings);
+    AddColorReceiptKeyframe(tintGrad, @"position", centers, timings);
+
+    AddColorReceiptKeyframe(innerRim, @"bounds", rimBounds, timings);
+    AddColorReceiptKeyframe(innerRim, @"position", centers, timings);
+    AddColorReceiptKeyframe(innerRim, @"cornerRadius", rimRadii, timings);
+
+    AddColorReceiptKeyframe(glowShadow, @"shadowPath", shadowPaths, timings);
+    AddColorReceiptKeyframe(ambientShadow, @"shadowPath", shadowPaths, timings);
+}
+
+static void ShowColorCopyToast(SNPSelectionView *view, NSString *value, BOOL copied) {
+    DismissColorCopyToast();
+    SNPColorLoupeView *loupe = view.colorLoupe;
+    // Freeze the exact sampled color at confirmation so the post-pick capsule matches the loupe seamlessly.
+    SNPColorRGB rgb = loupe.centerRGB;
+    BOOL reduceTransparency = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency;
+    BOOL highContrast = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast;
+    NSAppearanceName bestAppearance = [view.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
+    BOOL darkAppearance = [bestAppearance isEqualToString:NSAppearanceNameDarkAqua];
+
+    SNPColorChromaticStyle style;
+    if (copied) {
+        style = SNPComputeColorChromaticStyle(rgb, highContrast);
+    } else {
+        // Cohesive frosted error capsule when clipboard write fails.
+        memset(&style, 0, sizeof(style));
+        style.tintHi  = (SNPColorRGBA){220.0 / 255.0, 38.0 / 255.0, 38.0 / 255.0, 0.12};
+        style.tintLo  = (SNPColorRGBA){220.0 / 255.0, 38.0 / 255.0, 38.0 / 255.0, 0.04};
+        style.tintEnd = (SNPColorRGBA){1.0, 1.0, 1.0, 0.16};
+        style.border  = (SNPColorRGBA){220.0 / 255.0, 38.0 / 255.0, 38.0 / 255.0, highContrast ? 0.62 : 0.34};
+        style.glow    = (SNPColorRGBA){185.0 / 255.0, 28.0 / 255.0, 28.0 / 255.0, 0.20};
+        style.checkInk = (SNPColorRGBA){153.0 / 255.0, 27.0 / 255.0, 27.0 / 255.0, 1.0};
+    }
+
+    NSRect display = view.window.frame;
+    NSRect source = [view.window convertRectToScreen:[loupe convertRect:loupe.bounds toView:nil]];
+    NSPoint pointer = [view.window convertPointToScreen:[view convertPoint:view.colorSampleViewPoint toView:nil]];
+    NSString *copiedWord = SNPLocalized(@"Copied");
+    NSString *message = copied ? [NSString stringWithFormat:@"%@   ✓ %@", value, copiedWord]
+                               : SNPLocalized(@"Couldn’t copy color. Try again.");
+
+    NSTextField *label = [NSTextField labelWithString:@""];
+    if (copied) {
+        NSMutableAttributedString *attr = [[NSMutableAttributedString alloc] init];
+        [attr appendAttributedString:[[NSAttributedString alloc] initWithString:value attributes:@{
+            NSFontAttributeName: [NSFont monospacedSystemFontOfSize:12.0 weight:NSFontWeightSemibold],
+            NSForegroundColorAttributeName: [NSColor colorWithSRGBRed:21.0/255.0 green:23.0/255.0 blue:34.0/255.0 alpha:1.0],
+        }]];
+        [attr appendAttributedString:[[NSAttributedString alloc] initWithString:@"  " attributes:@{
+            NSFontAttributeName: [NSFont systemFontOfSize:12.0 weight:NSFontWeightRegular],
+        }]];
+        [attr appendAttributedString:[[NSAttributedString alloc] initWithString:@"✓" attributes:@{
+            NSFontAttributeName: [NSFont systemFontOfSize:12.0 weight:NSFontWeightBold],
+            NSForegroundColorAttributeName: SNPColorNSColorFromRGBA(style.checkInk),
+        }]];
+        [attr appendAttributedString:[[NSAttributedString alloc] initWithString:@" " attributes:@{
+            NSFontAttributeName: [NSFont systemFontOfSize:10.0 weight:NSFontWeightRegular],
+        }]];
+        NSColor *statusColor = highContrast
+            ? [NSColor colorWithSRGBRed:43.0/255.0 green:47.0/255.0 blue:62.0/255.0 alpha:1.0]
+            : [NSColor colorWithSRGBRed:70.0/255.0 green:75.0/255.0 blue:96.0/255.0 alpha:1.0];
+        [attr appendAttributedString:[[NSAttributedString alloc] initWithString:copiedWord attributes:@{
+            NSFontAttributeName: [NSFont systemFontOfSize:12.0 weight:NSFontWeightMedium],
+            NSForegroundColorAttributeName: statusColor,
+        }]];
+        label.attributedStringValue = attr;
+    } else {
+        label.stringValue = message;
+        label.font = [NSFont systemFontOfSize:12.5 weight:NSFontWeightMedium];
+        label.textColor = [NSColor colorWithSRGBRed:153.0/255.0 green:27.0/255.0 blue:27.0/255.0 alpha:1.0];
+    }
+    [label sizeToFit];
+
+    CGFloat inset = copied ? 36.0 : 14.0;
+    CGFloat rightPad = copied ? 13.0 : 14.0;
+    NSSize size = NSMakeSize(ceil(NSWidth(label.frame)) + inset + rightPad, 34.0);
+    NSRect target = ColorReceiptFrame(source, pointer, size, display);
+    BOOL animate = copied && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+    // Capture only the loupe, before the selection panels release their frozen images.
+    NSBitmapImageRep *snapshot = animate ? [loupe bitmapImageRepForCachingDisplayInRect:loupe.bounds] : nil;
+    if (snapshot) [loupe cacheDisplayInRect:loupe.bounds toBitmapImageRep:snapshot];
+
+    NSRect rawFrame = snapshot ? NSUnionRect(source, NSInsetRect(target, -6, -2)) : target;
+    // Pad window bounds for the soft chromatic drop shadow while staying strictly inside the active display.
+    NSRect frame = NSIntersectionRect(display, NSInsetRect(rawFrame, -24.0, -24.0));
+    if (NSIsEmptyRect(frame)) frame = rawFrame;
+
+    NSPanel *toast = [[NSPanel alloc] initWithContentRect:frame
+        styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+        backing:NSBackingStoreBuffered defer:NO];
+    toast.opaque = NO;
+    toast.backgroundColor = NSColor.clearColor;
+    toast.hasShadow = NO;
+    toast.ignoresMouseEvents = YES;
+    toast.hidesOnDeactivate = NO;
+    toast.animationBehavior = NSWindowAnimationBehaviorNone;
+    toast.level = NSScreenSaverWindowLevel + 1;
+    toast.collectionBehavior = NSWindowCollectionBehaviorMoveToActiveSpace |
+                               NSWindowCollectionBehaviorFullScreenAuxiliary |
+                               NSWindowCollectionBehaviorIgnoresCycle;
+    NSRect end = NSOffsetRect(target, -frame.origin.x, -frame.origin.y);
+    NSRect start = NSOffsetRect(source, -frame.origin.x, -frame.origin.y);
+    toast.contentView.wantsLayer = YES;
+    toast.contentView.layer.masksToBounds = NO;
+
+    CGFloat pillRadius = size.height / 2.0;
+
+    // 1. Shadow host (below blur & shell): soft colored spread shadow + subtle neutral grounding shadow.
+    NSView *shadowHost = [[NSView alloc] initWithFrame:toast.contentView.bounds];
+    shadowHost.wantsLayer = YES;
+    shadowHost.layer.masksToBounds = NO;
+    [toast.contentView addSubview:shadowHost];
+
+    CGPathRef endShadowPath = SNPCreateAnimatableRoundedRectPath(end, pillRadius);
+    CGColorRef glowCG = SNPColorCreateSRGBCGColor((SNPColorRGBA){style.glow.r, style.glow.g, style.glow.b, 1.0});
+    CALayer *glowShadow = [CALayer layer];
+    glowShadow.frame = shadowHost.bounds;
+    glowShadow.masksToBounds = NO;
+    glowShadow.shadowPath = endShadowPath;
+    glowShadow.shadowColor = glowCG;
+    glowShadow.shadowOpacity = (float)style.glow.a;
+    glowShadow.shadowRadius = 14.0;
+    glowShadow.shadowOffset = CGSizeMake(0.0, -5.0);
+    [shadowHost.layer addSublayer:glowShadow];
+    if (glowCG) CGColorRelease(glowCG);
+
+    CALayer *ambientShadow = [CALayer layer];
+    ambientShadow.frame = shadowHost.bounds;
+    ambientShadow.masksToBounds = NO;
+    ambientShadow.shadowPath = endShadowPath;
+    ambientShadow.shadowColor = [NSColor colorWithSRGBRed:15.0/255.0 green:23.0/255.0 blue:42.0/255.0 alpha:1.0].CGColor;
+    ambientShadow.shadowOpacity = darkAppearance ? 0.28f : 0.14f;
+    ambientShadow.shadowRadius = darkAppearance ? 8.0 : 4.5;
+    ambientShadow.shadowOffset = CGSizeMake(0.0, -2.0);
+    [shadowHost.layer addSublayer:ambientShadow];
+    CGPathRelease(endShadowPath);
+
+    // 2. Native frosted backdrop behind the settled capsule (fades in smoothly as the jelly settles).
+    if (!reduceTransparency) {
+        NSVisualEffectView *backdrop = [[NSVisualEffectView alloc] initWithFrame:end];
+        backdrop.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+        backdrop.material = NSVisualEffectMaterialPopover;
+        backdrop.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+        backdrop.state = NSVisualEffectStateActive;
+        backdrop.wantsLayer = YES;
+        backdrop.layer.cornerRadius = pillRadius;
+        backdrop.layer.cornerCurve = kCACornerCurveContinuous;
+        backdrop.layer.masksToBounds = YES;
+        [toast.contentView addSubview:backdrop];
+        if (snapshot) {
+            CABasicAnimation *blurIn = [CABasicAnimation animationWithKeyPath:@"opacity"];
+            blurIn.fromValue = @0;
+            blurIn.toValue = @1;
+            blurIn.duration = 0.08;
+            blurIn.beginTime = CACurrentMediaTime() + 0.28;
+            blurIn.fillMode = kCAFillModeBackwards;
+            [backdrop.layer addAnimation:blurIn forKey:@"backdropFadeIn"];
+        }
+    }
+
+    // 3. Chromatic frost shell (clips morphing snapshot, 152deg chromatic gradient, and inner white glass rim).
+    NSView *shellHost = [[NSView alloc] initWithFrame:toast.contentView.bounds];
+    shellHost.wantsLayer = YES;
+    shellHost.layer.masksToBounds = NO;
+    [toast.contentView addSubview:shellHost];
+
+    CGFloat frostAlpha = reduceTransparency ? 0.96 : (darkAppearance ? 0.88 : 0.85);
+    CGColorRef tintHiCG = SNPColorCreateSRGBCGColor(style.tintHi);
+    CGColorRef tintLoCG = SNPColorCreateSRGBCGColor(style.tintLo);
+    CGColorRef tintEndCG = SNPColorCreateSRGBCGColor(style.tintEnd);
+    CGColorRef borderCG = SNPColorCreateSRGBCGColor(style.border);
+
+    CALayer *shell = [CALayer layer];
+    shell.bounds = end;
+    shell.position = NSMakePoint(NSMidX(end), NSMidY(end));
+    shell.masksToBounds = YES;
+    shell.cornerRadius = pillRadius;
+    shell.cornerCurve = kCACornerCurveContinuous;
+    shell.backgroundColor = [NSColor colorWithSRGBRed:252.0/255.0 green:253.0/255.0 blue:255.0/255.0 alpha:frostAlpha].CGColor;
+    shell.borderWidth = highContrast ? 1.5 : 1.0;
+    shell.borderColor = borderCG;
+    [shellHost.layer addSublayer:shell];
+
+    CAGradientLayer *tintGrad = [CAGradientLayer layer];
+    tintGrad.bounds = CGRectMake(0, 0, NSWidth(end), NSHeight(end));
+    tintGrad.position = CGPointMake(NSMidX(end), NSMidY(end));
+    tintGrad.colors = @[(__bridge id)tintHiCG, (__bridge id)tintLoCG, (__bridge id)tintEndCG];
+    tintGrad.locations = @[@0.0, @0.56, @1.0];
+    tintGrad.startPoint = CGPointMake(0.26, 1.0);
+    tintGrad.endPoint = CGPointMake(0.74, 0.0);
+    [shell addSublayer:tintGrad];
+
+    CALayer *innerRim = [CALayer layer];
+    innerRim.bounds = CGRectMake(0, 0, MAX(0, NSWidth(end) - 2), MAX(0, NSHeight(end) - 2));
+    innerRim.position = CGPointMake(NSMidX(end), NSMidY(end));
+    innerRim.cornerRadius = MAX(0.0, pillRadius - 1.0);
+    innerRim.cornerCurve = kCACornerCurveContinuous;
+    innerRim.borderWidth = 1.0;
+    innerRim.borderColor = [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:darkAppearance ? 0.86 : 0.78].CGColor;
+    [shell addSublayer:innerRim];
+
+    if (tintHiCG) CGColorRelease(tintHiCG);
+    if (tintLoCG) CGColorRelease(tintLoCG);
+    if (tintEndCG) CGColorRelease(tintEndCG);
+    if (borderCG) CGColorRelease(borderCG);
+
+    // 4. Receipt foreground (neutral-isolated true-color swatch + deep-ink/emerald text).
+    NSView *receipt = [[NSView alloc] initWithFrame:end];
+    receipt.wantsLayer = YES;
+    [toast.contentView addSubview:receipt];
+    if (copied) {
+        NSView *swatchRing = [[NSView alloc] initWithFrame:NSMakeRect(10, 8, 18, 18)];
+        swatchRing.wantsLayer = YES;
+        swatchRing.layer.cornerRadius = 5.5;
+        swatchRing.layer.cornerCurve = kCACornerCurveContinuous;
+        swatchRing.layer.backgroundColor = [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:1.0].CGColor;
+        swatchRing.layer.borderWidth = 0.75;
+        swatchRing.layer.borderColor = [NSColor colorWithSRGBRed:15.0/255.0 green:23.0/255.0 blue:42.0/255.0 alpha:0.14].CGColor;
+        [receipt addSubview:swatchRing];
+
+        CGColorRef swatchCG = SNPColorCreateSRGBCGColor((SNPColorRGBA){rgb.r / 255.0, rgb.g / 255.0, rgb.b / 255.0, 1.0});
+        NSView *swatch = [[NSView alloc] initWithFrame:NSMakeRect(2, 2, 14, 14)];
+        swatch.wantsLayer = YES;
+        swatch.layer.cornerRadius = 4.0;
+        swatch.layer.cornerCurve = kCACornerCurveContinuous;
+        swatch.layer.backgroundColor = swatchCG;
+        swatch.layer.borderWidth = 1.0;
+        swatch.layer.borderColor = [NSColor colorWithSRGBRed:15.0/255.0 green:23.0/255.0 blue:42.0/255.0 alpha:0.16].CGColor;
+        [swatchRing addSubview:swatch];
+        if (swatchCG) CGColorRelease(swatchCG);
+    }
+    [label setFrameOrigin:NSMakePoint(inset, floor((size.height - NSHeight(label.frame)) / 2))];
+    [receipt addSubview:label];
+
+    if (snapshot) {
+        CALayer *pixels = [CALayer layer];
+        pixels.frame = start;
+        pixels.contents = (__bridge id)snapshot.CGImage;
+        pixels.opacity = 0;
+        [shell addSublayer:pixels];
+        AnimateColorReceipt(shell, tintGrad, innerRim, glowShadow, ambientShadow, start, end);
+        CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
+        fade.fromValue = @1;
+        fade.toValue = @0;
+        fade.duration = 0.12;
+        [pixels addAnimation:fade forKey:@"loupeFade"];
+        fade.fromValue = @0;
+        fade.toValue = @1;
+        fade.beginTime = CACurrentMediaTime() + 0.09;
+        fade.fillMode = kCAFillModeBackwards;
+        [receipt.layer addAnimation:fade forKey:@"receiptFade"];
+    }
+    toast.title = message;
+    colorCopyToast = toast;
+    // Present the replacement before the selection panels are taken down.
+    if (toast.screen) [toast orderFrontRegardless];
+    if (copied) CancelSelection();
+    NSTimeInterval delay = copied ? 1.0 + (snapshot ? ColorReceiptDuration : 0) : 2.0;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (colorCopyToast != toast) return;
+        [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
+            context.duration = 0.20;
+            toast.animator.alphaValue = 0;
+        } completionHandler:^{
+            if (colorCopyToast == toast) DismissColorCopyToast();
+        }];
+    });
+}
+
+static BOOL CopyCurrentColorAndExit(BOOL useLiveMouse) {
+    if (!ShouldShowColorPicker()) return NO;
+    if (useLiveMouse) {
+        CGPoint liveMouse = NSEvent.mouseLocation;
+        if (DisplayContainingScreenPoint(liveMouse)) {
+            UpdateColorPickerAtScreenPoint(liveMouse);
+        }
+    }
+    if (!activeColorPickerDisplay) return NO;
+    SNPSelectionPanel *panel = panels[activeColorPickerDisplay];
+    if (![panel.contentView isKindOfClass:SNPSelectionView.class]) return NO;
+    SNPSelectionView *view = (SNPSelectionView *)panel.contentView;
+    NSString *colorText = [view currentColorPickerFormattedValue];
+    if (colorText.length == 0) return NO;
+    ShowColorCopyToast(view, colorText, SNPWriteColorTextToClipboard(colorText));
+    return YES;
+}
+
 static void SetSelectionMode(SNPSelectionMode mode) {
     selectionMode = mode;
     windowPressed = NO;
@@ -1154,12 +2126,8 @@ static void SetSelectionMode(SNPSelectionMode mode) {
         LookupWindowAt(mouse, &highlightedWindow, &highlightedFrame, &highlightedMenu);
     }
     ApplyWindowHighlight(mouse, YES);
-    for (NSNumber *display in panels) {
-        SNPSelectionPanel *panel = panels[display];
-        SNPSelectionView *view = (SNPSelectionView *)panel.contentView;
-        [panel invalidateCursorRectsForView:view];
-    }
-    [SelectionCursor() set];
+    UpdateColorPickerAtScreenPoint(mouse);
+    RefreshSelectionCursors();
 }
 
 static int WritePNGDataToClipboard(NSData *png) {
@@ -3146,6 +4114,7 @@ static unsigned currentKey;
 static unsigned currentModifiers;
 static UInt32 currentShortcutID;
 static id recordingMonitor;
+static BOOL recordingColorKey;
 static id menuKeyMonitor;
 static CFRunLoopObserverRef menuKeyObserver;
 
@@ -3383,6 +4352,7 @@ static OSStatus HandleShortcut(EventHandlerCallRef next, EventRef event, void *c
         !shortcut || keyID.signature != 'SnTk' || keyID.id != currentShortcutID) return eventNotHandledErr;
     if (selecting || capturing) return noErr;
     if (recordingMonitor) {
+        if (recordingColorKey) { SNPShortcutRecordInvalid(); return noErr; }
         SNPStopRecording();
         SNPShortcutRecorded(currentKey, currentModifiers, false, NULL);
     } else {
@@ -3514,11 +4484,13 @@ void SNPStopRecording(void) {
     if (!recordingMonitor) return;
     [NSEvent removeMonitor:recordingMonitor];
     recordingMonitor = nil;
+    recordingColorKey = NO;
     globalModifierTap = (ModifierTapState){0};
 }
 
-void SNPRecordShortcut(uintptr_t handle) {
+void SNPRecordShortcut(uintptr_t handle, bool colorOnly) {
     SNPStopRecording();
+    recordingColorKey = colorOnly;
     globalModifierTap = (ModifierTapState){0};
     NSWindow *window = (__bridge NSWindow *)(void *)handle;
     __block ModifierTapState modifierTap = {0};
@@ -3528,6 +4500,7 @@ void SNPRecordShortcut(uintptr_t handle) {
     recordingMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:mask handler:^NSEvent *(NSEvent *event) {
         if (NSApp.keyWindow != window) return event;
         if (event.type == NSEventTypeFlagsChanged) {
+            if (colorOnly) return event;
             unsigned modifier = UpdateModifierTap(&modifierTap, event.keyCode, (CGEventFlags)event.modifierFlags,
                                                   (uint64_t)(event.timestamp * NSEC_PER_SEC));
             if (modifier) {
@@ -3551,6 +4524,16 @@ void SNPRecordShortcut(uintptr_t handle) {
             return nil;
         }
 
+        if (colorOnly) {
+            NSString *key = ColorKeyForEvent(event);
+            if (!key) {
+                SNPShortcutRecordInvalid();
+                return nil;
+            }
+            SNPStopRecording();
+            SNPShortcutRecorded(event.keyCode, 0, false, (char *)key.UTF8String);
+            return nil;
+        }
         if (!mods) {
             SNPShortcutRecordInvalid();
             return nil;
