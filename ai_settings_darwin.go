@@ -998,9 +998,13 @@ func (a *snipTick) aiAPIKeyView(c *ui.Context, saved, canCollapse bool) {
 		}
 	}, func() {
 		ui.Column(c).Gap(8).Padding(12, 14).Children(func() {
-			for i := 0; i < len(aiPresets); i += 2 {
+			columns := 2
+			if width, _ := c.Size(); width < 660 {
+				columns = 1
+			}
+			for i := 0; i < len(aiPresets); i += columns {
 				ui.Row(c.Key(i)).Gap(8).AlignItems(ui.Stretch).Children(func() {
-					for _, preset := range aiPresets[i:min(i+2, len(aiPresets))] {
+					for _, preset := range aiPresets[i:min(i+columns, len(aiPresets))] {
 						a.aiPresetTile(c.Key(preset.name), preset)
 					}
 				})
@@ -1374,24 +1378,10 @@ func aiSavedSectionHeader(c *ui.Context, title, meta string) {
 }
 
 func aiDrawerTransition(reduceMotion bool) ui.ElementTransition {
-	if reduceMotion {
-		return ui.ElementTransition{
-			Duration:     dsDurMicro,
-			Ease:         ui.Linear,
-			ExitDuration: dsDurMicro,
-			ExitEase:     ui.Linear,
-			Enter:        &ui.Motion{Opacity: 0},
-			Exit:         &ui.Motion{Opacity: 0},
-		}
-	}
-	return ui.ElementTransition{
-		Duration:     dsDurDisclosure,
-		Ease:         dsEaseOut,
-		ExitDuration: dsDurFast,
-		ExitEase:     dsEaseInOut,
-		Enter:        &ui.Motion{Collapse: true, Y: -4, Opacity: 0},
-		Exit:         &ui.Motion{Collapse: true, Y: -3, Opacity: 0},
-	}
+	tr := dsDisclosureTransition(reduceMotion)
+	tr.Position = false
+	tr.Enter.Collapse = !reduceMotion
+	return tr
 }
 
 func aiDisambigBadge(c *ui.Context, disambig aiDisambigInfo, tooltip string, narrow bool) {

@@ -178,6 +178,8 @@ func TestSettingsPermissionAndShortcutFeedback(t *testing.T) {
 			if err := view.Click(localized("General")); err != nil {
 				t.Fatal(err)
 			}
+			// Measure the settled layout on both sides of the resize, after the tab slides in.
+			view.Advance(dsTabPaneTransition(false).Duration)
 			for _, label := range []string{"Language", "Allowed"} {
 				if !visible(label) {
 					t.Errorf("expected %q in General", label)
@@ -698,11 +700,20 @@ func TestScreenshotSettingsShowsAIRedactionToggleAndDisclosure(t *testing.T) {
 	if !a.prefs.AIRedaction {
 		t.Fatal("AI Auto-Redaction should default on")
 	}
+	if !view.HasText(localized("Only local detection is active. Once an AI connection is verified, Redact will also send the selection to that provider.")) {
+		t.Fatal("expected local-only status until a connection is verified")
+	}
+	a.prefs.AIConnections = []aiConnection{{ID: "oa", Name: "OpenAI", Protocol: aiResponses, Endpoint: "https://api.openai.com/v1", Model: "vision"}}
+	a.prefs.ActiveAIConnection = "oa"
+	view = ui.NewTester(a.settingsView, settingsWindowWidth, settingsWindowHeight())
 	disclosure := localized("Redact sends the selection to your verified AI provider to find more sensitive areas. Local detection always runs.")
 	if !view.HasText(disclosure) {
 		t.Fatalf("expected AI Auto-Redaction disclosure text %q in Screenshot settings", disclosure)
 	}
 	view.ClickAt(toggle.Bounds.X+toggle.Bounds.W/2, toggle.Bounds.Y+toggle.Bounds.H/2)
+	if !view.HasText(localized("AI is off. Redact only uses local detection.")) {
+		t.Fatal("expected local-only status after disabling AI")
+	}
 	if a.prefs.AIRedaction {
 		t.Fatal("clicking AI Auto-Redaction switch should turn it off")
 	}
@@ -712,5 +723,32 @@ func TestScreenshotSettingsShowsAIRedactionToggleAndDisclosure(t *testing.T) {
 	}
 	if saved.AIRedaction {
 		t.Fatal("turning AI Auto-Redaction off should persist explicit false")
+	}
+}
+
+func TestSettingsNarrowWindowLayout(t *testing.T) {
+	const width = 480
+	a := snipTick{prefs: defaultPreferences(), settingsPage: settingsGeneral, registered: true}
+	view := ui.NewTester(a.settingsView, width, 620)
+	for _, name := range []string{"Request Permission", "Open System Settings"} {
+		button, ok := view.AccessByRole(ui.RoleButton, localized(name))
+		if !ok || button.Bounds.X+button.Bounds.W > width-settingsContentInset-12 {
+			t.Errorf("%s must fit inside the permission notice, got %+v", name, button.Bounds)
+		}
+	}
+	a.permission = true
+	a.settingsPage = settingsScreenshot
+	a.prefs.ScreenshotSaveFolder = "/tmp/Very long folder name for the screenshot collection"
+	view = ui.NewTester(a.settingsView, width, 620)
+	label, found := view.Find(localized("Default Save Folder"))
+	if !found || label.H > 20 {
+		t.Errorf("long folder should leave room for a single-line label, got %+v", label)
+	}
+	a.settingsPage = settingsAI
+	view = ui.NewTester(a.settingsView, width, 620)
+	first, ok := view.AccessByRole(ui.RoleButton, localized("OpenAI"))
+	second, found := view.AccessByRole(ui.RoleButton, localized("Google Gemini"))
+	if !ok || !found || second.Bounds.Y < first.Bounds.Y+first.Bounds.H {
+		t.Errorf("expected stacked provider tiles, got %+v and %+v", first.Bounds, second.Bounds)
 	}
 }

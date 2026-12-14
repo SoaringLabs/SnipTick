@@ -118,6 +118,7 @@ type recentCapturesController struct {
 	feedbackKind    recentActionKind
 	feedbackFailed  bool
 	feedbackText    string
+	feedbackAt      time.Time
 	feedbackUntil   time.Time
 	feedbackTimer   *time.Timer
 	feedbackTimerID uint64
@@ -858,6 +859,7 @@ func (r *recentCapturesController) setFeedback(itemID string, kind recentActionK
 	r.feedbackKind = kind
 	r.feedbackText = text
 	r.feedbackFailed = failed
+	r.feedbackAt = now
 	r.feedbackUntil = now.Add(duration)
 }
 
@@ -877,10 +879,24 @@ func (a *snipTick) scheduleRecentFeedbackReset(duration time.Duration) {
 		return
 	}
 	id := r.feedbackTimerID
-	r.feedbackTimer = time.AfterFunc(duration, func() {
+	// The copy button resets before the longer lightbox toast expires.
+	delay := duration
+	if r.feedbackKind == recentActionCopy && !r.feedbackFailed && duration > previewCopyFeedback {
+		delay = previewCopyFeedback
+	}
+	r.feedbackTimer = time.AfterFunc(delay, func() {
 		mygo.RunOnMain(func() {
 			if a.quitting || r.feedbackTimerID != id {
 				return
+			}
+			if delay < duration {
+				now := a.currentLocalTime()
+				if remaining := r.feedbackUntil.Sub(now); remaining > 0 {
+					a.syncRecentLightboxState(now)
+					a.scheduleRecentFeedbackReset(remaining)
+					a.invalidateSettingsIfReady()
+					return
+				}
 			}
 			r.feedbackKind = recentActionNone
 			r.feedbackID = ""
@@ -917,21 +933,19 @@ func (a *snipTick) copyRecentCapture(item *recentCaptureItem, frameNow time.Time
 		if a.quitting || r.indexByID(itemID) < 0 {
 			return
 		}
-		feedbackNow := frameNow
-		if feedbackNow.IsZero() {
-			feedbackNow = time.Now()
-		}
-		if err != nil || len(data) == 0 {
+		loaded := err == nil && len(data) > 0
+		if !loaded {
 			log.Printf("recent captures: copy %s: %v", itemID, err)
-			r.setFeedback(itemID, recentActionCopy, localized("Clipboard Write Failed"), true, previewSaveFeedback, feedbackNow)
-			a.scheduleRecentFeedbackReset(previewSaveFeedback)
-			a.syncRecentLightboxState(feedbackNow)
-			a.invalidateSettingsIfReady()
-			return
 		}
-		if copyFn(data) == clipboardCopied {
-			r.setFeedback(itemID, recentActionCopy, localized("Copied"), false, previewCopyFeedback, feedbackNow)
-			a.scheduleRecentFeedbackReset(previewCopyFeedback)
+		copied := loaded && copyFn(data) == clipboardCopied
+		feedbackNow := a.currentLocalTime()
+		if copied {
+			duration := previewCopyFeedback
+			if r.viewingID == itemID {
+				duration = dsDurToast
+			}
+			r.setFeedback(itemID, recentActionCopy, localized("Copied"), false, duration, feedbackNow)
+			a.scheduleRecentFeedbackReset(duration)
 		} else {
 			r.setFeedback(itemID, recentActionCopy, localized("Clipboard Write Failed"), true, previewSaveFeedback, feedbackNow)
 			a.scheduleRecentFeedbackReset(previewSaveFeedback)
@@ -1167,10 +1181,11 @@ func (a *snipTick) buildRecentLightboxState(item *recentCaptureItem, idx int, no
 	if r.copyingID == item.record.ID {
 		st.CopyState = C.SNPRecentActionBusy
 	} else if activeFeedback && r.feedbackKind == recentActionCopy {
-		st.CopyLabel = r.feedbackText
 		if r.feedbackFailed {
+			st.CopyLabel = r.feedbackText
 			st.CopyState = C.SNPRecentActionError
-		} else {
+		} else if now.Before(r.feedbackAt.Add(previewCopyFeedback)) {
+			st.CopyLabel = r.feedbackText
 			st.CopyState = C.SNPRecentActionSuccess
 		}
 		st.ToastText = r.feedbackText
@@ -1493,6 +1508,12 @@ func (r *recentCapturesController) recentHeader(c *ui.Context, p dsPalette, coun
 			} else {
 				ui.Text(c, fmt.Sprintf(localized("%d / %d"), selected+1, count)).FontSize(dsTypeMeta).FontFeatures("tnum").TextColor(p.textTertiary).SingleLine()
 			}
+			if narrow || count == 0 || r.feedbackKind != recentActionNone || r.savingID != "" {
+				hint := localized("Cleared daily at midnight")
+				ui.Row(c).Size(22, 22).Center().Label(hint).Tooltip(hint).Children(func() {
+					ui.Icon(c, iconRecentClock).Size(14, 14).TextColor(p.textSecondary).AccessHidden(true)
+				})
+			}
 		})
 		if len(r.items) == 0 && r.searchQuery == "" {
 			recentRetention(c, p)
@@ -1646,7 +1667,7 @@ func (a *snipTick) recentCapturesView(c *ui.Context) {
 
 	ui.Column(c).Fill().Children(func() {
 		winW, _ := c.Size()
-		r.recentHeader(c, p, len(items), selectedIdx, winW < 620)
+		r.recentHeader(c, p, len(items), selectedIdx, winW < 720)
 		if r.deleteErr != "" {
 			ui.Text(c, r.deleteErr).Role(ui.RoleStatus).FontSize(dsTypeCaption).TextColor(p.danger).Wrap()
 		}
@@ -1919,23 +1940,20 @@ func recentMatchRibbon(c *ui.Context, p dsPalette, snippet recentSnippet, width 
 	})
 }
 
-func recentFooterButton(c *ui.Context, p dsPalette, icon *ui.SVG, label, tip string, compact, disabled bool) ui.Element {
+func recentFooterButton(c *ui.Context, p dsPalette, icon *ui.SVG, label, tip string, compact, disabled bool, copiedAt time.Time) ui.Element {
 	btn := dsGhostButton(c, 26, 9).Label(label).Tooltip(tip).Disabled(disabled).Row().Gap(5).AlignItems(ui.Center)
 	if compact {
 		btn.Width(28).Padding(0)
 	}
-	if icon != iconRecentExpand {
-		bg := p.surfaceControl
-		if btn.Hovered() {
-			bg = p.surfaceControlHover
-		}
-		if btn.Pressed() {
-			bg = p.surfaceControlPressed
-		}
-		btn.Background(bg).Border(1, p.borderControl).Shadow(0, 1, 2, 0, p.shadowContact)
-	}
+	btn.Radius(0)
 	btn.Children(func() {
-		ui.Icon(c, icon).Size(13, 13).TextColor(p.textPrimary).AccessHidden(true)
+		if !copiedAt.IsZero() {
+			check := ui.Icon(c, iconCheck).Size(13, 13).TextColor(p.success).AccessHidden(true)
+			dsCopyCheck(c, check, copiedAt, p.success)
+		} else {
+			glyph := ui.Icon(c, icon).Size(13, 13).TextColor(p.textPrimary).AccessHidden(true)
+			dsPressedIcon(btn, glyph)
+		}
 		if !compact {
 			ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(p.textPrimary).SingleLine()
 		}
@@ -1994,15 +2012,24 @@ func (a *snipTick) recentSelectionFooter(c *ui.Context, p dsPalette, item *recen
 			}
 		}
 		busy := item.deleting || a.capturing
-		if recentFooterButton(c.Key("preview"), p, iconRecentExpand, localized("Preview"), localized("Open Large Screenshot Preview")+" (Space)", compact, busy || r.loadingPreviewID != "").Clicked() {
-			a.openRecentLargePreview(item)
+		var copiedAt time.Time
+		if r.feedbackID == item.record.ID && r.feedbackKind == recentActionCopy && !r.feedbackFailed && r.copyingID == "" && now.Before(r.feedbackAt.Add(previewCopyFeedback)) {
+			copiedAt = r.feedbackAt
 		}
-		if recentFooterButton(c.Key("copy"), p, iconCopy, localized("Copy"), localized("Copy Image")+" (⌘C)", compact, busy || r.copyingID != "").Clicked() {
-			a.copyRecentCapture(item, c.Now())
-		}
-		if recentFooterButton(c.Key("save"), p, iconSave, localized("Save"), localized("Save Screenshot")+" (⌘S)", compact, busy || r.savingID != "").Clicked() {
-			a.saveRecentCapture(item, c.Now())
-		}
+		ui.Row(c).Shrink(0).Height(26).Radius(6).Clip().AlignItems(ui.Center).
+			Background(p.surfaceControl).Border(1, p.borderControl).Shadow(0, 1, 2, 0, p.shadowContact).Children(func() {
+			if recentFooterButton(c.Key("preview"), p, iconRecentExpand, localized("Preview"), localized("Open Large Screenshot Preview")+" (Space)", compact, busy || r.loadingPreviewID != "", time.Time{}).Clicked() {
+				a.openRecentLargePreview(item)
+			}
+			ui.Box(c).Width(1).Height(16).Shrink(0).Background(p.borderControl)
+			if recentFooterButton(c.Key("copy"), p, iconCopy, localized("Copy"), localized("Copy Image")+" (⌘C)", compact, busy || r.copyingID != "", copiedAt).Clicked() {
+				a.copyRecentCapture(item, c.Now())
+			}
+			ui.Box(c).Width(1).Height(16).Shrink(0).Background(p.borderControl)
+			if recentFooterButton(c.Key("save"), p, iconSave, localized("Save"), localized("Save Screenshot")+" (⌘S)", compact, busy || r.savingID != "", time.Time{}).Clicked() {
+				a.saveRecentCapture(item, c.Now())
+			}
+		})
 
 	})
 }

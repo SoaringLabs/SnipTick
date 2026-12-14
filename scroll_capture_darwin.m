@@ -1,5 +1,6 @@
 #import "scroll_capture.h"
 #import "selection_markup.h"
+#import "motion_darwin.h"
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 
 @interface SNPScrollPanel : NSPanel
@@ -214,10 +215,10 @@ static NSColor *ScrollWarning(NSAppearance *appearance) {
 
 // Match dsPopoverTransition. Reduced motion keeps only the short linear fade.
 static void ConfigurePreviewMotion(NSAnimationContext *context, BOOL opening, BOOL reduced) {
-    context.duration = reduced ? 0.09 : (opening ? 0.15 : 0.11);
+    context.duration = (reduced ? SNPReducedMS : (opening ? SNPPanelOpenMS : SNPPanelCloseMS)) / 1000.0;
     context.timingFunction = reduced ? [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear]
         : opening ? [CAMediaTimingFunction functionWithControlPoints:0.2 :0.85 :0.3 :1]
-                  : [CAMediaTimingFunction functionWithControlPoints:0.32 :0 :0.67 :0];
+                  : [CAMediaTimingFunction functionWithControlPoints:0.4 :0 :0.85 :0.6];
 }
 
 @interface SNPScrollOverlay : NSView
@@ -240,6 +241,7 @@ static void ConfigurePreviewMotion(NSAnimationContext *context, BOOL opening, BO
     SNPScrollLabel *_badge, *_cue;
     NSImageView *_wheel;
     BOOL _started, _previewExpanded;
+    NSUInteger _previewMotionID;
 }
 - (BOOL)isFlipped { return YES; }
 
@@ -309,20 +311,25 @@ static void ConfigurePreviewMotion(NSAnimationContext *context, BOOL opening, BO
         [layer removeAnimationForKey:key];
         return;
     }
-    CGFloat scale = opening ? 0.96 : 0.97;
-    CATransform3D compact = CATransform3DMakeScale(scale, scale, 1);
-    compact.m42 = opening ? -4 : -3;
+    CGFloat scale = opening ? SNPPanelScale : SNPPanelExitScale;
+    CGFloat travel = opening ? SNPPanelTravel : SNPPanelExitTravel;
+    CATransform3D compact = SNPTransform(layer, scale, CGPointMake(0, -travel));
     CATransform3D start = opening ? compact : CATransform3DIdentity;
     if ([layer animationForKey:key] && layer.presentationLayer) start = layer.presentationLayer.transform;
+    if (opening) {
+        [layer addAnimation:SNPSpring(start, SNPPanelEnter) forKey:key];
+        return;
+    }
     CABasicAnimation *motion = [CABasicAnimation animationWithKeyPath:@"transform"];
     motion.fromValue = [NSValue valueWithCATransform3D:start];
-    motion.toValue = [NSValue valueWithCATransform3D:opening ? CATransform3DIdentity : compact];
+    motion.toValue = [NSValue valueWithCATransform3D:compact];
     motion.duration = context.duration;
     motion.timingFunction = context.timingFunction;
     [layer addAnimation:motion forKey:key];
 }
 
 - (void)presentPreview:(BOOL)visible {
+    NSUInteger motionID = ++_previewMotionID;
     _previewExpanded = visible;
     if (visible) _strip.hidden = NO;
     if (!_map.thumbnail) {
@@ -335,7 +342,7 @@ static void ConfigurePreviewMotion(NSAnimationContext *context, BOOL opening, BO
         self->_strip.animator.alphaValue = visible ? 1 : 0;
     } completionHandler:^{
         // A second click can reverse the fade before this completion runs.
-        if (!self->_previewExpanded) self->_strip.hidden = YES;
+        if (motionID == self->_previewMotionID && !visible) self->_strip.hidden = YES;
     }];
 }
 
@@ -894,11 +901,11 @@ int SNPTestScrollPresentation(void) {
     [NSAnimationContext beginGrouping];
     NSAnimationContext *motion = NSAnimationContext.currentContext;
     ConfigurePreviewMotion(motion, YES, NO);
-    BOOL timing = motion.duration == 0.15;
+    BOOL timing = motion.duration == 0.32;
     ConfigurePreviewMotion(motion, NO, NO);
-    timing &= motion.duration == 0.11;
+    timing &= motion.duration == 0.17;
     ConfigurePreviewMotion(motion, YES, YES);
-    timing &= motion.duration == 0.09;
+    timing &= motion.duration == 0.12;
     [NSAnimationContext endGrouping];
     if (!timing) return 46;
     if (!overlay.previewAvailable || overlay.strip.hidden ||

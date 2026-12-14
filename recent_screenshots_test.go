@@ -1364,3 +1364,32 @@ func TestRecentSearchCacheLifecycle(t *testing.T) {
 		t.Fatal("stale search after midnight")
 	}
 }
+
+func TestRecentSlowCopyKeepsFullFeedback(t *testing.T) {
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.Local)
+	a, _ := testRecentAppWithClock(t, &now)
+	a.recent.items = testMakeRecentItems(t, now, 1)
+	item := a.recent.items[0]
+	a.recent.viewingID = item.record.ID
+	a.recent.lightboxSyncFn = func(recentLightboxState) {}
+	a.recent.copyFn = func([]byte) clipboardResult {
+		now = now.Add(1100 * time.Millisecond)
+		return clipboardCopied
+	}
+	a.copyRecentCapture(item, now)
+	if !a.recent.feedbackAt.Equal(now) {
+		t.Fatal("copy feedback started before the clipboard write completed")
+	}
+	state := func(after time.Duration) recentLightboxState {
+		return a.buildRecentLightboxState(item, 0, now.Add(after))
+	}
+	if state(previewCopyFeedback-time.Millisecond).CopyLabel != localized("Copied") {
+		t.Fatal("success label disappeared early")
+	}
+	if st := state(previewCopyFeedback); st.CopyLabel != localized("Copy Image") || st.ToastText != localized("Copied") {
+		t.Fatal("copy button should reset while toast remains visible")
+	}
+	if state(dsDurToast).ToastText != "" {
+		t.Fatal("toast did not expire")
+	}
+}

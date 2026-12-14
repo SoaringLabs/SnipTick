@@ -128,7 +128,15 @@ func (a *snipTick) settingsBody(c *ui.Context) {
 
 	t := c.Theme()
 	p := snipTickPalette(c)
-	ui.Row(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
+	body := ui.Row(c).Grow(1).AlignItems(ui.Stretch)
+	// Only slide on navigation. The initial page must open at its final bounds.
+	previous := ui.Local(body, "previous-page", func() settingsPage { return a.settingsPage })
+	switched := ui.Local(body, "page-switched", func() bool { return false })
+	if *previous != a.settingsPage {
+		*previous = a.settingsPage
+		*switched = true
+	}
+	body.Children(func() {
 		sidebar := p.bgChrome
 		ui.Column(c).Width(settingsSidebarWidth).Shrink(0).Padding(12, 10, 14).Gap(2).Background(sidebar).
 			BorderWidth(0, 1, 0, 0).BorderColor(p.hairline).
@@ -173,7 +181,7 @@ func (a *snipTick) settingsBody(c *ui.Context) {
 							ZIndex(-1).Radius(dsRadiusSM).Background(p.accentSoft).IgnoreInput(true).AccessHidden(true)
 						if !c.Preferences().ReduceMotion {
 							highlight.Transition(ui.ElementTransition{
-								Match: sidebarSelection{}, Duration: dsDurBase, Ease: dsEaseOut,
+								Match: sidebarSelection{}, Duration: dsDurTabSlide, Ease: dsTabSpring,
 							})
 						}
 					}
@@ -205,7 +213,7 @@ func (a *snipTick) settingsBody(c *ui.Context) {
 		})
 		if a.settingsPage == settingsRecent {
 			pane := ui.Column(c.Key(a.settingsPage)).Grow(1).MinWidth(0).FillHeight().Role(ui.RoleTabPanel)
-			if !c.Preferences().ReduceMotion {
+			if *switched && !c.Preferences().ReduceMotion {
 				pane.Transition(dsTabPaneTransition(false))
 			}
 			pane.Children(func() {
@@ -214,7 +222,7 @@ func (a *snipTick) settingsBody(c *ui.Context) {
 			return
 		}
 		pane := ui.Scroll(c.Key(a.settingsPage)).Grow(1).MinWidth(0).Role(ui.RoleTabPanel)
-		if !c.Preferences().ReduceMotion {
+		if *switched && !c.Preferences().ReduceMotion {
 			pane.Transition(dsTabPaneTransition(false))
 		}
 		pane.Children(func() {
@@ -247,7 +255,7 @@ func (a *snipTick) screenshotSettingsView(c *ui.Context) {
 		a.shortcutSettingsRow(c, recordingColor)
 		ui.Divider(c).Background(settingsHairline(c))
 		settingsRow(c, localized("Capture Sound"), func(label string) {
-			if ui.Switch(c, &a.prefs.CaptureSound).Label(label).Changed() {
+			if dsSwitch(c, &a.prefs.CaptureSound).Label(label).Changed() {
 				a.status = ""
 				a.savePreferences()
 			}
@@ -274,12 +282,20 @@ func (a *snipTick) aiRedactionSettingsRow(c *ui.Context) {
 	p := snipTickPalette(c)
 	ui.Column(c).Children(func() {
 		settingsRow(c, localized("AI Redaction"), func(label string) {
-			if ui.Switch(c, &a.prefs.AIRedaction).Label(label).Changed() {
+			if dsSwitch(c, &a.prefs.AIRedaction).Label(label).Changed() {
 				a.status = ""
 				a.savePreferences()
 			}
 		})
-		ui.Text(c, localized("Redact sends the selection to your verified AI provider to find more sensitive areas. Local detection always runs.")).
+		description := localized("AI is off. Redact only uses local detection.")
+		if a.prefs.AIRedaction {
+			if _, ready := a.readyAIConnection(); ready {
+				description = localized("Redact sends the selection to your verified AI provider to find more sensitive areas. Local detection always runs.")
+			} else {
+				description = localized("Only local detection is active. Once an AI connection is verified, Redact will also send the selection to that provider.")
+			}
+		}
+		ui.Text(c, description).
 			Padding(0, 0, 10).FontSize(dsTypeCaption).TextColor(p.textSecondary).Wrap()
 	})
 }
@@ -289,7 +305,10 @@ func (a *snipTick) screenshotSaveFolderSettingsRow(c *ui.Context) {
 	folder := a.prefs.ScreenshotSaveFolder
 	settingsRow(c, localized("Default Save Folder"), func(string) {
 		if folder != "" {
-			dsActionMenu(c, filepath.Base(folder), folder, iconSaveFolder, a.choosingSaveFolder,
+			width, _ := c.Size()
+			// Reserve space for the label and row gap before truncating the folder name.
+			available := width - settingsSidebarWidth - 2*(settingsContentInset+settingsCardInset(c)) - 136
+			dsActionMenu(c, filepath.Base(folder), folder, iconSaveFolder, a.choosingSaveFolder, min(192, max(previewPositionPickerWidth, available)),
 				dsMenuAction{label: localized("Change Folder…"), run: a.chooseScreenshotSaveFolder},
 				dsMenuAction{label: localized("Reset to Default"), run: func() { a.setScreenshotSaveFolder("") }, separatorBefore: true},
 			)
@@ -316,7 +335,7 @@ func (a *snipTick) generalSettingsView(c *ui.Context) {
 		if isDevelopmentBuild() {
 			settingsRow(c, localized("Launch at Login"), func(label string) {
 				enabled := false
-				ui.Switch(c, &enabled).Label(label).Disabled(true).
+				dsSwitch(c, &enabled).Label(label).Disabled(true).
 					Tooltip(localized("SnipTick Dev doesn’t launch at login."))
 			})
 		} else {
@@ -334,11 +353,16 @@ func (a *snipTick) generalSettingsView(c *ui.Context) {
 	settingsGroup(c, localized("Application"), func() { a.settingsFooter(c) })
 }
 
+func settingsCardInset(c *ui.Context) float32 {
+	width, _ := c.Size()
+	return min(14, max(10, (width-480)/2+10))
+}
+
 func settingsGroup(c *ui.Context, label string, content func()) {
 	p := snipTickPalette(c)
 	ui.Column(c).Gap(settingsSectionGap).Children(func() {
 		settingsSectionTitle(c, label).Padding(0, settingsSectionHeaderInset)
-		ui.Column(c).Padding(0, 14).Radius(dsRadiusMD).Background(p.surfaceCard).Border(1, p.hairline).Children(content)
+		ui.Column(c).Padding(0, settingsCardInset(c)).Radius(dsRadiusMD).Background(p.surfaceCard).Border(1, p.hairline).Children(content)
 	})
 }
 
@@ -530,7 +554,7 @@ func (a *snipTick) capturePermissionNotice(c *ui.Context) {
 			})
 			ui.Text(c, fmt.Sprintf(localized("Allow %s to record your screen in System Settings. Reopen the app if prompted."), appDisplayName())).
 				FontSize(12).TextColor(p.textSecondary).Wrap()
-			ui.Row(c).Gap(8).Children(func() {
+			ui.Row(c).GapX(8).GapY(8).Wrap().Children(func() {
 				dsPrimaryButton(c, localized("Request Permission")).OnClick(func() { C.SNPRequestCaptureAccess() })
 				dsButton(c, localized("Open System Settings")).OnClick(func() { C.SNPOpenCaptureSettings() })
 			})

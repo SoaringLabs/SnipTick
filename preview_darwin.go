@@ -1047,8 +1047,12 @@ func (a *snipTick) previewCloseButton(c *ui.Context, item *previewItem, p previe
 }
 
 func (a *snipTick) previewToolbar(c *ui.Context, item *previewItem, p previewPalette, accent ui.Color) {
-	ui.Row(c).FillWidth().Height(previewToolbarHeight).Shrink(0).
-		PaddingLeft(12).PaddingRight(10).Gap(8).
+	row := ui.Row(c).FillWidth().Height(previewToolbarHeight).Shrink(0)
+	// A swipe already tracks the pointer. Only animate a passive dismissal.
+	if !item.leaveAt.IsZero() && !item.swipedOut && !c.Preferences().ReduceMotion {
+		dsToolbarExit(row, c.Now().Sub(item.leaveAt))
+	}
+	row.PaddingLeft(12).PaddingRight(10).Gap(8).
 		AlignItems(ui.Center).Justify(ui.SpaceBetween).
 		Children(func() {
 			meta := item.meta
@@ -1167,7 +1171,12 @@ func (a *snipTick) previewCopyButton(c *ui.Context, item *previewItem, p preview
 		}
 	}
 	button.Label(label).Background(bg).Children(func() {
-		ui.Icon(c, icon).Size(12, 12).TextColor(fg)
+		check := ui.Icon(c, icon).Size(12, 12).TextColor(fg)
+		if icon == iconCheck {
+			dsCopyCheck(c, check, item.copyFeedbackAt, fg)
+		} else {
+			dsPressedIcon(button, check)
+		}
 		ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(fg).SingleLine()
 	})
 }
