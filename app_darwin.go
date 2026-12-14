@@ -45,7 +45,7 @@ type snipTick struct {
 	updateLinkError    bool
 	permission         bool
 	capturing          bool
-	recording          bool
+	recording          recordingTarget
 	recordingFeedback  shortcutRecordingFeedback
 	registered         bool
 	quitting           bool
@@ -274,7 +274,7 @@ func (a *snipTick) beginCapture(fromShortcut bool, mode C.SNPSelectionMode) {
 		a.previews.resumeCountdowns(a, time.Now())
 		a.preview.Hide()
 	}
-	C.SNPBeginSelection(C.bool(fromShortcut), mode, C.uintptr_t(a.settings.NativeHandle()))
+	C.SNPBeginSelection(C.bool(fromShortcut), mode, C.uintptr_t(a.settings.NativeHandle()), C.char(a.prefs.ColorCopyKey[0]))
 }
 
 func (a *snipTick) installShortcut(next shortcut) bool {
@@ -315,19 +315,38 @@ func (a *snipTick) setShortcut(next shortcut) {
 	a.savePreferences()
 }
 
-func (a *snipTick) beginRecording() {
-	a.recording = true
-	a.recordingFeedback = shortcutRecordingFeedback{}
-	a.shortcutError = ""
+type recordingTarget uint8
+
+const (
+	recordingNone recordingTarget = iota
+	recordingScreenshot
+	recordingColor
+)
+
+func (a *snipTick) setColorCopyKey(key string) {
+	if !validColorCopyKey(key) {
+		return
+	}
+	a.prefs.ColorCopyKey = key
 	a.status = ""
-	C.SNPRecordShortcut(C.uintptr_t(a.settings.NativeHandle()))
+	a.savePreferences()
+}
+
+func (a *snipTick) beginRecording(target recordingTarget) {
+	a.recording = target
+	a.recordingFeedback = shortcutRecordingFeedback{}
+	if target == recordingScreenshot {
+		a.shortcutError = ""
+	}
+	a.status = ""
+	C.SNPRecordShortcut(C.uintptr_t(a.settings.NativeHandle()), C.bool(target == recordingColor))
 	a.settings.Invalidate()
 }
 
 func (a *snipTick) stopRecording() {
-	if a.recording {
+	if a.recording != recordingNone {
 		C.SNPStopRecording()
-		a.recording = false
+		a.recording = recordingNone
 		a.settings.Invalidate()
 	}
 }
@@ -377,7 +396,12 @@ func SNPShortcutRestoreFailed(status C.int) {
 
 //export SNPShortcutRecorded
 func SNPShortcutRecorded(key, modifiers C.uint, doubleTap C.bool, label *C.char) {
-	app.recording = false
+	target := app.recording
+	app.recording = recordingNone
+	if target == recordingColor {
+		app.setColorCopyKey(C.GoString(label))
+		return
+	}
 	next := shortcut{Key: uint32(key), Modifiers: uint32(modifiers), DoubleTap: bool(doubleTap)}
 	if label != nil {
 		next.Label = C.GoString(label)
@@ -394,7 +418,7 @@ func SNPShortcutRecordCancelled() {
 
 //export SNPShortcutRecordingChanged
 func SNPShortcutRecordingChanged(held, pending C.uint) {
-	if !app.recording {
+	if app.recording != recordingScreenshot {
 		return
 	}
 	app.recordingFeedback = shortcutRecordingFeedback{

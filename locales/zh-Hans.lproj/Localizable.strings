@@ -17,6 +17,7 @@
 "Clipboard Write Failed" = "剪贴板写入失败";
 "Close" = "关闭";
 "Copied" = "已复制";
+"Couldn’t copy color. Try again." = "色值复制失败，请重试";
 "Copy" = "复制";
 "Copy All" = "复制全文";
 "Copy Screenshot" = "复制截图";
@@ -355,3 +356,11 @@
 "Lost alignment · %@ px kept" = "衔接中断 · 已保留 %@ px";
 "Last match" = "上次衔接";
 "Gap" = "跳帧";
+
+/* Color Picker */
+"12× Zoom" = "12× 放大";
+"%@ to copy" = "按 %@ 复制";
+"Copy Color Value" = "复制色值";
+"Record Color Copy Key" = "录制复制色值快捷键";
+"Press A–Z or 0–9" = "请按 A–Z 或 0–9";
+"Use one letter or digit only" = "仅支持单个字母或数字";

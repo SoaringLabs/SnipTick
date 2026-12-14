@@ -242,7 +242,9 @@ func (a *snipTick) settingsBody(c *ui.Context) {
 
 func (a *snipTick) screenshotSettingsView(c *ui.Context) {
 	settingsGroup(c, localized("Screenshot"), func() {
-		a.shortcutSettingsRow(c)
+		a.shortcutSettingsRow(c, recordingScreenshot)
+		ui.Divider(c).Background(settingsHairline(c))
+		a.shortcutSettingsRow(c, recordingColor)
 		ui.Divider(c).Background(settingsHairline(c))
 		settingsRow(c, localized("Capture Sound"), func(label string) {
 			if ui.Switch(c, &a.prefs.CaptureSound).Label(label).Changed() {
@@ -354,37 +356,47 @@ func settingsRow(c *ui.Context, label string, controls func(string)) {
 	})
 }
 
-func (a *snipTick) shortcutSettingsRow(c *ui.Context) {
+func (a *snipTick) shortcutSettingsRow(c *ui.Context, target recordingTarget) {
 	p := snipTickPalette(c)
 	ui.Column(c).Children(func() {
 		selected := a.prefs.selectedShortcut()
-		settingsRow(c, localized("Screenshot Shortcut"), func(string) {
-			button := ui.Button(c, selected.displayLabel()).MinWidth(96).Height(dsControlHeight).
+		title, label, value := localized("Screenshot Shortcut"), localized("Record Screenshot Shortcut"), selected.displayLabel()
+		atDefault := a.registered && selected == defaultScreenshotShortcut()
+		if target == recordingColor {
+			title, label, value = localized("Copy Color Value"), localized("Record Color Copy Key"), a.prefs.ColorCopyKey
+			atDefault = value == defaultColorCopyKey
+		}
+		active := a.recording == target
+		settingsRow(c, title, func(string) {
+			button := ui.Button(c, value).MinWidth(96).Height(dsControlHeight).
 				Padding(0, 10).Radius(dsRadiusSM).FontSize(dsTypeControl).FontWeight(500).
 				Shrink(0).Transition(dsColorTransition(dsDurMicro)).
-				Label(localized("Record Screenshot Shortcut")).OnClick(func() {
-				if a.recording {
+				Label(label).OnClick(func() {
+				if active {
 					a.stopRecording()
 				} else {
-					a.beginRecording()
+					a.beginRecording(target)
 				}
 			})
-			if a.recording {
+			if active {
 				button.BorderColor(p.accent).TextColor(p.accent).FocusRing(true)
 			}
-			a.shortcutRecorderPopover(c, button)
-			defaultKey := defaultScreenshotShortcut()
+			a.shortcutRecorderPopover(c, button, target)
 			resetLabel := localized("Reset to Default")
 			ui.Button(c, "").Size(dsControlHeight, dsControlHeight).Padding(0).Radius(dsRadiusSM).Shrink(0).
 				Transition(dsColorTransition(dsDurMicro)).Label(resetLabel).Tooltip(resetLabel).
-				Disabled(!a.recording && a.registered && selected == defaultKey).OnClick(func() {
+				Disabled(!active && atDefault).OnClick(func() {
 				a.stopRecording()
-				a.setShortcut(defaultKey)
+				if target == recordingColor {
+					a.setColorCopyKey(defaultColorCopyKey)
+				} else {
+					a.setShortcut(defaultScreenshotShortcut())
+				}
 			}).Children(func() {
 				ui.Icon(c, iconResetShortcut).Size(13, 13).TextColor(p.textPrimary)
 			})
 		})
-		if a.shortcutError != "" {
+		if target == recordingScreenshot && a.shortcutError != "" {
 			ui.Text(c, a.shortcutError).Padding(0, 0, 8).FontSize(dsTypeCaption).TextColor(p.danger).Wrap()
 		}
 	})
@@ -397,7 +409,7 @@ type shortcutRecordingFeedback struct {
 	invalid      bool
 }
 
-func (a *snipTick) shortcutRecorderPopover(c *ui.Context, button ui.Element) {
+func (a *snipTick) shortcutRecorderPopover(c *ui.Context, button ui.Element, target recordingTarget) {
 	p := snipTickPalette(c)
 	feedback := a.recordingFeedback
 	if remaining := time.Until(feedback.pendingUntil); feedback.pending != 0 && remaining > 0 {
@@ -420,7 +432,13 @@ func (a *snipTick) shortcutRecorderPopover(c *ui.Context, button ui.Element) {
 
 	// MyGo's dismissal changes this copy so stopRecording can still tear
 	// down the native recorder when the user presses outside the popover.
-	open := a.recording
+	if target == recordingColor {
+		prompt = localized("Press A–Z or 0–9")
+		if feedback.invalid {
+			prompt = localized("Use one letter or digit only")
+		}
+	}
+	open := a.recording == target
 	if ui.PopoverBase(c, button, &open, func(panel ui.Element) {
 		panel.AttachTo(button, ui.AnchorBottomEnd, ui.AnchorTopEnd).AttachedOrigin().AttachEdgeMargin(8).
 			MarginTop(6).Width(258).Padding(10).Gap(8).Radius(dsRadiusPopover).
@@ -434,6 +452,9 @@ func (a *snipTick) shortcutRecorderPopover(c *ui.Context, button ui.Element) {
 			ui.Button(c, "Esc").Height(22).Padding(0, 6).Radius(dsRadiusXS).FontSize(10.5).Shrink(0).
 				Label(localized("Cancel")).OnClick(a.stopRecording)
 		})
+		if target == recordingColor {
+			return
+		}
 		ui.Row(c).Gap(6).Children(func() {
 			shortcutExample(c, localized("Key Combination"), chord, "+", key, feedback.held != 0 && feedback.pending == 0)
 			shortcutExample(c, localized("Double-Tap Modifier"), tap, "→", tap, feedback.pending != 0)

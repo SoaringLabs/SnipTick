@@ -112,7 +112,7 @@ func (a *snipTick) showUpdateWindow() {
 	} else {
 		a.updateWindow.Invalidate()
 	}
-	if a.capturing || a.recording {
+	if a.capturing || a.recording != recordingNone {
 		a.updateWindow.ShowInactive()
 	} else {
 		a.updateWindow.Show()

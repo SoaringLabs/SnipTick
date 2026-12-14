@@ -26,9 +26,9 @@ char *SNPCopyLocalizedString(const char *english);
 int SNPHasCaptureAccess(void);
 void SNPRequestCaptureAccess(void);
 void SNPOpenCaptureSettings(void);
-void SNPBeginSelection(bool fromShortcut, SNPSelectionMode mode, uintptr_t settingsHandle);
+void SNPBeginSelection(bool fromShortcut, SNPSelectionMode mode, uintptr_t settingsHandle, char copyKey);
 int SNPRegisterShortcut(unsigned key, unsigned modifiers, bool doubleTap);
-void SNPRecordShortcut(uintptr_t window);
+void SNPRecordShortcut(uintptr_t window, bool colorOnly);
 void SNPStopRecording(void);
 int SNPPreviewHeightLimit(unsigned displayID, int maximum);
 void SNPPlacePreview(uintptr_t window, unsigned displayID, int width, int height);
@@ -162,4 +162,8 @@ typedef struct {
 } SNPPNGBenchmarkResult;
 
 bool SNPBenchmarkPNGEncode(int pattern, int width, int height, int iterations, bool withMarkupRect, SNPPNGBenchmarkResult *out);
+int SNPTestColorPickerFormattingAndGeometry(char *errBuf, size_t errBufSize);
+int SNPTestColorPickerSamplingSRGBAndPerformance(char *errBuf, size_t errBufSize);
+int SNPTestColorPickerChromaticStyle(char *errBuf, size_t errBufSize);
+int SNPTestColorPickerSelectionInteractions(char *errBuf, size_t errBufSize);
 #endif

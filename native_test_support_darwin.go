@@ -487,3 +487,35 @@ func testScrollStitch(frames []byte, width, height, stride int) ([]byte, []int, 
 func testScrollPresentation() int {
 	return int(C.SNPTestScrollPresentation())
 }
+
+func testColorPickerFormattingAndGeometry() string {
+	buf := make([]C.char, 512)
+	if C.SNPTestColorPickerFormattingAndGeometry(unsafe.SliceData(buf), C.size_t(len(buf))) == 0 {
+		return ""
+	}
+	return C.GoString(unsafe.SliceData(buf))
+}
+
+func testColorPickerSamplingSRGBAndPerformance() string {
+	buf := make([]C.char, 512)
+	if C.SNPTestColorPickerSamplingSRGBAndPerformance(unsafe.SliceData(buf), C.size_t(len(buf))) == 0 {
+		return ""
+	}
+	return C.GoString(unsafe.SliceData(buf))
+}
+
+func testColorPickerChromaticStyle() string {
+	buf := make([]C.char, 512)
+	if C.SNPTestColorPickerChromaticStyle(unsafe.SliceData(buf), C.size_t(len(buf))) == 0 {
+		return ""
+	}
+	return C.GoString(unsafe.SliceData(buf))
+}
+
+func testColorPickerSelectionInteractions() string {
+	buf := make([]C.char, 512)
+	if C.SNPTestColorPickerSelectionInteractions(unsafe.SliceData(buf), C.size_t(len(buf))) == 0 {
+		return ""
+	}
+	return C.GoString(unsafe.SliceData(buf))
+}

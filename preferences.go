@@ -95,7 +95,14 @@ const (
 	screenshotFormatWebP = "WebP"
 )
 
+const defaultColorCopyKey = "C"
+
+func validColorCopyKey(key string) bool {
+	return len(key) == 1 && (key[0] >= 'A' && key[0] <= 'Z' || key[0] >= '0' && key[0] <= '9')
+}
+
 type preferences struct {
+	ColorCopyKey         string         `json:"color_copy_key"`
 	Shortcut             shortcut       `json:"shortcut"`
 	PendingShortcut      *shortcut      `json:"pending_shortcut,omitempty"`
 	CaptureSound         bool           `json:"capture_sound"`
@@ -118,6 +125,7 @@ func (p preferences) selectedShortcut() shortcut {
 func defaultPreferences() preferences {
 	return preferences{
 		Shortcut:             defaultScreenshotShortcut(),
+		ColorCopyKey:         defaultColorCopyKey,
 		CaptureSound:         true,
 		AIRedaction:          true,
 		ScreenshotSaveFormat: screenshotFormatPNG,
@@ -151,6 +159,9 @@ func loadPreferences(path string) (preferences, error) {
 	}
 	if err := json.Unmarshal(data, &prefs); err != nil {
 		return defaultPreferences(), err
+	}
+	if !validColorCopyKey(prefs.ColorCopyKey) {
+		prefs.ColorCopyKey = defaultColorCopyKey
 	}
 	if !prefs.Shortcut.valid() {
 		return defaultPreferences(), fmt.Errorf("invalid saved settings at %s", path)
