@@ -226,17 +226,18 @@ test('all localizations include demo feedback and accessible demo control names'
   }
 });
 
-test('header shows the real star count and keeps the fallback for missing or invalid data', async () => {
+async function headerFixture() {
   const script = await readFile(join(output, 'header.js'), 'utf8');
   const badge = { hidden: true };
   const count = { textContent: '' };
   const menuHandlers = new Map();
   const documentHandlers = new Map();
+  const option = {};
   const trigger = { focus() { this.focused = true; } };
   const menu = {
     open: false,
     querySelector: () => trigger,
-    contains: (target) => target === trigger,
+    contains: (target) => target === trigger || target === option,
     addEventListener: (name, handler) => menuHandlers.set(name, handler),
   };
   const elements = { 'nav-language': menu, 'github-stars': badge, 'github-star-count': count };
@@ -247,6 +248,11 @@ test('header shows the real star count and keeps the fallback for missing or inv
   };
   const run = (fetch) => runInNewContext(script, { document, fetch, AbortSignal });
 
+  return { run, badge, count, menu, menuHandlers, documentHandlers, trigger, option };
+}
+
+test('header shows the real star count and keeps the fallback for missing or invalid data', async () => {
+  const { run, badge, count } = await headerFixture();
   await run(async () => { throw new Error('network unavailable'); });
   assert.equal(badge.hidden, true);
   await run(async () => ({ ok: true, json: async () => ({ stargazers_count: -1 }) }));
@@ -257,6 +263,21 @@ test('header shows the real star count and keeps the fallback for missing or inv
   });
   assert.equal(badge.hidden, false);
   assert.equal(count.textContent, new Intl.NumberFormat('de').format(12345));
+});
+
+test('language links survive Safari focus loss before a tap, but dismiss on outside focus, click or Escape', async () => {
+  const { run, menu, menuHandlers, documentHandlers, trigger, option } = await headerFixture();
+  await run(async () => ({ ok: false }));
+
+  menu.open = true;
+  menuHandlers.get('focusout')({ target: trigger, relatedTarget: null });
+  assert.equal(menu.open, true, 'the tapped option must still be visible when Safari dispatches click');
+  documentHandlers.get('click')({ target: option });
+  assert.equal(menu.open, true);
+  menuHandlers.get('focusout')({ target: trigger, relatedTarget: option });
+  assert.equal(menu.open, true);
+  menuHandlers.get('focusout')({ target: option, relatedTarget: {} });
+  assert.equal(menu.open, false);
 
   menu.open = true;
   menuHandlers.get('keydown')({ key: 'Escape' });

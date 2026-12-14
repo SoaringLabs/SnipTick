@@ -5,7 +5,8 @@ document.addEventListener('click', (event) => {
   if (!languageMenu.contains(event.target)) languageMenu.open = false;
 });
 languageMenu.addEventListener('focusout', (event) => {
-  if (!languageMenu.contains(event.relatedTarget)) languageMenu.open = false;
+  // iOS Safari blurs the summary before a tapped link receives its click.
+  if (event.relatedTarget && !languageMenu.contains(event.relatedTarget)) languageMenu.open = false;
 });
 languageMenu.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape' || !languageMenu.open) return;
