@@ -43,6 +43,19 @@ function render(template, values, markup = {}) {
   });
 }
 
+function renderScrollInstructions(locale) {
+  const { scrollSteps, scrollTrouble, scrollAlt, scrollCaption } = locale.guide;
+  if (!scrollSteps) return `<p>${escapeHtml(locale.demo.scrollHint)}</p>`;
+
+  const items = scrollSteps.map((step) => `<li>${escapeHtml(step)}</li>`).join('');
+  return `<ol>${items}</ol>
+        <p>${escapeHtml(scrollTrouble)}</p>
+        <figure>
+          <img src="/assets/guide-scroll.png" width="1078" height="620" loading="lazy" decoding="async" alt="${escapeHtml(scrollAlt)}">
+          <figcaption>${escapeHtml(scrollCaption)}</figcaption>
+        </figure>`;
+}
+
 const routeGroups = [
   { template: home, isHome: true, pages: locales.map((locale) => ({ locale, path: locale.path, copy: locale })) },
   {
@@ -148,6 +161,7 @@ for (const { template, isHome, pages } of routeGroups) {
       canonical,
       currentLanguageName: locale.lang === 'pt-BR' ? 'Português' : locale.languageName,
       homePath: locale.path,
+      scrollHeading: locale.guide.scrollHeading ?? locale.demo.scrollLabel,
       guidePath: locale.path + 'guide/',
       shareUrl: site + '/assets/share-' + locale.shareImage + '.jpg',
       version,
@@ -169,7 +183,9 @@ for (const { template, isHome, pages } of routeGroups) {
       languageOptions,
       ogAlternates,
       structuredData: structuredData(page, canonical, isHome),
-      content: render(template, values),
+      content: render(template, values, isHome ? {} : {
+        scrollInstructions: renderScrollInstructions(locale),
+      }),
       guideCurrent: isHome ? '' : ' aria-current="page"',
       analyticsScript,
       pageScripts: isHome

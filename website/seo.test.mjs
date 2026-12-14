@@ -193,8 +193,49 @@ test('the guide and its navigation work from static HTML, with the demo confined
     assert.match(home, /id="recent-search"[^>]+aria-label="[^"]+"/);
     assert.match(home, /id="cap-scroll"[^>]+aria-label="[^"]+"/);
     const images = [...guide.matchAll(/<img src="(\/assets\/guide-[^"]+)".+?loading="lazy".+?alt="[^"]+"/g)];
-    assert.equal(images.length, 2);
+    assert.equal(images.length, ['en', 'zh-CN'].includes(route.lang) ? 3 : 2, route.guide);
     await Promise.all(images.map(([, src]) => access(join(output, src))));
+  }
+});
+
+test('all six feature cards have static copy and localized guide links resolve without JavaScript', async () => {
+  for (const { home, guide } of routes.filter(({ path, home }) => path === home)) {
+    const html = await htmlFor(home);
+    const instructions = await htmlFor(guide);
+    const cards = [...html.matchAll(/<article class="spec-card">([\s\S]*?)<\/article>/g)];
+    assert.equal(cards.length, 6, home);
+    for (const [, card] of cards) {
+      assert.match(card, /<h2><a [^>]+>[^<]*\S<\/a><\/h2>/, home);
+      assert.match(card, /<p>[^<]*\S<\/p>/, home);
+      for (const [, link] of card.matchAll(/<a class="text-link" href="([^"]+)"/g)) {
+        const [path, id] = link.split('#');
+        assert.equal(path, guide);
+        assert.ok(instructions.includes(`id="${id}"`), link);
+      }
+    }
+  }
+});
+
+test('scrolling instructions are independent of the demo in English and Simplified Chinese', async () => {
+  for (const { lang, home, guide } of routes.filter(({ path, home }) => path === home)) {
+    const html = await htmlFor(home);
+    const instructions = await htmlFor(guide);
+    const section = instructions.split('id="scroll"')[1].split('</section>')[0];
+    const demo = JSON.parse(html.match(/<script id="demo-copy"[^>]*>([^<]+)<\/script>/)[1]);
+    if (lang === 'en' || lang === 'zh-CN') {
+      assert.equal(section.match(/<li>/g)?.length, 4, lang);
+      assert.match(section, /guide-scroll\.png/);
+      assert.match(section, /<figcaption>(Web demo|网页演示)/);
+      assert.match(section, /⌥⇧4/);
+      assert.match(section, /⌘V/);
+      assert.match(section, /last match|上次衔接处/);
+      const heading = section.match(/<h2[^>]*>([^<]+)<\/h2>/)[1];
+      assert.notEqual(heading, demo.scrollLabel);
+      assert.ok(html.includes(`href="${guide}#scroll">${heading}`), home);
+    } else {
+      assert.ok(section.includes(demo.scrollLabel), lang);
+      assert.ok(section.includes(demo.scrollHint), lang);
+    }
   }
 });
 
