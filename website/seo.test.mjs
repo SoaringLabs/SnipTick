@@ -152,7 +152,11 @@ test('language dropdown follows the reference order, marks the current language 
     assert.equal(menu.match(/class="language-check"/g).length, 1);
     assert.ok(html.includes('class="nav-link nav-github" href="https://github.com/SoaringLabs/SnipTick"'));
     assert.ok(html.includes('id="github-stars" class="github-stars" hidden'));
-    assert.ok(html.includes('<script src="/header.js" defer></script>'));
+    const header = html.match(/<script src="(\/header\.([a-f0-9]{12})\.js)" defer><\/script>/);
+    assert.ok(header, route.path);
+    const bytes = await readFile(join(output, header[1]));
+    assert.equal(createHash('sha256').update(bytes).digest('hex').slice(0, 12), header[2]);
+    assert.deepEqual(bytes, await readFile(join(output, 'header.js')));
   }
 });
 
