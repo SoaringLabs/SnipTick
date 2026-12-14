@@ -123,10 +123,11 @@ async function buildVersionedAsset(path) {
 
 const analyticsScript = postHogScript(process.env);
 await mkdir(file('dist/'), { recursive: true });
-const [stylesheetPath, demoPath] = await Promise.all([
+const [stylesheetPath, demoPath, headerPath] = await Promise.all([
   buildVersionedAsset('styles.css'),
   buildVersionedAsset('demo.js'),
-  ...['assets', 'homebrew.js', 'header.js', 'analytics.js'].map((path) => (
+  buildVersionedAsset('header.js'),
+  ...['assets', 'homebrew.js', 'analytics.js'].map((path) => (
     cp(file(path), file(`dist/${path}`), { recursive: true })
   )),
 ]);
@@ -153,6 +154,7 @@ for (const { template, isHome, pages } of routeGroups) {
       releaseUrl,
       homebrewCommand,
       stylesheetPath,
+      headerPath,
     };
     const languageOptions = [...pages].sort((a, b) => a.locale.order - b.locale.order).map(({ locale: option, path: optionPath }) => {
       const current = optionPath === path ? ' aria-current="page"' : '';
