@@ -364,3 +364,10 @@
 "Record Color Copy Key" = "录制复制色值快捷键";
 "Press A–Z or 0–9" = "请按 A–Z 或 0–9";
 "Use one letter or digit only" = "仅支持单个字母或数字";
+
+/* Preview Position */
+"Preview Position" = "截图预览位置";
+"Top Left" = "左上角";
+"Top Right" = "右上角";
+"Bottom Left" = "左下角";
+"Bottom Right" = "右下角";

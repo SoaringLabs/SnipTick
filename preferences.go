@@ -95,6 +95,45 @@ const (
 	screenshotFormatWebP = "WebP"
 )
 
+type previewPosition string
+
+const (
+	previewPositionTopLeft     previewPosition = "top-left"
+	previewPositionTopRight    previewPosition = "top-right"
+	previewPositionBottomLeft  previewPosition = "bottom-left"
+	previewPositionBottomRight previewPosition = "bottom-right"
+)
+
+func (p previewPosition) normalized() previewPosition {
+	switch p {
+	case previewPositionTopLeft, previewPositionTopRight, previewPositionBottomLeft, previewPositionBottomRight:
+		return p
+	default:
+		return previewPositionBottomRight
+	}
+}
+
+func (p previewPosition) isTop() bool {
+	return p == previewPositionTopLeft || p == previewPositionTopRight
+}
+
+func (p previewPosition) isLeft() bool {
+	return p == previewPositionTopLeft || p == previewPositionBottomLeft
+}
+
+func (p previewPosition) labelKey() string {
+	switch p.normalized() {
+	case previewPositionTopLeft:
+		return "Top Left"
+	case previewPositionTopRight:
+		return "Top Right"
+	case previewPositionBottomLeft:
+		return "Bottom Left"
+	default:
+		return "Bottom Right"
+	}
+}
+
 const defaultColorCopyKey = "C"
 
 func validColorCopyKey(key string) bool {
@@ -108,9 +147,10 @@ type preferences struct {
 	CaptureSound         bool           `json:"capture_sound"`
 	Appearance           appearanceMode `json:"appearance,omitempty"`
 	AIRedaction          bool           `json:"ai_redaction"`
-	ScreenshotSaveFolder string         `json:"screenshot_save_folder,omitempty"`
-	ScreenshotSaveFormat string         `json:"screenshot_save_format,omitempty"`
-	AIConnections        []aiConnection `json:"ai_connections,omitempty"`
+	ScreenshotSaveFolder string          `json:"screenshot_save_folder,omitempty"`
+	ScreenshotSaveFormat string          `json:"screenshot_save_format,omitempty"`
+	PreviewPosition      previewPosition `json:"preview_position,omitempty"`
+	AIConnections        []aiConnection  `json:"ai_connections,omitempty"`
 	ActiveAIConnection   string         `json:"active_ai_connection,omitempty"`
 	AISelectionRequired  bool           `json:"ai_selection_required,omitempty"`
 }
@@ -129,6 +169,7 @@ func defaultPreferences() preferences {
 		CaptureSound:         true,
 		AIRedaction:          true,
 		ScreenshotSaveFormat: screenshotFormatPNG,
+		PreviewPosition:      previewPositionBottomRight,
 	}
 }
 
@@ -179,6 +220,7 @@ func loadPreferences(path string) (preferences, error) {
 	default:
 		prefs.ScreenshotSaveFormat = screenshotFormatPNG
 	}
+	prefs.PreviewPosition = prefs.PreviewPosition.normalized()
 	return prefs, nil
 }
 

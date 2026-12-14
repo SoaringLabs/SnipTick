@@ -519,3 +519,13 @@ func testColorPickerSelectionInteractions() string {
 	}
 	return C.GoString(unsafe.SliceData(buf))
 }
+
+func testPreviewFrame(areaX, areaY, areaW, areaH float64, width, height int, pos previewPosition) (x, y, w, h float64) {
+	var cx, cy, cw, ch C.double
+	C.SNPTestPreviewFrame(
+		C.double(areaX), C.double(areaY), C.double(areaW), C.double(areaH),
+		C.int(width), C.int(height), pos.native(),
+		&cx, &cy, &cw, &ch,
+	)
+	return float64(cx), float64(cy), float64(cw), float64(ch)
+}
