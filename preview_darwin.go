@@ -213,6 +213,7 @@ type previewItem struct {
 	dragOffset                 ui.Point
 	dragging                   bool
 	swipedOut                  bool
+	swipeDir                   float32
 	swipeStartOpacity          float32
 }
 
@@ -225,10 +226,62 @@ type previewStack struct {
 	systemAction *screenshotSystemAction
 	nextID       uint64
 	display      uint
+	position     previewPosition
 	height       int
 	scroll       ui.ScrollState
 	timer        *time.Timer
 	timerID      uint64
+}
+
+func (p previewPosition) native() C.SNPPreviewPosition {
+	switch p.normalized() {
+	case previewPositionBottomLeft:
+		return C.SNPPreviewPositionBottomLeft
+	case previewPositionTopRight:
+		return C.SNPPreviewPositionTopRight
+	case previewPositionTopLeft:
+		return C.SNPPreviewPositionTopLeft
+	default:
+		return C.SNPPreviewPositionBottomRight
+	}
+}
+
+func (p previewPosition) outwardSign() float32 {
+	if p.isLeft() {
+		return -1
+	}
+	return 1
+}
+
+func previewVisualItems(items []*previewItem, pos previewPosition) []*previewItem {
+	if !pos.isTop() || len(items) <= 1 {
+		return items
+	}
+	ordered := slices.Clone(items)
+	slices.Reverse(ordered)
+	return ordered
+}
+
+func (s *previewStack) effectivePosition() previewPosition {
+	return s.position.normalized()
+}
+
+func (a *snipTick) previewPosition() previewPosition {
+	if a.previews.position != "" {
+		return a.previews.position.normalized()
+	}
+	return a.prefs.PreviewPosition.normalized()
+}
+
+func (a *snipTick) setPreviewPosition(pos previewPosition) {
+	pos = pos.normalized()
+	if a.prefs.PreviewPosition == pos && a.previews.position == pos {
+		return
+	}
+	a.prefs.PreviewPosition = pos
+	a.status = ""
+	a.savePreferences()
+	a.previews.setPosition(a, pos, time.Now())
 }
 
 func bitmapFromPremultipliedRGBA(pixels []byte, width, height int) *ui.Bitmap {
@@ -263,10 +316,42 @@ func (s *previewStack) add(a *snipTick, png, thumbPixels []byte, thumbW, thumbH,
 	}
 	item.setCopyFeedback(now, clipboard, false)
 	s.display = display
+	if a.prefs.PreviewPosition != "" {
+		s.position = a.prefs.PreviewPosition.normalized()
+	}
 	next := append(slices.Clone(s.items), item)
 	s.layout(next, s.heightLimit(), true, now)
 	s.syncWindow(a)
 	s.schedule(a, now)
+}
+
+func (s *previewStack) applyPosition(pos previewPosition, limit int, now time.Time) {
+	pos = pos.normalized()
+	oldPos := s.effectivePosition()
+	s.position = pos
+	if len(s.items) == 0 {
+		return
+	}
+	if oldPos.isTop() != pos.isTop() {
+		s.layout(s.items, limit, true, now)
+		for _, item := range s.items {
+			item.reflowFrom = 0
+		}
+	}
+	if oldPos.isLeft() != pos.isLeft() {
+		for _, item := range s.items {
+			if item.leaveAt.IsZero() && !item.dragging {
+				item.dragOffset = ui.Point{}
+			}
+		}
+	}
+}
+
+func (s *previewStack) setPosition(a *snipTick, pos previewPosition, now time.Time) {
+	s.applyPosition(pos, s.heightLimit(), now)
+	if len(s.items) > 0 && a.preview != nil && a.preview.IsVisible() {
+		s.syncWindow(a)
+	}
 }
 
 func previewCardPositions(items []*previewItem) ([]int, int) {
@@ -286,35 +371,54 @@ func (s *previewStack) heightLimit() int {
 	return int(C.SNPPreviewHeightLimit(C.uint(s.display), previewMaxHeight))
 }
 
-func (s *previewStack) layout(next []*previewItem, limit int, followBottom bool, now time.Time) {
-	oldTops, oldContentHeight := previewCardPositions(s.items)
-	newTops, newContentHeight := previewCardPositions(next)
+func (s *previewStack) layout(next []*previewItem, limit int, followNewest bool, now time.Time) {
+	pos := s.effectivePosition()
+	oldVisual := previewVisualItems(s.items, pos)
+	newVisual := previewVisualItems(next, pos)
+	oldTops, oldContentHeight := previewCardPositions(oldVisual)
+	newTops, newContentHeight := previewCardPositions(newVisual)
 	oldHeight, oldScroll := s.height, s.scroll.Y
 	oldMax := float32(oldContentHeight - oldHeight)
 	newHeight := min(newContentHeight, limit)
 	newMax := float32(newContentHeight - newHeight)
 	newScroll := min(oldScroll, newMax)
 
-	if followBottom || oldScroll >= oldMax-1 {
-		newScroll = newMax
+	followEdge := followNewest
+	if pos.isTop() {
+		followEdge = followEdge || oldScroll <= 1
 	} else {
-		for i, item := range s.items {
+		followEdge = followEdge || oldScroll >= oldMax-1
+	}
+	if followEdge {
+		if pos.isTop() {
+			newScroll = 0
+		} else {
+			newScroll = newMax
+		}
+	} else {
+		for i, item := range oldVisual {
 			if i+1 < len(oldTops) && float32(oldTops[i+1]) <= oldScroll {
 				continue
 			}
-			if j := slices.Index(next, item); j >= 0 {
+			if j := slices.Index(newVisual, item); j >= 0 {
 				newScroll = min(newMax, max(0, oldScroll+float32(newTops[j]-oldTops[i])))
 				break
 			}
 		}
 	}
 
-	// Preserve each card's position relative to the display's bottom edge
+	// Preserve each card's position relative to the display's anchored edge
 	// as the viewport resizes, then animate to its new position.
-	for i, item := range next {
-		if j := slices.Index(s.items, item); j >= 0 {
-			oldY := float32(oldTops[j]-oldHeight) - oldScroll + item.verticalOffset(now)
-			newY := float32(newTops[i]-newHeight) - newScroll
+	for i, item := range newVisual {
+		if j := slices.Index(oldVisual, item); j >= 0 {
+			var oldY, newY float32
+			if pos.isTop() {
+				oldY = float32(oldTops[j]) - oldScroll + item.verticalOffset(now)
+				newY = float32(newTops[i]) - newScroll
+			} else {
+				oldY = float32(oldTops[j]-oldHeight) - oldScroll + item.verticalOffset(now)
+				newY = float32(newTops[i]-newHeight) - newScroll
+			}
 			item.reflowAt, item.reflowFrom = now, oldY-newY
 		}
 	}
@@ -333,7 +437,7 @@ func (s *previewStack) syncWindow(a *snipTick) {
 		a.preview.Invalidate()
 		return
 	}
-	C.SNPPlacePreview(C.uintptr_t(a.preview.NativeHandle()), C.uint(s.display), previewWidth, C.int(s.height))
+	C.SNPPlacePreview(C.uintptr_t(a.preview.NativeHandle()), C.uint(s.display), previewWidth, C.int(s.height), s.effectivePosition().native())
 	a.preview.Invalidate()
 	if !a.preview.IsVisible() {
 		a.preview.ShowInactive()
@@ -415,12 +519,13 @@ func (s *previewStack) dismiss(a *snipTick, item *previewItem) {
 	s.schedule(a, now)
 }
 
-func (s *previewStack) dismissBySwipe(a *snipTick, item *previewItem, now time.Time, startOpacity float32) {
+func (s *previewStack) dismissBySwipe(a *snipTick, item *previewItem, now time.Time, startOpacity, dir float32) {
 	if !item.leaveAt.IsZero() {
 		return
 	}
 	item.leaveAt = now
 	item.swipedOut = true
+	item.swipeDir = dir
 	item.swipeStartOpacity = max(0.15, startOpacity)
 	if a.preview != nil {
 		a.preview.Invalidate()
@@ -634,6 +739,7 @@ func (p *previewItem) stageHeight() int {
 
 func (a *snipTick) previewView(c *ui.Context) {
 	s := &a.previews
+	pos := a.previewPosition()
 	p := paletteForPreview(applySnipTickTheme(c).Dark)
 	c.Root().Background(ui.Transparent)
 	c.OnShortcut(0, ui.KeyEscape, func() {
@@ -657,9 +763,15 @@ func (a *snipTick) previewView(c *ui.Context) {
 	viewport := ui.Box(c).Fill().Clip()
 	if fadeTop || fadeBottom {
 		black := ui.RGB(0, 0, 0)
+		topFadeSize, topFadeCap := float32(previewFadeSize), float32(0.24)
+		bottomFadeSize, bottomFadeCap := float32(28), float32(0.14)
+		if pos.isTop() {
+			topFadeSize, topFadeCap = 28, 0.14
+			bottomFadeSize, bottomFadeCap = previewFadeSize, 0.24
+		}
 		var stops []ui.GradientStop
 		if fadeTop {
-			topStop := min(float32(previewFadeSize)/viewportH, 0.24)
+			topStop := min(topFadeSize/viewportH, topFadeCap)
 			stops = append(stops,
 				ui.GradientStop{Color: ui.Transparent, At: 0},
 				ui.GradientStop{Color: black.Alpha(0.32), At: topStop * 0.35},
@@ -670,9 +782,11 @@ func (a *snipTick) previewView(c *ui.Context) {
 			stops = append(stops, ui.GradientStop{Color: black, At: 0})
 		}
 		if fadeBottom {
-			bottomStop := max(1-min(float32(28)/viewportH, 0.14), 0.78)
+			bottomStop := max(1-min(bottomFadeSize/viewportH, bottomFadeCap), 1-bottomFadeCap)
 			stops = append(stops,
 				ui.GradientStop{Color: black, At: bottomStop},
+				ui.GradientStop{Color: black.Alpha(0.78), At: bottomStop + (1-bottomStop)*0.28},
+				ui.GradientStop{Color: black.Alpha(0.32), At: bottomStop + (1-bottomStop)*0.65},
 				ui.GradientStop{Color: ui.Transparent, At: 1},
 			)
 		} else {
@@ -681,6 +795,7 @@ func (a *snipTick) previewView(c *ui.Context) {
 		viewport.MaskLinearGradient(ui.LinearGradient{Angle: 180, Stops: stops})
 	}
 
+	visual := previewVisualItems(s.items, pos)
 	viewport.Children(func() {
 		ui.Scroll(c).Fill().TrackScroll(&s.scroll).Scrollbars(false).Children(func() {
 			ui.Column(c).
@@ -690,20 +805,21 @@ func (a *snipTick) previewView(c *ui.Context) {
 				PaddingRight(previewPadX).
 				Gap(previewGap).
 				Children(func() {
-					for _, item := range s.items {
-						a.previewCard(c.Key(item.id), item, p)
+					for _, item := range visual {
+						a.previewCard(c.Key(item.id), item, p, pos)
 					}
 				})
 		})
 	})
 }
 
-func (a *snipTick) previewCard(c *ui.Context, item *previewItem, p previewPalette) {
+func (a *snipTick) previewCard(c *ui.Context, item *previewItem, p previewPalette, pos previewPosition) {
 	s, now := &a.previews, c.Now()
+	dir := pos.outwardSign()
 	accent := c.Theme().Accent
 	reduceMotion := c.Preferences().ReduceMotion
 	entryOpacity := easeOut(now, item.created, previewEnter)
-	x := previewSlide * (1 - entryOpacity)
+	x := dir * previewSlide * (1 - entryOpacity)
 	y := item.verticalOffset(now)
 
 	stageHeight := float32(item.stageHeight())
@@ -715,21 +831,30 @@ func (a *snipTick) previewCard(c *ui.Context, item *previewItem, p previewPalett
 		LinearGradient(ui.LinearGradient{Angle: 180, From: p.cardTop, To: p.cardBottom}).
 		InsetShadow(0, 1, 0, 0, p.cardHighlight)
 
+	dragBounds := &ui.Rect{X: 0, W: previewWidth}
+	if dir < 0 {
+		dragBounds = &ui.Rect{X: -previewWidth, W: previewWidth}
+	}
 	vx, _, _ := card.DragEnded()
 	card.Draggable(&item.dragOffset, ui.DraggableOptions{
 		Axis:   ui.Horizontal,
-		Bounds: &ui.Rect{X: 0, W: previewWidth},
+		Bounds: dragBounds,
 		Snap: func(projected ui.Point) ui.Point {
 			if !item.leaveAt.IsZero() {
 				if item.swipedOut {
-					return ui.Point{X: previewWidth}
+					swipeDir := item.swipeDir
+					if swipeDir == 0 {
+						swipeDir = dir
+					}
+					return ui.Point{X: swipeDir * previewWidth}
 				}
 				return ui.Point{}
 			}
-			if shouldDismissSwipe(item.dragOffset.X, vx, projected.X) {
-				startOpacity := entryOpacity * dragFadeOpacity(item.dragOffset.X)
-				s.dismissBySwipe(a, item, now, startOpacity)
-				return ui.Point{X: previewWidth}
+			outwardOffset := dir * item.dragOffset.X
+			if shouldDismissSwipe(outwardOffset, dir*vx, dir*projected.X) {
+				startOpacity := entryOpacity * dragFadeOpacity(outwardOffset)
+				s.dismissBySwipe(a, item, now, startOpacity, dir)
+				return ui.Point{X: dir * previewWidth}
 			}
 			return ui.Point{}
 		},
@@ -745,11 +870,11 @@ func (a *snipTick) previewCard(c *ui.Context, item *previewItem, p previewPalett
 		if item.swipedOut {
 			opacity = item.swipeStartOpacity * (1 - exit)
 		} else {
-			x += previewSlide * exit
+			x += dir * previewSlide * exit
 			opacity *= 1 - exit
 		}
-	} else if dragX > 0 {
-		opacity *= dragFadeOpacity(dragX)
+	} else if outwardDrag := dir * dragX; outwardDrag > 0 {
+		opacity *= dragFadeOpacity(outwardDrag)
 	}
 
 	if (!leaving && entryOpacity < 1) || (leaving && now.Before(item.leaveAt.Add(item.exitDuration()))) || y != 0 {

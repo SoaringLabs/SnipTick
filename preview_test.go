@@ -579,3 +579,285 @@ func TestPreviewSwipeRightDismissAndSnapBack(t *testing.T) {
 		t.Fatalf("drag right then flick left should cancel dismissal")
 	}
 }
+
+func TestNativePreviewFramePlacementAllFourCorners(t *testing.T) {
+	type rect struct{ x, y, w, h float64 }
+	cases := []struct {
+		name string
+		area rect
+		w, h int
+		pos  previewPosition
+		want rect
+	}{
+		{"primary bottom-right", rect{0, 48, 1440, 827}, 360, 220, previewPositionBottomRight, rect{1078, 50, 360, 220}},
+		{"primary bottom-left", rect{0, 48, 1440, 827}, 360, 220, previewPositionBottomLeft, rect{2, 50, 360, 220}},
+		{"primary top-right", rect{0, 48, 1440, 827}, 360, 220, previewPositionTopRight, rect{1078, 653, 360, 220}},
+		{"primary top-left", rect{0, 48, 1440, 827}, 360, 220, previewPositionTopLeft, rect{2, 653, 360, 220}},
+		{"secondary negative bottom-left", rect{-1920, -100, 1920, 1055}, 360, 220, previewPositionBottomLeft, rect{-1918, -98, 360, 220}},
+		{"secondary negative top-right", rect{-1920, -100, 1920, 1055}, 360, 220, previewPositionTopRight, rect{-362, 733, 360, 220}},
+		{"tight area clamps to min origin", rect{10, 20, 300, 180}, 360, 220, previewPositionTopLeft, rect{10, 20, 360, 220}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			x, y, w, h := testPreviewFrame(tc.area.x, tc.area.y, tc.area.w, tc.area.h, tc.w, tc.h, tc.pos)
+			got := rect{x, y, w, h}
+			if got != tc.want {
+				t.Fatalf("frame = %+v; want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestPreviewTopCornersStackNewestAtTopReflowAndScroll(t *testing.T) {
+	for _, corner := range []previewPosition{previewPositionTopLeft, previewPositionTopRight} {
+		t.Run(string(corner), func(t *testing.T) {
+			now := time.Now()
+			first := &previewItem{id: 1, created: now.Add(-2 * time.Second), meta: "100 × 48"}
+			second := &previewItem{id: 2, created: now.Add(-time.Second), meta: "200 × 48"}
+			a := snipTick{
+				prefs:    preferences{PreviewPosition: corner},
+				previews: previewStack{position: corner},
+			}
+			s := &a.previews
+
+			// Insertion at top starts existing card at its prior top position (negative offset) and glides downward.
+			s.layout([]*previewItem{first}, previewMaxHeight, true, now)
+			s.layout([]*previewItem{first, second}, previewMaxHeight, true, now)
+			if got := first.verticalOffset(now); got != -(placeholderCardHeight + previewGap) {
+				t.Fatalf("starting offset for existing card = %v; want %v", got, -(placeholderCardHeight + previewGap))
+			}
+			if got := first.verticalOffset(now.Add(previewEnter)); got != 0 {
+				t.Fatalf("final offset = %v; want 0", got)
+			}
+
+			// Visual rendering puts newest (second) above oldest (first).
+			view := ui.NewTesterWith(a.previewView, previewWidth, s.height, ui.TesterOptions{Now: now.Add(time.Second)})
+			newestRect, okNew := view.Find(second.meta)
+			oldestRect, okOld := view.Find(first.meta)
+			if !okNew || !okOld || newestRect.Y >= oldestRect.Y {
+				t.Fatalf("top corner should place newest above oldest: newest=%+v oldest=%+v", newestRect, oldestRect)
+			}
+
+			// Overflowing stack keeps scroll anchored at top (0) for newest, and supports scrolling down to oldest.
+			for id := uint64(3); id <= 5; id++ {
+				item := &previewItem{
+					id: id, created: now.Add(-time.Second),
+					meta: fmt.Sprintf("%d × 48", 100*id),
+				}
+				s.layout(append(s.items, item), previewMaxHeight, true, now)
+			}
+			wantMax := float32(testPreviewHeight(s.items...) - previewMaxHeight)
+			if s.height != previewMaxHeight || s.scroll.Y != 0 || s.scroll.MaxY != wantMax {
+				t.Fatalf("top stack height/scroll = %d, %v/%v; want %d, 0/%v", s.height, s.scroll.Y, s.scroll.MaxY, previewMaxHeight, wantMax)
+			}
+
+			scrollView := ui.NewTesterWith(a.previewView, previewWidth, s.height, ui.TesterOptions{Now: now.Add(time.Second)})
+			scrollView.Move(150, 100)
+			scrollView.Scroll(150, 100, 0, 1000)
+			if s.scroll.Y != wantMax {
+				t.Fatalf("scroll down to oldest = %v; want %v", s.scroll.Y, wantMax)
+			}
+			scrollView.Scroll(150, 100, 0, -1000)
+			if s.scroll.Y != 0 {
+				t.Fatalf("scroll back up to newest = %v; want 0", s.scroll.Y)
+			}
+		})
+	}
+}
+
+func TestPreviewTopStackKeepsScrollAnchorWhenCardLeaves(t *testing.T) {
+	start := time.Now()
+	oldest := &previewItem{id: 1}
+	second := &previewItem{id: 2}
+	tall := &previewItem{id: 3, bitmap: ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 152, 328)))}
+	newest := &previewItem{id: 4, bitmap: ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 624, 78)))}
+	s := previewStack{position: previewPositionTopLeft}
+	// Visual order is [newest, tall, second, oldest].
+	s.layout([]*previewItem{oldest, second, tall, newest}, 300, true, start)
+	tops, _ := previewCardPositions(previewVisualItems(s.items, previewPositionTopLeft))
+	s.scroll.Y = float32(tops[1] + 20)
+	// Remove newest (visual index 0); tall becomes visual index 0 and must stay anchored at +20.
+	s.layout([]*previewItem{oldest, second, tall}, 300, false, start.Add(time.Second))
+	if want := float32(previewPadTop + 20); s.scroll.Y != want {
+		t.Fatalf("top-stack scroll offset = %v; want %v", s.scroll.Y, want)
+	}
+}
+
+func TestPreviewImmediateCornerSwitchReordersAndPreservesDisplay(t *testing.T) {
+	now := time.Now()
+	a := snipTick{
+		prefs:    defaultPreferences(),
+		previews: previewStack{display: 77, position: previewPositionBottomRight},
+	}
+	s := &a.previews
+	for id := uint64(1); id <= 5; id++ {
+		item := &previewItem{id: id, created: now.Add(-time.Second), meta: fmt.Sprintf("Shot %d", id)}
+		s.layout(append(s.items, item), previewMaxHeight, true, now)
+	}
+	wantMax := float32(testPreviewHeight(s.items...) - previewMaxHeight)
+	if s.scroll.Y != wantMax {
+		t.Fatalf("bottom-right initial scroll = %v; want %v", s.scroll.Y, wantMax)
+	}
+
+	// Switch to top-left immediately: newest moves to top, scroll snaps to 0, display stays 77, no bogus reflow.
+	s.applyPosition(previewPositionTopLeft, previewMaxHeight, now.Add(time.Second))
+	if s.display != 77 || s.position != previewPositionTopLeft || s.scroll.Y != 0 {
+		t.Fatalf("after switching to top-left: display=%d pos=%q scroll=%v", s.display, s.position, s.scroll.Y)
+	}
+	for _, item := range s.items {
+		if item.reflowFrom != 0 {
+			t.Fatalf("switching vertical edge left non-zero reflow offset %v", item.reflowFrom)
+		}
+	}
+
+	// Switch back to bottom-right immediately: newest returns to bottom, scroll snaps to MaxY.
+	s.applyPosition(previewPositionBottomRight, previewMaxHeight, now.Add(2*time.Second))
+	if s.display != 77 || s.position != previewPositionBottomRight || s.scroll.Y != wantMax {
+		t.Fatalf("after switching back to bottom-right: display=%d pos=%q scroll=%v (want %v)", s.display, s.position, s.scroll.Y, wantMax)
+	}
+}
+
+func TestPreviewLeftCornersSlideInFromLeftAndOutToLeft(t *testing.T) {
+	for _, corner := range []previewPosition{previewPositionTopLeft, previewPositionBottomLeft} {
+		t.Run(string(corner), func(t *testing.T) {
+			now := time.Now()
+			item := &previewItem{id: 1, created: now}
+			h := testPreviewHeight(item)
+			a := snipTick{
+				prefs:    preferences{PreviewPosition: corner},
+				previews: previewStack{items: []*previewItem{item}, height: h, position: corner},
+			}
+			view := ui.NewTesterWith(a.previewView, previewWidth, h, ui.TesterOptions{Now: now})
+			midY := previewPadTop + placeholderCardHeight/2
+			rightEdge := func() int {
+				img := view.Image()
+				for x := previewWidth - 1; x >= 0; x-- {
+					if img.RGBAAt(x, midY).A > 60 {
+						return x
+					}
+				}
+				return -1
+			}
+			hasVisiblePixel := func() bool {
+				img := view.Image()
+				for x := range previewWidth {
+					if img.RGBAAt(x, midY).A > 12 {
+						return true
+					}
+				}
+				return false
+			}
+			if hasVisiblePixel() {
+				t.Fatal("entry should start transparent")
+			}
+			view.Advance(55 * time.Millisecond)
+			entering := rightEdge()
+			view.Advance(previewEnter)
+			atRest := rightEdge()
+			if entering >= atRest || entering <= previewPadX+previewCardWidth-previewSlide {
+				t.Fatalf("left corner entry did not move right from left edge: entering=%d, atRest=%d", entering, atRest)
+			}
+
+			item.leaveAt = view.Now()
+			view.Frame()
+			view.Advance(55 * time.Millisecond)
+			exiting := rightEdge()
+			view.Advance(previewExit)
+			if exiting >= atRest || hasVisiblePixel() {
+				t.Fatalf("left corner exit did not move left and fade away: exiting=%d, atRest=%d, visible=%v", exiting, atRest, hasVisiblePixel())
+			}
+		})
+	}
+}
+
+func TestPreviewSwipeLeftDismissAndSnapBackOnLeftCorners(t *testing.T) {
+	for _, corner := range []previewPosition{previewPositionTopLeft, previewPositionBottomLeft} {
+		t.Run(string(corner), func(t *testing.T) {
+			newCardView := func() (*previewItem, *ui.Tester) {
+				now := time.Now()
+				item := &previewItem{
+					id: 1, created: now.Add(-time.Second), png: []byte{1}, dimensions: "800 × 600",
+					bitmap: ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 200, 120))),
+				}
+				h := testPreviewHeight(item)
+				a := snipTick{
+					prefs:    preferences{PreviewPosition: corner},
+					previews: previewStack{items: []*previewItem{item}, height: h, position: corner},
+				}
+				view := ui.NewTesterWith(a.previewView, previewWidth, h, ui.TesterOptions{Now: now})
+				return item, view
+			}
+
+			toolbarY := float32(previewPadTop + 120 + 2*previewStagePadding + 1 + previewToolbarHeight/2)
+
+			// 1. Deliberate drag LEFT (outward) from toolbar background dismisses cleanly.
+			item, view := newCardView()
+			view.Press(150, toolbarY)
+			view.Advance(60 * time.Millisecond)
+			view.Move(30, toolbarY)
+			view.Advance(120 * time.Millisecond)
+			view.Release(30, toolbarY)
+			if item.leaveAt.IsZero() || !item.swipedOut || item.swipeDir != -1 {
+				t.Fatalf("deliberate drag left did not dismiss: leaveAt=%v swipedOut=%v dir=%v offset=%v", item.leaveAt, item.swipedOut, item.swipeDir, item.dragOffset.X)
+			}
+
+			// 2. Quick short flick LEFT dismisses cleanly.
+			item, view = newCardView()
+			view.Press(150, toolbarY)
+			view.Advance(16 * time.Millisecond)
+			view.Move(130, toolbarY)
+			view.Advance(16 * time.Millisecond)
+			view.Move(108, toolbarY)
+			view.Advance(16 * time.Millisecond)
+			view.Release(108, toolbarY)
+			if item.leaveAt.IsZero() || !item.swipedOut {
+				t.Fatalf("quick left flick did not dismiss: leaveAt=%v swipedOut=%v offset=%v", item.leaveAt, item.swipedOut, item.dragOffset.X)
+			}
+
+			// 3. Dragging RIGHT (inward) must snap back and NOT dismiss.
+			item, view = newCardView()
+			view.Press(60, toolbarY)
+			view.Advance(60 * time.Millisecond)
+			view.Move(190, toolbarY)
+			view.Advance(120 * time.Millisecond)
+			view.Release(190, toolbarY)
+			if !item.leaveAt.IsZero() || item.dragOffset.X != 0 {
+				t.Fatalf("inward drag right on left corner should not dismiss: leaveAt=%v offset=%v", item.leaveAt, item.dragOffset.X)
+			}
+
+			// 4. Drag far left then flick back right cancels dismissal.
+			item, view = newCardView()
+			view.Press(150, toolbarY)
+			view.Advance(60 * time.Millisecond)
+			view.Move(20, toolbarY)
+			view.Advance(140 * time.Millisecond)
+			view.Move(38, toolbarY)
+			view.Advance(16 * time.Millisecond)
+			view.Move(60, toolbarY)
+			view.Advance(16 * time.Millisecond)
+			view.Release(60, toolbarY)
+			if !item.leaveAt.IsZero() {
+				t.Fatal("drag left then flick right should cancel dismissal")
+			}
+		})
+	}
+}
+
+func TestPreviewPinWorksInTopLeftCorner(t *testing.T) {
+	now := time.Now()
+	older := &previewItem{id: 1, created: now.Add(-2 * time.Second), png: []byte{1}, meta: "Older"}
+	newer := &previewItem{id: 2, created: now.Add(-time.Second), png: []byte{1}, meta: "Newer"}
+	h := testPreviewHeight(older, newer)
+	a := snipTick{
+		prefs:    preferences{PreviewPosition: previewPositionTopLeft},
+		previews: previewStack{items: []*previewItem{older, newer}, height: h, position: previewPositionTopLeft},
+	}
+	view := ui.NewTesterWith(a.previewView, previewWidth, h, ui.TesterOptions{Now: now})
+	// First Pin button in visual order belongs to the newest (top) card.
+	if err := view.Click(localized("Pin")); err != nil {
+		t.Fatal(err)
+	}
+	if !newer.pinned || older.pinned {
+		t.Fatalf("expected top (newest) card pinned in top-left corner: newer=%v older=%v", newer.pinned, older.pinned)
+	}
+}

@@ -115,6 +115,7 @@ func (a *snipTick) ready() {
 		a.initializeLoginItem()
 	}
 	a.language = settingsLanguageLabel(mygo.App.ChosenLocale())
+	a.previews.position = a.prefs.PreviewPosition.normalized()
 	a.settingsPage = settingsGeneral
 
 	a.settings = mygo.NewWindow(mygo.WindowOptions{

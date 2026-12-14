@@ -21,6 +21,13 @@ typedef enum {
     SNPClipboardFailed,
 } SNPClipboardResult;
 
+typedef enum {
+    SNPPreviewPositionBottomRight = 0,
+    SNPPreviewPositionBottomLeft = 1,
+    SNPPreviewPositionTopRight = 2,
+    SNPPreviewPositionTopLeft = 3,
+} SNPPreviewPosition;
+
 void SNPPrepare(void);
 char *SNPCopyLocalizedString(const char *english);
 int SNPHasCaptureAccess(void);
@@ -31,7 +38,7 @@ int SNPRegisterShortcut(unsigned key, unsigned modifiers, bool doubleTap);
 void SNPRecordShortcut(uintptr_t window, bool colorOnly);
 void SNPStopRecording(void);
 int SNPPreviewHeightLimit(unsigned displayID, int maximum);
-void SNPPlacePreview(uintptr_t window, unsigned displayID, int width, int height);
+void SNPPlacePreview(uintptr_t window, unsigned displayID, int width, int height, SNPPreviewPosition position);
 unsigned SNPWindowDisplayID(uintptr_t handle);
 int SNPCurrentTimeZoneOffsetSeconds(char *nameBuf, size_t nameBufSize);
 int SNPShowLargePreview(const void *bytes, size_t size, unsigned displayID);
@@ -166,4 +173,7 @@ int SNPTestColorPickerFormattingAndGeometry(char *errBuf, size_t errBufSize);
 int SNPTestColorPickerSamplingSRGBAndPerformance(char *errBuf, size_t errBufSize);
 int SNPTestColorPickerChromaticStyle(char *errBuf, size_t errBufSize);
 int SNPTestColorPickerSelectionInteractions(char *errBuf, size_t errBufSize);
+void SNPTestPreviewFrame(double areaX, double areaY, double areaW, double areaH,
+                         int width, int height, SNPPreviewPosition position,
+                         double *outX, double *outY, double *outW, double *outH);
 #endif

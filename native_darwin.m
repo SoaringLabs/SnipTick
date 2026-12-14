@@ -4596,16 +4596,43 @@ int SNPPreviewHeightLimit(unsigned displayID, int maximum) {
     return MAX(1, MIN(maximum, MIN(available, proportional)));
 }
 
-void SNPPlacePreview(uintptr_t handle, unsigned displayID, int width, int height) {
+static NSRect PreviewFrameForArea(CGRect area, int width, int height, SNPPreviewPosition position) {
+    const CGFloat margin = 2;
+    CGFloat x;
+    if (position == SNPPreviewPositionBottomLeft || position == SNPPreviewPositionTopLeft) {
+        x = MAX(CGRectGetMinX(area), MIN(CGRectGetMaxX(area) - width, CGRectGetMinX(area) + margin));
+    } else {
+        x = MAX(CGRectGetMinX(area), CGRectGetMaxX(area) - width - margin);
+    }
+
+    CGFloat y;
+    if (position == SNPPreviewPositionTopLeft || position == SNPPreviewPositionTopRight) {
+        y = MAX(CGRectGetMinY(area), CGRectGetMaxY(area) - height - margin);
+    } else {
+        y = MAX(CGRectGetMinY(area), MIN(CGRectGetMaxY(area) - height, CGRectGetMinY(area) + margin));
+    }
+    return NSMakeRect(x, y, width, height);
+}
+
+void SNPPlacePreview(uintptr_t handle, unsigned displayID, int width, int height, SNPPreviewPosition position) {
     NSWindow *window = (__bridge NSWindow *)(void *)handle;
     NSScreen *screen = PreviewScreen(displayID);
     if (!window || !screen) return;
-    CGRect area = screen.visibleFrame;
-    CGPoint origin = CGPointMake(MAX(CGRectGetMinX(area), CGRectGetMaxX(area) - width - 2),
-                                 CGRectGetMinY(area) + 2);
-    NSRect frame = NSMakeRect(origin.x, origin.y, width, height);
+    NSRect frame = PreviewFrameForArea(screen.visibleFrame, width, height, position);
     if (!CGRectEqualToRect(window.frame, frame)) [window setFrame:frame display:NO];
 }
+
+#ifdef SNP_ENABLE_TEST_SUPPORT
+void SNPTestPreviewFrame(double areaX, double areaY, double areaW, double areaH,
+                         int width, int height, SNPPreviewPosition position,
+                         double *outX, double *outY, double *outW, double *outH) {
+    NSRect frame = PreviewFrameForArea(CGRectMake(areaX, areaY, areaW, areaH), width, height, position);
+    if (outX) *outX = frame.origin.x;
+    if (outY) *outY = frame.origin.y;
+    if (outW) *outW = frame.size.width;
+    if (outH) *outH = frame.size.height;
+}
+#endif
 
 unsigned SNPWindowDisplayID(uintptr_t handle) {
     NSWindow *window = (__bridge NSWindow *)(void *)handle;

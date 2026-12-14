@@ -74,3 +74,37 @@ func TestThumbnailDragKeepsCardOpenUntilCancel(t *testing.T) {
 		t.Fatal("cancel must keep the card open and resume its countdown")
 	}
 }
+
+func TestThumbnailDragExportWorksOnLeftAndTopCorners(t *testing.T) {
+	for _, corner := range []previewPosition{previewPositionTopLeft, previewPositionBottomLeft, previewPositionTopRight} {
+		t.Run(string(corner), func(t *testing.T) {
+			now := time.Now()
+			item := &previewItem{
+				id: 1, created: now.Add(-time.Second), png: testCopyPNG(0, 83, 61),
+				bitmap: ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 200, 120))),
+			}
+			height := testPreviewHeight(item)
+			a := snipTick{
+				prefs:    preferences{PreviewPosition: corner},
+				previews: previewStack{items: []*previewItem{item}, height: height, position: corner},
+			}
+			view := ui.NewTesterWith(a.previewView, previewWidth, height, ui.TesterOptions{Now: now})
+			thumb, ok := view.Find(localized("Screenshot Thumbnail"))
+			if !ok {
+				t.Fatal("missing thumbnail")
+			}
+			x, y := thumb.X+thumb.W/2, thumb.Y+thumb.H/2
+			dx := corner.outwardSign() * 120
+			view.Press(x, y)
+			view.Move(x+dx, y)
+			if a.previews.exporting != item || item.dragging || item.dragOffset.X != 0 {
+				t.Fatalf("corner %s: dragging thumbnail outward must start export without swiping card", corner)
+			}
+			view.Key(0, ui.KeyEscape)
+			view.Release(x+dx, y)
+			if a.previews.exporting != nil || !item.leaveAt.IsZero() {
+				t.Fatalf("corner %s: cancel must keep card open", corner)
+			}
+		})
+	}
+}

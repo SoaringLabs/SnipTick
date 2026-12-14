@@ -257,11 +257,13 @@ func (a *snipTick) screenshotSettingsView(c *ui.Context) {
 		ui.Divider(c).Background(settingsHairline(c))
 		settingsRow(c, localized("Default Save Format"), func(label string) {
 			formats := []string{screenshotFormatPNG, screenshotFormatJPEG, screenshotFormatTIFF, screenshotFormatWebP}
-			if dsSelect(c, &a.prefs.ScreenshotSaveFormat, formats, label).Changed() {
+			if dsSelect(c, &a.prefs.ScreenshotSaveFormat, formats, label).Width(previewPositionPickerWidth).Changed() {
 				a.status = ""
 				a.savePreferences()
 			}
 		})
+		ui.Divider(c).Background(settingsHairline(c))
+		a.previewPositionSettingsRow(c)
 	})
 	settingsGroup(c, localized("Redaction"), func() {
 		a.aiRedactionSettingsRow(c)
