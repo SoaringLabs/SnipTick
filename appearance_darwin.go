@@ -72,7 +72,7 @@ func (a *snipTick) appearanceSettingsView(c *ui.Context) {
 					TextAlign(ui.Center).Wrap().AccessHidden(true)
 			})
 		}
-	}).Row().AlignSelf(ui.Center).FillWidth().MaxWidth(appearancePreviewRowWidth).
+	}).Row().AlignItems(ui.Start).AlignSelf(ui.Center).FillWidth().MaxWidth(appearancePreviewRowWidth).
 		Gap(10).Padding(12, 0, 11).Label(localized("Appearance Mode"))
 }
 

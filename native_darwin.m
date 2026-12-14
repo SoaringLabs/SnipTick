@@ -18,6 +18,7 @@
 #include <time.h>
 #endif
 #include "native.h"
+#import "motion_darwin.h"
 #include "color_picker.h"
 #include "redaction.h"
 #include "screenshot_text.h"
@@ -412,6 +413,13 @@ static void FreezeSelection(SNPSelectionMode mode, NSArray<NSScreen *> *screens,
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     _frozenBackground.frame = self.bounds;
+    if (image && !_frozenBackground.contents) {
+        for (NSUInteger i = 0; i < 4; i++) {
+            CABasicAnimation *dim = SNPFade(YES, SNPReducedMotion() ? SNPReducedMS : 220);
+            dim.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.22 :1 :0.36 :1];
+            [_shade[i] addAnimation:dim forKey:@"motion.dim"];
+        }
+    }
     _frozenBackground.contents = image;
     if (!image) {
         [_regionHandles updateForSelectionRect:CGRectZero appearance:self.effectiveAppearance scale:_regionHandles.contentsScale];
@@ -5589,6 +5597,7 @@ static void SNPStyleDarkActionButton(SNPLightboxButton *button, BOOL primary, SN
     toast.hidden = YES;
     self.toastPill = toast;
     self.toastIcon = [[NSImageView alloc] initWithFrame:NSMakeRect(10, 6, 12, 12)];
+    self.toastIcon.wantsLayer = YES;
     self.toastIcon.imageScaling = NSImageScaleProportionallyDown;
     [toast addSubview:self.toastIcon];
     self.toastLabel = SNPMakeLightboxLabel([NSFont systemFontOfSize:11.5 weight:NSFontWeightMedium], SNPSRGB(0xF5F6FA, 1.0));
@@ -5872,13 +5881,36 @@ static void SNPStyleDarkActionButton(SNPLightboxButton *button, BOOL primary, SN
     SNPStyleDarkActionButton(self.primaryCopyButton, YES, state->copyState, copyLabel, SNPLightboxIconCopy);
 
     if (toastText.length > 0) {
+        BOOL entering = self.toastPill.hidden || self.toastPill.alphaValue == 0 ||
+            ![self.toastLabel.stringValue isEqualToString:toastText];
         self.toastPill.hidden = NO;
+        self.toastPill.alphaValue = 1;
         self.toastLabel.stringValue = toastText;
         [self.toastLabel sizeToFit];
         self.toastIcon.image = SNPLightboxIconImage(state->toastError ? SNPLightboxIconAlert : SNPLightboxIconCheck, 12);
         self.toastIcon.contentTintColor = state->toastError ? SNPSRGB(0xFCA5A5, 1.0) : SNPSRGB(0x4ADE80, 1.0);
-    } else {
-        self.toastPill.hidden = YES;
+        if (entering) {
+            // The stage is unflipped. This toast sits at its bottom edge.
+            self.needsLayout = YES;
+            [self layoutSubtreeIfNeeded];
+            SNPAppear(self.toastPill.layer, @"motion.toast", CGPointMake(0, -8), SNPToastEnter);
+            if (state->copyState == SNPRecentActionSuccess && !SNPReducedMotion()) {
+                [self.toastIcon.layer addAnimation:SNPSpring(SNPTransform(self.toastIcon.layer, SNPCopyConfirm.scale, CGPointZero),
+                                                            SNPCopyConfirm) forKey:@"motion.check"];
+            } else {
+                [self.toastIcon.layer removeAnimationForKey:@"motion.check"];
+            }
+        }
+    } else if (!self.toastPill.hidden && self.toastPill.alphaValue != 0) {
+        NSView *pill = self.toastPill;
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        [CATransaction setCompletionBlock:^{
+            if (pill.alphaValue == 0) pill.hidden = YES;
+        }];
+        SNPDisappear(pill.layer, @"motion.toast", CGPointMake(0, -5), 0.94, 180);
+        pill.alphaValue = 0;
+        [CATransaction commit];
     }
 
     self.needsLayout = YES;

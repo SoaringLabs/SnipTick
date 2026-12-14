@@ -271,7 +271,9 @@
 /* Redaction */
 "Redaction" = "隐私打码";
 "AI Redaction" = "AI 自动打码";
-"Redact sends the selection to your verified AI provider to find more sensitive areas. Local detection always runs." = "使用打码时，会将当前截图选区发送到已配置的 AI 以补充识别敏感信息。关闭或未配置已验证的 AI 连接时，仅在本地识别。";
+"Redact sends the selection to your verified AI provider to find more sensitive areas. Local detection always runs." = "打码时，除了在本地识别，还会将当前选区发送给已验证的 AI 服务商，补充识别敏感信息。";
+"AI is off. Redact only uses local detection." = "AI 已关闭，打码仅在本地识别。";
+"Only local detection is active. Once an AI connection is verified, Redact will also send the selection to that provider." = "当前仅在本地识别。AI 连接验证通过后，打码时还会将当前选区发送给该服务商。";
 "Redact" = "打码";
 "Stop Redacting" = "退出打码";
 "Redact Screenshot" = "在截图上打码";

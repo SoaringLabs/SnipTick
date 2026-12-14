@@ -4,6 +4,7 @@ package main
 
 /*
 #include "native.h"
+#include "motion_darwin.h"
 */
 import "C"
 
@@ -44,23 +45,22 @@ const (
 	dsAppRowMinHeight      float32 = 58
 	dsRailActionMinWidth   float32 = 96
 
-	dsDurMicro        = 90 * time.Millisecond
-	dsDurSelectClose  = 110 * time.Millisecond
+	dsDurMicro        = C.SNPReducedMS * time.Millisecond
+	dsDurSelectClose  = C.SNPPanelCloseMS * time.Millisecond
 	dsDurFast         = 130 * time.Millisecond
-	dsDurSelectOpen   = 150 * time.Millisecond
+	dsDurSelectOpen   = C.SNPPanelOpenMS * time.Millisecond
 	dsDurBase         = 160 * time.Millisecond
-	dsDurDisclosure   = 170 * time.Millisecond
-	dsDurPanelExit    = 180 * time.Millisecond
+	dsDurDisclosure   = 360 * time.Millisecond
+	dsDurPanelExit    = C.SNPToolbarExitMS * time.Millisecond
 	dsDurPanelEnter   = 220 * time.Millisecond
-	dsDurHoldCopy     = 1400 * time.Millisecond
+	dsDurToast        = C.SNPToastHoldMS * time.Millisecond
+	dsDurHoldCopy     = 960 * time.Millisecond
 	dsDurHoldAutoCopy = 1800 * time.Millisecond
 	dsDurFadeCopy     = 240 * time.Millisecond
 )
 
 var (
-	dsEaseOut   = ui.CubicBezier(0.2, 0.85, 0.3, 1)
-	dsEaseIn    = ui.CubicBezier(0.32, 0, 0.67, 0)
-	dsEaseInOut = ui.CubicBezier(0.4, 0, 0.2, 1)
+	dsEaseOut = ui.CubicBezier(0.2, 0.85, 0.3, 1)
 
 	dsIconChevron = ui.MustParseSVG([]byte(
 		`<svg viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg"><path d="M4.2 6.2 8 10l3.8-3.8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
@@ -312,11 +312,11 @@ func dsPopoverTransition(reduceMotion bool) ui.ElementTransition {
 	}
 	return ui.ElementTransition{
 		Duration:     dsDurSelectOpen,
-		Ease:         dsEaseOut,
+		Ease:         dsPanelSpring,
 		ExitDuration: dsDurSelectClose,
-		ExitEase:     dsEaseIn,
-		Enter:        &ui.Motion{Y: -4, Scale: 0.96, Opacity: 0, Flip: true},
-		Exit:         &ui.Motion{Y: -3, Scale: 0.97, Opacity: 0, Flip: true},
+		ExitEase:     dsPanelClose,
+		Enter:        &ui.Motion{Y: -C.SNPPanelTravel, Scale: C.SNPPanelScale, Opacity: 0, Flip: true},
+		Exit:         &ui.Motion{Y: -C.SNPPanelExitTravel, Scale: C.SNPPanelExitScale, Opacity: 0, Flip: true},
 	}
 }
 
@@ -333,9 +333,9 @@ func dsDisclosureTransition(reduceMotion bool) ui.ElementTransition {
 	}
 	return ui.ElementTransition{
 		Duration:     dsDurDisclosure,
-		Ease:         dsEaseOut,
-		ExitDuration: dsDurFast,
-		ExitEase:     dsEaseInOut,
+		Ease:         dsExpandSpring,
+		ExitDuration: dsDurCollapse,
+		ExitEase:     dsPanelClose,
 		Position:     true,
 		Enter:        &ui.Motion{Y: -4, Opacity: 0},
 		Exit:         &ui.Motion{Collapse: true, Y: -3, Opacity: 0},
@@ -347,9 +347,9 @@ func dsTabPaneTransition(reduceMotion bool) ui.ElementTransition {
 		return ui.ElementTransition{Duration: -1}
 	}
 	return ui.ElementTransition{
-		Duration: dsDurBase,
-		Ease:     dsEaseOut,
-		Enter:    &ui.Motion{X: 4, Opacity: 0.25},
+		Duration: 180 * time.Millisecond,
+		Ease:     ui.CubicBezier(.22, 1, .36, 1),
+		Enter:    &ui.Motion{Y: 4, Opacity: 0},
 	}
 }
 
@@ -624,9 +624,9 @@ func dsContextMenu(c *ui.Context, target ui.Element, build func(*ui.Menu)) {
 	c.SetTheme(theme)
 }
 
-func dsActionMenu(c *ui.Context, label, tooltip string, icon *ui.SVG, disabled bool, actions ...dsMenuAction) {
+func dsActionMenu(c *ui.Context, label, tooltip string, icon *ui.SVG, disabled bool, maxWidth float32, actions ...dsMenuAction) {
 	p := snipTickPalette(c)
-	group := ui.Row(c).MaxWidth(192).MinWidth(0).Shrink(1)
+	group := ui.Row(c).MaxWidth(maxWidth).MinWidth(0).Shrink(1)
 	open := ui.Local(group, "open", func() bool { return false })
 	group.Children(func() {
 		menu := ui.MenuBase(c, open)

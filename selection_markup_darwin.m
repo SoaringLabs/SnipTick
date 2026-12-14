@@ -1,4 +1,5 @@
 #import "selection_markup.h"
+#import "motion_darwin.h"
 #import "redaction.h"
 #include "_cgo_export.h"
 
@@ -77,26 +78,39 @@ static NSString *SNPMarkupLocalized(NSString *english) {
 }
 
 static void SNPMarkupAnimateOpening(CALayer *layer, CGPoint offset, NSString *key) {
-    [layer removeAnimationForKey:key];
-    if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) return;
+    SNPAppear(layer, key, offset, SNPPanelEnter);
+}
 
-    const CFTimeInterval duration = 0.15;
-    CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
-    fade.fromValue = @0.0;
-    fade.toValue = @1.0;
-    fade.duration = duration;
+static void SNPButtonPress(CALayer *layer, BOOL down) {
+    if (!layer) return;
+    [layer removeAnimationForKey:@"motion.select"];
+    NSString *key = @"motion.press";
+    if (SNPReducedMotion()) {
+        [layer removeAnimationForKey:key];
+        return;
+    }
+    CATransform3D from = layer.presentationLayer ? layer.presentationLayer.transform : layer.transform;
+    if (!down) {
+        [layer addAnimation:SNPSpring(from, SNPButtonRelease) forKey:key];
+        return;
+    }
+    CABasicAnimation *press = [CABasicAnimation animationWithKeyPath:@"transform"];
+    press.fromValue = [NSValue valueWithCATransform3D:from];
+    CGFloat dy = layer.superlayer.geometryFlipped ? 0.8 : -0.8;
+    press.toValue = [NSValue valueWithCATransform3D:SNPTransform(layer, SNPPressScale, CGPointMake(0, dy))];
+    press.duration = SNPPressMS / 1000.0;
+    press.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.3 :0 :0.6 :1];
+    press.fillMode = kCAFillModeForwards;
+    press.removedOnCompletion = NO;
+    [layer addAnimation:press forKey:key];
+}
 
-    CABasicAnimation *move = [CABasicAnimation animationWithKeyPath:@"position"];
-    move.additive = YES;
-    move.fromValue = [NSValue valueWithPoint:offset];
-    move.toValue = [NSValue valueWithPoint:NSZeroPoint];
-    move.duration = duration;
-
-    CAAnimationGroup *opening = [CAAnimationGroup animation];
-    opening.animations = @[fade, move];
-    opening.duration = duration;
-    opening.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
-    [layer addAnimation:opening forKey:key];
+static void SNPStopMotion(CALayer *layer) {
+    for (NSString *key in layer.animationKeys) {
+        if ([key hasPrefix:@"motion."] || [key isEqual:SNPMarkupStyleStripOpeningKey] ||
+            [key isEqual:SNPMarkupTooltipOpeningKey]) [layer removeAnimationForKey:key];
+    }
+    for (CALayer *child in layer.sublayers) SNPStopMotion(child);
 }
 
 static BOOL SNPMarkupIsDarkAppearance(NSAppearance *appearance) {
@@ -695,6 +709,7 @@ typedef NS_ENUM(NSInteger, SNPMarkupButtonRole) {
     NSView *view = self.controlView;
     if ([view isKindOfClass:[SNPMarkupIconButton class]]) {
         [(SNPMarkupIconButton *)view refreshAppearance];
+        if (view.window) SNPButtonPress(view.layer, flag);
     } else {
         view.needsDisplay = YES;
     }
@@ -716,6 +731,7 @@ typedef NS_ENUM(NSInteger, SNPMarkupButtonRole) {
 - (instancetype)initWithFrame:(NSRect)frame {
     self = [super initWithFrame:frame];
     if (!self) return nil;
+    self.wantsLayer = YES;
     _buttonSideLength = SNPMarkupButtonSize;
     self.bordered = NO;
     self.title = @"";
@@ -752,7 +768,10 @@ typedef NS_ENUM(NSInteger, SNPMarkupButtonRole) {
 
 - (void)setEnabled:(BOOL)enabled {
     [super setEnabled:enabled];
-    if (!enabled) _hovered = NO;
+    if (!enabled) {
+        _hovered = NO;
+        [self.layer removeAnimationForKey:@"motion.press"];
+    }
     [self refreshAppearance];
 }
 
@@ -775,12 +794,43 @@ typedef NS_ENUM(NSInteger, SNPMarkupButtonRole) {
 
 - (void)setAccentSelected:(BOOL)accentSelected {
     if (_accentSelected == accentSelected) return;
+    // Keep the icon fully opaque while the selected background changes.
+    if (self.window && !self.hidden && _buttonRole == SNPMarkupButtonRoleToggleAccent) {
+        [self.layer removeAnimationForKey:@"motion.press"];
+        [self.layer removeAnimationForKey:@"motion.deselect"];
+        if (accentSelected) {
+            if (!SNPReducedMotion()) {
+                [self.layer addAnimation:SNPSpring(SNPTransform(self.layer, SNPToolSelect.scale, CGPointZero), SNPToolSelect)
+                                  forKey:@"motion.select"];
+            }
+        } else {
+            [self.layer removeAnimationForKey:@"motion.select"];
+            CATransition *fade = [CATransition animation];
+            fade.type = kCATransitionFade;
+            fade.duration = SNPReducedMotion() ? SNPReducedMS / 1000.0 : 0.14;
+            [self.layer addAnimation:fade forKey:@"motion.deselect"];
+            if (!SNPReducedMotion()) {
+                CAKeyframeAnimation *release = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];
+                CALayer *live = self.layer.presentationLayer;
+                release.values = @[@(live ? live.transform.m11 : 1), @(SNPToolSelect.scale), @1];
+                release.duration = fade.duration;
+                release.calculationMode = kCAAnimationCubic;
+                [self.layer addAnimation:release forKey:@"motion.select"];
+            }
+        }
+    }
     _accentSelected = accentSelected;
     [self refreshAppearance];
 }
 
 - (void)setPendingEmphasis:(BOOL)pendingEmphasis {
     if (_pendingEmphasis == pendingEmphasis) return;
+    if (pendingEmphasis && !SNPReducedMotion()) {
+        CAKeyframeAnimation *pulse = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];
+        pulse.values = @[@0.9, @1.04, @1];
+        pulse.duration = 0.24;
+        [self.layer addAnimation:pulse forKey:@"motion.pending"];
+    }
     _pendingEmphasis = pendingEmphasis;
     [self refreshAppearance];
 }
@@ -2038,7 +2088,7 @@ typedef NS_ENUM(NSInteger, SNPRedactionStatusTone) {
 
 static NSString *const SNPRedactionDotPulseKey = @"redactionDotPulse";
 
-static NSImage *SNPToolbarImage(NSString *symbolName) {
+static NSImage *SNPToolbarSourceImage(NSString *symbolName) {
     NSImage *symbol = [NSImage imageWithSystemSymbolName:symbolName accessibilityDescription:nil];
     NSImageSymbolConfiguration *config =
         [NSImageSymbolConfiguration configurationWithPointSize:15 weight:NSFontWeightRegular];
@@ -2057,13 +2107,84 @@ static NSImage *SNPToolbarImage(NSString *symbolName) {
     return image;
 }
 
+// SF Symbols share a type size, but include different amounts of vertical padding.
+// Measure the ink once at high resolution, then fit it proportionally at the optical size.
+static NSBitmapImageRep *SNPToolbarBitmap(NSImage *image, NSInteger scale) {
+    NSInteger pixels = 24 * scale;
+    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
+        pixelsWide:pixels pixelsHigh:pixels bitsPerSample:8 samplesPerPixel:4
+        hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+    rep.size = NSMakeSize(24, 24);
+    [NSGraphicsContext saveGraphicsState];
+    NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
+    [image drawInRect:NSMakeRect(0, 0, 24, 24) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1];
+    [NSGraphicsContext restoreGraphicsState];
+    return rep;
+}
+
+static CGRect SNPToolbarInkBounds(NSBitmapImageRep *rep) {
+    NSInteger left = rep.pixelsWide, top = rep.pixelsHigh, right = -1, bottom = -1;
+    for (NSInteger y = 0; y < rep.pixelsHigh; y++) {
+        const unsigned char *row = rep.bitmapData + y * rep.bytesPerRow;
+        for (NSInteger x = 0; x < rep.pixelsWide; x++) {
+            if (row[4 * x + 3] < 26) continue; // Exclude antialiasing below 10% opacity.
+            left = MIN(left, x);
+            right = MAX(right, x);
+            top = MIN(top, y);
+            bottom = MAX(bottom, y);
+        }
+    }
+    if (right < left) return CGRectZero;
+    return CGRectMake(left, top, right - left + 1, bottom - top + 1);
+}
+
+// Filled shapes and diagonal strokes look larger at the same measured height.
+// Use the same optical sizes for shared actions in both capture modes.
+static CGFloat SNPToolbarSymbolHeight(NSString *symbolName) {
+    if ([symbolName isEqualToString:@"checkerboard.rectangle"] || [symbolName isEqualToString:@"xmark"]) return 12;
+    if ([symbolName isEqualToString:@"rectangle"] || [symbolName isEqualToString:@"checkmark"]) return 13;
+    if ([symbolName isEqualToString:@"circle"]) return 15;
+    return 14;
+}
+
+static NSImage *SNPMarkupToolbarImage(NSString *symbolName) {
+    // The toolbar is built on the main thread from a fixed set of symbols.
+    static NSMutableDictionary<NSString *, NSImage *> *cache;
+    if (!cache) cache = [NSMutableDictionary dictionary];
+    NSImage *image = cache[symbolName];
+    if (image) return image;
+
+    NSImage *original = SNPToolbarSourceImage(symbolName);
+    if (!original) return nil;
+    NSBitmapImageRep *rep = SNPToolbarBitmap(original, 8);
+    CGRect ink = SNPToolbarInkBounds(rep);
+    if (CGRectIsEmpty(ink)) return original;
+    CGImageRef cropped = CGImageCreateWithImageInRect(rep.CGImage, ink);
+    if (!cropped) return original;
+    CGFloat height = SNPToolbarSymbolHeight(symbolName);
+    NSSize size = NSMakeSize(height * ink.size.width / ink.size.height, height);
+    NSImage *glyph = [[NSImage alloc] initWithCGImage:cropped size:size];
+    CGImageRelease(cropped);
+    image = [NSImage imageWithSize:original.size flipped:NO drawingHandler:^BOOL(NSRect rect) {
+        NSRect target = NSMakeRect(NSMidX(rect) - size.width / 2, NSMidY(rect) - size.height / 2, size.width, size.height);
+        [NSGraphicsContext saveGraphicsState];
+        NSGraphicsContext.currentContext.imageInterpolation = NSImageInterpolationHigh;
+        [glyph drawInRect:target fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1];
+        [NSGraphicsContext restoreGraphicsState];
+        return YES;
+    }];
+    image.template = YES;
+    cache[symbolName] = image;
+    return image;
+}
+
 static SNPMarkupIconButton *SNPToolbarButton(NSString *symbolName, NSButtonType buttonType, SNPMarkupButtonRole role) {
     SNPMarkupIconButton *button = [[SNPMarkupIconButton alloc] initWithFrame:NSZeroRect];
     button.translatesAutoresizingMaskIntoConstraints = NO;
     [button setButtonType:buttonType];
     button.buttonRole = role;
 
-    button.image = SNPToolbarImage(symbolName);
+    button.image = SNPMarkupToolbarImage(symbolName);
 
     [button.widthAnchor constraintEqualToConstant:SNPMarkupButtonSize].active = YES;
     [button.heightAnchor constraintEqualToConstant:SNPMarkupButtonSize].active = YES;
@@ -2134,7 +2255,7 @@ static NSStackView *SNPInstallToolbar(NSView *surface, NSArray<NSView *> *views,
     _circleButton = [self makeButtonWithSymbol:@"circle" type:NSButtonTypePushOnPushOff role:SNPMarkupButtonRoleToggleAccent];
     _circleButton.accessibilityLabel = SNPMarkupLocalized(@"Circle");
 
-    _redactButton = [self makeButtonWithSymbol:@"eye.slash" type:NSButtonTypePushOnPushOff role:SNPMarkupButtonRoleToggleAccent];
+    _redactButton = [self makeButtonWithSymbol:@"checkerboard.rectangle" type:NSButtonTypePushOnPushOff role:SNPMarkupButtonRoleToggleAccent];
     _redactButton.accessibilityLabel = SNPMarkupLocalized(@"Redact");
     _redactButton.wantsLayer = YES;
     _redactStatusDot = [CALayer layer];
@@ -6467,6 +6588,8 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
     SNPMarkupTooltipView *_tooltipView;
     __weak SNPMarkupIconButton *_tooltipButton;
     NSTimer *_tooltipDelay;
+    __weak CALayer *_departingStrip;
+    __weak NSView *_departingSource;
     CGRect _imageRect;
     id _keyMonitor;
     id _accessibilityObserver;
@@ -6737,6 +6860,10 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
     [_fontSizePopupView refreshAppearance];
     [_fontPickerView refreshAppearance];
     [self layoutToolbarAndKeyLoop];
+    CGFloat dy = CGRectGetMidY(_toolbarView.frame) < CGRectGetMidY(_imageRect) ? 9 : -9;
+    if (!_toolbarView.layer.superlayer.geometryFlipped) dy = -dy;
+    SNPAppear(_toolbarView.layer, @"motion.toolbar", CGPointMake(0, dy), SNPToolbarEnter);
+    SNPAppear(_sizeBadgeView.layer, @"motion.selection", CGPointZero, SNPSelectionEnter);
 
     for (SNPMarkupSavedPanel *saved in _savedOtherPanels) {
         CGRect otherFrame = saved.panel.frame;
@@ -6768,6 +6895,7 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
         (void)note;
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf || strongSelf->_finished) return;
+        if (SNPReducedMotion()) SNPStopMotion(strongSelf->_toolbarView.superview.layer);
         [strongSelf->_backdropView refreshAppearance];
         [strongSelf->_sizeBadgeView refreshAppearance];
         [strongSelf->_toolbarView refreshAppearance];
@@ -6929,6 +7057,8 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
     _regionDragEdges = resolvedEdges;
     if (!_regionDragging) {
         _regionDragging = YES;
+        [_toolbarView.layer removeAnimationForKey:@"motion.toolbar"];
+        [_sizeBadgeView.layer removeAnimationForKey:@"motion.selection"];
         [_canvasView stopWipeAnimation];
         [self hideTooltip];
         // The old scan cannot apply marks while the preview shows a different crop.
@@ -7280,6 +7410,7 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
     BOOL sizeWasOpen = (_fontSizePopupView && !_fontSizePopupView.hidden);
     if (!pickerWasOpen && !sizeWasOpen) return;
 
+    if (!_finished) [self retireStrip:pickerWasOpen ? (NSView *)_fontPickerView : _fontSizePopupView];
     BOOL focusWasInPicker = NO;
     if (pickerWasOpen && [_selectionPanel.firstResponder isKindOfClass:[NSView class]]) {
         focusWasInPicker = [(NSView *)_selectionPanel.firstResponder isDescendantOf:_fontPickerView];
@@ -7324,6 +7455,7 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
     [self computeScreenBounds:&screenBounds visibleFlipped:&visibleFlipped];
     [self layoutOpenTextPopupsWithScreenBounds:screenBounds visibleFlipped:visibleFlipped];
     [_fontPickerView refreshAppearance];
+    [self animateSecondaryStripOpening:_fontPickerView];
     [self syncSizeBadgeVisibility];
     [_selectionPanel makeKeyWindow];
     [_selectionPanel makeFirstResponder:_fontPickerView.searchField];
@@ -7347,6 +7479,7 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
     [self computeScreenBounds:&screenBounds visibleFlipped:&visibleFlipped];
     [self layoutOpenTextPopupsWithScreenBounds:screenBounds visibleFlipped:visibleFlipped];
     [_fontSizePopupView refreshAppearance];
+    [self animateSecondaryStripOpening:_fontSizePopupView];
     [self syncSizeBadgeVisibility];
 }
 
@@ -7358,6 +7491,7 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
             if (_tooltipButton && [_tooltipButton isDescendantOf:_textStyleStripView]) {
                 [self hideTooltip];
             }
+            [self retireStrip:_textStyleStripView];
             _textStyleStripView.hidden = YES;
             CGRect sb = CGRectZero, vf = CGRectZero;
             [self computeScreenBounds:&sb visibleFlipped:&vf];
@@ -7474,13 +7608,11 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
     } forKey:key];
 }
 
-- (void)animateSecondaryStripOpening:(SNPMarkupFloatingSurfaceView *)stripView {
-    if (!stripView || NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) return;
-
-    CGRect toolbar = _toolbarView.frame;
+- (CGPoint)stripOffset:(NSView *)stripView travel:(CGFloat)travel {
+    BOOL fontMenu = stripView == _fontPickerView || stripView == _fontSizePopupView;
+    CGRect toolbar = fontMenu ? _textStyleStripView.frame : _toolbarView.frame;
     CGRect strip = stripView.frame;
     CALayer *layer = stripView.layer;
-    const CGFloat travel = 4.0;
     CGPoint offset = CGPointZero;
     if (CGRectGetMinY(strip) >= CGRectGetMaxY(toolbar)) {
         offset.y = -travel;
@@ -7494,7 +7626,45 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
     // The layout uses flipped view coordinates, while position uses the parent layer.
     if (!layer.superlayer.geometryFlipped) offset.y = -offset.y;
 
-    SNPMarkupAnimateOpening(layer, offset, SNPMarkupStyleStripOpeningKey);
+    return offset;
+}
+
+// Remove the live controls from keyboard and pointer routing immediately.
+// Only the small strip is cached, never the screenshot or the full overlay.
+- (void)retireStrip:(NSView *)strip {
+    [_departingStrip removeFromSuperlayer];
+    _departingStrip = nil;
+    if (!strip || strip.hidden || !strip.window || NSIsEmptyRect(strip.bounds)) return;
+    NSBitmapImageRep *bitmap = [strip bitmapImageRepForCachingDisplayInRect:strip.bounds];
+    if (!bitmap) return;
+    [strip cacheDisplayInRect:strip.bounds toBitmapImageRep:bitmap];
+    CALayer *ghost = [CALayer layer];
+    ghost.contents = (__bridge id)bitmap.CGImage;
+    ghost.frame = strip.layer.frame;
+    ghost.cornerRadius = SNPMarkupToolbarCornerRadius;
+    ghost.masksToBounds = YES;
+    _departingStrip = ghost;
+    _departingSource = strip;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    [strip.layer.superlayer addSublayer:ghost];
+    [CATransaction setCompletionBlock:^{ [ghost removeFromSuperlayer]; }];
+    SNPDisappearFrom(ghost, @"motion.stripExit", [self stripOffset:strip travel:SNPPanelExitTravel],
+                     SNPPanelExitScale, SNPPanelCloseMS, strip.layer.presentationLayer);
+    [strip.layer removeAnimationForKey:SNPMarkupStyleStripOpeningKey];
+    ghost.opacity = 0;
+    [CATransaction commit];
+}
+
+- (void)animateSecondaryStripOpening:(SNPMarkupFloatingSurfaceView *)stripView {
+    CALayer *from = _departingSource == stripView ? _departingStrip.presentationLayer : nil;
+    [_departingStrip removeFromSuperlayer];
+    _departingStrip = nil;
+    _departingSource = nil;
+    if (!stripView) return;
+    CALayer *layer = stripView.layer;
+    CGPoint offset = [self stripOffset:stripView travel:SNPPanelTravel];
+    SNPAppearFrom(layer, SNPMarkupStyleStripOpeningKey, offset, SNPPanelEnter, from);
 }
 
 - (void)hideTooltip {
@@ -7576,7 +7746,9 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
     BOOL nextIsShape = (nextTool == SNPMarkupToolRectangle || nextTool == SNPMarkupToolCircle);
     BOOL nextIsRedact = (nextTool == SNPMarkupToolRedact);
     BOOL nextIsText = (nextTool == SNPMarkupToolText);
-    BOOL prevHadStrip = [self activeSecondaryStrip] != nil;
+    SNPMarkupFloatingSurfaceView *previousStrip = [self activeSecondaryStrip];
+    BOOL prevHadStrip = previousStrip != nil;
+    if (nextTool == SNPMarkupToolNone && previousStrip) [self retireStrip:previousStrip];
 
     BOOL focusInStrip = NO;
     if (nextTool == SNPMarkupToolNone && [_selectionPanel.firstResponder isKindOfClass:[NSView class]]) {
@@ -7687,8 +7859,17 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
     if (_finished) return;
     [self closeTextPopups];
     BOOL undoWasFocused = (_selectionPanel.firstResponder == _toolbarView.undoButton);
+    BOOL hadMarkup = _canvasView.hasCommittedMarkup;
     [_canvasView undoLastMarkup];
     [self markupStateDidChange];
+    if (hadMarkup && !SNPReducedMotion()) {
+        CABasicAnimation *turn = [CABasicAnimation animationWithKeyPath:@"transform.rotation.z"];
+        turn.fromValue = @(-22 * M_PI / 180);
+        turn.toValue = @0;
+        turn.duration = 0.24;
+        turn.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.22 :1 :0.36 :1];
+        [_toolbarView.undoButton.layer addAnimation:turn forKey:@"motion.undo"];
+    }
     if (undoWasFocused && !_canvasView.hasCommittedMarkup) {
         [_selectionPanel makeFirstResponder:([self activeToolButton] ?: _toolbarView.rectangleButton)];
     }
@@ -8544,6 +8725,11 @@ int SNPTestMarkupSizeBadge(char *errBuf, size_t errBufSize) {
         SNPMarkupController *controller = activeMarkupController;
         SNPMarkupCanvasView *canvas = panel.contentView.subviews[1];
         SNPMarkupToolbarView *toolbar = panel.contentView.subviews[3];
+        CAAnimation *entrance = [toolbar.layer animationForKey:@"motion.toolbar"];
+        if (!entrance || fabs(entrance.duration - (SNPReducedMotion() ? 0.12 : 0.4)) > 0.001 ||
+            !CATransform3DIsIdentity(toolbar.layer.transform)) {
+            return SNPTestFail(errBuf, errBufSize, "toolbar entrance changed final geometry or timing");
+        }
         if (toolbar.scrollButton.hidden || toolbar.scrollButton.enabled) {
             return SNPTestFail(errBuf, errBufSize, "scroll must wait for the region image");
         }
@@ -8578,6 +8764,17 @@ int SNPTestMarkupSizeBadge(char *errBuf, size_t errBufSize) {
 
         if (!toolbar.scrollButton.enabled) {
             return SNPTestFail(errBuf, errBufSize, "resized region should allow scrolling");
+        }
+        if ([toolbar.layer animationForKey:@"motion.toolbar"]) {
+            return SNPTestFail(errBuf, errBufSize, "drag must stop toolbar motion");
+        }
+        [toolbar.rectangleButton.cell setHighlighted:YES];
+        CAAnimation *press = [toolbar.rectangleButton.layer animationForKey:@"motion.press"];
+        [toolbar.rectangleButton.cell setHighlighted:NO];
+        CAAnimation *releaseMotion = [toolbar.rectangleButton.layer animationForKey:@"motion.press"];
+        if (SNPReducedMotion() ? (press || releaseMotion) :
+            (!press || !releaseMotion || fabs(press.duration - 0.1) > 0.001 || fabs(releaseMotion.duration - 0.32) > 0.001)) {
+            return SNPTestFail(errBuf, errBufSize, "button press/release did not honor motion policy");
         }
         // Outside badge remains visible while dragging a rectangle annotation.
         [controller snpTestSetActiveTool:SNPMarkupToolRectangle];
@@ -9227,11 +9424,25 @@ int SNPTestTextMarkupInteractions(char *errBuf, size_t errBufSize) {
                 [bar setFrameSize:bar.fittingSize];
                 [bar layoutSubtreeIfNeeded];
             }
-            for (NSView *view in [arranged arrayByAddingObject:scrollBar.previewButton]) {
+            NSArray *scrollActions = @[scrollBar.previewButton, scrollBar.cancelButton, scrollBar.confirmButton];
+            for (NSView *view in [arranged arrayByAddingObjectsFromArray:scrollActions]) {
                 if (![view isKindOfClass:SNPMarkupIconButton.class]) continue;
                 NSImage *icon = ((SNPMarkupIconButton *)view).image;
                 if (!icon.isTemplate || !NSEqualSizes(icon.size, NSMakeSize(24, 24)))
                     return SNPTestFail(errBuf, errBufSize, "toolbar needs a template symbol that fits its button");
+                NSInteger height = 14;
+                if (view == toolbar.rectangleButton || view == toolbar.confirmButton || view == scrollBar.confirmButton) height = 13;
+                if (view == toolbar.circleButton) height = 15;
+                if (view == toolbar.redactButton || view == toolbar.cancelButton || view == scrollBar.cancelButton) height = 12;
+                for (NSInteger scale = 1; scale <= 2; scale++) {
+                    // Odd point heights straddle pixel boundaries when centered at 1x.
+                    NSInteger tolerance = (height * scale) % 2;
+                    CGRect ink = SNPToolbarInkBounds(SNPToolbarBitmap(icon, scale));
+                    if (fabs(ink.size.height - height * scale) > tolerance || CGRectGetMidY(ink) != 12 * scale ||
+                        fabs(CGRectGetMidX(ink) - 12 * scale) > 1) {
+                        return SNPTestFail(errBuf, errBufSize, "toolbar symbol must be centered at its optical height at 1x and 2x");
+                    }
+                }
             }
             if (!NSEqualSizes(toolbar.frame.size, scrollBar.frame.size))
                 return SNPTestFail(errBuf, errBufSize, "toolbar size changed on entering scroll capture");

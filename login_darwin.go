@@ -19,7 +19,7 @@ func (a *snipTick) refreshLoginItem() {
 func (a *snipTick) loginItemView(c *ui.Context) {
 	t := c.Theme()
 	settingsRow(c, localized("Launch at Login"), func(label string) {
-		if ui.Switch(c, &a.loginItemEnabled).Label(label).Disabled(a.loginItemStatus == C.SNPLoginNotInstalled).Changed() {
+		if dsSwitch(c, &a.loginItemEnabled).Label(label).Disabled(a.loginItemStatus == C.SNPLoginNotInstalled).Changed() {
 			var enabled C.int
 			if a.loginItemEnabled {
 				enabled = 1
