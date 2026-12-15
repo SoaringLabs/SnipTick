@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
 import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { homeCopy } from './home-copy.mjs';
 import { locales } from './copy.mjs';
 
 const site = 'https://sniptick.soaring-labs.com';
 const organization = 'https://github.com/SoaringLabs';
 const repository = organization + '/SnipTick';
-const version = '0.5.1';
+const version = '0.5.2';
 const releaseUrl = repository + '/releases/latest';
 const homebrewCommand = 'brew install --cask soaringlabs/tap/sniptick';
 const file = (path) => new URL(path, import.meta.url);
@@ -47,11 +48,12 @@ function renderScrollInstructions(locale) {
   const { scrollSteps, scrollTrouble, scrollAlt, scrollCaption } = locale.guide;
   if (!scrollSteps) return `<p>${escapeHtml(locale.demo.scrollHint)}</p>`;
 
+  const scrollSrc = locale.lang === 'zh-CN' ? '/assets/guide-scroll-zh-CN.png' : '/assets/guide-scroll.png';
   const items = scrollSteps.map((step) => `<li>${escapeHtml(step)}</li>`).join('');
   return `<ol>${items}</ol>
         <p>${escapeHtml(scrollTrouble)}</p>
         <figure>
-          <img src="/assets/guide-scroll.png" width="1078" height="620" loading="lazy" decoding="async" alt="${escapeHtml(scrollAlt)}">
+          <img src="${scrollSrc}" width="1078" height="541" loading="lazy" decoding="async" alt="${escapeHtml(scrollAlt)}">
           <figcaption>${escapeHtml(scrollCaption)}</figcaption>
         </figure>`;
 }
@@ -106,6 +108,14 @@ function structuredData({ locale, copy }, canonical, isHome) {
         name: 'SnipTick',
         url: site + '/',
         description: copy.description,
+        featureList: [
+          locale.demo.scrollLabel,
+          locale.spec02Title,
+          locale.specRedactTitle,
+          locale.spec04Title,
+          homeCopy[locale.lang].pinsTitle,
+          locale.specRecentsTitle,
+        ],
         softwareVersion: version,
         downloadUrl: releaseUrl,
         applicationCategory: 'UtilitiesApplication',
@@ -136,9 +146,10 @@ async function buildVersionedAsset(path) {
 
 const analyticsScript = postHogScript(process.env);
 await mkdir(file('dist/'), { recursive: true });
-const [stylesheetPath, demoPath, headerPath] = await Promise.all([
+const [stylesheetPath, demoPath, pinsPath, headerPath] = await Promise.all([
   buildVersionedAsset('styles.css'),
   buildVersionedAsset('demo.js'),
+  buildVersionedAsset('pins.js'),
   buildVersionedAsset('header.js'),
   ...['assets', 'homebrew.js', 'analytics.js'].map((path) => (
     cp(file(path), file(`dist/${path}`), { recursive: true })
@@ -158,11 +169,18 @@ for (const { template, isHome, pages } of routeGroups) {
       ...locale.demo,
       ...locale,
       ...copy,
+      ...homeCopy[locale.lang],
+      captureName: locale.tabCapture.replace(/^01\s*/, ''),
+      editName: locale.tabMarkup.replace(/^02\s*/, ''),
+      previewName: locale.tabPreview.replace(/^04\s*/, ''),
+      ocrName: locale.tabOcr.replace(/^05\s*/, ''),
       canonical,
       currentLanguageName: locale.lang === 'pt-BR' ? 'Português' : locale.languageName,
       homePath: locale.path,
       scrollHeading: locale.guide.scrollHeading ?? locale.demo.scrollLabel,
+      saveGuide: locale.guide.saveHeading,
       guidePath: locale.path + 'guide/',
+      guidePinsImage: locale.lang === 'zh-CN' ? '/assets/guide-pins-zh-CN.png' : '/assets/guide-pins.png',
       shareUrl: site + '/assets/share-' + locale.shareImage + '.jpg',
       version,
       releaseUrl,
@@ -191,10 +209,13 @@ for (const { template, isHome, pages } of routeGroups) {
       pageScripts: isHome
         ? `<script id="demo-copy" type="application/json">${scriptJson({
           ...locale.demo,
+          ...homeCopy[locale.lang],
+          pin: locale.pinPreviewLabel,
+          save: locale.previewSaveBtn,
           copied: locale.homebrewCopied,
           copyFailed: locale.homebrewCopyFailed,
           systemFont: locale.systemFontLabel,
-        })}</script>\n<script src="${demoPath}" defer></script>\n<script src="/homebrew.js" defer></script>`
+        })}</script>\n<script src="${demoPath}" defer></script>\n<script src="${pinsPath}" defer></script>\n<script src="/homebrew.js" defer></script>`
         : '',
     });
 

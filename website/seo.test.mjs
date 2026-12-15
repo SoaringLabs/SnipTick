@@ -111,6 +111,10 @@ test('structured data describes the free app and connects each localized guide',
     const page = data['@graph'].find((item) => item['@type'] === 'WebPage');
     assert.equal(page.url, site + route.path);
     assert.equal(page.inLanguage, route.hreflang);
+    const description = page.description.replaceAll('&', '&amp;').replaceAll('"', '&quot;');
+    for (const tag of ['name="description"', 'property="og:description"', 'name="twitter:description"']) {
+      assert.ok(html.includes(`<meta ${tag} content="${description}">`), route.path);
+    }
     const appId = site + '/#app';
     if (route.path === route.guide) {
       assert.deepEqual(page.about, { '@id': appId });
@@ -133,7 +137,11 @@ test('structured data describes the free app and connects each localized guide',
     assert.equal(app.offers.price, 0);
     assert.equal(app.offers.url, release);
     assert.equal(app.downloadUrl, release);
-    assert.equal(app.softwareVersion, '0.5.1');
+    assert.equal(app.description, page.description);
+    assert.equal(new Set(app.featureList).size, 6);
+    assert.ok(app.featureList.every(feature => typeof feature === 'string' && feature.trim()));
+    assert.ok(app.featureList.includes(html.match(/<h2 id="pin-title">([^<]+)<\/h2>/)[1]));
+    assert.equal(app.softwareVersion, '0.5.2');
     assert.ok(html.includes('v' + app.softwareVersion));
     assert.deepEqual(app.softwareHelp, { '@id': site + route.guide + '#page' });
   }
@@ -167,15 +175,10 @@ test('the guide and its navigation work from static HTML, with the demo confined
     assert.ok(home.includes(`href="${route.guide}"`), route.path);
     const hero = home.match(/<div class="hero-main">([\s\S]+?)<\/div>\s*<aside class="hero-rail">/)[1];
     assert.doesNotMatch(hero, /#redact/, route.path);
-    const features = home.match(/<section class="spec-grid"[^>]*>([\s\S]+?)<\/section>/)[1];
-    assert.deepEqual(
-      [...features.matchAll(/<h2><a href="#workbench" data-jump="([^"]+)">/g)].map(([, step]) => step),
-      ['capture', 'markup', 'redact', 'preview', 'ocr', 'recents'],
-      route.path,
-    );
-    assert.ok(features.includes(`href="${route.guide}#redact"`), route.path);
-    assert.ok(features.includes(`href="${route.guide}#ocr"`), route.path);
-    assert.ok(features.includes(`href="${route.guide}#recents"`), route.path);
+    assert.deepEqual([...home.matchAll(/data-step="(\w+)"/g)].map(m => m[1]), ['markup', 'redact', 'ocr']);
+    for (const id of ['capture', 'scroll', 'redact', 'ocr', 'pins', 'save', 'recents']) {
+      assert.ok(home.includes(`href="${route.guide}#${id}"`), route.path + id);
+    }
     assert.match(home, /class="nav-cell nav-meta mono">macOS 13\.0/, route.path);
     assert.match(guide, /macOS 13\.0/, route.guide);
     const demo = home.match(/<script src="(\/demo\.([a-f0-9]{12})\.js)" defer><\/script>/);
@@ -184,7 +187,7 @@ test('the guide and its navigation work from static HTML, with the demo confined
     assert.ok(guide.includes(`href="${route.path}#workbench"`), route.guide);
     assert.ok(guide.includes(`href="${release}"`), route.guide);
     assert.doesNotMatch(guide, /\/demo(?:\.[a-f0-9]{12})?\.js|\/homebrew\.js|id="demo-copy"|id="brew-command"/);
-    for (const id of ['install', 'capture', 'scroll', 'redact', 'save', 'ocr', 'recents', 'shortcut']) {
+    for (const id of ['install', 'capture', 'scroll', 'redact', 'pins', 'save', 'ocr', 'recents', 'shortcut']) {
       assert.ok(guide.includes(`href="#${id}"`) && guide.includes(`id="${id}"`), route.guide);
     }
     assert.ok(home.includes(`href="${route.guide}#scroll"`));
@@ -193,26 +196,55 @@ test('the guide and its navigation work from static HTML, with the demo confined
     assert.match(home, /id="recent-search"[^>]+aria-label="[^"]+"/);
     assert.match(home, /id="cap-scroll"[^>]+aria-label="[^"]+"/);
     const images = [...guide.matchAll(/<img src="(\/assets\/guide-[^"]+)".+?loading="lazy".+?alt="[^"]+"/g)];
-    assert.equal(images.length, ['en', 'zh-CN'].includes(route.lang) ? 3 : 2, route.guide);
+    assert.equal(images.length, ['en', 'zh-CN'].includes(route.lang) ? 4 : 3, route.guide);
     await Promise.all(images.map(([, src]) => access(join(output, src))));
   }
 });
 
-test('all six feature cards have static copy and localized guide links resolve without JavaScript', async () => {
+test('localized pin tutorials and contextual links are available without running the demo', async () => {
+  const headings = new Set();
+  for (const { lang, home, guide } of routes.filter(route => route.path === route.home)) {
+    const landing = await htmlFor(home);
+    const section = (await htmlFor(guide)).split('id="pins"')[1].split('</section>')[0];
+    headings.add(section.match(/<h2 id="pins-title">([^<]+)<\/h2>/)[1]);
+    assert.equal(section.match(/<li>/g).length, 3);
+    const expectedImg = lang === 'zh-CN' ? '/assets/guide-pins-zh-CN.png' : '/assets/guide-pins.png';
+    const imgMatch = section.match(/<img src="([^"]+)"[^>]+alt="([^"]+)">\s*<figcaption>([^<]+)<\/figcaption>/);
+    assert.ok(imgMatch, lang);
+    assert.equal(imgMatch[1], expectedImg, lang);
+    assert.notEqual(imgMatch[2], imgMatch[3], `${lang}: pins alt and figcaption must differ`);
+    const labels = ['capture', 'pins', 'save'].map(id => landing.split(`href="${guide}#${id}">`)[1].split('</a>')[0]);
+    assert.equal(new Set(labels).size, 3);
+    if (home === '/zh-CN/') assert.match(landing, /name="description" content="[^"]*贴图置顶/);
+    if (home === '/') assert.match(landing, /name="description" content="[^"]*pin screenshots/i);
+  }
+  assert.equal(headings.size, languages.length);
+});
+
+test('capture, edit and pins are separate sections with localized static content', async () => {
   for (const { home, guide } of routes.filter(({ path, home }) => path === home)) {
     const html = await htmlFor(home);
     const instructions = await htmlFor(guide);
-    const cards = [...html.matchAll(/<article class="spec-card">([\s\S]*?)<\/article>/g)];
-    assert.equal(cards.length, 6, home);
-    for (const [, card] of cards) {
-      assert.match(card, /<h2><a [^>]+>[^<]*\S<\/a><\/h2>/, home);
-      assert.match(card, /<p>[^<]*\S<\/p>/, home);
-      for (const [, link] of card.matchAll(/<a class="text-link" href="([^"]+)"/g)) {
-        const [path, id] = link.split('#');
-        assert.equal(path, guide);
-        assert.ok(instructions.includes(`id="${id}"`), link);
-      }
+    for (const id of ['workbench', 'tools', 'pins']) {
+      const section = html.split(`id="${id}"`)[1].split('</section>')[0];
+      assert.match(section, /<h2[^>]*>[^<]+<\/h2>/);
     }
+    assert.doesNotMatch(html, /spec-grid|\[\[\w+\]\]/);
+    assert.ok(instructions.includes(`href="${home}#pins"`));
+    for (const [, id] of html.matchAll(/href="[^"]*\/guide\/#([a-z]+)"/g)) {
+      assert.ok(instructions.includes(`id="${id}"`), id);
+    }
+    const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map(m => m[1]);
+    assert.equal(new Set(ids).size, ids.length, home);
+    const [, script, hash] = html.match(/<script src="(\/pins\.([a-f0-9]{12})\.js)" defer>/);
+    assert.equal(createHash('sha256').update(await readFile(join(output, script))).digest('hex').slice(0, 12), hash);
+    assert.match(html, /id="pin-selection" aria-label="[^"]+"/);
+    assert.equal(html.match(/data-source="/g).length, 3);
+    assert.match(html, /id="pin-btn"/);
+    assert.match(html, /id="togglepins">[^<]+/);
+    // Editable notes preserve source whitespace. Extra newlines hide the itinerary.
+    assert.match(html, /spellcheck="false" aria-label="[^"]+">10:00[^\n]+<br \/>10:30[^\n]+<br \/>13:00[^\n]+<\/div>/);
+    assert.match(html, /id="arrange">[^<]+/);
   }
 });
 
@@ -224,7 +256,7 @@ test('scrolling instructions are independent of the demo in English and Simplifi
     const demo = JSON.parse(html.match(/<script id="demo-copy"[^>]*>([^<]+)<\/script>/)[1]);
     if (lang === 'en' || lang === 'zh-CN') {
       assert.equal(section.match(/<li>/g)?.length, 4, lang);
-      assert.match(section, /guide-scroll\.png/);
+      assert.match(section, lang === 'zh-CN' ? /guide-scroll-zh-CN\.png/ : /guide-scroll\.png/);
       assert.match(section, /<figcaption>(Web demo|网页演示)/);
       assert.match(section, /⌥⇧4/);
       assert.match(section, /⌘V/);
@@ -248,14 +280,14 @@ test('all localizations include demo feedback and accessible demo control names'
     assert.deepEqual(Object.keys(demo).sort(), Object.keys(englishDemo).sort(), lang);
     for (const [key, value] of Object.entries(demo)) assert.ok(value.trim(), `${lang}: ${key}`);
     assert.match(html, /data-step="redact"[^>]*aria-controls="redact-panel"/, lang);
-    assert.match(html, /data-step="recents"[^>]*aria-controls="recents-panel"/, lang);
+    assert.match(html, /data-step="ocr"[^>]*aria-controls="ocr-panel"/, lang);
     for (const step of ['capture', 'markup']) {
       const panel = html.split(`data-panel="${step}"`)[1].split('data-panel=')[0];
       assert.match(panel, /<button[^>]*data-jump="redact"[^>]*aria-label="[^"]+"/, `${lang}: ${step}`);
     }
     assert.match(html, /data-jump="markup" data-markup-tool="text"[^>]*aria-label="[^"]+"/, lang);
     assert.match(html, /data-panel="redact" id="redact-panel"[^>]*hidden/, lang);
-    assert.match(html, /data-panel="recents" id="recents-panel"[^>]*hidden/, lang);
+    assert.match(html, /data-panel="recents" id="recents-panel">/, lang);
     assert.match(html, /data-mask-style="mosaic" aria-pressed="true"/, lang);
     assert.match(html, /data-mask-style="solid" aria-pressed="false"/, lang);
     if (lang === 'en') continue;
@@ -266,8 +298,7 @@ test('all localizations include demo feedback and accessible demo control names'
     assert.notEqual(demo.markupTextHint, englishDemo.markupTextHint, lang);
     assert.notEqual(demo.ocrHint, englishDemo.ocrHint, lang);
     assert.notEqual(demo.redactHint, englishDemo.redactHint, lang);
-    assert.notEqual(demo.recentsHint, englishDemo.recentsHint, lang);
-    assert.doesNotMatch(html, /aria-label="(?:Reset|Confirm|Stroke style|Text style|Pin preview)"/, lang);
+    assert.doesNotMatch(html, /aria-label="(?:Reset|Confirm|Stroke style|Text style|Pin preview|Pin screenshot)"/, lang);
   }
 });
 
@@ -429,7 +460,17 @@ test('the workbench copies the preview as PNG and OCR as text, with failure feed
   };
   getElement('demo-copy').textContent = JSON.stringify(copy);
   getElement('ocr-sample').textContent = `  ${text}\n`;
-  getElement('preview-sample').viewBox = { baseVal: { width: 240, height: 78 } };
+  const serializedAttrs = {};
+  Object.assign(getElement('preview-sample'), {
+    viewBox: { baseVal: { width: 240, height: 78 } },
+    getAttribute: () => null,
+    cloneNode() {
+      return {
+        viewBox: this.viewBox,
+        setAttribute(k, v) { serializedAttrs[k] = v; },
+      };
+    },
+  });
   runInNewContext(script, {
     document: {
       getElementById: getElement,
@@ -473,12 +514,14 @@ test('the workbench copies the preview as PNG and OCR as text, with failure feed
     assert.equal(button.textContent, copy.copied);
   }
   assert.deepEqual(writes, [blob, text]);
+  assert.deepEqual(serializedAttrs, { width: '240', height: '78' });
   deny = true;
   for (const button of buttons) {
     await button.handlers.click();
     assert.equal(button.textContent, copy.copyFailed);
   }
   assert.deepEqual(writes, [blob, text]);
+  assert.deepEqual(serializedAttrs, { width: '240', height: '78' });
 });
 
 async function workbench() {
@@ -521,9 +564,14 @@ async function workbench() {
     return elements.get(id);
   };
   getElement('demo-copy').textContent = JSON.stringify(copy);
+  const stage = getElement('cap-stage');
+  stage.clientWidth = 1000;
+  stage.clientHeight = 500;
+  const front = Object.assign(getElement('front-window'), { offsetLeft: 40, offsetTop: 40, offsetWidth: 920, offsetHeight: 420 });
+  const back = Object.assign(getElement('back-window'), { offsetLeft: 10, offsetTop: 10, offsetWidth: 400, offsetHeight: 200 });
   const markupTab = makeControl({ step: 'markup' });
-  const recentsTab = makeControl({ step: 'recents' });
-  const fontSize24 = makeControl({ textSize: '20' });
+  const ocrTab = makeControl({ step: 'ocr' });
+  const fontSize24 = makeControl({ textSize: '24' });
   const indigoSwatch = makeControl({ textColor: '#5145CD' });
   const modes = Object.fromEntries(['region', 'window', 'scroll'].map(cmode => [cmode, makeControl({ cmode })]));
   const rows = ['504 Timeout', 'Hall B2', 'Light'].map(textContent => ({ querySelector: () => ({ textContent }) }));
@@ -531,9 +579,10 @@ async function workbench() {
     document: {
       getElementById: getElement,
       querySelectorAll(selector) {
+        if (selector === '.cap-window') return [front, back];
         if (selector === '.cmode-btn') return Object.values(modes);
         if (selector === '.recent-row') return rows;
-        if (selector === '.wb-tab') return [markupTab, recentsTab];
+        if (selector === '.wb-tab') return [markupTab, ocrTab];
         if (selector === '.text-size-btn') return [fontSize24];
         if (selector === '.text-swatch-btn') return [indigoSwatch];
         return [];
@@ -542,7 +591,7 @@ async function workbench() {
     matchMedia: () => ({ matches: false }),
   });
 
-  return { getElement, copy, markupTab, recentsTab, fontSize24, indigoSwatch, modes, rows };
+  return { getElement, copy, markupTab, ocrTab, fontSize24, indigoSwatch, modes, rows };
 }
 
 test('selection moves and resizes within the canvas, with keyboard and window safeguards', async () => {
@@ -576,6 +625,11 @@ test('selection moves and resizes within the canvas, with keyboard and window sa
   assert.equal(getElement('cap-scroll').hidden, true);
   key('ArrowRight', true);
   assert.equal(badge.textContent, '1178 × 605');
+  getElement('back-window').handlers.click();
+  assert.equal(badge.textContent, '512 × 288');
+  assert.equal(stage.dataset.back, 'true');
+  getElement('front-window').handlers.click();
+  assert.equal(stage.dataset.back, 'false');
   modes.region.handlers.click();
   assert.equal(badge.textContent, '950 × 540');
 });
@@ -621,13 +675,13 @@ test('recent search filters the text visible in sample images and recovers from 
 });
 
 test('the markup workbench toggles between text and shape tools and updates text styles', async () => {
-  const { getElement, copy, markupTab, recentsTab, fontSize24, indigoSwatch } = await workbench();
+  const { getElement, copy, markupTab, ocrTab, fontSize24, indigoSwatch } = await workbench();
   // Lower-right toolbar alignment is applied on initial selection.
   assert.equal(getElement('cap-toolbar-wrap').style['--toolbar-right'], '10.00%');
 
   // Switch to Markup tab (starts in Text mode).
   markupTab.handlers.click();
-  assert.equal(getElement('wb-status').textContent, copy.markupTextHint);
+  assert.equal(getElement('edit-status').textContent, copy.markupTextHint);
   assert.equal(getElement('markup-text-strip').hidden, false);
   assert.equal(getElement('markup-shape-strip').hidden, true);
 
@@ -636,21 +690,30 @@ test('the markup workbench toggles between text and shape tools and updates text
   assert.equal(getElement('markup-text').dataset.font, 'mono');
   assert.equal(getElement('markup-font-btn').textContent, 'SF Mono ▾');
   fontSize24.handlers.click();
-  assert.equal(getElement('markup-text').style.fontSize, '20px');
+  assert.equal(getElement('markup-text').style.fontSize, '24px');
   indigoSwatch.handlers.click();
   assert.equal(getElement('markup-text').style.color, '#5145CD');
+
+  // Switching modes must not leave a stale selected shape.
+  getElement('markup-ellipse').handlers.click();
+  assert.equal(getElement('markup-ellipse').getAttribute('aria-pressed'), 'true');
+  getElement('markup-tool-text').handlers.click();
+  assert.equal(getElement('markup-ellipse').getAttribute('aria-pressed'), 'false');
 
   // Switch to Shape tool.
   getElement('markup-tool-shape').handlers.click();
   assert.equal(getElement('markup-demo').dataset.markupTool, 'shape');
   assert.equal(getElement('markup-text-strip').hidden, true);
   assert.equal(getElement('markup-shape-strip').hidden, false);
-  assert.equal(getElement('wb-status').textContent, copy.markupHint);
+  assert.equal(getElement('edit-status').textContent, copy.markupHint);
 
-  // Switch to Recents tab.
-  recentsTab.handlers.click();
-  assert.equal(getElement('wb-status').textContent, copy.recentsHint);
-  assert.equal(getElement('wb-shortcut').textContent, copy.shortcutRecents);
+  getElement('markup-ellipse').handlers.click();
+  assert.equal(getElement('markup-rect').getAttribute('rx'), '99');
+  const captureStatus = getElement('wb-status').textContent;
+  ocrTab.handlers.click();
+  assert.equal(getElement('edit-status').textContent, copy.ocrHint);
+  assert.equal(getElement('wb-status').textContent, captureStatus);
+  assert.equal(ocrTab.getAttribute('aria-pressed'), 'true');
 });
 
 test('PostHog tracks pageviews and download activations on every locale when configured', async (t) => {
@@ -948,4 +1011,230 @@ test('homebrew copy script handles clipboard success, fallback copy, and failure
   assert.equal(fallback.textareas[0].selected, true);
   assert.equal(fallback.textareas[0].removed, true);
   assert.equal(fallback.button.focused, true);
+});
+
+test('pins demo manages multiple pins, distinct slots, visibility toggle, and temporary copy feedback', async () => {
+  const html = await htmlFor('/');
+  const src = html.match(/<script src="(\/pins\.[a-f0-9]+\.js)" defer>/)[1];
+  const script = await readFile(join(output, src), 'utf8');
+  const copy = JSON.parse(html.match(/id="demo-copy" type="application\/json">([^<]+)<\/script>/)[1]);
+
+  function makeNode(tag = 'div', props = {}) {
+    const node = {
+      tagName: tag.toUpperCase(),
+      className: '',
+      dataset: {},
+      style: {},
+      attributes: {},
+      children: [],
+      childNodes: [],
+      hidden: false,
+      disabled: false,
+      textContent: '',
+      offsetLeft: 0,
+      offsetTop: 0,
+      offsetWidth: 260,
+      offsetHeight: 190,
+      clientWidth: 1000,
+      clientHeight: 418,
+      handlers: {},
+      classList: { contains: (c) => node.className.split(/\s+/).includes(c) },
+      append(...items) {
+        for (const item of items) {
+          if (item?.isFragment) this.children.push(...item.children);
+          else if (item) this.children.push(item);
+        }
+      },
+      replaceChildren(...items) {
+        this.children = [];
+        this.append(...items);
+      },
+      remove() {
+        const list = pinLayer.children;
+        const idx = list.indexOf(this);
+        if (idx >= 0) list.splice(idx, 1);
+      },
+      cloneNode() {
+        const clone = makeNode(tag, { ...props, viewBox: this.viewBox, textContent: this.textContent });
+        clone.className = this.className;
+        clone.children = this.children.map((c) => c.cloneNode(true));
+        clone.childNodes = clone.children;
+        clone.isFragment = this.isFragment;
+        return clone;
+      },
+      setAttribute(k, v) { this.attributes[k] = v; },
+      getAttribute(k) { return this.attributes[k]; },
+      removeAttribute(k) { delete this.attributes[k]; },
+      focus() { activeElement = this; },
+      blur() { if (activeElement === this) activeElement = null; },
+      scrollIntoView() {},
+      closest() { return null; },
+      getBoundingClientRect() { return { left: 0, top: 0, width: this.offsetWidth, height: this.offsetHeight }; },
+      addEventListener(type, fn) { this.handlers[type] = fn; },
+      querySelector(sel) {
+        const all = this.querySelectorAll(sel);
+        return all[0] ?? null;
+      },
+      querySelectorAll(sel) {
+        const parts = sel.split(',').map((s) => s.trim());
+        const out = [];
+        const walk = (el) => {
+          for (const child of el.children) {
+            if (parts.some((p) => matches(child, p))) out.push(child);
+            walk(child);
+          }
+        };
+        walk(this);
+        return out;
+      },
+      ...props,
+    };
+    return node;
+  }
+
+  function matches(el, sel) {
+    if (sel === '[contenteditable]') return el.contentEditable;
+    if (sel === '.pinpic svg' || sel === 'svg') return el.tagName === 'SVG';
+    if (sel === '#preview-sample') return el.id === 'preview-sample';
+    if (sel === '.pinbar button:last-child') return el.tagName === 'BUTTON' && el.isLast;
+    if (sel === '.pinbar button') return el.tagName === 'BUTTON' && el.inPinbar;
+    if (sel === '.pinbar span') return el.tagName === 'SPAN' && el.inPinbar;
+    if (sel.startsWith('.')) return el.className.split(/\s+/).includes(sel.slice(1));
+    if (sel.startsWith('[')) return Object.hasOwn(el.attributes, sel.slice(1, -1));
+    return el.tagName === sel.toUpperCase();
+  }
+
+  let activeElement = null;
+  const note = makeNode('div', { contentEditable: true });
+  const desk = makeNode('div', { id: 'desk', clientWidth: 1000, clientHeight: 418 });
+  desk.append(note);
+  const pinLayer = makeNode('div', { id: 'pin-layer' });
+  const toggle = makeNode('button', { id: 'togglepins' });
+  const arrange = makeNode('button', { id: 'arrange' });
+  const pinMsg = makeNode('span', { id: 'pinmsg' });
+  const pinSelection = makeNode('button', { id: 'pin-selection', firstElementChild: makeNode('svg') });
+  const floatCard = makeNode('div', { id: 'float-card' });
+  const pinBtn = makeNode('button', { id: 'pin-btn' });
+  const previewSample = makeNode('svg', { id: 'preview-sample', viewBox: { baseVal: { width: 240, height: 78 } } });
+  const attachBtn = makeNode('button', { id: 'attach' });
+  const issueDoc = makeNode('div', { className: 'issue-doc' });
+  attachBtn.closest = () => issueDoc;
+  const saveSample = makeNode('button', { id: 'save-sample' });
+  const recentGraphBtn = makeNode('button', { dataset: { source: 'graph' } });
+
+  const pinCardTpl = {
+    content: (() => {
+      const frag = makeNode('template', { isFragment: true });
+      const pic = makeNode('div', { className: 'pinpic' });
+      const grip = makeNode('div', { className: 'grip' });
+      const fix = makeNode('button', { className: 'fix' });
+      const rem = makeNode('button', { className: 'remove' });
+      const bar = makeNode('div', { className: 'pinbar' });
+      bar.append(
+        makeNode('span', { inPinbar: true }),
+        makeNode('button', { inPinbar: true }),
+        makeNode('button', { inPinbar: true, isLast: true }),
+      );
+      frag.append(pic, grip, fix, rem, bar);
+      return frag;
+    })(),
+  };
+  const makeArtTpl = (w, h) => ({
+    content: (() => {
+      const frag = makeNode('template', { isFragment: true });
+      frag.append(makeNode('svg', { viewBox: { baseVal: { width: w, height: h } } }));
+      return frag;
+    })(),
+  });
+
+  const byId = {
+    desk,
+    'pin-layer': pinLayer,
+    togglepins: toggle,
+    arrange,
+    pinmsg: pinMsg,
+    'pin-selection': pinSelection,
+    'float-card': floatCard,
+    'pin-btn': pinBtn,
+    'preview-sample': previewSample,
+    attach: attachBtn,
+    'save-sample': saveSample,
+    'pin-card': pinCardTpl,
+    art: makeArtTpl(410, 242),
+    hall: makeArtTpl(410, 222),
+  };
+
+  const timers = [];
+  let clipboardFail = false;
+  runInNewContext(script, {
+    copy,
+    capBox: makeNode('div', { offsetWidth: 320, offsetHeight: 200 }),
+    capStage: makeNode('div', { querySelectorAll: () => [] }),
+    svgSamplePNG: async () => new Blob(['png'], { type: 'image/png' }),
+    ClipboardItem: class { constructor(data) { this.data = data; } },
+    navigator: {
+      clipboard: {
+        async write() {
+          if (clipboardFail) throw new Error('denied');
+        },
+      },
+    },
+    document: {
+      get activeElement() { return activeElement; },
+      getElementById: (id) => byId[id],
+      querySelectorAll: (sel) => (sel === '[data-source]' ? [pinBtn, recentGraphBtn] : []),
+      createElement: (tag) => makeNode(tag),
+      createElementNS: (_, tag) => makeNode(tag, { viewBox: { baseVal: { width: 320, height: 200 } } }),
+      createTextNode: (text) => ({ text }),
+    },
+    window: { addEventListener() {} },
+    matchMedia: () => ({ matches: true }),
+    setTimeout(fn, ms) {
+      const t = { fn, ms, cleared: false };
+      timers.push(t);
+      return t;
+    },
+    clearTimeout(t) { if (t) t.cleared = true; },
+  });
+
+  // Initial reset mounts art and hall pins.
+  assert.deepEqual(pinLayer.children.map((c) => c.dataset.key), ['art', 'hall']);
+
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+  // Pinning graph and selection places them at distinct coordinates.
+  pinBtn.handlers.click();
+  pinSelection.onclick();
+  await flush();
+  const graphPin = pinLayer.children.find((c) => c.dataset.key === 'graph');
+  const selPin = pinLayer.children.find((c) => c.dataset.key === 'selection');
+  assert.ok(graphPin && selPin);
+  assert.notEqual(
+    `${graphPin.style.left},${graphPin.style.top}`,
+    `${selPin.style.left},${selPin.style.top}`,
+  );
+  assert.equal(pinMsg.textContent, copy.copied);
+  timers.at(-1).fn();
+  assert.equal(pinMsg.textContent, copy.movePins);
+
+  // Failed copy feedback also recovers automatically.
+  clipboardFail = true;
+  pinSelection.onclick();
+  await flush();
+  assert.equal(pinMsg.textContent, copy.copyFailed);
+  timers.at(-1).fn();
+  assert.equal(pinMsg.textContent, copy.movePins);
+
+  // Hide and show all pins.
+  toggle.onclick();
+  assert.equal(pinLayer.hidden, true);
+  assert.equal(toggle.textContent, copy.showPins);
+  toggle.onclick();
+  assert.equal(pinLayer.hidden, false);
+  assert.equal(toggle.textContent, copy.hidePins);
+
+  // Clicking empty desk blurs focused grip.
+  assert.ok(activeElement?.classList.contains('grip'));
+  desk.handlers.pointerdown({ target: desk });
+  assert.equal(activeElement, null);
 });
