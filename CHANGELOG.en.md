@@ -4,6 +4,21 @@
 
 For the GitHub release description, use the [release body template](docs/release-notes-template.md) and take the English notes from the matching version below.
 
+## v0.5.2 (Build 9) · 2026-12-15
+
+Keep a screenshot on top while you work, or copy a color without taking a screenshot.
+
+### New
+
+- **Pin screenshots.** Choose Pin and Copy to keep a screenshot in a floating window. Move and resize each pin independently, hide them all with a shortcut, or hide them automatically during capture.
+- **Pick a screen color.** Before dragging a selection, hover over a pixel and press the key shown in the magnifier to copy its color. Press Tab to switch between HEX, RGB and HSL.
+- **Choose a preview corner.** Pick any screen corner in Settings. Previews already on screen move there too.
+
+### Improved
+
+- A single setting now controls whether you can drag images out as files.
+- Capture animations respect Reduce Motion. The settings window adapts to narrower widths, and the copy confirmation stays visible even when the clipboard is slow.
+
 ## v0.5.1 (Build 8) · 2026-12-14
 
 Capture a long page in one image, then find it later by searching for words you remember.
