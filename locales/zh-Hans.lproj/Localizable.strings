@@ -373,3 +373,15 @@
 "Top Right" = "右上角";
 "Bottom Left" = "左下角";
 "Bottom Right" = "右下角";
+
+"Pin and Copy" = "固定并复制";
+"Hide All Pins" = "隐藏所有贴图";
+"Show All Pins" = "显示所有贴图";
+"Close All Pins" = "关闭所有贴图";
+"Hide Pins During Capture" = "截图时隐藏贴图";
+"Show or Hide Pins" = "显示或隐藏贴图";
+"Record Pin Shortcut" = "录制贴图显隐快捷键";
+"Not Set" = "未设置";
+"Reset Pin Size" = "恢复默认大小";
+"Choose another key combination for pins." = "请为贴图选择其他组合键。";
+"Allow Dragging Images as Files" = "允许拖出图片文件";

@@ -160,11 +160,11 @@ func (s *previewStack) save(a *snipTick, item *previewItem) {
 	now := time.Now()
 	s.updateCountdown(item, now, false)
 	s.schedule(a, now)
-	a.preview.Invalidate()
+	a.invalidateScreenshotWindows()
 
 	configured := a.prefs.ScreenshotSaveFolder
 	format := a.prefs.ScreenshotSaveFormat
-	capturedAt := item.created
+	capturedAt := item.exportTime()
 	go func() {
 		path, err := saveScreenshot(configured, format, capturedAt, nil, item.png)
 		if err != nil {
@@ -182,7 +182,7 @@ func (s *previewStack) save(a *snipTick, item *previewItem) {
 				item.saveFailed = err != nil
 			}
 			s.schedule(a, now)
-			a.preview.Invalidate()
+			a.invalidateScreenshotWindows()
 		})
 	}()
 }

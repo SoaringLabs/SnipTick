@@ -42,6 +42,14 @@ func (a *snipTick) previewMoreButton(c *ui.Context, item *previewItem, p preview
 	label := localized("More Screenshot Actions")
 	button := previewActionButton(c, 30).Label(label).Tooltip(label).Disabled(!s.canUseScreenshot(a, item))
 	button.Menu(func(menu *ui.Menu) {
+		if pin := a.pinFor(item); pin != nil {
+			if menu.Item(localized("Open Large Screenshot Preview")).Chosen() {
+				s.openLargePreview(a, item, time.Now())
+			}
+			if menu.Item(localized("Reset Pin Size")).Chosen() {
+				C.SNPResetPin(pin.handle())
+			}
+		}
 		if menu.Item(localized("Copy Text")).Disabled(s.reading != nil).Chosen() {
 			s.copyScreenshotText(a, item)
 		}
@@ -140,7 +148,7 @@ func (s *previewStack) runScreenshotSystemAction(a *snipTick, item *previewItem,
 			nativePath := C.CString(path)
 			defer C.free(unsafe.Pointer(nativePath))
 			if share {
-				C.SNPShareScreenshot(nativePath, C.uintptr_t(a.preview.NativeHandle()),
+				C.SNPShareScreenshot(nativePath, C.uintptr_t(a.screenshotWindow(item).NativeHandle()),
 					C.double(anchor.X), C.double(anchor.Y), C.double(anchor.W), C.double(anchor.H))
 			} else {
 				C.SNPOpenScreenshotInPreview(nativePath)
@@ -194,7 +202,7 @@ func (s *previewStack) refreshScreenshotAction(a *snipTick, item *previewItem) {
 	now := time.Now()
 	s.updateCountdown(item, now, item.dragging)
 	s.schedule(a, now)
-	a.preview.Invalidate()
+	a.invalidateScreenshotWindows()
 }
 
 func screenshotActionCacheDirectory() (string, error) {

@@ -153,6 +153,7 @@ typedef void (^SNPWindowSnapshotCompletion)(CGImageRef, NSString *);
 }
 @end
 
+static BOOL SNPDraggingLargePreview(void);
 static BOOL selecting;
 static BOOL capturing;
 static SNPSelectionMode selectionMode;
@@ -1269,13 +1270,15 @@ void SNPPrepare(void) {
     });
     [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification
                                                      object:NSApp queue:nil usingBlock:^(NSNotification *note) {
-        SNPHideLargePreview();
+        if (!SNPDraggingLargePreview()) SNPHideLargePreview();
+        SNPRefitPins();
         RebuildPanels();
     }];
     [[[NSWorkspace sharedWorkspace] notificationCenter] addObserverForName:NSWorkspaceActiveSpaceDidChangeNotification
                                                                      object:nil queue:NSOperationQueue.mainQueue
                                                                  usingBlock:^(NSNotification *note) {
-        SNPHideLargePreview();
+        if (!SNPDraggingLargePreview()) SNPHideLargePreview();
+        SNPInterruptPinGestures();
         SNPCancelMarkupEditor();
         SNPCancelScrollCapture();
         if (selectionSnapshot) CancelSelection();
@@ -1497,6 +1500,8 @@ void SNPBeginSelection(bool fromShortcut, SNPSelectionMode mode, uintptr_t setti
     }
 
     DismissColorCopyToast();
+    // Commit window hiding before the unfiltered desktop snapshot starts.
+    if (SNPHasHiddenPins()) [CATransaction flush];
     colorCopyKey = [NSString stringWithFormat:@"%c", copyKey];
     NSWindow *settingsWindow = (__bridge NSWindow *)(void *)settingsHandle;
     NSInteger number = settingsWindow.windowNumber;
@@ -3552,7 +3557,8 @@ static SNPMarkupCapture *BeginMarkupCapture(NSScreen *screen, CGRect selectionFr
                     SNPShowScreenshotTextWindow((__bridge CGImageRef)snapshot, screen);
                 });
             }
-        } else if (action == SNPMarkupActionCopyImage && image) {
+        } else if ((action == SNPMarkupActionCopyImage || action == SNPMarkupActionPinImage) && image) {
+            if (action == SNPMarkupActionPinImage) SNPRequestPin();
             EncodeCapture(image, outlines, redactions, textAnnotations, imageShortSide, capture.displayID);
         } else if (capture.error) {
             [keptWindow cancel];
@@ -3603,7 +3609,7 @@ static CGImageRef CreateVenturaCapture(CGRect bounds, CFArrayRef windowIDs, CGWi
 }
 
 static void CaptureVenturaDisplay(CGDirectDisplayID displayID, NSArray<NSDictionary *> *windows,
-                                  BOOL preserveMenus, CGWindowID visibleSettings,
+                                  BOOL preserveMenus, CGWindowID visibleSettings, NSSet<NSNumber *> *visiblePins,
                                   SNPSelectionSnapshot *snapshot,
                                   void (^completion)(CGImageRef, NSError *)) {
     __weak SNPSelectionSnapshot *pending = snapshot;
@@ -3625,7 +3631,7 @@ static void CaptureVenturaDisplay(CGDirectDisplayID displayID, NSArray<NSDiction
         for (NSDictionary *window in windows) {
             CGWindowID windowID = [window[(id)kCGWindowNumber] unsignedIntValue];
             if (windowID == kCGNullWindowID) continue;
-            if (!preserveMenus && [window[(id)kCGWindowOwnerPID] intValue] == pid && windowID != visibleSettings) continue;
+            if (!preserveMenus && [window[(id)kCGWindowOwnerPID] intValue] == pid && windowID != visibleSettings && ![visiblePins containsObject:@(windowID)]) continue;
             CFArrayAppendValue(windowIDs, (const void *)(uintptr_t)windowID);
         }
         CGImageRef image = CreateVenturaCapture(bounds, windowIDs, kCGWindowImageBestResolution);
@@ -3657,11 +3663,11 @@ static void CaptureVenturaWindow(CGWindowID windowID, SNPWindowSnapshot *snapsho
 }
 
 static void CaptureFilteredDisplay(CGDirectDisplayID displayID, SCShareableContent *content, BOOL preserveMenus,
-                                   CGWindowID visibleSettings,
+                                   CGWindowID visibleSettings, NSSet<NSNumber *> *visiblePins,
                                    void (^completion)(CGImageRef, NSError *)) API_AVAILABLE(macos(14.0));
 
 static void CaptureFilteredDisplay(CGDirectDisplayID displayID, SCShareableContent *content, BOOL preserveMenus,
-                                   CGWindowID visibleSettings,
+                                   CGWindowID visibleSettings, NSSet<NSNumber *> *visiblePins,
                                    void (^completion)(CGImageRef, NSError *)) {
     SCDisplay *display = nil;
     for (SCDisplay *candidate in content.displays) {
@@ -3676,7 +3682,7 @@ static void CaptureFilteredDisplay(CGDirectDisplayID displayID, SCShareableConte
     }
 
     NSMutableArray<SCRunningApplication *> *excluded = [NSMutableArray array];
-    NSArray<SCWindow *> *exceptions = @[];
+    NSMutableArray<SCWindow *> *exceptions = [NSMutableArray array];
     if (!preserveMenus) {
         pid_t pid = getpid();
         for (SCRunningApplication *app in content.applications) {
@@ -3684,9 +3690,8 @@ static void CaptureFilteredDisplay(CGDirectDisplayID displayID, SCShareableConte
         }
         // Keep SnipTick's overlays out, while preserving a visible Settings window.
         for (SCWindow *window in content.windows) {
-            if (window.windowID == visibleSettings && window.owningApplication.processID == pid && window.isOnScreen) {
-                exceptions = @[window];
-                break;
+            if ((window.windowID == visibleSettings || [visiblePins containsObject:@(window.windowID)]) && window.owningApplication.processID == pid && window.isOnScreen) {
+                [exceptions addObject:window];
             }
         }
     }
@@ -3757,10 +3762,13 @@ static void CaptureIndependentWindow(SCWindow *window, SNPWindowSnapshot *snapsh
 
 typedef void (^SNPDisplaySnapshotCompletion)(NSNumber *, CGImageRef, NSError *);
 
+extern NSSet<NSNumber *> *SNPVisiblePinNumbers(void);
+
 static void RequestSelectionFrames(SNPSelectionSnapshot *snapshot, NSArray<NSNumber *> *displays,
                                    NSArray<NSDictionary *> *windows, BOOL preserveMenus,
                                    dispatch_group_t ready, SNPDisplaySnapshotCompletion completeDisplay) {
     CGWindowID visibleSettings = settingsWindowID;
+    NSSet<NSNumber *> *visiblePins = SNPVisiblePinNumbers();
     if (@available(macOS 14.0, *)) {
         BOOL needsFilter = NO;
         if (@available(macOS 15.2, *)) {
@@ -3771,6 +3779,7 @@ static void RequestSelectionFrames(SNPSelectionSnapshot *snapshot, NSArray<NSNum
                 for (NSDictionary *window in windows) {
                     if ([window[(id)kCGWindowOwnerPID] intValue] == pid &&
                         [window[(id)kCGWindowNumber] unsignedIntValue] != visibleSettings &&
+                        ![visiblePins containsObject:window[(id)kCGWindowNumber]] &&
                         [window[(id)kCGWindowAlpha] doubleValue] > 0) {
                         needsFilter = YES;
                         break;
@@ -3805,7 +3814,7 @@ static void RequestSelectionFrames(SNPSelectionSnapshot *snapshot, NSArray<NSNum
                             } else if (error || !content) {
                                 completeDisplay(display, NULL, error);
                             } else {
-                                CaptureFilteredDisplay(display.unsignedIntValue, content, preserveMenus, visibleSettings,
+                                CaptureFilteredDisplay(display.unsignedIntValue, content, preserveMenus, visibleSettings, visiblePins,
                                     ^(CGImageRef image, NSError *captureError) {
                                         completeDisplay(display, image, captureError);
                                     });
@@ -3844,7 +3853,7 @@ static void RequestSelectionFrames(SNPSelectionSnapshot *snapshot, NSArray<NSNum
     }
 
     for (NSNumber *display in displays) {
-        CaptureVenturaDisplay(display.unsignedIntValue, windows, preserveMenus, visibleSettings, snapshot,
+        CaptureVenturaDisplay(display.unsignedIntValue, windows, preserveMenus, visibleSettings, visiblePins, snapshot,
             ^(CGImageRef image, NSError *error) {
                 completeDisplay(display, image, error);
             });
@@ -4122,7 +4131,7 @@ static unsigned currentKey;
 static unsigned currentModifiers;
 static UInt32 currentShortcutID;
 static id recordingMonitor;
-static BOOL recordingColorKey;
+static BOOL recordingColorKey, recordingPinKey;
 static id menuKeyMonitor;
 static CFRunLoopObserverRef menuKeyObserver;
 
@@ -4353,19 +4362,51 @@ static unsigned ShortcutModifiers(NSEvent *event) {
     return mods;
 }
 
+static EventHotKeyRef pinShortcut;
+static UInt32 pinShortcutID;
 static OSStatus HandleShortcut(EventHandlerCallRef next, EventRef event, void *context) {
     EventHotKeyID keyID;
     if (GetEventParameter(event, kEventParamDirectObject, typeEventHotKeyID,
-                          NULL, sizeof(keyID), NULL, &keyID) != noErr ||
-        !shortcut || keyID.signature != 'SnTk' || keyID.id != currentShortcutID) return eventNotHandledErr;
+                          NULL, sizeof(keyID), NULL, &keyID) != noErr) return eventNotHandledErr;
+    if (keyID.signature == 'SnPn' && keyID.id == pinShortcutID && pinShortcut) {
+        if (recordingMonitor) {
+            if (recordingPinKey) SNPShortcutRecordCancelled(); // Keep the existing binding.
+            else SNPShortcutRecordInvalid();
+        } else if (!selecting && !capturing && !trackedMenus.count && !shortcutSuspendedForMenu) {
+            SNPTogglePins();
+        }
+        return noErr;
+    }
+    if (!shortcut || keyID.signature != 'SnTk' || keyID.id != currentShortcutID) return eventNotHandledErr;
     if (selecting || capturing) return noErr;
     if (recordingMonitor) {
-        if (recordingColorKey) { SNPShortcutRecordInvalid(); return noErr; }
+        if (recordingColorKey || recordingPinKey) { SNPShortcutRecordInvalid(); return noErr; }
         SNPStopRecording();
         SNPShortcutRecorded(currentKey, currentModifiers, false, NULL);
     } else {
         SNPShortcutPressed();
     }
+    return noErr;
+}
+
+int SNPSetPinShortcut(unsigned key, unsigned modifiers) {
+    if (!shortcutHandler && modifiers) {
+        EventTypeSpec type = {kEventClassKeyboard, kEventHotKeyPressed};
+        OSStatus status = InstallEventHandler(GetApplicationEventTarget(), HandleShortcut, 1, &type, NULL, &shortcutHandler);
+        if (status != noErr) return status;
+    }
+    EventHotKeyRef replacement = NULL;
+    if (modifiers) {
+        EventHotKeyID ident = {'SnPn', pinShortcutID + 1};
+        OSStatus status = RegisterEventHotKey(key, modifiers, ident, GetApplicationEventTarget(), kEventHotKeyExclusive, &replacement);
+        if (status != noErr) return status;
+    }
+    if (pinShortcut && UnregisterEventHotKey(pinShortcut) != noErr) {
+        if (replacement) UnregisterEventHotKey(replacement);
+        return paramErr;
+    }
+    pinShortcut = replacement;
+    pinShortcutID++;
     return noErr;
 }
 
@@ -4492,13 +4533,14 @@ void SNPStopRecording(void) {
     if (!recordingMonitor) return;
     [NSEvent removeMonitor:recordingMonitor];
     recordingMonitor = nil;
-    recordingColorKey = NO;
+    recordingColorKey = recordingPinKey = NO;
     globalModifierTap = (ModifierTapState){0};
 }
 
-void SNPRecordShortcut(uintptr_t handle, bool colorOnly) {
+void SNPRecordShortcut(uintptr_t handle, bool colorOnly, bool chordsOnly) {
     SNPStopRecording();
     recordingColorKey = colorOnly;
+    recordingPinKey = chordsOnly;
     globalModifierTap = (ModifierTapState){0};
     NSWindow *window = (__bridge NSWindow *)(void *)handle;
     __block ModifierTapState modifierTap = {0};
@@ -4509,6 +4551,10 @@ void SNPRecordShortcut(uintptr_t handle, bool colorOnly) {
         if (NSApp.keyWindow != window) return event;
         if (event.type == NSEventTypeFlagsChanged) {
             if (colorOnly) return event;
+            if (chordsOnly) {
+                SNPShortcutRecordingChanged(ShortcutModifiers(event), 0);
+                return event;
+            }
             unsigned modifier = UpdateModifierTap(&modifierTap, event.keyCode, (CGEventFlags)event.modifierFlags,
                                                   (uint64_t)(event.timestamp * NSEC_PER_SEC));
             if (modifier) {
@@ -4668,6 +4714,95 @@ static const CGFloat SNPLargePreviewMaxZoom = 8;
 static const CGFloat SNPLargePreviewZoomStep = 1.25;
 static const CGFloat SNPLargePreviewDragThreshold = 4;
 
+// Both image viewers export the original, never the rendered crop. Keep the
+// ordinary pan gesture when the zoomed image extends beyond the viewport.
+static BOOL SNPShouldDragImage(BOOL enabled, BOOL canPan, NSEventModifierFlags flags) {
+    return enabled && (!canPan || (flags & NSEventModifierFlagCommand));
+}
+
+@interface SNPViewerDrag : NSObject <NSDraggingSource>
+@property (nonatomic, weak) NSWindow *overlay;
+@end
+
+static SNPViewerDrag *activeViewerDrag;
+static BOOL SNPDraggingLargePreview(void) {
+    return activeViewerDrag.overlay != nil;
+}
+@implementation SNPViewerDrag
+- (NSDragOperation)draggingSession:(NSDraggingSession *)session
+       sourceOperationMaskForDraggingContext:(NSDraggingContext)context {
+    return NSDragOperationCopy;
+}
+- (BOOL)ignoreModifierKeysForDraggingSession:(NSDraggingSession *)session { return YES; }
+- (void)draggingSession:(NSDraggingSession *)session willBeginAtPoint:(NSPoint)point {
+    // A full-screen preview otherwise covers the application receiving the file.
+    self.overlay.ignoresMouseEvents = YES;
+    self.overlay.alphaValue = 0;
+}
+- (void)draggingSession:(NSDraggingSession *)session endedAtPoint:(NSPoint)point operation:(NSDragOperation)op {
+    NSWindow *overlay = self.overlay;
+    SNPFinishViewerDrag(op != NSDragOperationNone);
+    activeViewerDrag = nil;
+    if (overlay.isVisible) {
+        overlay.ignoresMouseEvents = NO;
+        if (op == NSDragOperationNone && overlay.isOnActiveSpace) {
+            overlay.alphaValue = 1;
+            [overlay makeKeyWindow];
+        } else {
+            SNPHideLargePreview();
+        }
+    }
+}
+@end
+
+static NSPasteboardItem *SNPViewerPasteboardItem(NSURL *url) {
+    NSData *png = [NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:nil];
+    if (!png.length) return nil;
+    NSPasteboardItem *data = [NSPasteboardItem new];
+    [data setString:url.absoluteString forType:NSPasteboardTypeFileURL];
+    [data setData:png forType:NSPasteboardTypePNG];
+    return data;
+}
+
+static void SNPDragViewerImage(NSView *view, NSImage *image, NSEvent *event, BOOL recent) {
+    if (activeViewerDrag || image.size.width <= 0 || image.size.height <= 0) return;
+    char *path = SNPBeginViewerDrag(recent);
+    if (!path) return;
+    NSURL *url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path]];
+    free(path);
+    NSPasteboardItem *data = SNPViewerPasteboardItem(url);
+    if (!data) {
+        SNPFinishViewerDrag(0);
+        return;
+    }
+    NSDraggingItem *item = [[NSDraggingItem alloc] initWithPasteboardWriter:data];
+    CGFloat scale = MIN(1, 180 / MAX(image.size.width, image.size.height));
+    NSSize size = NSMakeSize(image.size.width * scale, image.size.height * scale);
+    NSPoint center = [view convertPoint:event.locationInWindow fromView:nil];
+    [item setDraggingFrame:NSMakeRect(center.x-size.width/2, center.y-size.height/2, size.width, size.height)
+                  contents:image];
+    activeViewerDrag = [SNPViewerDrag new];
+    if (!recent) activeViewerDrag.overlay = view.window;
+    if (![view beginDraggingSessionWithItems:@[item] event:event source:activeViewerDrag]) {
+        activeViewerDrag = nil;
+        SNPFinishViewerDrag(0);
+    }
+}
+
+#ifdef SNP_ENABLE_TEST_SUPPORT
+bool SNPTestViewerFileDrag(const char *path, const void *bytes, size_t count) {
+    @autoreleasepool {
+        NSURL *url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path]];
+        NSPasteboardItem *data = SNPViewerPasteboardItem(url);
+        return [[data stringForType:NSPasteboardTypeFileURL] isEqualToString:url.absoluteString] &&
+               [[data dataForType:NSPasteboardTypePNG] isEqualToData:[NSData dataWithBytes:bytes length:count]] &&
+               SNPShouldDragImage(YES, NO, 0) && !SNPShouldDragImage(YES, YES, 0) &&
+               SNPShouldDragImage(YES, YES, NSEventModifierFlagCommand) &&
+               !SNPShouldDragImage(NO, NO, 0) && !SNPShouldDragImage(NO, YES, NSEventModifierFlagCommand);
+    }
+}
+#endif
+
 @interface SNPPreviewClipView : NSClipView
 - (BOOL)canPan;
 @end
@@ -4813,6 +4948,13 @@ static SNPLargePreviewPanel *largePreviewPanel;
     CGFloat distance = hypot(point.x - self.pointerOrigin.x, point.y - self.pointerOrigin.y);
     self.pointerMoved |= distance >= SNPLargePreviewDragThreshold;
     if (event.type == NSEventTypeLeftMouseDragged) {
+        if (self.pointerMoved && self.pressedImage &&
+            SNPShouldDragImage(SNPImageDragEnabled(), [self.zoomClip canPan], event.modifierFlags)) {
+            self.trackingPointer = NO;
+            NSImageView *imageView = (NSImageView *)self.scrollView.documentView;
+            SNPDragViewerImage(self.contentView, imageView.image, event, NO);
+            return YES;
+        }
         if (self.pointerMoved && self.pressedImage && [self.zoomClip canPan]) {
             SNPPreviewClipView *clip = self.zoomClip;
             NSPoint previous = [clip convertPoint:self.lastDragPoint fromView:nil];
@@ -4961,7 +5103,7 @@ static SNPLargePreviewPanel *largePreviewPanel;
 
 - (void)resignKeyWindow {
     [super resignKeyWindow];
-    if (largePreviewPanel == self) SNPHideLargePreview();
+    if (largePreviewPanel == self && activeViewerDrag.overlay != self) SNPHideLargePreview();
 }
 @end
 
@@ -5394,6 +5536,12 @@ static NSImage *SNPLightboxIconImage(SNPLightboxIconKind kind, CGFloat size) {
     NSPoint point = event.locationInWindow;
     CGFloat dist = hypot(point.x - self.pointerOrigin.x, point.y - self.pointerOrigin.y);
     self.pointerMoved |= dist >= SNPLargePreviewDragThreshold;
+    if (self.pointerMoved && self.pressedImage &&
+        SNPShouldDragImage(SNPImageDragEnabled(), [self.zoomClip canPan], event.modifierFlags)) {
+        self.trackingPointer = NO;
+        SNPDragViewerImage(self, self.lightbox.imageView.image, event, YES);
+        return;
+    }
     if (self.pointerMoved && self.pressedImage && [self.zoomClip canPan]) {
         SNPPreviewClipView *clip = self.zoomClip;
         NSPoint prev = [clip convertPoint:self.lastDragPoint fromView:nil];
