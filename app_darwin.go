@@ -172,6 +172,9 @@ func (a *snipTick) ready() {
 		{Label: localized("Settings…"), Click: func(*mygo.MenuItem, *mygo.Window) {
 			a.settings.Update(func() { a.openSettingsPage(settingsGeneral) })
 		}},
+		{Label: localized("User Guide ↗"), Click: func(*mygo.MenuItem, *mygo.Window) {
+			a.settings.Update(func() { a.openWebsite("guide/") })
+		}},
 		mygo.Separator(),
 		{Label: localized("Quit " + appDisplayName()), Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
 	})

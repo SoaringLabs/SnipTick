@@ -54,31 +54,21 @@
         </aside>
       </section>
 
-      <!-- Interactive workbench -->
-      <section class="workbench" id="workbench" aria-label="[[workbenchLabel]]">
-        <div class="wb-bar">
-          <div class="wb-left">
-            <span class="wb-label mono">[[workbenchLabel]]</span>
+      <section class="workbench" id="workbench" aria-labelledby="capture-title">
+        <div class="ch3-head">
+          <div>
+            <div class="chapter-kicker mono">01　[[captureName]]</div>
+            <h2 id="capture-title">[[spec01Title]]</h2>
+            <p class="chapter-desc">[[spec01Body]]</p>
+          </div>
             <div class="cmode-group mono" id="cmode-group" role="group" aria-label="[[modeLabel]]">
               <button type="button" class="cmode-btn" data-cmode="region" aria-pressed="true">[[region]]</button>
               <button type="button" class="cmode-btn" data-cmode="window" aria-pressed="false">[[window]]</button>
               <button type="button" class="cmode-btn" data-cmode="scroll" aria-pressed="false">[[scrollLabel]]</button>
             </div>
-          </div>
-
-          <div class="wb-tabs mono" role="tablist" aria-label="[[workbenchLabel]]">
-            <button type="button" role="tab" class="wb-tab" data-step="capture" aria-selected="true">[[tabCapture]]</button>
-            <button type="button" role="tab" class="wb-tab" data-step="markup" aria-selected="false">[[tabMarkup]]</button>
-            <button type="button" role="tab" class="wb-tab" data-step="redact" id="redact-tab" aria-controls="redact-panel" aria-selected="false">[[tabRedact]]</button>
-            <button type="button" role="tab" class="wb-tab" data-step="preview" aria-selected="false">[[tabPreview]]</button>
-            <button type="button" role="tab" class="wb-tab" data-step="ocr" aria-selected="false">[[tabOcr]]</button>
-            <button type="button" role="tab" class="wb-tab" data-step="recents" id="recents-tab" aria-controls="recents-panel" aria-selected="false">[[tabRecents]]</button>
-          </div>
         </div>
-
         <div class="wb-stage">
-          <!-- PANEL 01: Interactive Capture (Drag Region / Whole Window + Real In-App Toolbar) -->
-          <div class="wb-panel" data-panel="capture">
+          <div class="capture-demo" data-panel="capture">
             <!-- Keep the artwork available after the selection is hidden on Finish. -->
             <svg width="0" height="0" style="position:absolute" aria-hidden="true">
               <defs>
@@ -130,7 +120,11 @@
             <div id="capture-workspace">
               <div class="cap-stage" id="cap-stage" tabindex="0" data-mode="region" aria-label="[[regionAria]]" aria-describedby="wb-status">
                 <div class="cap-desktop">
-                  <div class="cap-window">
+                  <div class="cap-window back-window">
+                    <div class="win-bar"><span class="lights"><i></i><i></i><i></i></span>[[planTitle]]</div>
+                    <div class="back-copy"><b>Hall B2</b><br>10:00　[[entrance]]<br>10:30　Zurich Pavilion<br>13:00　Hall B2</div>
+                  </div>
+                  <div class="cap-window front-window" id="front-window">
                     <div class="win-bar" aria-hidden="true">
                       <span class="lights"><i></i><i></i><i></i></span>
                       <span class="win-title">[[docWindowTitle]]</span>
@@ -180,7 +174,7 @@
                     <button type="button" class="snp-btn" data-jump="markup" data-markup-tool="shape" title="[[shapeToolLabel]]" aria-label="[[shapeToolLabel]]">
                       <svg width="16" height="16" viewBox="0 0 18 18" fill="none"><rect x="2.25" y="4" width="13.5" height="10" rx="1.6" stroke="currentColor" stroke-width="1.5"/></svg>
                     </button>
-                    <button type="button" class="snp-btn" data-jump="markup" data-markup-tool="shape" title="[[tabMarkup]]" aria-label="[[tabMarkup]]">
+                    <button type="button" class="snp-btn" data-jump="markup" data-markup-tool="ellipse" title="[[ellipse]]" aria-label="[[ellipse]]">
                       <svg width="16" height="16" viewBox="0 0 18 18" fill="none"><circle cx="9" cy="9" r="6" stroke="currentColor" stroke-width="1.5"/></svg>
                     </button>
                     <button type="button" class="snp-btn" data-jump="redact" title="[[redactionTool]]" aria-label="[[redactionTool]]">
@@ -193,7 +187,8 @@
                       <svg width="16" height="16" viewBox="0 0 18 18" fill="none"><path d="M6.2 7.2H11.1C13.03 7.2 14.6 8.77 14.6 10.7C14.6 12.63 13.03 14.2 11.1 14.2H7.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M8.1 4.8L5.6 7.2L8.1 9.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
                     </span>
                     <span class="snp-sep" aria-hidden="true"></span>
-                    <button type="button" class="snp-btn" data-jump="ocr" title="[[tabOcr]]" aria-label="[[tabOcr]]">
+                    <button type="button" class="snp-btn" id="pin-selection" aria-label="[[pinCopy]]" title="[[pinCopy]]"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M9.8 2.4L13.6 6.2L12.1 7.7L10.7 7.1L7.8 10L8.4 11.8L7.2 13L4.9 10.7L2.2 13.4L2.6 13.8L5.3 11.1L3 8.8L4.2 7.6L6 8.2L8.9 5.3L8.3 3.9L9.8 2.4Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/></svg></button>
+                    <button type="button" class="snp-btn" data-jump="ocr" title="[[ocrName]]" aria-label="[[ocrName]]">
                       <svg width="16" height="16" viewBox="0 0 18 18" fill="none"><path d="M3.2 6.2V4.7C3.2 3.87 3.87 3.2 4.7 3.2H6.2M11.8 3.2H13.3C14.13 3.2 14.8 3.87 14.8 4.7V6.2M14.8 11.8V13.3C14.8 14.13 14.13 14.8 13.3 14.8H11.8M6.2 14.8H4.7C3.87 14.8 3.2 14.13 3.2 13.3V11.8" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"/><path d="M6.1 7.2H11.9M6.1 9.4H11.9M6.1 11.6H9.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
                     </button>
                     <button type="button" class="snp-btn" id="cap-scroll" title="[[scrollLabel]]" aria-label="[[scrollLabel]]">
@@ -217,143 +212,288 @@
             </div>
             <div id="scroll-actions" hidden>
               <button type="button" id="scroll-reset">[[resetCaptureLabel]]</button>
+              <button type="button" id="scroll-step">↓ [[scrollMore]]</button>
               <button type="button" id="scroll-finish" disabled>[[finishScroll]]</button>
             </div>
           </div>
+        </div>
+        <div class="wb-foot">
+          <p class="wb-status" id="wb-status" role="status">[[captureHint]]</p>
+          <a class="text-link" href="[[guidePath]]#scroll">[[scrollHeading]] →</a>
+        </div>
+      </section>
 
-          <!-- PANEL 02: Decluttered Single-Focus Markup (Shapes + Text Annotations) -->
-          <div class="wb-panel" data-panel="markup" hidden>
-            <div class="markup-stack markup-stack-aligned" id="markup-demo" data-markup-tool="text">
-              <div class="markup-frame">
-                <div class="markup-head">
-                  <span class="markup-title">[[markupTitleBar]]</span>
-                  <span class="mono markup-size">1200 × 344</span>
-                  <span class="markup-ep mono">[[markupEndpoint]]</span>
+      <section id="tools" aria-labelledby="tools-title">
+        <div class="tool-menu">
+          <div class="tool-title">
+            <div class="chapter-kicker mono">02　[[toolHeading]]</div>
+            <h2 id="tools-title">[[editTitle]]</h2>
+          </div>
+          <button type="button" class="wb-tab" data-step="markup" id="markup-tab" aria-controls="markup-panel" aria-pressed="true">
+            <span class="mono">01</span><strong>[[editName]]</strong><small>[[spec02Body]]</small>
+          </button>
+          <button type="button" class="wb-tab" data-step="redact" id="redact-tab" aria-controls="redact-panel" aria-pressed="false">
+            <span class="mono">02</span><strong>[[redactionTool]]</strong><small>[[specRedactBody]]</small>
+          </button>
+          <button type="button" class="wb-tab" data-step="ocr" id="ocr-tab" aria-controls="ocr-panel" aria-pressed="false">
+            <span class="mono">03</span><strong>[[ocrName]]</strong><small>[[spec04Body]]</small>
+          </button>
+        </div>
+        <div class="tool-stage">
+          <div class="wb-stage">
+            <div class="wb-panel" data-panel="markup" id="markup-panel" role="region" aria-labelledby="markup-tab">
+              <div class="markup-stack markup-stack-aligned" id="markup-demo" data-markup-tool="text">
+                <div class="markup-frame">
+                  <div class="markup-head">
+                    <span class="markup-title">[[markupTitleBar]]</span>
+                    <span class="mono markup-size">1200 × 344</span>
+                    <span class="markup-ep mono">[[markupEndpoint]]</span>
+                  </div>
+                  <div class="markup-body markup-canvas">
+                    <svg viewBox="0 0 600 172" class="markup-svg" role="img" aria-label="[[markupTitleBar]]">
+                      <g stroke="#f0f0ec" stroke-width="1">
+                        <line x1="0" y1="36" x2="600" y2="36"/>
+                        <line x1="0" y1="88" x2="600" y2="88"/>
+                        <line x1="0" y1="140" x2="600" y2="140"/>
+                      </g>
+                      <path d="M10 132 L92 126 L176 128 L260 118 L340 122 L418 34 L498 112 L590 116" fill="none" stroke="#5145CD" stroke-width="2.4" stroke-linejoin="round"/>
+                      <path d="M10 132 L92 126 L176 128 L260 118 L340 122 L418 34 L498 112 L590 116 L590 156 L10 156 Z" fill="rgba(81,69,205,0.06)"/>
+                      <circle cx="418" cy="34" r="4.5" fill="#111111"/>
+                      <text x="428" y="38" font-size="12.5" font-family="SF Mono, ui-monospace, monospace" fill="#111111" font-weight="600">[[markupSpikeLabel]]</text>
+                      <rect id="markup-rect" x="392" y="14" width="198" height="42" rx="4" ry="4" fill="none" stroke="#EB3741" stroke-width="2.6"/>
+                      <text x="10" y="164" font-size="10.5" font-family="SF Mono, ui-monospace, monospace" fill="#a1a1aa">14:20</text>
+                      <text x="290" y="164" font-size="10.5" font-family="SF Mono, ui-monospace, monospace" fill="#a1a1aa">14:28</text>
+                      <text x="556" y="164" font-size="10.5" font-family="SF Mono, ui-monospace, monospace" fill="#a1a1aa">14:35</text>
+                    </svg>
+                    <div class="markup-text-callout" id="markup-text" data-font="system">
+                      <span contenteditable="plaintext-only" aria-label="[[textToolLabel]]">[[markupTextSample]]</span><span class="caret" aria-hidden="true"></span>
+                    </div>
+                  </div>
                 </div>
-                <div class="markup-body markup-canvas">
-                  <svg viewBox="0 0 600 172" class="markup-svg" role="img" aria-label="[[markupTitleBar]]">
-                    <g stroke="#f0f0ec" stroke-width="1">
-                      <line x1="0" y1="36" x2="600" y2="36"/>
-                      <line x1="0" y1="88" x2="600" y2="88"/>
-                      <line x1="0" y1="140" x2="600" y2="140"/>
-                    </g>
-                    <path d="M10 132 L92 126 L176 128 L260 118 L340 122 L418 34 L498 112 L590 116" fill="none" stroke="#5145CD" stroke-width="2.4" stroke-linejoin="round"/>
-                    <path d="M10 132 L92 126 L176 128 L260 118 L340 122 L418 34 L498 112 L590 116 L590 156 L10 156 Z" fill="rgba(81,69,205,0.06)"/>
-                    <circle cx="418" cy="34" r="4.5" fill="#111111"/>
-                    <text x="428" y="38" font-size="12.5" font-family="SF Mono, ui-monospace, monospace" fill="#111111" font-weight="600">[[markupSpikeLabel]]</text>
-                    <rect id="markup-rect" x="392" y="14" width="198" height="42" rx="4" fill="none" stroke="#EB3741" stroke-width="2.6"/>
-                    <text x="10" y="164" font-size="10.5" font-family="SF Mono, ui-monospace, monospace" fill="#a1a1aa">14:20</text>
-                    <text x="290" y="164" font-size="10.5" font-family="SF Mono, ui-monospace, monospace" fill="#a1a1aa">14:28</text>
-                    <text x="556" y="164" font-size="10.5" font-family="SF Mono, ui-monospace, monospace" fill="#a1a1aa">14:35</text>
-                  </svg>
-                  <div class="markup-text-callout" id="markup-text" data-font="system">
-                    <span>[[markupTextSample]]</span><span class="caret" aria-hidden="true"></span>
+
+                <!-- Real In-App Dual-Pill Toolbar (Lower-Right Aligned, Toggle Shape / Text) -->
+                <div class="toolbar-pair toolbar-pair-right">
+                  <div class="snp-toolbar">
+                    <button type="button" class="snp-btn" id="markup-tool-shape" data-tool="shape" aria-pressed="false" title="[[shapeToolLabel]]" aria-label="[[shapeToolLabel]]">
+                      <svg width="16" height="16" viewBox="0 0 18 18" fill="none"><rect x="2.25" y="4" width="13.5" height="10" rx="1.6" stroke="currentColor" stroke-width="1.5"/></svg>
+                    </button>
+                    <button type="button" class="snp-btn" id="markup-ellipse" title="[[ellipse]]" aria-pressed="false" aria-label="[[ellipse]]">
+                      <svg width="16" height="16" viewBox="0 0 18 18" fill="none"><circle cx="9" cy="9" r="6" stroke="currentColor" stroke-width="1.5"/></svg>
+                    </button>
+                    <button type="button" class="snp-btn" data-jump="redact" title="[[redactionTool]]" aria-label="[[redactionTool]]">
+                      <svg width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 2l14 14M3.7 5.9A11 11 0 0 0 1.5 9s2.7 4.7 7.5 4.7a7 7 0 0 0 3-.6M6.7 4.7A7.6 7.6 0 0 1 9 4.3c4.8 0 7.5 4.7 7.5 4.7a11 11 0 0 1-2.2 2.9M7 8a2.3 2.3 0 0 0 3 3M8.6 6.7a2.3 2.3 0 0 1 2.7 2.7"/></svg>
+                    </button>
+                    <button type="button" class="snp-btn snp-btn-active" id="markup-tool-text" data-tool="text" aria-pressed="true" title="[[textToolLabel]]" aria-label="[[textToolLabel]]">
+                      <svg width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" aria-hidden="true"><rect x="1.75" y="1.75" width="14.5" height="14.5" rx="3"/><path d="M5.5 6h7M9 6v6"/></svg>
+                    </button>
+                    <button type="button" id="markup-undo" class="snp-btn" aria-label="[[undo]]" title="[[undo]] (⌘Z)" disabled>
+                      <svg width="16" height="16" viewBox="0 0 18 18" fill="none"><path d="M6.2 7.2H11.1C13.03 7.2 14.6 8.77 14.6 10.7C14.6 12.63 13.03 14.2 11.1 14.2H7.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M8.1 4.8L5.6 7.2L8.1 9.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    </button>
+                    <span class="snp-sep" aria-hidden="true"></span>
+                    <button type="button" class="snp-btn" data-jump="ocr" aria-label="[[ocrName]]">
+                      <svg width="16" height="16" viewBox="0 0 18 18" fill="none"><path d="M3.2 6.2V4.7C3.2 3.87 3.87 3.2 4.7 3.2H6.2M11.8 3.2H13.3C14.13 3.2 14.8 3.87 14.8 4.7V6.2M14.8 11.8V13.3C14.8 14.13 14.13 14.8 13.3 14.8H11.8M6.2 14.8H4.7C3.87 14.8 3.2 14.13 3.2 13.3V11.8" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"/><path d="M6.1 7.2H11.9M6.1 9.4H11.9M6.1 11.6H9.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+                    </button>
+                    <button type="button" class="snp-btn snp-btn-confirm" data-jump="preview" aria-label="[[previewName]]">
+                      <svg width="15" height="15" viewBox="0 0 18 18" fill="none"><path d="M3.8 9.4L7.3 12.9L14.3 5.4" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    </button>
+                  </div>
+
+                  <!-- Real In-App Text Style Strip (Font + Size + Color) -->
+                  <div class="snp-style-strip" id="markup-text-strip" role="group" aria-label="[[textStyleLabel]]">
+                    <button type="button" class="text-font-btn" id="markup-font-btn" aria-label="[[fontFamilyLabel]]">[[systemFontLabel]] ▾</button>
+                    <span class="snp-sep snp-sep-sm" aria-hidden="true"></span>
+                    <button type="button" class="text-size-btn mono" data-text-size="14" aria-pressed="false">14</button>
+                    <button type="button" class="text-size-btn mono" data-text-size="18" aria-pressed="true">18</button>
+                    <button type="button" class="text-size-btn mono" data-text-size="24" aria-pressed="false">24</button>
+                    <span class="snp-sep snp-sep-sm" aria-hidden="true"></span>
+                    <button type="button" class="swatch-btn text-swatch-btn" data-text-color="#EB3741" aria-pressed="true" aria-label="[[redLabel]]" style="--sw:#EB3741"></button>
+                    <button type="button" class="swatch-btn text-swatch-btn" data-text-color="#5145CD" aria-pressed="false" aria-label="[[indigoLabel]]" style="--sw:#5145CD"></button>
+                    <button type="button" class="swatch-btn text-swatch-btn" data-text-color="#28A662" aria-pressed="false" aria-label="[[greenLabel]]" style="--sw:#28A662"></button>
+                    <button type="button" class="swatch-btn text-swatch-btn" data-text-color="#F4B52C" aria-pressed="false" aria-label="[[amberLabel]]" style="--sw:#F4B52C"></button>
+                    <button type="button" class="swatch-btn text-swatch-btn" data-text-color="#20232A" aria-pressed="false" aria-label="[[blackLabel]]" style="--sw:#20232A"></button>
+                  </div>
+
+                  <!-- Real In-App Shape Style Strip (3 widths + 5 main swatches) -->
+                  <div class="snp-style-strip" id="markup-shape-strip" role="group" aria-label="[[strokeStyleLabel]]" hidden>
+                    <button type="button" class="width-btn" data-width="1.8" aria-pressed="false" aria-label="[[thinStrokeLabel]]"><i class="w-dot w-sm"></i></button>
+                    <button type="button" class="width-btn" data-width="2.6" aria-pressed="true" aria-label="[[mediumStrokeLabel]]"><i class="w-dot w-md"></i></button>
+                    <button type="button" class="width-btn" data-width="3.8" aria-pressed="false" aria-label="[[thickStrokeLabel]]"><i class="w-dot w-lg"></i></button>
+                    <span class="snp-sep snp-sep-sm" aria-hidden="true"></span>
+                    <button type="button" class="swatch-btn shape-swatch-btn" data-color="#EB3741" aria-pressed="true" aria-label="[[redLabel]]" style="--sw:#EB3741"></button>
+                    <button type="button" class="swatch-btn shape-swatch-btn" data-color="#2488E8" aria-pressed="false" aria-label="[[blueLabel]]" style="--sw:#2488E8"></button>
+                    <button type="button" class="swatch-btn shape-swatch-btn" data-color="#28A662" aria-pressed="false" aria-label="[[greenLabel]]" style="--sw:#28A662"></button>
+                    <button type="button" class="swatch-btn shape-swatch-btn" data-color="#F4B52C" aria-pressed="false" aria-label="[[amberLabel]]" style="--sw:#F4B52C"></button>
+                    <button type="button" class="swatch-btn shape-swatch-btn" data-color="#20232A" aria-pressed="false" aria-label="[[blackLabel]]" style="--sw:#20232A"></button>
                   </div>
                 </div>
               </div>
-
-              <!-- Real In-App Dual-Pill Toolbar (Lower-Right Aligned, Toggle Shape / Text) -->
-              <div class="toolbar-pair toolbar-pair-right">
-                <div class="snp-toolbar">
-                  <button type="button" class="snp-btn" id="markup-tool-shape" data-tool="shape" aria-pressed="false" title="[[shapeToolLabel]]" aria-label="[[shapeToolLabel]]">
-                    <svg width="16" height="16" viewBox="0 0 18 18" fill="none"><rect x="2.25" y="4" width="13.5" height="10" rx="1.6" stroke="currentColor" stroke-width="1.5"/></svg>
-                  </button>
-                  <span class="snp-btn" aria-hidden="true">
-                    <svg width="16" height="16" viewBox="0 0 18 18" fill="none"><circle cx="9" cy="9" r="6" stroke="currentColor" stroke-width="1.5"/></svg>
-                  </span>
-                  <button type="button" class="snp-btn" data-jump="redact" title="[[redactionTool]]" aria-label="[[redactionTool]]">
-                    <svg width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 2l14 14M3.7 5.9A11 11 0 0 0 1.5 9s2.7 4.7 7.5 4.7a7 7 0 0 0 3-.6M6.7 4.7A7.6 7.6 0 0 1 9 4.3c4.8 0 7.5 4.7 7.5 4.7a11 11 0 0 1-2.2 2.9M7 8a2.3 2.3 0 0 0 3 3M8.6 6.7a2.3 2.3 0 0 1 2.7 2.7"/></svg>
-                  </button>
-                  <button type="button" class="snp-btn snp-btn-active" id="markup-tool-text" data-tool="text" aria-pressed="true" title="[[textToolLabel]]" aria-label="[[textToolLabel]]">
-                    <svg width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" aria-hidden="true"><rect x="1.75" y="1.75" width="14.5" height="14.5" rx="3"/><path d="M5.5 6h7M9 6v6"/></svg>
-                  </button>
-                  <span class="snp-btn" aria-hidden="true">
-                    <svg width="16" height="16" viewBox="0 0 18 18" fill="none"><path d="M6.2 7.2H11.1C13.03 7.2 14.6 8.77 14.6 10.7C14.6 12.63 13.03 14.2 11.1 14.2H7.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M8.1 4.8L5.6 7.2L8.1 9.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                  </span>
-                  <span class="snp-sep" aria-hidden="true"></span>
-                  <button type="button" class="snp-btn" data-jump="ocr" aria-label="[[tabOcr]]">
-                    <svg width="16" height="16" viewBox="0 0 18 18" fill="none"><path d="M3.2 6.2V4.7C3.2 3.87 3.87 3.2 4.7 3.2H6.2M11.8 3.2H13.3C14.13 3.2 14.8 3.87 14.8 4.7V6.2M14.8 11.8V13.3C14.8 14.13 14.13 14.8 13.3 14.8H11.8M6.2 14.8H4.7C3.87 14.8 3.2 14.13 3.2 13.3V11.8" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"/><path d="M6.1 7.2H11.9M6.1 9.4H11.9M6.1 11.6H9.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
-                  </button>
-                  <span class="snp-btn" aria-hidden="true">
-                    <svg width="15" height="15" viewBox="0 0 18 18" fill="none"><path d="M4.6 4.6L13.4 13.4M13.4 4.6L4.6 13.4" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/></svg>
-                  </span>
-                  <button type="button" class="snp-btn snp-btn-confirm" data-jump="preview" aria-label="[[tabPreview]]">
-                    <svg width="15" height="15" viewBox="0 0 18 18" fill="none"><path d="M3.8 9.4L7.3 12.9L14.3 5.4" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                  </button>
+            </div>
+            <div class="wb-panel" data-panel="redact" id="redact-panel" role="region" aria-labelledby="redact-tab" hidden>
+              <div class="markup-stack" id="redaction-demo" data-redaction-style="mosaic">
+                <div class="markup-frame">
+                  <div class="markup-head">
+                    <span class="markup-title">[[redactionSampleTitle]]</span>
+                  </div>
+                  <div class="markup-body redaction-fields">
+                    <div class="redaction-field">
+                      <span id="redaction-email-label">[[redactionEmail]]</span>
+                      <button type="button" class="redaction-target mono" aria-labelledby="redaction-email-label" aria-pressed="true">
+                        <span>demo@example.com</span>
+                        <span class="redaction-mask" aria-hidden="true"></span>
+                      </button>
+                    </div>
+                    <div class="redaction-field">
+                      <span id="redaction-order-label">[[redactionOrder]]</span>
+                      <button type="button" class="redaction-target mono" aria-labelledby="redaction-order-label" aria-pressed="true">
+                        <span>ST-240816</span>
+                        <span class="redaction-mask" aria-hidden="true"></span>
+                      </button>
+                    </div>
+                    <div class="redaction-field">
+                      <span id="redaction-phone-label">[[phone]]</span>
+                      <button type="button" class="redaction-target mono" aria-labelledby="redaction-phone-label" aria-pressed="true">
+                        <span>+1 202 555 0142</span>
+                        <span class="redaction-mask" aria-hidden="true"></span>
+                      </button>
+                    </div>
+                    <div class="redaction-field">
+                      <span id="redaction-card-label">[[card]]</span>
+                      <button type="button" class="redaction-target mono" aria-labelledby="redaction-card-label" aria-pressed="true">
+                        <span>4242 4242 4242 4242</span>
+                        <span class="redaction-mask" aria-hidden="true"></span>
+                      </button>
+                    </div>
+                  </div>
                 </div>
-
-                <!-- Real In-App Text Style Strip (Font + Size + Color) -->
-                <div class="snp-style-strip" id="markup-text-strip" role="group" aria-label="[[textStyleLabel]]">
-                  <button type="button" class="text-font-btn" id="markup-font-btn" aria-label="[[fontFamilyLabel]]">[[systemFontLabel]] ▾</button>
-                  <span class="snp-sep snp-sep-sm" aria-hidden="true"></span>
-                  <button type="button" class="text-size-btn mono" data-text-size="13" aria-pressed="false">14</button>
-                  <button type="button" class="text-size-btn mono" data-text-size="16" aria-pressed="true">18</button>
-                  <button type="button" class="text-size-btn mono" data-text-size="20" aria-pressed="false">24</button>
-                  <span class="snp-sep snp-sep-sm" aria-hidden="true"></span>
-                  <button type="button" class="swatch-btn text-swatch-btn" data-text-color="#EB3741" aria-pressed="true" aria-label="[[redLabel]]" style="--sw:#EB3741"></button>
-                  <button type="button" class="swatch-btn text-swatch-btn" data-text-color="#5145CD" aria-pressed="false" aria-label="[[indigoLabel]]" style="--sw:#5145CD"></button>
-                  <button type="button" class="swatch-btn text-swatch-btn" data-text-color="#28A662" aria-pressed="false" aria-label="[[greenLabel]]" style="--sw:#28A662"></button>
-                  <button type="button" class="swatch-btn text-swatch-btn" data-text-color="#F4B52C" aria-pressed="false" aria-label="[[amberLabel]]" style="--sw:#F4B52C"></button>
-                  <button type="button" class="swatch-btn text-swatch-btn" data-text-color="#20232A" aria-pressed="false" aria-label="[[blackLabel]]" style="--sw:#20232A"></button>
+                <div class="snp-style-strip" role="group" aria-label="[[redactionStyleLabel]]">
+                  <button type="button" class="redaction-style-btn" data-mask-style="mosaic" aria-pressed="true">[[mosaicLabel]]</button>
+                  <button type="button" class="redaction-style-btn" data-mask-style="solid" aria-pressed="false">[[solidLabel]]</button>
+                  <button type="button" class="redaction-style-btn" id="mask-all">[[revealAll]]</button>
                 </div>
-
-                <!-- Real In-App Shape Style Strip (3 widths + 5 main swatches) -->
-                <div class="snp-style-strip" id="markup-shape-strip" role="group" aria-label="[[strokeStyleLabel]]" hidden>
-                  <button type="button" class="width-btn" data-width="1.8" aria-pressed="false" aria-label="[[thinStrokeLabel]]"><i class="w-dot w-sm"></i></button>
-                  <button type="button" class="width-btn" data-width="2.6" aria-pressed="true" aria-label="[[mediumStrokeLabel]]"><i class="w-dot w-md"></i></button>
-                  <button type="button" class="width-btn" data-width="3.8" aria-pressed="false" aria-label="[[thickStrokeLabel]]"><i class="w-dot w-lg"></i></button>
-                  <span class="snp-sep snp-sep-sm" aria-hidden="true"></span>
-                  <button type="button" class="swatch-btn shape-swatch-btn" data-color="#EB3741" aria-pressed="true" aria-label="[[redLabel]]" style="--sw:#EB3741"></button>
-                  <button type="button" class="swatch-btn shape-swatch-btn" data-color="#2488E8" aria-pressed="false" aria-label="[[blueLabel]]" style="--sw:#2488E8"></button>
-                  <button type="button" class="swatch-btn shape-swatch-btn" data-color="#28A662" aria-pressed="false" aria-label="[[greenLabel]]" style="--sw:#28A662"></button>
-                  <button type="button" class="swatch-btn shape-swatch-btn" data-color="#F4B52C" aria-pressed="false" aria-label="[[amberLabel]]" style="--sw:#F4B52C"></button>
-                  <button type="button" class="swatch-btn shape-swatch-btn" data-color="#20232A" aria-pressed="false" aria-label="[[blackLabel]]" style="--sw:#20232A"></button>
+              </div>
+            </div>
+            <div class="wb-panel" data-panel="ocr" id="ocr-panel" role="region" aria-labelledby="ocr-tab" hidden>
+              <div class="ocr-window">
+                <div class="ocr-bar">
+                  <span class="ocr-title">[[ocrWindowTitle]]</span>
+                  <span class="ocr-badge mono">[[ocrBadge]]</span>
+                </div>
+                <div class="ocr-split">
+                  <div class="ocr-left">
+                    <div class="ocr-source-card">
+                      <button type="button" class="ocr-src-tag mono" data-line="0">ZURICH PAVILION · 2026</button>
+                      <button type="button" class="ocr-src-title" data-line="1">[[ocrCardTitle]]</button>
+                      <div class="ocr-src-lines"><button type="button" data-line="2">[[ocrCardLine1]]</button><button type="button" data-line="3">[[ocrCardLine2]]</button></div>
+                    </div>
+                  </div>
+                  <div class="ocr-right">
+                    <pre contenteditable="plaintext-only" aria-label="[[ocrWindowTitle]]" class="ocr-output" id="ocr-sample">ZURICH PAVILION · 2026
+[[ocrCardTitle]]
+[[ocrCardLine1]]
+[[ocrCardLine2]]</pre>
+                    <div class="ocr-foot">
+                      <button type="button" class="ocr-copy-btn" id="ocr-copy-btn">[[ocrCopyAll]]</button>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
           </div>
+          <div class="wb-foot">
+            <p class="wb-status" id="edit-status" role="status">[[markupTextHint]]</p>
+            <a class="text-link" data-guide="markup" href="[[guidePath]]#capture">[[markupGuide]] →</a>
+            <a class="text-link" data-guide="redact" href="[[guidePath]]#redact" hidden>[[specRedactGuide]] →</a>
+            <a class="text-link" data-guide="ocr" href="[[guidePath]]#ocr" hidden>[[specOcrGuide]] →</a>
+          </div>
+        </div>
+      </section>
 
-          <!-- PANEL 03: Redaction -->
-          <div class="wb-panel" data-panel="redact" id="redact-panel" role="tabpanel" aria-labelledby="redact-tab" hidden>
-            <div class="markup-stack" id="redaction-demo" data-redaction-style="mosaic">
-              <div class="markup-frame">
-                <div class="markup-head">
-                  <span class="markup-title">[[redactionSampleTitle]]</span>
-                </div>
-                <div class="markup-body redaction-fields">
-                  <div class="redaction-field">
-                    <span id="redaction-email-label">[[redactionEmail]]</span>
-                    <button type="button" class="redaction-target mono" aria-labelledby="redaction-email-label" aria-pressed="true">
-                      <span>demo@example.com</span>
-                      <span class="redaction-mask" aria-hidden="true"></span>
-                    </button>
-                  </div>
-                  <div class="redaction-field">
-                    <span id="redaction-order-label">[[redactionOrder]]</span>
-                    <button type="button" class="redaction-target mono" aria-labelledby="redaction-order-label" aria-pressed="true">
-                      <span>ST-240816</span>
-                      <span class="redaction-mask" aria-hidden="true"></span>
-                    </button>
-                  </div>
-                </div>
-              </div>
-              <div class="snp-style-strip" role="group" aria-label="[[redactionStyleLabel]]">
-                <button type="button" class="redaction-style-btn" data-mask-style="mosaic" aria-pressed="true">[[mosaicLabel]]</button>
-                <button type="button" class="redaction-style-btn" data-mask-style="solid" aria-pressed="false">[[solidLabel]]</button>
-              </div>
+      <section id="pins" aria-labelledby="pin-title">
+        <div class="ch3-head">
+          <div>
+            <div class="chapter-kicker mono">03　[[afterTitle]]</div>
+            <h2 id="pin-title">[[pinsTitle]]</h2>
+            <p class="chapter-desc">[[pinsIntro]]</p>
+          </div>
+          <div class="pin-actions">
+            <button type="button" id="togglepins">[[hidePins]]</button>
+            <button type="button" id="arrange">[[resetDemo]]</button>
+          </div>
+        </div>
+        <div id="desk" class="studio-surface">
+          <div id="note">
+            <div class="notebar">
+              <i></i>
+              <i></i>
+              <i></i>
+              <span>Zurich Pavilion</span>
+            </div>
+            <div class="paper">
+              <small class="mono">ZÜRICH &nbsp; / &nbsp; 04</small>
+              <h3>[[planTitle]]</h3>
+              <div contenteditable="plaintext-only" spellcheck="false" aria-label="[[planTitle]]">10:00　[[entrance]]<br />10:30　Zurich Pavilion<br />13:00　Hall B2</div>
             </div>
           </div>
-
-          <!-- PANEL 04: Contextual Floating Preview -->
-          <div class="wb-panel" data-panel="preview" hidden>
+          <div id="pin-layer"></div>
+        </div>
+        <div class="pin-foot">
+          <span id="pinmsg" role="status">[[movePins]]</span>
+          <a class="text-link" href="[[guidePath]]#pins">[[pinsGuide]] →</a>
+        </div>
+        <template id="pin-card">
+          <div class="pinpic"></div>
+          <div class="grip"></div>
+          <button type="button" class="fix"></button>
+          <button type="button" class="remove">×</button>
+          <div class="pinbar"><span></span><button type="button"></button><button type="button"></button></div>
+          <i class="corner" data-c="nw"></i><i class="corner" data-c="ne"></i>
+          <i class="corner" data-c="sw"></i><i class="corner" data-c="se"></i>
+        </template>
+        <template id="art">
+          <svg viewBox="0 0 410 242" xmlns="http://www.w3.org/2000/svg">
+            <svg width="248" height="242" viewBox="0 0 380 300" preserveAspectRatio="xMidYMid slice">
+              <use href="#arch-scene" />
+            </svg>
+            <rect x="248" width="162" height="242" fill="white" />
+            <text x="267" y="52" fill="#5145cd" font-size="11" font-family="monospace">EXHIBITION / 26</text>
+            <g font-size="23" font-weight="700" fill="#121222">
+              <text x="267" y="101">[[docHeadingLine1]]</text>
+              <text x="267" y="136">[[docHeadingLine2]]</text>
+              <text x="267" y="171">[[docHeadingLine3]]</text>
+            </g>
+            <text x="267" y="216" font-size="11">Zurich Pavilion</text>
+          </svg>
+        </template>
+        <template id="hall">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 410 222">
+            <rect width="410" height="222" fill="#15182d" />
+            <g stroke="#7679ae" stroke-width="1" fill="none">
+              <path d="M204 0V222M275 0V222M346 0V222M204 60H410M204 128H410M204 195H410" />
+              <path d="M239 222V160H312V88" stroke="#aaaaff" stroke-width="5" stroke-dasharray="7 5" />
+            </g>
+            <path d="M276 61h69v66h-69Z" fill="#7871eb" />
+            <circle cx="312" cy="91" r="9" fill="white" />
+            <g fill="white">
+              <text x="22" y="64" font-size="13" letter-spacing="2" font-family="monospace">PAVILION / 02</text>
+              <text x="20" y="118" font-size="44" font-weight="700">Hall B2</text>
+              <text x="23" y="164" font-size="14">[[entrance]]　↗</text>
+              <text x="23" y="194" font-size="14" fill="#bfc2ee">10:00 – 18:00</text>
+            </g>
+          </svg>
+        </template>
+        <div class="after-grid">
+          <article>
+            <header><h3>[[previewName]]</h3><p>[[spec03Body]]</p></header>
+          <div class="wb-stage" data-panel="preview" id="preview" tabindex="-1">
             <div class="preview-scene">
               <div class="issue-doc">
                 <div class="issue-tag mono">[[previewIssueTag]]</div>
                 <div class="issue-title">[[previewIssueTitle]]</div>
                 <p class="issue-body">[[previewIssueBody]]</p>
+                <button type="button" id="attach" class="seg-btn">[[attach]]</button>
               </div>
 
-              <div class="float-card" id="float-card" data-pinned="false">
+              <div class="float-card" id="float-card" draggable="true" data-pinned="false">
                 <div class="float-thumb">
                   <button type="button" class="pin-btn" id="pin-btn" aria-pressed="false" aria-label="[[pinPreviewLabel]]">
                     <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M9.8 2.4L13.6 6.2L12.1 7.7L10.7 7.1L7.8 10L8.4 11.8L7.2 13L4.9 10.7L2.2 13.4L2.6 13.8L5.3 11.1L3 8.8L4.2 7.6L6 8.2L8.9 5.3L8.3 3.9L9.8 2.4Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/></svg>
@@ -368,44 +508,18 @@
                   <span class="float-meta mono">1418 × 724 · 109 KB</span>
                   <div class="seg-group">
                     <button type="button" class="seg-btn" id="preview-copy-btn">[[previewCopyBtn]]</button>
-                    <span class="seg-btn seg-static">[[previewSaveBtn]]</span>
-                    <span class="seg-btn seg-static">···</span>
+                    <button type="button" id="save-sample" class="seg-btn">[[previewSaveBtn]]</button>
+
                   </div>
                 </div>
               </div>
             </div>
           </div>
-
-          <!-- PANEL 05: Authentic Split-Pane Local OCR -->
-          <div class="wb-panel" data-panel="ocr" hidden>
-            <div class="ocr-window">
-              <div class="ocr-bar">
-                <span class="ocr-title">[[ocrWindowTitle]]</span>
-                <span class="ocr-badge mono">[[ocrBadge]]</span>
-              </div>
-              <div class="ocr-split">
-                <div class="ocr-left">
-                  <div class="ocr-source-card">
-                    <div class="ocr-src-tag mono">ZURICH PAVILION · 2026</div>
-                    <div class="ocr-src-title">[[ocrCardTitle]]</div>
-                    <div class="ocr-src-lines">[[ocrCardLine1]]<br>[[ocrCardLine2]]</div>
-                  </div>
-                </div>
-                <div class="ocr-right">
-                  <pre class="ocr-output" id="ocr-sample">ZURICH PAVILION · 2026
-[[ocrCardTitle]]
-[[ocrCardLine1]]
-[[ocrCardLine2]]<span class="caret" aria-hidden="true"></span></pre>
-                  <div class="ocr-foot">
-                    <button type="button" class="ocr-copy-btn" id="ocr-copy-btn">[[ocrCopyAll]]</button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <!-- PANEL 06: Today's Recent Captures (Local, Clears at Midnight) -->
-          <div class="wb-panel" data-panel="recents" id="recents-panel" role="tabpanel" aria-labelledby="recents-tab" hidden>
+            <div class="wb-foot"><a class="text-link" href="[[guidePath]]#save">[[saveGuide]] →</a></div>
+          </article>
+          <article>
+            <header><h3>[[specRecentsTitle]]</h3><p>[[specRecentsBody]]</p></header>
+          <div class="wb-stage" data-panel="recents" id="recents-panel">
             <div class="recents-window">
               <div class="recents-bar">
                 <span class="recents-title">[[recentsWindowTitle]]</span>
@@ -415,6 +529,7 @@
                 <input type="search" id="recent-search" autocomplete="off" aria-label="[[searchLabel]]" placeholder="[[searchLabel]] · 504">
                 <button type="button" id="recent-clear" aria-label="[[clearSearch]]" title="[[clearSearch]]" hidden>×</button>
               </div>
+              <div class="examples"><button type="button">504</button><button type="button">Hall B2</button></div>
               <p id="recent-empty" role="status" hidden>[[noResults]]</p>
               <ul class="recents-list">
                 <li class="recent-row">
@@ -431,7 +546,7 @@
                   </div>
                   <div class="recent-actions">
                     <button type="button" class="recent-btn recent-copy-btn" data-recent-sample="recent-sample-1">[[previewCopyBtn]]</button>
-                    <span class="recent-btn recent-btn-static">[[previewSaveBtn]]</span>
+                    <button type="button" class="recent-btn" data-source="graph" aria-label="[[pinPreviewLabel]]"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M9.8 2.4L13.6 6.2L12.1 7.7L10.7 7.1L7.8 10L8.4 11.8L7.2 13L4.9 10.7L2.2 13.4L2.6 13.8L5.3 11.1L3 8.8L4.2 7.6L6 8.2L8.9 5.3L8.3 3.9L9.8 2.4Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/></svg></button>
                   </div>
                 </li>
                 <li class="recent-row">
@@ -449,7 +564,7 @@
                   </div>
                   <div class="recent-actions">
                     <button type="button" class="recent-btn recent-copy-btn" data-recent-sample="recent-sample-2">[[previewCopyBtn]]</button>
-                    <span class="recent-btn recent-btn-static">[[previewSaveBtn]]</span>
+                    <button type="button" class="recent-btn" data-source="hall" aria-label="[[pinPreviewLabel]]"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M9.8 2.4L13.6 6.2L12.1 7.7L10.7 7.1L7.8 10L8.4 11.8L7.2 13L4.9 10.7L2.2 13.4L2.6 13.8L5.3 11.1L3 8.8L4.2 7.6L6 8.2L8.9 5.3L8.3 3.9L9.8 2.4Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/></svg></button>
                   </div>
                 </li>
                 <li class="recent-row">
@@ -466,56 +581,15 @@
                   </div>
                   <div class="recent-actions">
                     <button type="button" class="recent-btn recent-copy-btn" data-recent-sample="recent-sample-3">[[previewCopyBtn]]</button>
-                    <span class="recent-btn recent-btn-static">[[previewSaveBtn]]</span>
+                    <button type="button" class="recent-btn" data-source="art" aria-label="[[pinPreviewLabel]]"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M9.8 2.4L13.6 6.2L12.1 7.7L10.7 7.1L7.8 10L8.4 11.8L7.2 13L4.9 10.7L2.2 13.4L2.6 13.8L5.3 11.1L3 8.8L4.2 7.6L6 8.2L8.9 5.3L8.3 3.9L9.8 2.4Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/></svg></button>
                   </div>
                 </li>
               </ul>
             </div>
           </div>
+            <div class="wb-foot"><a class="text-link" href="[[guidePath]]#recents">[[specRecentsGuide]] →</a></div>
+          </article>
         </div>
-
-        <div class="wb-foot">
-          <p class="wb-status" id="wb-status" role="status" aria-live="polite">[[captureHint]]</p>
-          <span class="wb-shortcut mono" id="wb-shortcut">[[shortcutCapture]]</span>
-        </div>
-      </section>
-
-      <!-- Screenshot features -->
-      <section class="spec-grid" aria-label="[[featuresLabel]]">
-        <article class="spec-card">
-          <span class="spec-tag mono">[[spec01Tag]]</span>
-          <h2><a href="#workbench" data-jump="capture">[[spec01Title]]</a></h2>
-          <p>[[spec01Body]]</p>
-          <a class="text-link" href="[[guidePath]]#scroll">[[scrollHeading]] <span aria-hidden="true">→</span></a>
-        </article>
-        <article class="spec-card">
-          <span class="spec-tag mono spec-tag-red">[[spec02Tag]]</span>
-          <h2><a href="#workbench" data-jump="markup">[[spec02Title]]</a></h2>
-          <p>[[spec02Body]]</p>
-        </article>
-        <article class="spec-card">
-          <span class="spec-tag mono">[[specRedactTag]]</span>
-          <h2><a href="#workbench" data-jump="redact">[[specRedactTitle]]</a></h2>
-          <p>[[specRedactBody]]</p>
-          <a class="text-link" href="[[guidePath]]#redact">[[specRedactGuide]] <span aria-hidden="true">→</span></a>
-        </article>
-        <article class="spec-card">
-          <span class="spec-tag mono">[[spec03Tag]]</span>
-          <h2><a href="#workbench" data-jump="preview">[[spec03Title]]</a></h2>
-          <p>[[spec03Body]]</p>
-        </article>
-        <article class="spec-card">
-          <span class="spec-tag mono spec-tag-ink">[[spec04Tag]]</span>
-          <h2><a href="#workbench" data-jump="ocr">[[spec04Title]]</a></h2>
-          <p>[[spec04Body]]</p>
-          <a class="text-link" href="[[guidePath]]#ocr">[[specOcrGuide]] <span aria-hidden="true">→</span></a>
-        </article>
-        <article class="spec-card">
-          <span class="spec-tag mono">[[specRecentsTag]]</span>
-          <h2><a href="#workbench" data-jump="recents">[[specRecentsTitle]]</a></h2>
-          <p>[[specRecentsBody]]</p>
-          <a class="text-link" href="[[guidePath]]#recents">[[specRecentsGuide]] <span aria-hidden="true">→</span></a>
-        </article>
       </section>
 
       <!-- Shortcuts & Closing Download 2-Column Band -->

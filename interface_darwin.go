@@ -264,6 +264,7 @@ func (a *snipTick) screenshotSettingsView(c *ui.Context) {
 		a.shortcutSettingsRow(c, recordingPins)
 		ui.Divider(c).Background(settingsHairline(c))
 		settingsRow(c, localized("Hide Pins During Capture"), func(label string) {
+			dsLinkButton(c, localized("About pins ↗"), localized("About pins ↗")).OnClick(func() { a.openWebsite("guide/#pins") })
 			if dsSwitch(c, &a.prefs.HidePinsDuringCapture).Label(label).Changed() {
 				a.savePreferences()
 			}
@@ -299,6 +300,7 @@ func (a *snipTick) aiRedactionSettingsRow(c *ui.Context) {
 	p := snipTickPalette(c)
 	ui.Column(c).Children(func() {
 		settingsRow(c, localized("AI Redaction"), func(label string) {
+			dsLinkButton(c, localized("About redaction ↗"), localized("About redaction ↗")).OnClick(func() { a.openWebsite("guide/#redact") })
 			if dsSwitch(c, &a.prefs.AIRedaction).Label(label).Changed() {
 				a.status = ""
 				a.savePreferences()
@@ -592,8 +594,30 @@ func (a *snipTick) capturePermissionNotice(c *ui.Context) {
 			ui.Row(c).GapX(8).GapY(8).Wrap().Children(func() {
 				dsPrimaryButton(c, localized("Request Permission")).OnClick(func() { C.SNPRequestCaptureAccess() })
 				dsButton(c, localized("Open System Settings")).OnClick(func() { C.SNPOpenCaptureSettings() })
+				dsLinkButton(c, localized("Permission guide ↗"), localized("Permission guide ↗")).OnClick(func() { a.openWebsite("guide/#install") })
 			})
 		})
+}
+
+func websiteURL(locale, path string) string {
+	base := snipTickWebsiteURL
+	if locale == "zh-Hans" {
+		base += "zh-CN/"
+	}
+	return base + path
+}
+
+func (a *snipTick) openWebsite(path string) {
+	message := localized("Couldn’t open the website. Try again.")
+	if err := mygo.Shell.OpenExternal(websiteURL(mygo.App.Locale(), path)); err != nil {
+		a.status = message
+		if path == "guide/" {
+			a.openSettingsPage(settingsGeneral)
+		}
+	} else if a.status == message {
+		a.status = ""
+	}
+	a.settings.Invalidate()
 }
 
 func (a *snipTick) settingsFooter(c *ui.Context) {
@@ -622,17 +646,7 @@ func (a *snipTick) settingsFooter(c *ui.Context) {
 			})
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
 				dsLinkButton(c, localized("Website ↗"), localized("Visit the SnipTick website")).OnClick(func() {
-					url := snipTickWebsiteURL
-					if mygo.App.Locale() == "zh-Hans" {
-						url += "zh-CN/"
-					}
-					message := localized("Couldn’t open the website. Try again.")
-					if err := mygo.Shell.OpenExternal(url); err != nil {
-						a.status = message
-					} else if a.status == message {
-						a.status = ""
-					}
-					a.settings.Invalidate()
+					a.openWebsite("")
 				})
 				checkLabel := localized("Check for Updates")
 				if a.checking {
