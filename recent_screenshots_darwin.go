@@ -57,6 +57,7 @@ type recentCaptureItem struct {
 	write        *recentCaptureWrite
 	deleting     bool
 	bitmap       *ui.Bitmap
+	pinning      bool
 	thumbLoading bool
 	thumbFailed  bool
 	persistErr   error
@@ -1323,6 +1324,7 @@ func (a *snipTick) openRecentLargePreview(item *recentCaptureItem) {
 			return
 		}
 		r.viewingID = itemID
+		defer a.invalidateScreenshotWindows()
 		r.selectedID = itemID
 		r.scrollSelected = true
 		r.restoreFocus = false
@@ -1462,6 +1464,7 @@ func (a *snipTick) recentLargePreviewClosed() {
 		return
 	}
 	r.viewingID = ""
+	a.invalidateScreenshotWindows()
 	if a.quitting {
 		return
 	}
@@ -1744,6 +1747,9 @@ func (a *snipTick) recentGridTile(c *ui.Context, p dsPalette, item *recentCaptur
 		Column().FillWidth().Radius(9).Clip().
 		Background(p.surfaceCard).Cursor(ui.CursorPointer)
 
+	if !a.prefs.DisableImageFileDrag && !item.deleting && item.bitmap != nil {
+		a.enableImageDrag(card, func() *previewItem { return a.recentDragItem(item) })
+	}
 	if card.Clicked() {
 		r.selectIndex(index, true, true)
 	}
@@ -1864,6 +1870,21 @@ func (a *snipTick) recentGridTile(c *ui.Context, p dsPalette, item *recentCaptur
 				}
 			} else {
 				ui.Icon(c, iconImagePlaceholder).Size(20, 20).TextColor(p.textTertiary.Alpha(0.6)).AccessHidden(true)
+			}
+			pinned := a.recentPin(item.record.ID) != nil
+			if showZoom || reveal > 0 || pinned {
+				label, icon, bg, ink := localized("Pin Screenshot Preview"), iconPin, p.surfaceControl, p.textPrimary
+				if pinned {
+					label, icon, bg, ink = localized("Unpin Screenshot Preview"), iconPinFilled, c.Theme().Accent, c.Theme().AccentText
+				}
+				pin := ui.ButtonBase(c.Key("pin")).Absolute().Top(6).Left(6).Size(24, 24).Radius(12).Center().Label(label).Tooltip(label).Disabled(item.pinning || item.deleting).Shadow(0, 1, 3, 0, p.shadowContact)
+				if !pinned {
+					pin.Opacity(reveal).IgnoreInput(!showZoom)
+				}
+				pin.Background(bg).Border(1, p.hairline).Children(func() { ui.Icon(c, icon).Size(13, 13).TextColor(ink) })
+				if pin.Clicked() {
+					a.settings.Update(func() { a.pinRecent(item) })
+				}
 			}
 			if showZoom || reveal > 0 {
 				label := localized("Open Large Screenshot Preview")

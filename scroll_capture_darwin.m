@@ -768,7 +768,7 @@ int SNPTestScrollPresentation(void) {
     [bar setFrameSize:bar.fittingSize];
     [bar showStatus:@"Stitching" height:@"1,234" warning:NO];
     [bar layoutSubtreeIfNeeded];
-    if (NSWidth(bar.frame) != 320 || NSHeight(bar.frame) != 38) return 11;
+    if (NSWidth(bar.frame) != 353 || NSHeight(bar.frame) != 38) return 11;
     // Interactive toolbar view must remain transparent (no backdrop/border/shadow in the tight panel).
     if (bar.layer.shadowOpacity != 0 || bar.layer.borderWidth != 0 || bar.layer.backgroundColor != NULL) return 13;
     for (NSView *sub in bar.subviews) {
@@ -826,7 +826,7 @@ int SNPTestScrollPresentation(void) {
         if (NSMinX(labelRect) - NSMaxX(indRect) > 5.0 ||
             ceil(bar.statusLabel.cell.cellSize.width) > NSWidth(labelRect) + 0.5 ||
             NSMaxX(labelRect) + 4.5 > NSMinX(previewRect)) return 22;
-        if (NSMinX(previewRect) != 211 || NSMinX(divRect) != 246) return 23;
+        if (NSMinX(previewRect) != NSWidth(bar.frame) - 109 || NSMinX(divRect) != NSWidth(bar.frame) - 74) return 23;
     }
     NSRect controls = NSMakeRect(NSMaxX(region) - NSWidth(bar.frame), 428, NSWidth(bar.frame), NSHeight(bar.frame));
     NSRect toolbarScreen = NSMakeRect(NSMinX(controls), NSHeight(screen) - NSMaxY(controls),

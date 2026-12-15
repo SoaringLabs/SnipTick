@@ -141,18 +141,21 @@ func validColorCopyKey(key string) bool {
 }
 
 type preferences struct {
-	ColorCopyKey         string         `json:"color_copy_key"`
-	Shortcut             shortcut       `json:"shortcut"`
-	PendingShortcut      *shortcut      `json:"pending_shortcut,omitempty"`
-	CaptureSound         bool           `json:"capture_sound"`
-	Appearance           appearanceMode `json:"appearance,omitempty"`
-	AIRedaction          bool           `json:"ai_redaction"`
-	ScreenshotSaveFolder string          `json:"screenshot_save_folder,omitempty"`
-	ScreenshotSaveFormat string          `json:"screenshot_save_format,omitempty"`
-	PreviewPosition      previewPosition `json:"preview_position,omitempty"`
-	AIConnections        []aiConnection  `json:"ai_connections,omitempty"`
-	ActiveAIConnection   string         `json:"active_ai_connection,omitempty"`
-	AISelectionRequired  bool           `json:"ai_selection_required,omitempty"`
+	ColorCopyKey          string          `json:"color_copy_key"`
+	Shortcut              shortcut        `json:"shortcut"`
+	PendingShortcut       *shortcut       `json:"pending_shortcut,omitempty"`
+	DisableImageFileDrag  bool            `json:"disable_image_file_drag,omitempty"`
+	HidePinsDuringCapture bool            `json:"hide_pins_during_capture"`
+	PinShortcut           shortcut        `json:"pin_shortcut,omitzero"`
+	CaptureSound          bool            `json:"capture_sound"`
+	Appearance            appearanceMode  `json:"appearance,omitempty"`
+	AIRedaction           bool            `json:"ai_redaction"`
+	ScreenshotSaveFolder  string          `json:"screenshot_save_folder,omitempty"`
+	ScreenshotSaveFormat  string          `json:"screenshot_save_format,omitempty"`
+	PreviewPosition       previewPosition `json:"preview_position,omitempty"`
+	AIConnections         []aiConnection  `json:"ai_connections,omitempty"`
+	ActiveAIConnection    string          `json:"active_ai_connection,omitempty"`
+	AISelectionRequired   bool            `json:"ai_selection_required,omitempty"`
 }
 
 func (p preferences) selectedShortcut() shortcut {
@@ -164,12 +167,13 @@ func (p preferences) selectedShortcut() shortcut {
 
 func defaultPreferences() preferences {
 	return preferences{
-		Shortcut:             defaultScreenshotShortcut(),
-		ColorCopyKey:         defaultColorCopyKey,
-		CaptureSound:         true,
-		AIRedaction:          true,
-		ScreenshotSaveFormat: screenshotFormatPNG,
-		PreviewPosition:      previewPositionBottomRight,
+		Shortcut:              defaultScreenshotShortcut(),
+		ColorCopyKey:          defaultColorCopyKey,
+		CaptureSound:          true,
+		HidePinsDuringCapture: true,
+		AIRedaction:           true,
+		ScreenshotSaveFormat:  screenshotFormatPNG,
+		PreviewPosition:       previewPositionBottomRight,
 	}
 }
 
@@ -209,6 +213,9 @@ func loadPreferences(path string) (preferences, error) {
 	}
 	if pending := prefs.PendingShortcut; pending != nil && (!pending.DoubleTap || !pending.valid()) {
 		prefs.PendingShortcut = nil
+	}
+	if !prefs.PinShortcut.valid() || prefs.PinShortcut.DoubleTap {
+		prefs.PinShortcut = shortcut{}
 	}
 	switch prefs.Appearance {
 	case appearanceLight, appearanceDark:

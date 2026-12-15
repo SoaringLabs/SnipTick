@@ -190,6 +190,7 @@ func paletteForPreview(dark bool) previewPalette {
 }
 
 type previewItem struct {
+	recentID                   string
 	ocr                        *captureOCR
 	id                         uint64
 	png                        []byte
@@ -202,6 +203,7 @@ type previewItem struct {
 	copyFeedbackManual         bool
 	pinned                     bool
 	created, leaveAt, reflowAt time.Time
+	capturedAt                 time.Time
 	saveFeedbackAt             time.Time
 	saveFailed                 bool
 	actionFeedback             string
@@ -297,6 +299,12 @@ func bitmapFromPremultipliedRGBA(pixels []byte, width, height int) *ui.Bitmap {
 
 func (s *previewStack) add(a *snipTick, png, thumbPixels []byte, thumbW, thumbH, width, height int, display uint, clipboard clipboardResult, shared *captureOCR) {
 	now := time.Now()
+	item := s.newItem(png, thumbPixels, thumbW, thumbH, width, height, clipboard, shared, now)
+	item.recentID = a.recentID(shared)
+	s.enqueue(a, item, display, now)
+}
+
+func (s *previewStack) newItem(png, thumbPixels []byte, thumbW, thumbH, width, height int, clipboard clipboardResult, shared *captureOCR, now time.Time) *previewItem {
 	s.nextID++
 	dimensions := fmt.Sprintf("%d × %d", width, height)
 	meta := dimensions + " px"
@@ -315,6 +323,10 @@ func (s *previewStack) add(a *snipTick, png, thumbPixels []byte, thumbW, thumbH,
 		created:    now,
 	}
 	item.setCopyFeedback(now, clipboard, false)
+	return item
+}
+
+func (s *previewStack) enqueue(a *snipTick, item *previewItem, display uint, now time.Time) {
 	s.display = display
 	if a.prefs.PreviewPosition != "" {
 		s.position = a.prefs.PreviewPosition.normalized()
@@ -508,6 +520,10 @@ func (s *previewStack) advance(a *snipTick, now time.Time) {
 }
 
 func (s *previewStack) dismiss(a *snipTick, item *previewItem) {
+	if p := a.pinFor(item); p != nil {
+		a.closePin(p)
+		return
+	}
 	if !item.leaveAt.IsZero() {
 		return
 	}
@@ -554,8 +570,8 @@ func (p *previewItem) setCopyFeedback(now time.Time, result clipboardResult, man
 
 func (s *previewStack) copy(a *snipTick, item *previewItem, now time.Time) {
 	item.setCopyFeedback(now, writeClipboard(item.png), true)
-	if a.preview != nil {
-		a.preview.Invalidate()
+	if w := a.screenshotWindow(item); w != nil {
+		w.Invalidate()
 	}
 }
 
@@ -564,7 +580,12 @@ func (s *previewStack) openLargePreview(a *snipTick, item *previewItem, now time
 		return
 	}
 	s.viewing = item
-	if C.SNPShowLargePreview(unsafe.Pointer(unsafe.SliceData(item.png)), C.size_t(len(item.png)), C.uint(s.display)) == 0 {
+	defer a.invalidateScreenshotWindows()
+	display := s.display
+	if p := a.pinFor(item); p != nil {
+		display = uint(C.SNPWindowDisplayID(p.handle()))
+	}
+	if C.SNPShowLargePreview(unsafe.Pointer(unsafe.SliceData(item.png)), C.size_t(len(item.png)), C.uint(display)) == 0 {
 		s.viewing = nil
 		return
 	}
@@ -580,7 +601,7 @@ func SNPLargePreviewClosed() {
 	if item != nil && !app.quitting {
 		now := time.Now()
 		s.updateCountdown(item, now, false)
-		app.preview.Invalidate()
+		app.invalidateScreenshotWindows()
 		s.schedule(&app, now)
 	}
 	app.recentLargePreviewClosed()
@@ -631,6 +652,16 @@ func (s *previewStack) updateCountdown(item *previewItem, now time.Time, interac
 
 func (s *previewStack) togglePin(a *snipTick, item *previewItem, now time.Time, interacting bool) {
 	if !item.leaveAt.IsZero() || (item.pausedAt.IsZero() && !now.Before(item.expiresAt())) {
+		return
+	}
+	if a.preview != nil && len(item.png) > 0 {
+		a.preview.Update(func() {
+			if p := a.pinFor(item); p != nil {
+				a.returnPin(p)
+			} else if slices.Contains(s.items, item) {
+				a.attachPin(item, s.display)
+			}
+		})
 		return
 	}
 	item.pinned = !item.pinned
@@ -712,6 +743,13 @@ func formatByteSize(n int) string {
 	default:
 		return fmt.Sprintf("%d B", n)
 	}
+}
+
+func (p *previewItem) exportTime() time.Time {
+	if !p.capturedAt.IsZero() {
+		return p.capturedAt
+	}
+	return p.created
 }
 
 func (p *previewItem) thumbnailSize() (width, height float32) {
@@ -961,7 +999,7 @@ func (a *snipTick) previewThumbnail(c *ui.Context, item *previewItem, p previewP
 		radius = 4
 	}
 	thumbnail := ui.Box(c)
-	if len(item.png) > 0 {
+	if len(item.png) > 0 && !a.prefs.DisableImageFileDrag {
 		thumbnail = ui.ButtonBase(c).
 			Label(localized("Open Large Screenshot Preview")).
 			Disabled(s.saving != nil).
@@ -975,6 +1013,11 @@ func (a *snipTick) previewThumbnail(c *ui.Context, item *previewItem, p previewP
 		Border(1, p.thumbFrameBorder).
 		Shadow(0, 2, 8, 0, p.thumbFrameShadow).
 		Children(func() {
+			// A sibling keeps the image's pointer path on the swipeable card.
+			if len(item.png) > 0 && a.prefs.DisableImageFileDrag {
+				ui.ButtonBase(c).Absolute().Top(0).Left(0).Size(w, h).PassThrough().
+					Label(localized("Open Large Screenshot Preview")).Disabled(s.saving != nil).OnClick(open)
+			}
 			ui.Box(c).Fill().Radius(radius).Clip().Children(func() {
 				ui.Image(c, item.bitmap).Fill().Fit(ui.Contain).Label(localized("Screenshot Thumbnail"))
 			})
@@ -1014,6 +1057,8 @@ func previewStatus(c *ui.Context, item *previewItem, p previewPalette) {
 		})
 }
 
+const previewCornerIconSize = 13
+
 func previewCornerButton(c *ui.Context) ui.Element {
 	return ui.ButtonBase(c).Absolute().Top(8).Size(26, 26).Radius(13).
 		Center().Shrink(0).Cursor(ui.CursorPointer)
@@ -1042,7 +1087,7 @@ func (a *snipTick) previewCloseButton(c *ui.Context, item *previewItem, p previe
 			item.drawCountdown(painter, bounds, p.countdownTrack, accent, reduceMotion)
 		}).
 		Children(func() {
-			ui.Icon(c, iconClose).Size(10, 10).TextColor(fg)
+			ui.Icon(c, iconClose).Size(previewCornerIconSize, previewCornerIconSize).TextColor(fg)
 		})
 }
 
@@ -1102,7 +1147,7 @@ func (a *snipTick) previewPinButton(c *ui.Context, item *previewItem, p previewP
 		}
 	}
 	button.Background(bg).Border(1, border).Shadow(0, 2, 8, 0, p.overlayShadow).
-		Children(func() { ui.Icon(c, icon).Size(13, 13).TextColor(fg) })
+		Children(func() { ui.Icon(c, icon).Size(previewCornerIconSize, previewCornerIconSize).TextColor(fg) })
 }
 
 func previewActionButton(c *ui.Context, width float32) ui.Element {

@@ -35,7 +35,7 @@ void SNPRequestCaptureAccess(void);
 void SNPOpenCaptureSettings(void);
 void SNPBeginSelection(bool fromShortcut, SNPSelectionMode mode, uintptr_t settingsHandle, char copyKey);
 int SNPRegisterShortcut(unsigned key, unsigned modifiers, bool doubleTap);
-void SNPRecordShortcut(uintptr_t window, bool colorOnly);
+void SNPRecordShortcut(uintptr_t window, bool colorOnly, bool chordsOnly);
 void SNPStopRecording(void);
 int SNPPreviewHeightLimit(unsigned displayID, int maximum);
 void SNPPlacePreview(uintptr_t window, unsigned displayID, int width, int height, SNPPreviewPosition position);
@@ -78,6 +78,7 @@ SNPClipboardResult SNPWriteRecognizedScreenshotText(const char *text, long expec
 void SNPOpenScreenshotInPreview(const char *path);
 void SNPShareScreenshot(const char *path, uintptr_t handle, double x, double y, double width, double height);
 void SNPPlayCaptureSound(void);
+void SNPPlayPinSound(const void *bytes, size_t length, bool pinned);
 
 #ifdef SNP_ENABLE_TEST_SUPPORT
 typedef struct {
@@ -173,7 +174,22 @@ int SNPTestColorPickerFormattingAndGeometry(char *errBuf, size_t errBufSize);
 int SNPTestColorPickerSamplingSRGBAndPerformance(char *errBuf, size_t errBufSize);
 int SNPTestColorPickerChromaticStyle(char *errBuf, size_t errBufSize);
 int SNPTestColorPickerSelectionInteractions(char *errBuf, size_t errBufSize);
+bool SNPTestViewerFileDrag(const char *path, const void *bytes, size_t count);
+int SNPTestPinGeometry(void);
 void SNPTestPreviewFrame(double areaX, double areaY, double areaW, double areaH,
                          int width, int height, SNPPreviewPosition position,
                          double *outX, double *outY, double *outW, double *outH);
 #endif
+
+int SNPSetPinShortcut(unsigned key, unsigned modifiers);
+bool SNPHasHiddenPins(void);
+void SNPInterruptPinGestures(void);
+void SNPRefitPins(void);
+void SNPAttachPin(uintptr_t handle, unsigned display, SNPPreviewPosition corner, int sourceY,
+                  uintptr_t sourceWindow, int imageWidth, int imageHeight, int stageHeight);
+void SNPClosePin(uintptr_t handle);
+void SNPDetachPin(uintptr_t handle);
+void SNPReturnPin(uintptr_t handle, unsigned display, SNPPreviewPosition corner);
+void SNPSetPinVisible(uintptr_t handle, bool visible, bool immediate);
+void SNPResetPin(uintptr_t handle);
+void *SNPPinPixels(const void *bytes, size_t length, int maxPixelSize, int *width, int *height);

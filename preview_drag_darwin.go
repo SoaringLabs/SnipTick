@@ -2,6 +2,9 @@
 
 package main
 
+// #include <stdbool.h>
+import "C"
+
 import (
 	"log"
 	"net/url"
@@ -24,15 +27,47 @@ type screenshotDrag struct {
 }
 
 func (a *snipTick) enableThumbnailDrag(thumbnail ui.Element, item *previewItem) {
+	a.enableImageDrag(thumbnail, func() *previewItem { return item })
+}
+
+// Resolve the original only after the drag threshold, never while laying out the grid.
+func (a *snipTick) recentDragItem(r *recentCaptureItem) *previewItem {
+	if r == nil || r.deleting || a.prefs.DisableImageFileDrag {
+		return nil
+	}
+	data := r.pendingPNG
+	if len(data) == 0 && a.recent.store != nil {
+		var err error
+		data, err = a.recent.store.ReadPNG(r.record)
+		if err != nil {
+			log.Printf("read original for drag: %v", err)
+			return nil
+		}
+	}
+	if len(data) == 0 {
+		return nil
+	}
+	// This transient source has no preview countdown.
+	return &previewItem{created: r.record.CapturedAt, png: data, pinned: true, pausedAt: time.Now()}
+}
+
+func (a *snipTick) enableImageDrag(thumbnail ui.Element, source func() *previewItem) {
+	if a.prefs.DisableImageFileDrag {
+		return
+	}
 	s := &a.previews
 	drag := &screenshotDrag{}
-	started := false
+	var item *previewItem
 	thumbnail.DragDataFrom(func() transfer.Data {
-		now := time.Now()
-		if !s.beginScreenshotDrag(a, item, now) {
+		if a.prefs.DisableImageFileDrag {
 			return transfer.Data{}
 		}
-		started = true
+		original := source()
+		now := time.Now()
+		if original == nil || !s.beginScreenshotDrag(a, original, now) {
+			return transfer.Data{}
+		}
+		item = original
 		root, err := screenshotDragCacheDirectory()
 		if err != nil {
 			log.Printf("prepare screenshot drag file: %v", err)
@@ -40,7 +75,7 @@ func (a *snipTick) enableThumbnailDrag(thumbnail ui.Element, item *previewItem) 
 		return drag.data(item, root)
 	}, transfer.DragOptions{Done: func(result transfer.Result) {
 		drag.finish(result)
-		if !started || s.exporting != item {
+		if item == nil || s.exporting != item {
 			return
 		}
 		s.exporting = nil
@@ -48,18 +83,17 @@ func (a *snipTick) enableThumbnailDrag(thumbnail ui.Element, item *previewItem) 
 			now := time.Now()
 			s.updateCountdown(item, now, false)
 			s.schedule(a, now)
-			if a.preview != nil {
-				a.preview.Invalidate()
-			}
+			a.invalidateScreenshotWindows()
 		}
 	}})
 }
 
 func (s *previewStack) beginScreenshotDrag(a *snipTick, item *previewItem, now time.Time) bool {
-	if !s.canUseScreenshot(a, item) || (item.pausedAt.IsZero() && !now.Before(item.expiresAt())) {
+	if a.prefs.DisableImageFileDrag || !s.canUseScreenshot(a, item) || (item.pausedAt.IsZero() && !now.Before(item.expiresAt())) {
 		return false
 	}
 	s.exporting = item
+	a.invalidateScreenshotWindows()
 	s.updateCountdown(item, now, false)
 	s.schedule(a, now)
 	return true
@@ -125,7 +159,7 @@ func writeTemporaryScreenshot(root, prefix string, item *previewItem) (string, e
 	if err != nil {
 		return "", err
 	}
-	path := filepath.Join(directory, screenshotFilename(item.created))
+	path := filepath.Join(directory, screenshotFilename(item.exportTime()))
 	if err := writeScreenshotPNG(path, item.png); err != nil {
 		removeTemporaryScreenshot(directory)
 		return "", err
@@ -159,5 +193,67 @@ func pruneTemporaryScreenshots(root, prefix string, retention time.Duration) {
 func removeTemporaryScreenshot(directory string) {
 	if err := os.RemoveAll(directory); err != nil {
 		log.Printf("remove temporary screenshot: %v", err)
+	}
+}
+
+//export SNPImageDragEnabled
+func SNPImageDragEnabled() C.bool { return C.bool(!app.prefs.DisableImageFileDrag) }
+
+// The native viewers use the same short-lived export directory as MyGo.
+// Keep the drag alive even if the panel resigns key during the drop.
+var viewerDrag *screenshotDrag
+
+//export SNPBeginViewerDrag
+func SNPBeginViewerDrag(recent C.int) *C.char {
+	s := &app.previews
+	if app.quitting || app.capturing || app.prefs.DisableImageFileDrag || s.exporting != nil {
+		return nil
+	}
+	item := s.viewing
+	if recent != 0 {
+		r := &app.recent
+		idx := r.indexByID(r.viewingID)
+		if idx < 0 {
+			return nil
+		}
+		item = app.recentDragItem(r.items[idx])
+	}
+	if item == nil || len(item.png) == 0 {
+		return nil
+	}
+	root, err := screenshotDragCacheDirectory()
+	if err != nil {
+		return nil
+	}
+	path, err := writeTemporaryScreenshot(root, screenshotDragDirectoryPrefix, item)
+	if err != nil {
+		log.Printf("stage viewer drag: %v", err)
+		return nil
+	}
+	viewerDrag = &screenshotDrag{directory: filepath.Dir(path)}
+	s.exporting = item
+	app.invalidateScreenshotWindows()
+	return C.CString(path)
+}
+
+//export SNPFinishViewerDrag
+func SNPFinishViewerDrag(copied C.int) {
+	if viewerDrag == nil {
+		return
+	}
+	result := transfer.Result{}
+	if copied != 0 {
+		result.Operation = transfer.Copy
+	}
+	viewerDrag.finish(result)
+	viewerDrag = nil
+	s := &app.previews
+	item := s.exporting
+	s.exporting = nil
+	app.invalidateScreenshotWindows()
+	if !app.quitting && item != nil {
+		now := time.Now()
+		s.updateCountdown(item, now, false)
+		s.schedule(&app, now)
 	}
 }

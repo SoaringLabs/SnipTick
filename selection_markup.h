@@ -120,6 +120,7 @@ CGRect SNPMarkupComputeFontPickerFrame(CGRect screenBounds,
 typedef NS_ENUM(NSInteger, SNPMarkupAction) {
     SNPMarkupActionCancel,
     SNPMarkupActionCopyImage,
+    SNPMarkupActionPinImage,
     SNPMarkupActionRecognizeText,
     SNPMarkupActionScroll,
 };

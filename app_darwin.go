@@ -51,6 +51,7 @@ type snipTick struct {
 	quitting           bool
 	status             string
 	shortcutError      string
+	pins               pinManager
 	previews           previewStack
 	recent             recentCapturesController
 	language           string
@@ -160,8 +161,10 @@ func (a *snipTick) ready() {
 	a.captureItem = &mygo.MenuItem{Label: localized("Screenshot"), Click: func(*mygo.MenuItem, *mygo.Window) {
 		a.settings.Update(func() { a.beginCapture(false, C.SNPSelectionModeAutomatic) })
 	}}
+	a.initPinMenu()
 	menu := mygo.NewMenu([]*mygo.MenuItem{
 		a.captureItem,
+		a.pins.visibility, a.pins.closeAll,
 		{Label: localized("Recent Captures"), Click: func(*mygo.MenuItem, *mygo.Window) {
 			a.settings.Update(func() { a.openSettingsPage(settingsRecent) })
 		}},
@@ -182,6 +185,9 @@ func (a *snipTick) ready() {
 	}
 
 	a.installShortcut(a.prefs.Shortcut)
+	if a.prefs.PinShortcut.valid() {
+		a.installPinShortcut(a.prefs.PinShortcut)
+	}
 	if pending := a.prefs.PendingShortcut; pending != nil {
 		a.setShortcut(*pending)
 	}
@@ -195,6 +201,7 @@ func (a *snipTick) ready() {
 		cancelAllRedactionScans()
 		a.cancelRedactionAIPreparation()
 		a.previews.stopTimer()
+		a.shutdownPins()
 		a.shutdownRecentCaptures()
 	})
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) { a.tray.Destroy() })
@@ -269,6 +276,8 @@ func (a *snipTick) beginCapture(fromShortcut bool, mode C.SNPSelectionMode) {
 	cancelAllRedactionScans()
 	a.prepareRedactionAI()
 	a.capturing = true
+	a.pins.direct = false
+	a.capturePins(true)
 	a.recent.stopOCRTimer()
 	C.SNPHideLargePreview()
 	if len(a.previews.items) > 0 {
@@ -322,6 +331,7 @@ const (
 	recordingNone recordingTarget = iota
 	recordingScreenshot
 	recordingColor
+	recordingPins
 )
 
 func (a *snipTick) setColorCopyKey(key string) {
@@ -340,7 +350,7 @@ func (a *snipTick) beginRecording(target recordingTarget) {
 		a.shortcutError = ""
 	}
 	a.status = ""
-	C.SNPRecordShortcut(C.uintptr_t(a.settings.NativeHandle()), C.bool(target == recordingColor))
+	C.SNPRecordShortcut(C.uintptr_t(a.settings.NativeHandle()), C.bool(target == recordingColor), C.bool(target == recordingPins))
 	a.settings.Invalidate()
 }
 
@@ -353,6 +363,7 @@ func (a *snipTick) stopRecording() {
 }
 
 func (a *snipTick) result(png, thumbPixels []byte, thumbW, thumbH, width, height int, display uint, clipboard clipboardResult, message string) {
+	direct := a.pins.direct
 	a.finishCapture()
 	if message != "" {
 		log.Print("capture: ", message)
@@ -362,10 +373,14 @@ func (a *snipTick) result(png, thumbPixels []byte, thumbW, thumbH, width, height
 		return
 	}
 
-	if a.prefs.CaptureSound {
+	if a.prefs.CaptureSound && !direct {
 		C.SNPPlayCaptureSound()
 	}
 	shared := a.recordRecentCapture(png, thumbPixels, thumbW, thumbH, width, height)
+	if direct && len(png) > 0 {
+		a.pinCapture(png, thumbPixels, thumbW, thumbH, width, height, display, clipboard, shared)
+		return
+	}
 	a.previews.add(a, png, thumbPixels, thumbW, thumbH, width, height, display, clipboard, shared)
 }
 
@@ -409,6 +424,10 @@ func SNPShortcutRecorded(key, modifiers C.uint, doubleTap C.bool, label *C.char)
 	} else if !next.DoubleTap {
 		next.Label = app.prefs.Shortcut.Label
 	}
+	if target == recordingPins {
+		app.setPinShortcut(next)
+		return
+	}
 	app.setShortcut(next)
 }
 
@@ -419,7 +438,7 @@ func SNPShortcutRecordCancelled() {
 
 //export SNPShortcutRecordingChanged
 func SNPShortcutRecordingChanged(held, pending C.uint) {
-	if app.recording != recordingScreenshot {
+	if app.recording != recordingScreenshot && app.recording != recordingPins {
 		return
 	}
 	app.recordingFeedback = shortcutRecordingFeedback{

@@ -261,6 +261,23 @@ func (a *snipTick) screenshotSettingsView(c *ui.Context) {
 			}
 		})
 		ui.Divider(c).Background(settingsHairline(c))
+		a.shortcutSettingsRow(c, recordingPins)
+		ui.Divider(c).Background(settingsHairline(c))
+		settingsRow(c, localized("Hide Pins During Capture"), func(label string) {
+			if dsSwitch(c, &a.prefs.HidePinsDuringCapture).Label(label).Changed() {
+				a.savePreferences()
+			}
+		})
+		ui.Divider(c).Background(settingsHairline(c))
+		settingsRow(c, localized("Allow Dragging Images as Files"), func(label string) {
+			enabled := !a.prefs.DisableImageFileDrag
+			if dsSwitch(c, &enabled).Label(label).Changed() {
+				a.prefs.DisableImageFileDrag = !enabled
+				a.savePreferences()
+				a.invalidateScreenshotWindows()
+			}
+		})
+		ui.Divider(c).Background(settingsHairline(c))
 		a.screenshotSaveFolderSettingsRow(c)
 		ui.Divider(c).Background(settingsHairline(c))
 		settingsRow(c, localized("Default Save Format"), func(label string) {
@@ -388,6 +405,13 @@ func (a *snipTick) shortcutSettingsRow(c *ui.Context, target recordingTarget) {
 		selected := a.prefs.selectedShortcut()
 		title, label, value := localized("Screenshot Shortcut"), localized("Record Screenshot Shortcut"), selected.displayLabel()
 		atDefault := a.registered && selected == defaultScreenshotShortcut()
+		if target == recordingPins {
+			title, label, value = localized("Show or Hide Pins"), localized("Record Pin Shortcut"), localized("Not Set")
+			atDefault = !a.prefs.PinShortcut.valid()
+			if !atDefault {
+				value = a.prefs.PinShortcut.displayLabel()
+			}
+		}
 		if target == recordingColor {
 			title, label, value = localized("Copy Color Value"), localized("Record Color Copy Key"), a.prefs.ColorCopyKey
 			atDefault = value == defaultColorCopyKey
@@ -415,6 +439,8 @@ func (a *snipTick) shortcutSettingsRow(c *ui.Context, target recordingTarget) {
 				a.stopRecording()
 				if target == recordingColor {
 					a.setColorCopyKey(defaultColorCopyKey)
+				} else if target == recordingPins {
+					a.setPinShortcut(shortcut{})
 				} else {
 					a.setShortcut(defaultScreenshotShortcut())
 				}
@@ -422,8 +448,15 @@ func (a *snipTick) shortcutSettingsRow(c *ui.Context, target recordingTarget) {
 				ui.Icon(c, iconResetShortcut).Size(13, 13).TextColor(p.textPrimary)
 			})
 		})
-		if target == recordingScreenshot && a.shortcutError != "" {
-			ui.Text(c, a.shortcutError).Padding(0, 0, 8).FontSize(dsTypeCaption).TextColor(p.danger).Wrap()
+		var feedback string
+		switch target {
+		case recordingScreenshot:
+			feedback = a.shortcutError
+		case recordingPins:
+			feedback = a.pins.shortcutError
+		}
+		if feedback != "" {
+			ui.Text(c, feedback).Padding(0, 0, 8).FontSize(dsTypeCaption).TextColor(p.danger).Wrap()
 		}
 	})
 }
@@ -483,7 +516,9 @@ func (a *snipTick) shortcutRecorderPopover(c *ui.Context, button ui.Element, tar
 		}
 		ui.Row(c).Gap(6).Children(func() {
 			shortcutExample(c, localized("Key Combination"), chord, "+", key, feedback.held != 0 && feedback.pending == 0)
-			shortcutExample(c, localized("Double-Tap Modifier"), tap, "→", tap, feedback.pending != 0)
+			if target != recordingPins {
+				shortcutExample(c, localized("Double-Tap Modifier"), tap, "→", tap, feedback.pending != 0)
+			}
 		})
 		ui.Row(c).Padding(2, 2, 0).Gap(7).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, localized("Modifiers")).Grow(1).FontSize(10.5).TextColor(p.textTertiary)
