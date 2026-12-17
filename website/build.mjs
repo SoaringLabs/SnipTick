@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { homeCopy } from './home-copy.mjs';
+import { privacyCopy } from './privacy-copy.mjs';
 import { locales } from './copy.mjs';
 
 const site = 'https://sniptick.soaring-labs.com';
@@ -11,7 +12,7 @@ const releaseUrl = repository + '/releases/latest';
 const homebrewCommand = 'brew install --cask soaringlabs/tap/sniptick';
 const file = (path) => new URL(path, import.meta.url);
 const read = (path) => readFile(file(path), 'utf8');
-const [layout, home, guide] = await Promise.all(['layout.html', 'page.html', 'guide.html'].map(read));
+const [layout, home, guide, privacy] = await Promise.all(['layout.html', 'page.html', 'guide.html', 'privacy.html'].map(read));
 const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' };
 const escapeHtml = (value) => value.replace(/[&<>"]/g, (character) => entities[character]);
 const scriptJson = (value) => JSON.stringify(value).replaceAll('<', '\\u003c');
@@ -58,6 +59,14 @@ function renderScrollInstructions(locale) {
         </figure>`;
 }
 
+function renderPolicySections(sections) {
+  return sections.map(([title, ...paragraphs]) => `
+      <section class="guide-section">
+        <h2>${escapeHtml(title)}</h2>
+        ${paragraphs.map((text) => `<p>${escapeHtml(text)}</p>`).join('\n        ')}
+      </section>`).join('\n');
+}
+
 const routeGroups = [
   { template: home, isHome: true, pages: locales.map((locale) => ({ locale, path: locale.path, copy: locale })) },
   {
@@ -67,6 +76,15 @@ const routeGroups = [
       locale,
       path: locale.path + 'guide/',
       copy: locale.guide,
+    })),
+  },
+  {
+    template: privacy,
+    isHome: false,
+    pages: locales.filter(({ lang }) => privacyCopy[lang]).map((locale) => ({
+      locale,
+      path: locale.path + 'privacy/',
+      copy: privacyCopy[locale.lang],
     })),
   },
 ];
@@ -157,6 +175,7 @@ const [stylesheetPath, demoPath, pinsPath, headerPath] = await Promise.all([
 ]);
 
 for (const { template, isHome, pages } of routeGroups) {
+  const isPolicy = template === privacy;
   const alternates = [...pages.map(({ locale, path }) => [locale.hreflang, path]), ['x-default', pages[0].path]];
   const alternateLinks = alternates.map(([lang, path]) => (
     `<link rel="alternate" hreflang="${lang}" href="${site}${path}">`
@@ -165,6 +184,10 @@ for (const { template, isHome, pages } of routeGroups) {
   for (const page of pages) {
     const { locale, path, copy } = page;
     const canonical = site + path;
+    const privacyLang = privacyCopy[locale.lang] ? locale.lang : 'en';
+    const contentMarkup = {};
+    if (isPolicy) contentMarkup.policySections = renderPolicySections(copy.sections);
+    if (template === guide) contentMarkup.scrollInstructions = renderScrollInstructions(locale);
     const values = {
       ...locale.demo,
       ...locale,
@@ -179,6 +202,9 @@ for (const { template, isHome, pages } of routeGroups) {
       homePath: locale.path,
       scrollHeading: locale.guide.scrollHeading ?? locale.demo.scrollLabel,
       saveGuide: locale.guide.saveHeading,
+      privacyPath: privacyLang === 'en' ? '/privacy/' : locale.path + 'privacy/',
+      privacyLang,
+      privacyLabel: privacyCopy[privacyLang].heading,
       guidePath: locale.path + 'guide/',
       guidePinsImage: locale.lang === 'zh-CN' ? '/assets/guide-pins-zh-CN.png' : '/assets/guide-pins.png',
       shareUrl: site + '/assets/share-' + locale.shareImage + '.jpg',
@@ -201,11 +227,10 @@ for (const { template, isHome, pages } of routeGroups) {
       languageOptions,
       ogAlternates,
       structuredData: structuredData(page, canonical, isHome),
-      content: render(template, values, isHome ? {} : {
-        scrollInstructions: renderScrollInstructions(locale),
-      }),
-      guideCurrent: isHome ? '' : ' aria-current="page"',
-      analyticsScript,
+      content: render(template, values, contentMarkup),
+      privacyCurrent: isPolicy ? ' aria-current="page"' : '',
+      guideCurrent: isHome || isPolicy ? '' : ' aria-current="page"',
+      analyticsScript: isPolicy ? '' : analyticsScript,
       pageScripts: isHome
         ? `<script id="demo-copy" type="application/json">${scriptJson({
           ...locale.demo,

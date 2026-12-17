@@ -96,10 +96,30 @@ test('every published page has a canonical URL and reciprocal alternatives for t
   assert.equal(descriptions.size, routes.length);
 });
 
-test('sitemap lists all twenty canonical pages and robots.txt points to it', async () => {
+const policies = ['/privacy/', '/zh-CN/privacy/'];
+
+test('every footer leads to a static privacy policy with matching language links', async () => {
+  for (const { path, lang } of routes) {
+    const target = lang === 'zh-CN' ? policies[1] : policies[0];
+    assert.ok((await htmlFor(path)).includes(`href="${target}">`), path);
+  }
+  for (const path of policies) {
+    const html = await htmlFor(path);
+    assert.ok(html.includes(`<link rel="canonical" href="${site}${path}">`));
+    assert.ok(html.includes(`href="${path}" aria-current="page">`));
+    assert.match(html, /href="mailto:support@soaring-labs.com"/);
+    assert.match(html, /PostHog/);
+    assert.match(html, /AI Redaction|AI 打码/);
+    assert.doesNotMatch(html, /analytics\.js|demo-copy|\[\[\w+\]\]/);
+    assert.deepEqual([...html.matchAll(/<link rel="alternate" hreflang="([^"]+)" href="([^"]+)">/g)]
+      .map(([, lang, url]) => [lang, url]), [['en', site + policies[0]], ['zh-Hans', site + policies[1]], ['x-default', site + policies[0]]]);
+  }
+});
+
+test('sitemap lists all canonical pages and robots.txt points to it', async () => {
   const sitemap = await readFile(join(output, 'sitemap.xml'), 'utf8');
   const robots = await readFile(join(output, 'robots.txt'), 'utf8');
-  assert.deepEqual([...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map(([, url]) => url).sort(), routes.map(({ path }) => site + path).sort());
+  assert.deepEqual([...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map(([, url]) => url).sort(), [...routes.map(({ path }) => site + path), ...policies.map((path) => site + path)].sort());
   assert.equal(robots, `User-agent: *\nAllow: /\nSitemap: ${site}/sitemap.xml\n`);
 });
 
@@ -724,6 +744,9 @@ test('PostHog tracks pageviews and download activations on every locale when con
   await runBuild(directory, { POSTHOG_PROJECT_TOKEN: token, POSTHOG_HOST: host, VERCEL_ENV: 'production' });
   const dist = join(directory, 'dist');
   const script = await readFile(join(dist, 'analytics.js'), 'utf8');
+  for (const path of policies) {
+    assert.doesNotMatch(await readFile(join(dist, path, 'index.html'), 'utf8'), /analytics\.js|data-project-token/);
+  }
 
   for (const route of routes) {
     const pageUrl = site + route.path;
