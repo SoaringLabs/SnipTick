@@ -1253,7 +1253,8 @@ button.recent-btn:hover { border-color: var(--ink); background: var(--surface-al
   padding: clamp(28px, 6vw, 64px) clamp(20px, 6vw, 64px);
   border-bottom: 1px solid var(--rule);
 }
-.guide-header, .guide-section { max-width: 720px; margin-inline: auto; }
+.policy-contact { margin-top: 18px; overflow-wrap: anywhere; }
+.guide-header, .guide-section, .policy-contact { max-width: 720px; margin-inline: auto; }
 .guide .guide-header h1 {
   font-size: clamp(28px, 5vw, 48px);
   line-height: 1.12;
