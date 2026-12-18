@@ -8,7 +8,10 @@ package main
 */
 import "C"
 
-import "github.com/egoist/mygo/ui"
+import (
+	"github.com/SoaringLabs/movo/kubai"
+	"github.com/egoist/mygo/ui"
+)
 
 func (a *snipTick) refreshLoginItem() {
 	a.loginItemStatus = int(C.SNPLoginItemStatus())
@@ -18,7 +21,7 @@ func (a *snipTick) refreshLoginItem() {
 
 func (a *snipTick) loginItemView(c *ui.Context) {
 	t := c.Theme()
-	settingsRow(c, localized("Launch at Login"), func(label string) {
+	settingsRow(c, localized("Launch at Login"), kubai.Accent("#F46145").Rocket, func(label string) {
 		if dsSwitch(c, &a.loginItemEnabled).Label(label).Disabled(a.loginItemStatus == C.SNPLoginNotInstalled).Changed() {
 			var enabled C.int
 			if a.loginItemEnabled {

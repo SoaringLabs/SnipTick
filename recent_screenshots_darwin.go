@@ -22,6 +22,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/kubai087/kubai-icons/packages/mygo/line"
 )
 
 const (
@@ -1961,7 +1962,7 @@ func recentMatchRibbon(c *ui.Context, p dsPalette, snippet recentSnippet, width 
 	})
 }
 
-func recentFooterButton(c *ui.Context, p dsPalette, icon *ui.SVG, label, tip string, compact, disabled bool, copiedAt time.Time) ui.Element {
+func recentFooterButton(c *ui.Context, p dsPalette, icon *line.Icon, label, tip string, compact, disabled bool, copiedAt time.Time) ui.Element {
 	btn := dsGhostButton(c, 26, 9).Label(label).Tooltip(tip).Disabled(disabled).Row().Gap(5).AlignItems(ui.Center)
 	if compact {
 		btn.Width(28).Padding(0)
@@ -1972,7 +1973,7 @@ func recentFooterButton(c *ui.Context, p dsPalette, icon *ui.SVG, label, tip str
 			check := ui.Icon(c, iconCheck).Size(13, 13).TextColor(p.success).AccessHidden(true)
 			dsCopyCheck(c, check, copiedAt, p.success)
 		} else {
-			glyph := ui.Icon(c, icon).Size(13, 13).TextColor(p.textPrimary).AccessHidden(true)
+			glyph := drawActionIcon(c, btn, icon, 13, p.textPrimary)
 			dsPressedIcon(btn, glyph)
 		}
 		if !compact {
@@ -2039,15 +2040,15 @@ func (a *snipTick) recentSelectionFooter(c *ui.Context, p dsPalette, item *recen
 		}
 		ui.Row(c).Shrink(0).Height(26).Radius(6).Clip().AlignItems(ui.Center).
 			Background(p.surfaceControl).Border(1, p.borderControl).Shadow(0, 1, 2, 0, p.shadowContact).Children(func() {
-			if recentFooterButton(c.Key("preview"), p, iconRecentExpand, localized("Preview"), localized("Open Large Screenshot Preview")+" (Space)", compact, busy || r.loadingPreviewID != "", time.Time{}).Clicked() {
+			if recentFooterButton(c.Key("preview"), p, line.Maximize(), localized("Preview"), localized("Open Large Screenshot Preview")+" (Space)", compact, busy || r.loadingPreviewID != "", time.Time{}).Clicked() {
 				a.openRecentLargePreview(item)
 			}
 			ui.Box(c).Width(1).Height(16).Shrink(0).Background(p.borderControl)
-			if recentFooterButton(c.Key("copy"), p, iconCopy, localized("Copy"), localized("Copy Image")+" (⌘C)", compact, busy || r.copyingID != "", copiedAt).Clicked() {
+			if recentFooterButton(c.Key("copy"), p, line.Copy(), localized("Copy"), localized("Copy Image")+" (⌘C)", compact, busy || r.copyingID != "", copiedAt).Clicked() {
 				a.copyRecentCapture(item, c.Now())
 			}
 			ui.Box(c).Width(1).Height(16).Shrink(0).Background(p.borderControl)
-			if recentFooterButton(c.Key("save"), p, iconSave, localized("Save"), localized("Save Screenshot")+" (⌘S)", compact, busy || r.savingID != "", time.Time{}).Clicked() {
+			if recentFooterButton(c.Key("save"), p, line.Download(), localized("Save"), localized("Save Screenshot")+" (⌘S)", compact, busy || r.savingID != "", time.Time{}).Clicked() {
 				a.saveRecentCapture(item, c.Now())
 			}
 		})

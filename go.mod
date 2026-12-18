@@ -3,7 +3,9 @@ module sniptick
 go 1.27.3
 
 require (
+	github.com/SoaringLabs/movo v0.2.2
 	github.com/egoist/mygo v0.11.1
+	github.com/kubai087/kubai-icons/packages/mygo v0.28.1
 	github.com/mayahiro/go-webp v0.4.0
 	golang.org/x/image v0.46.0
 )
