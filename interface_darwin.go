@@ -13,6 +13,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/SoaringLabs/movo/kubai"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
@@ -59,27 +60,15 @@ const (
 	settingsGeneral
 )
 
-var (
-	iconSettingsGeneral = ui.MustParseSVG([]byte(
-		`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg"><path d="M6.75 2h2.5l.45 1.8.92.53 1.79-.52 1.25 2.17-1.35 1.28v1.48l1.35 1.28-1.25 2.17-1.79-.52-.92.53-.45 1.8h-2.5l-.45-1.8-.92-.53-1.79.52-1.25-2.17 1.35-1.28V7.26L2.34 5.98l1.25-2.17 1.79.52.92-.53L6.75 2Z"/><circle cx="8" cy="8" r="2"/></svg>`,
-	))
-	iconSettingsScreenshot = ui.MustParseSVG([]byte(
-		`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg"><path d="M5.5 2.5h-3v3m8-3h3v3m0 5v3h-3m-8-3v3h3"/><circle cx="8" cy="8" r="1.7"/></svg>`,
-	))
-	iconSettingsAI = ui.MustParseSVG([]byte(
-		`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg"><path d="M9 2.2l1.3 3.5L13.8 7l-3.5 1.3L9 11.8 7.7 8.3 4.2 7l3.5-1.3L9 2.2ZM3.7 9.8v4.4m-2.2-2.2h4.4"/></svg>`,
-	))
-)
-
 var settingsSections = [...]struct {
 	page  settingsPage
 	label string
-	icon  *ui.SVG
+	icon  settingsIcon
 }{
-	{settingsRecent, "Recents", iconRecentClock},
-	{settingsGeneral, "General", iconSettingsGeneral},
-	{settingsScreenshot, "Screenshot", iconSettingsScreenshot},
-	{settingsAI, "AI", iconSettingsAI},
+	{settingsRecent, "Recents", kubai.Accent("#3987F7").History},
+	{settingsGeneral, "General", kubai.Accent("#78859A").Settings},
+	{settingsScreenshot, "Screenshot", kubai.Accent("#8654EC").Camera},
+	{settingsAI, "AI", kubai.Accent("#FF942E").Sparkles},
 }
 
 func settingsWindowHeight() int {
@@ -185,8 +174,9 @@ func (a *snipTick) settingsBody(c *ui.Context) {
 							})
 						}
 					}
-					ui.Icon(c, section.icon).Size(13, 13).Shrink(0).TextColor(fg).AccessHidden(true)
-					ui.Text(c, label).Grow(1).MinWidth(0).FontSize(dsTypeLabel).FontWeight(weight).TextColor(fg).Wrap()
+					drawSettingsIcon(c, tab, section.label, section.icon, 16, 21)
+					// Add to the 4pt row gap only before the label, preserving badge spacing.
+					ui.Text(c, label).MarginStart(3).Grow(1).MinWidth(0).FontSize(dsTypeLabel).FontWeight(weight).TextColor(fg).Wrap()
 					if section.page == settingsRecent && len(a.recent.items) > 0 {
 						badgeBg, badgeFg := p.surfaceMeta, p.textSecondary
 						if selected {
@@ -254,7 +244,7 @@ func (a *snipTick) screenshotSettingsView(c *ui.Context) {
 		ui.Divider(c).Background(settingsHairline(c))
 		a.shortcutSettingsRow(c, recordingColor)
 		ui.Divider(c).Background(settingsHairline(c))
-		settingsRow(c, localized("Capture Sound"), func(label string) {
+		settingsRow(c, localized("Capture Sound"), kubai.Accent("#F46D36").Volume, func(label string) {
 			if dsSwitch(c, &a.prefs.CaptureSound).Label(label).Changed() {
 				a.status = ""
 				a.savePreferences()
@@ -263,14 +253,14 @@ func (a *snipTick) screenshotSettingsView(c *ui.Context) {
 		ui.Divider(c).Background(settingsHairline(c))
 		a.shortcutSettingsRow(c, recordingPins)
 		ui.Divider(c).Background(settingsHairline(c))
-		settingsRow(c, localized("Hide Pins During Capture"), func(label string) {
+		settingsRow(c, localized("Hide Pins During Capture"), kubai.Accent("#78859A").EyeOff, func(label string) {
 			dsLinkButton(c, localized("About pins ↗"), localized("About pins ↗")).OnClick(func() { a.openWebsite("guide/#pins") })
 			if dsSwitch(c, &a.prefs.HidePinsDuringCapture).Label(label).Changed() {
 				a.savePreferences()
 			}
 		})
 		ui.Divider(c).Background(settingsHairline(c))
-		settingsRow(c, localized("Allow Dragging Images as Files"), func(label string) {
+		settingsRow(c, localized("Allow Dragging Images as Files"), kubai.Accent("#20A997").Hand, func(label string) {
 			enabled := !a.prefs.DisableImageFileDrag
 			if dsSwitch(c, &enabled).Label(label).Changed() {
 				a.prefs.DisableImageFileDrag = !enabled
@@ -281,7 +271,7 @@ func (a *snipTick) screenshotSettingsView(c *ui.Context) {
 		ui.Divider(c).Background(settingsHairline(c))
 		a.screenshotSaveFolderSettingsRow(c)
 		ui.Divider(c).Background(settingsHairline(c))
-		settingsRow(c, localized("Default Save Format"), func(label string) {
+		settingsRow(c, localized("Default Save Format"), kubai.Accent("#4A8AEC").FileImage, func(label string) {
 			formats := []string{screenshotFormatPNG, screenshotFormatJPEG, screenshotFormatTIFF, screenshotFormatWebP}
 			if dsSelect(c, &a.prefs.ScreenshotSaveFormat, formats, label).Width(previewPositionPickerWidth).Changed() {
 				a.status = ""
@@ -299,7 +289,7 @@ func (a *snipTick) screenshotSettingsView(c *ui.Context) {
 func (a *snipTick) aiRedactionSettingsRow(c *ui.Context) {
 	p := snipTickPalette(c)
 	ui.Column(c).Children(func() {
-		settingsRow(c, localized("AI Redaction"), func(label string) {
+		settingsRow(c, localized("AI Redaction"), kubai.Accent("#26B769").ShieldCheck, func(label string) {
 			dsLinkButton(c, localized("About redaction ↗"), localized("About redaction ↗")).OnClick(func() { a.openWebsite("guide/#redact") })
 			if dsSwitch(c, &a.prefs.AIRedaction).Label(label).Changed() {
 				a.status = ""
@@ -322,12 +312,12 @@ func (a *snipTick) aiRedactionSettingsRow(c *ui.Context) {
 func (a *snipTick) screenshotSaveFolderSettingsRow(c *ui.Context) {
 	p := snipTickPalette(c)
 	folder := a.prefs.ScreenshotSaveFolder
-	settingsRow(c, localized("Default Save Folder"), func(string) {
+	settingsRow(c, localized("Default Save Folder"), kubai.Accent("#ECA322").Folder, func(string) {
 		if folder != "" {
 			width, _ := c.Size()
 			// Reserve space for the label and row gap before truncating the folder name.
-			available := width - settingsSidebarWidth - 2*(settingsContentInset+settingsCardInset(c)) - 136
-			dsActionMenu(c, filepath.Base(folder), folder, iconSaveFolder, a.choosingSaveFolder, min(192, max(previewPositionPickerWidth, available)),
+			available := width - settingsSidebarWidth - 2*(settingsContentInset+settingsCardInset(c)) - 164
+			dsActionMenu(c, filepath.Base(folder), folder, iconSaveFolder, a.choosingSaveFolder, min(192, max(110, available)),
 				dsMenuAction{label: localized("Change Folder…"), run: a.chooseScreenshotSaveFolder},
 				dsMenuAction{label: localized("Reset to Default"), run: func() { a.setScreenshotSaveFolder("") }, separatorBefore: true},
 			)
@@ -352,7 +342,7 @@ func (a *snipTick) generalSettingsView(c *ui.Context) {
 		a.languageSettingsRow(c)
 		ui.Divider(c).Background(settingsHairline(c))
 		if isDevelopmentBuild() {
-			settingsRow(c, localized("Launch at Login"), func(label string) {
+			settingsRow(c, localized("Launch at Login"), kubai.Accent("#F46145").Rocket, func(label string) {
 				enabled := false
 				dsSwitch(c, &enabled).Label(label).Disabled(true).
 					Tooltip(localized("SnipTick Dev doesn’t launch at login."))
@@ -361,7 +351,7 @@ func (a *snipTick) generalSettingsView(c *ui.Context) {
 			a.loginItemView(c)
 		}
 		ui.Divider(c).Background(settingsHairline(c))
-		settingsRow(c, localized("Screen Recording"), func(string) {
+		settingsRow(c, localized("Screen Recording"), kubai.Accent("#6B72EA").Monitor, func(string) {
 			label, tone := localized("Not Authorized"), dsToneWarning
 			if a.permission {
 				label, tone = localized("Allowed"), dsToneSuccess
@@ -393,9 +383,11 @@ func settingsHairline(c *ui.Context) ui.Color {
 	return snipTickPalette(c).hairline
 }
 
-func settingsRow(c *ui.Context, label string, controls func(string)) {
+func settingsRow(c *ui.Context, label string, icon settingsIcon, controls func(string)) {
 	p := snipTickPalette(c)
-	ui.Row(c).MinHeight(settingsRowHeight).Gap(8).AlignItems(ui.Center).Children(func() {
+	row := ui.Row(c).MinHeight(settingsRowHeight).Gap(8).AlignItems(ui.Center)
+	row.Children(func() {
+		drawSettingsIcon(c, row, label, icon, 20, 26)
 		ui.Text(c, label).Grow(1).MinWidth(0).FontSize(dsTypeLabel).FontWeight(500).TextColor(p.textPrimary).Wrap()
 		controls(label)
 	})
@@ -419,7 +411,14 @@ func (a *snipTick) shortcutSettingsRow(c *ui.Context, target recordingTarget) {
 			atDefault = value == defaultColorCopyKey
 		}
 		active := a.recording == target
-		settingsRow(c, title, func(string) {
+		icon := settingsIcon(kubai.Accent("#676FDB").Keyboard)
+		switch target {
+		case recordingPins:
+			icon = kubai.Accent("#F44D59").Pin
+		case recordingColor:
+			icon = kubai.Accent("#E95199").Pipette
+		}
+		settingsRow(c, title, icon, func(string) {
 			button := ui.Button(c, value).MinWidth(96).Height(dsControlHeight).
 				Padding(0, 10).Radius(dsRadiusSM).FontSize(dsTypeControl).FontWeight(500).
 				Shrink(0).Transition(dsColorTransition(dsDurMicro)).
@@ -568,7 +567,7 @@ func shortcutKeycap(c *ui.Context, key string, color ui.Color, active bool) {
 }
 
 func (a *snipTick) languageSettingsRow(c *ui.Context) {
-	settingsRow(c, localized("Language"), func(label string) {
+	settingsRow(c, localized("Language"), kubai.Accent("#248DE8").Languages, func(label string) {
 		choices := settingsLanguageLabels()
 		if dsSelect(c, &a.language, choices[:], label).Changed() {
 			tag := settingsLanguageTags[slices.Index(choices[:], a.language)]

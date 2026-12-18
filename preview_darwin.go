@@ -17,6 +17,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/kubai087/kubai-icons/packages/mygo/line"
 )
 
 const (
@@ -1125,10 +1126,8 @@ func (a *snipTick) previewToolbar(c *ui.Context, item *previewItem, p previewPal
 
 func (a *snipTick) previewPinButton(c *ui.Context, item *previewItem, p previewPalette, hovered bool) {
 	label, tooltip := localized("Pin"), localized("Pin Screenshot Preview")
-	icon := iconPin
 	if item.pinned {
 		label, tooltip = localized("Pinned"), localized("Unpin Screenshot Preview")
-		icon = iconPinFilled
 	}
 	button := previewCornerButton(c).Left(8).
 		Role(ui.RoleToggleButton).Checked(item.pinned).
@@ -1147,7 +1146,7 @@ func (a *snipTick) previewPinButton(c *ui.Context, item *previewItem, p previewP
 		}
 	}
 	button.Background(bg).Border(1, border).Shadow(0, 2, 8, 0, p.overlayShadow).
-		Children(func() { ui.Icon(c, icon).Size(previewCornerIconSize, previewCornerIconSize).TextColor(fg) })
+		Children(func() { drawActionIcon(c, button, line.Pin(), previewCornerIconSize, fg) })
 }
 
 func previewActionButton(c *ui.Context, width float32) ui.Element {
@@ -1193,10 +1192,11 @@ func (a *snipTick) previewCopyButton(c *ui.Context, item *previewItem, p preview
 		Disabled(len(item.png) == 0).
 		OnClick(func() { a.previews.copy(a, item, c.Now()) })
 	bg, fg := previewActionColors(button, p, accent)
-	label, icon := localized("Copy"), iconCopy
+	label := localized("Copy")
+	var feedback *ui.SVG
 	switch {
 	case item.clipboard == clipboardFailed:
-		bg, fg, label, icon = p.dangerBg, p.dangerFg, localized("Retry"), iconAlert
+		bg, fg, label, feedback = p.dangerBg, p.dangerFg, localized("Retry"), iconAlert
 		if item.copyFeedbackManual && !c.Preferences().ReduceMotion &&
 			c.Now().Before(item.copyFeedbackAt.Add(previewCopyFailurePulse)) {
 			pulse := 1 - easeOut(c.Now(), item.copyFeedbackAt, previewCopyFailurePulse)
@@ -1211,16 +1211,21 @@ func (a *snipTick) previewCopyButton(c *ui.Context, item *previewItem, p preview
 			}
 			bg = bg.Mix(successBg, confirmation)
 			if confirmation > 0.5 {
-				label, icon, fg = localized("Copied"), iconCheck, p.btnSuccessText
+				label, feedback, fg = localized("Copied"), iconCheck, p.btnSuccessText
 			}
 		}
 	}
 	button.Label(label).Background(bg).Children(func() {
-		check := ui.Icon(c, icon).Size(12, 12).TextColor(fg)
-		if icon == iconCheck {
-			dsCopyCheck(c, check, item.copyFeedbackAt, fg)
+		if feedback == nil {
+			glyph := drawActionIcon(c, button, line.Copy(), 12, fg)
+			dsPressedIcon(button, glyph)
 		} else {
-			dsPressedIcon(button, check)
+			glyph := ui.Icon(c, feedback).Size(12, 12).TextColor(fg)
+			if feedback == iconCheck {
+				dsCopyCheck(c, glyph, item.copyFeedbackAt, fg)
+			} else {
+				dsPressedIcon(button, glyph)
+			}
 		}
 		ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(fg).SingleLine()
 	})
@@ -1234,20 +1239,25 @@ func (a *snipTick) previewSaveButton(c *ui.Context, item *previewItem, p preview
 		OnClick(func() { a.previews.save(a, item) })
 
 	bg, fg := previewActionColors(button, p, accent)
-	icon, label := iconSave, localized("Save")
+	label := localized("Save")
+	var feedback *ui.SVG
 	remaining := item.saveFeedbackAt.Add(previewSaveFeedback).Sub(c.Now())
 	if remaining > 0 {
 		c.After(remaining)
 		if item.saveFailed {
-			bg, fg, icon, label = p.dangerBg, p.dangerFg, iconAlert, localized("Failed")
+			bg, fg, feedback, label = p.dangerBg, p.dangerFg, iconAlert, localized("Failed")
 			saveLabel = localized("Save Failed")
 		} else {
-			bg, fg, icon, label = p.btnSuccessBg, p.btnSuccessText, iconCheck, localized("Saved")
+			bg, fg, feedback, label = p.btnSuccessBg, p.btnSuccessText, iconCheck, localized("Saved")
 			saveLabel = label
 		}
 	}
 	button.Label(saveLabel).Background(bg).Children(func() {
-		ui.Icon(c, icon).Size(12, 12).TextColor(fg)
+		if feedback == nil {
+			drawActionIcon(c, button, line.Download(), 12, fg)
+		} else {
+			ui.Icon(c, feedback).Size(12, 12).TextColor(fg)
+		}
 		ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(fg).SingleLine()
 	})
 }

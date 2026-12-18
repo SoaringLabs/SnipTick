@@ -833,3 +833,41 @@ func TestPreviewPinWorksInTopLeftCorner(t *testing.T) {
 		t.Fatalf("expected top (newest) card pinned in top-left corner: newer=%v older=%v", newer.pinned, older.pinned)
 	}
 }
+
+func TestPreviewActionIconMotion(t *testing.T) {
+	for _, label := range []string{"Pin", "Pinned", "Copy", "Save Screenshot"} {
+		t.Run(label, func(t *testing.T) {
+			now := time.Now()
+			item := &previewItem{id: 1, created: now.Add(-time.Second), png: []byte{1}, pinned: label == "Pinned"}
+			h := testPreviewHeight(item)
+			a := snipTick{previews: previewStack{items: []*previewItem{item}, height: h}}
+			view := ui.NewTesterWith(a.previewView, previewWidth, h, ui.TesterOptions{Now: now})
+			b, ok := view.Find(localized(label))
+			if !ok {
+				t.Fatal("missing action")
+			}
+			sample := func() []byte {
+				im := view.Image()
+				var result []byte
+				for y := int(b.Y) + 3; y < int(b.Y+b.H)-3; y++ {
+					x := int(b.X) + 3
+					result = append(result, im.Pix[im.PixOffset(x, y):im.PixOffset(x+20, y)]...)
+				}
+				return result
+			}
+			view.Move(b.X+b.W/2, b.Y+b.H/2)
+			// Compare two frames with the same hover background.
+			start := sample()
+			view.Advance(180 * time.Millisecond)
+			if bytes.Equal(start, sample()) {
+				t.Fatal("no icon animation")
+			}
+			view.Advance(600 * time.Millisecond)
+			end := sample()
+			view.Advance(time.Second)
+			if !bytes.Equal(end, sample()) {
+				t.Fatal("animation did not settle")
+			}
+		})
+	}
+}

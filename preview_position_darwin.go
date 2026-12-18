@@ -6,6 +6,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/SoaringLabs/movo/kubai"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -215,7 +216,9 @@ func (a *snipTick) previewPositionSettingsRow(c *ui.Context) {
 	title := localized("Preview Position")
 	cornerLabel := localized(current.labelKey())
 
-	ui.Row(c).Padding(10, 0).Gap(12).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+	row := ui.Row(c).Padding(10, 0).Gap(8).AlignItems(ui.Center).Justify(ui.SpaceBetween)
+	row.Children(func() {
+		drawSettingsIcon(c, row, title, kubai.Accent("#13A7C1").PictureInPicture, 20, 26)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 			ui.Text(c, title).FontSize(dsTypeLabel).FontWeight(500).TextColor(p.textPrimary).Wrap()
 			ui.Text(c, cornerLabel).FontSize(12).TextColor(p.textSecondary).SingleLine()
