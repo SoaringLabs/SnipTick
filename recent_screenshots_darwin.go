@@ -107,6 +107,8 @@ type recentCapturesController struct {
 	loading          bool
 	loadErr          string
 	deleteErr        string
+	confirmingClear  bool
+	confirmClearFn   func(mygo.MessageOptions) bool
 	viewingID        string
 	loadingPreviewID string
 	previewSeq       uint64
@@ -1067,62 +1069,142 @@ func (a *snipTick) deleteRecentCapture(item *recentCaptureItem) {
 		r.viewingID == item.record.ID || r.loadingPreviewID == item.record.ID {
 		return
 	}
-	item.deleting = true
-	r.deleteErr = ""
-	store, record, write := r.store, item.record, item.write
-	id := record.ID
-	deleteFiles := func() (bool, error) {
-		if write != nil {
-			<-write.done
-			record = write.record
-		}
-		if record.PNGPath == "" {
-			return true, nil
-		}
-		if store == nil {
-			return false, fmt.Errorf("recent captures storage unavailable")
-		}
-		return store.Delete(record)
+	a.deleteRecentItems([]*recentCaptureItem{item})
+}
+
+func (a *snipTick) canClearRecent() bool {
+	r := &a.recent
+	return len(r.items) > 0 && !r.confirmingClear && !r.loading && !a.capturing &&
+		r.copyingID == "" && r.savingID == "" && r.viewingID == "" && r.loadingPreviewID == "" &&
+		!slices.ContainsFunc(r.items, func(item *recentCaptureItem) bool { return item.deleting })
+}
+
+func (a *snipTick) confirmClearRecent() {
+	if !a.canClearRecent() {
+		return
 	}
-	finish := func(removed bool, err error) {
-		item.deleting = false
+	r := &a.recent
+	// A capture made while the sheet is open is outside the confirmed set.
+	items := slices.Clone(r.items)
+	opts := mygo.MessageOptions{
+		Parent: a.settings, Type: mygo.MessageWarning,
+		Message:       fmt.Sprintf(localized("Clear all %d recent screenshots?"), len(items)),
+		Detail:        localized("This cannot be undone. Files saved elsewhere will be kept."),
+		Buttons:       []string{localized("Cancel"), localized("Clear All")},
+		DefaultButton: 0, CancelButton: 0, DestructiveButtons: []int{1},
+	}
+	if r.confirmClearFn != nil {
+		a.finishClearRecent(items, r.confirmClearFn(opts))
+		return
+	}
+	r.confirmingClear = true
+	go func() {
+		result, err := mygo.Dialog.Message(opts)
+		mygo.RunOnMain(func() {
+			if a.quitting {
+				return
+			}
+			r.confirmingClear = false
+			if err != nil {
+				log.Printf("recent captures: confirm clear: %v", err)
+			}
+			a.finishClearRecent(items, err == nil && result.Button == 1)
+			a.invalidateSettingsIfReady()
+		})
+	}()
+}
+
+func (a *snipTick) finishClearRecent(items []*recentCaptureItem, confirmed bool) {
+	r := &a.recent
+	if !confirmed || a.reconcileRecentCaptures(a.currentLocalTime()) || !a.canClearRecent() {
+		return
+	}
+	r.searchQuery = ""
+	r.focusSearch = false
+	r.resetSearchPosition()
+	r.feedbackKind = recentActionNone
+	a.deleteRecentItems(items)
+}
+
+// Single and bulk deletion share one worker per action and one UI update.
+func (a *snipTick) deleteRecentItems(items []*recentCaptureItem) {
+	r := &a.recent
+	store := r.store
+	type job struct {
+		record recentCaptureRecord
+		write  *recentCaptureWrite
+	}
+	jobs := make([]job, 0, len(items))
+	for _, item := range items {
+		item.deleting = true
+		jobs = append(jobs, job{item.record, item.write})
+	}
+	r.deleteErr = ""
+	removed := make(map[string]bool, len(items))
+	failed := false
+	deleteFiles := func() {
+		for _, j := range jobs {
+			record := j.record
+			if j.write != nil {
+				<-j.write.done
+				record = j.write.record
+			}
+			ok := record.PNGPath == ""
+			var err error
+			if !ok {
+				if store == nil {
+					err = fmt.Errorf("recent captures storage unavailable")
+				} else {
+					ok, err = store.Delete(record)
+				}
+			}
+			if err != nil {
+				failed = true
+				log.Printf("recent captures: delete %s: %v", j.record.ID, err)
+			}
+			if ok {
+				removed[j.record.ID] = true
+			}
+		}
+	}
+	finish := func() {
+		for _, item := range items {
+			item.deleting = false
+		}
 		if a.quitting {
 			return
 		}
-		if err != nil {
-			log.Printf("recent captures: delete %s: %v", id, err)
+		if failed {
 			r.deleteErr = localized("Couldn’t delete all screenshot files.")
 		}
-		if removed {
-			if idx := r.indexByID(id); idx >= 0 {
-				visibleIdx := recentIndexByID(r.visibleItems(), id)
-				// A menu choice can run while the grid is iterating over the old slice.
-				r.items = slices.Concat(r.items[:idx], r.items[idx+1:])
-				r.searchCache = recentSearchCache{}
-				if r.selectedID == id {
-					r.selectIndex(visibleIdx, true, true)
+		if len(removed) > 0 {
+			visibleIdx := recentIndexByID(r.visibleItems(), r.selectedID)
+			// Context menu callbacks can run while the grid iterates the old slice.
+			kept := make([]*recentCaptureItem, 0, len(r.items))
+			for _, item := range r.items {
+				if !removed[item.record.ID] {
+					kept = append(kept, item)
 				}
 			}
-			if idx := slices.Index(r.thumbLRU, id); idx >= 0 {
-				r.thumbLRU = slices.Delete(r.thumbLRU, idx, idx+1)
+			r.items = kept
+			r.searchCache = recentSearchCache{}
+			r.thumbLRU = slices.DeleteFunc(r.thumbLRU, func(id string) bool { return removed[id] })
+			if removed[r.selectedID] {
+				r.selectIndex(visibleIdx, true, true)
 			}
 			if r.loading {
-				// Ignore a reload that may have read the record before its files were removed.
 				a.reloadRecentCaptures(a.currentLocalTime(), false)
 			}
 		}
 		a.invalidateSettingsIfReady()
 	}
 	if a.settings == nil {
-		finish(deleteFiles())
+		deleteFiles()
+		finish()
 		return
 	}
 	r.writeWG.Add(1)
-	go func() {
-		removed, err := deleteFiles()
-		r.writeWG.Done()
-		mygo.RunOnMain(func() { finish(removed, err) })
-	}()
+	go func() { deleteFiles(); r.writeWG.Done(); mygo.RunOnMain(finish) }()
 }
 
 func withCLightboxState(st recentLightboxState, fn func(*C.SNPRecentLightboxState)) {
@@ -1496,7 +1578,8 @@ func (r *recentCapturesController) clearSearch() {
 	r.focusSearch = true
 }
 
-func (r *recentCapturesController) recentHeader(c *ui.Context, p dsPalette, count, selected int, narrow bool) {
+func (a *snipTick) recentHeader(c *ui.Context, p dsPalette, count, selected int, narrow bool) {
+	r := &a.recent
 	header := ui.Row(c).Padding(11, 16).AlignItems(ui.Center).Gap(10).Justify(ui.SpaceBetween)
 	if narrow {
 		header.Column().AlignItems(ui.Stretch).Padding(9, 12).Gap(7)
@@ -1529,50 +1612,76 @@ func (r *recentCapturesController) recentHeader(c *ui.Context, p dsPalette, coun
 				c.OnWindowShortcut(0, ui.KeyEscape, r.clearSearch)
 			}
 		}
-		box := ui.Row(c.Key("search")).Height(28).Radius(7).AlignItems(ui.Center).Shrink(0)
-		focused := box.FocusWithin() || r.focusSearch
-		if narrow {
-			box.FillWidth()
-		} else {
-			width := float32(248)
-			if focused {
-				width = 274
+		ui.Row(c).AlignItems(ui.Center).Gap(8).Shrink(0).Children(func() {
+			r.recentSearchField(c, p, narrow)
+			if len(r.items) == 0 {
+				return
 			}
-			if !c.Preferences().ReduceMotion {
-				width = box.Animate("width", width, 180*time.Millisecond)
+			disabled := !a.canClearRecent()
+			label := localized("Clear All")
+			btn := dsGhostButton(c.Key("clearAll"), 28, 9).Label(label).Tooltip(localized("Clear All Recent Screenshots")).Disabled(disabled).Row().Gap(5).Radius(7).Background(p.surfaceControl).Border(1, p.borderControl)
+			fg := p.textSecondary
+			if disabled {
+				btn.Opacity(.5)
+			} else if btn.Hovered() || btn.Pressed() {
+				fg = p.danger
+				btn.Background(p.danger.Alpha(.08)).Border(1, p.danger.Alpha(.3))
 			}
-			box.Width(width)
-		}
-		box.Children(func() {
-			label := localized("Search Screenshot Text")
-			field := dsTextInput(c.Key("query"), &r.searchQuery, false, false).Fill().Height(28).Radius(7).Padding(0, 32, 0, 27).
-				Label(label).Placeholder(label).OnChange(r.resetSearchPosition).FocusRing(false).Background(p.surfaceControl)
-			if r.focusSearch {
-				field.Focus(ui.FocusOptions{PreventScroll: true})
-				r.focusSearch = false
-			}
-			color, border := p.textTertiary, p.borderControl
-			if focused || r.searchQuery != "" {
-				color = p.accent
-				border = p.accent.Alpha(.5)
-			}
-			if focused {
-				border = p.accent
-				field.Shadow(0, 0, 0, 2.5, p.accentSoft)
-			}
-			field.Border(1, border)
-			ui.Icon(c, iconRecentSearch).Absolute().Left(8).Top(7.5).Size(13, 13).TextColor(color).IgnoreInput(true).AccessHidden(true)
-			if r.searchQuery != "" {
-				clear := ui.ButtonBase(c.Key("clear")).Absolute().Right(5).Top(5).Size(18, 18).Center().Radius(9).Label(localized("Clear Search")).Tooltip(localized("Clear Search")).Background(p.surfaceMeta)
-				clear.Children(func() { ui.Icon(c, iconClose).Size(9, 9).TextColor(p.textSecondary).AccessHidden(true) })
-				if clear.Clicked() {
-					r.clearSearch()
-					field.Focus()
-				}
-			} else if !focused {
-				ui.Text(c, "⌘F").Absolute().Right(6).Top(6).Height(16).Padding(1, 5).Radius(4).Background(p.surfaceMeta).FontSize(10).FontWeight(600).TextColor(p.textTertiary).IgnoreInput(true).AccessHidden(true)
+			btn.Children(func() {
+				drawActionIcon(c, btn, line.Trash(), 13, fg)
+				ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(fg).SingleLine()
+			})
+			if btn.Clicked() {
+				a.confirmClearRecent()
 			}
 		})
+	})
+}
+
+func (r *recentCapturesController) recentSearchField(c *ui.Context, p dsPalette, narrow bool) {
+	box := ui.Row(c.Key("search")).Height(28).Radius(7).AlignItems(ui.Center).Shrink(0)
+	focused := box.FocusWithin() || r.focusSearch
+	if narrow {
+		box.Grow(1).Shrink(1).MinWidth(0)
+	} else {
+		width := float32(248)
+		if focused {
+			width = 274
+		}
+		if !c.Preferences().ReduceMotion {
+			width = box.Animate("width", width, 180*time.Millisecond)
+		}
+		box.Width(width)
+	}
+	box.Children(func() {
+		label := localized("Search Screenshot Text")
+		field := dsTextInput(c.Key("query"), &r.searchQuery, false, false).Fill().Height(28).Radius(7).Padding(0, 32, 0, 27).
+			Label(label).Placeholder(label).OnChange(r.resetSearchPosition).FocusRing(false).Background(p.surfaceControl)
+		if r.focusSearch {
+			field.Focus(ui.FocusOptions{PreventScroll: true})
+			r.focusSearch = false
+		}
+		color, border := p.textTertiary, p.borderControl
+		if focused || r.searchQuery != "" {
+			color = p.accent
+			border = p.accent.Alpha(.5)
+		}
+		if focused {
+			border = p.accent
+			field.Shadow(0, 0, 0, 2.5, p.accentSoft)
+		}
+		field.Border(1, border)
+		ui.Icon(c, iconRecentSearch).Absolute().Left(8).Top(7.5).Size(13, 13).TextColor(color).IgnoreInput(true).AccessHidden(true)
+		if r.searchQuery != "" {
+			clear := ui.ButtonBase(c.Key("clear")).Absolute().Right(5).Top(5).Size(18, 18).Center().Radius(9).Label(localized("Clear Search")).Tooltip(localized("Clear Search")).Background(p.surfaceMeta)
+			clear.Children(func() { ui.Icon(c, iconClose).Size(9, 9).TextColor(p.textSecondary).AccessHidden(true) })
+			if clear.Clicked() {
+				r.clearSearch()
+				field.Focus()
+			}
+		} else if !focused {
+			ui.Text(c, "⌘F").Absolute().Right(6).Top(6).Height(16).Padding(1, 5).Radius(4).Background(p.surfaceMeta).FontSize(10).FontWeight(600).TextColor(p.textTertiary).IgnoreInput(true).AccessHidden(true)
+		}
 	})
 }
 
@@ -1671,7 +1780,7 @@ func (a *snipTick) recentCapturesView(c *ui.Context) {
 
 	ui.Column(c).Fill().Children(func() {
 		winW, _ := c.Size()
-		r.recentHeader(c, p, len(items), selectedIdx, winW < 720)
+		a.recentHeader(c, p, len(items), selectedIdx, winW < 720)
 		if r.deleteErr != "" {
 			ui.Text(c, r.deleteErr).Role(ui.RoleStatus).FontSize(dsTypeCaption).TextColor(p.danger).Wrap()
 		}

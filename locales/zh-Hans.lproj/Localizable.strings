@@ -389,3 +389,7 @@
 "About pins ↗" = "了解贴图 ↗";
 "About redaction ↗" = "了解打码 ↗";
 "Permission guide ↗" = "授权指南 ↗";
+"Clear All" = "清空全部";
+"Clear All Recent Screenshots" = "清空最近截图";
+"Clear all %d recent screenshots?" = "清空全部 %d 张最近截图？";
+"This cannot be undone. Files saved elsewhere will be kept." = "清空后无法恢复。已另存到其他位置的文件会保留。";

@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -1391,5 +1392,82 @@ func TestRecentSlowCopyKeepsFullFeedback(t *testing.T) {
 	}
 	if state(dsDurToast).ToastText != "" {
 		t.Fatal("toast did not expire")
+	}
+}
+
+func TestRecentClearAllFromSearch(t *testing.T) {
+	now := time.Date(2026, 12, 9, 16, 42, 0, 0, time.UTC)
+	a, store := testRecentAppWithClock(t, &now)
+	r := &a.recent
+	r.items = testMakeRecentItems(t, now, 3)
+	var paths []string
+	for _, item := range r.items {
+		rec, err := store.Save(item.record.ID, item.record.CapturedAt, item.pendingPNG, nil, 0, 0, item.record.Width, item.record.Height, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		item.record = rec
+		item.pendingPNG = nil
+		item.record.OCRText = new("hidden")
+		paths = append(paths, rec.PNGPath, rec.ThumbPath, filepath.Join(filepath.Dir(rec.PNGPath), rec.ID+".json"))
+	}
+	r.items[1].record.OCRText = new("match")
+	r.searchQuery = "match"
+	r.thumbLRU = []string{r.items[1].record.ID}
+	confirmed := false
+	calls := 0
+	r.confirmClearFn = func(o mygo.MessageOptions) bool {
+		calls++
+		if !strings.Contains(o.Message, "3") || o.DefaultButton != 0 || o.CancelButton != 0 || !slices.Equal(o.DestructiveButtons, []int{1}) {
+			t.Fatalf("unsafe confirmation: %+v", o)
+		}
+		return confirmed
+	}
+	for _, width := range []int{620, settingsWindowWidth} {
+		v := ui.NewTesterWith(a.settingsView, width, settingsWindowHeight(), ui.TesterOptions{Now: now})
+		btn, ok := v.AccessByRole(ui.RoleButton, localized("Clear All"))
+		field, found := v.AccessByRole(ui.RoleTextField, localized("Search Screenshot Text"))
+		if !ok || !found || field.Bounds.W < 100 || field.Bounds.X+field.Bounds.W > btn.Bounds.X || btn.Bounds.X+btn.Bounds.W > float32(width) {
+			t.Fatalf("width %v: search %+v clear %+v", width, field.Bounds, btn.Bounds)
+		}
+		v.ClickAt(btn.Bounds.X+10, btn.Bounds.Y+10)
+		if !confirmed {
+			if calls != 1 || len(r.items) != 3 || r.searchQuery != "match" || len(r.visibleItems()) != 1 {
+				t.Fatal("cancel changed search or history")
+			}
+			confirmed = true
+		}
+	}
+	if calls != 2 || len(r.items) != 0 || r.selectedID != "" || r.searchQuery != "" || len(r.thumbLRU) != 0 {
+		t.Fatal("clear did not reset history")
+	}
+	for _, path := range paths {
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("file remains: %s (%v)", path, err)
+		}
+	}
+	v := ui.NewTesterWith(a.settingsView, settingsWindowWidth, settingsWindowHeight(), ui.TesterOptions{Now: now})
+	if _, ok := v.AccessByRole(ui.RoleButton, localized("Clear All")); ok {
+		t.Fatal("clear visible for empty list")
+	}
+}
+
+func TestRecentClearKeepsNewCapturesAndFailedItems(t *testing.T) {
+	now := time.Date(2026, 12, 9, 16, 42, 0, 0, time.UTC)
+	a, _ := testRecentAppWithClock(t, &now)
+	items := testMakeRecentItems(t, now, 3)
+	export := filepath.Join(t.TempDir(), "export.png")
+	if err := os.WriteFile(export, items[1].pendingPNG, 0600); err != nil {
+		t.Fatal(err)
+	}
+	items[1].record.PNGPath = export
+	a.recent.items = items[1:]
+	a.recent.confirmClearFn = func(mygo.MessageOptions) bool { a.recent.items = items; return true }
+	a.confirmClearRecent()
+	if !slices.Equal(a.recent.items, items[:2]) || a.recent.deleteErr == "" {
+		t.Fatal("new capture or failed item lost")
+	}
+	if _, err := os.Stat(export); err != nil {
+		t.Fatal(err)
 	}
 }
