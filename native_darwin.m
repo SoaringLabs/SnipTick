@@ -223,6 +223,29 @@ static NSString *ColorKeyForEvent(NSEvent *event) {
 static SNPColorFormat colorPickerFormat = SNPColorFormatHEX;
 static NSNumber *activeColorPickerDisplay;
 
+@class SNPSelectionView;
+
+typedef struct {
+    BOOL down;
+    BOOL hasLastPoint;
+    CGPoint lastPoint;
+    BOOL active;
+    BOOL tracking;
+    CGPoint start;
+    __weak SNPSelectionView *view;
+} SNPEdgeDrag;
+
+static SNPEdgeDrag edgeDrag;
+static NSTimer *edgeDragTimer;
+#ifdef SNP_ENABLE_TEST_SUPPORT
+static void (^snpTestFinishRegionSink)(NSScreen *screen, CGRect region, BOOL canMove);
+static void (^snpTestCancelSelectionSink)(void);
+#endif
+static NSNumber *DisplayContainingScreenPoint(CGPoint mouse);
+static void ActivateSelectionView(SNPSelectionView *view);
+static void ResetEdgeDragState(void);
+static void StopEdgeDragTimer(void);
+static void StartEdgeDragTimer(CGPoint initialPointer);
 static BOOL AnySelectionViewDragging(void);
 static BOOL ShouldShowColorPicker(void);
 static void HideColorPickerOnAllPanels(void);
@@ -276,17 +299,34 @@ static NSColor *SelectionAccent(NSAppearance *appearance) {
 @end
 
 @interface SNPSelectionPanel : NSPanel
+#ifdef SNP_ENABLE_TEST_SUPPORT
+@property(nonatomic) NSUInteger snpTestMakeKeyCount;
+#endif
 @end
 
 @implementation SNPSelectionPanel
 - (BOOL)canBecomeKeyWindow { return YES; }
 - (BOOL)canBecomeMainWindow { return NO; }
+#ifdef SNP_ENABLE_TEST_SUPPORT
+- (void)makeKeyWindow {
+    self.snpTestMakeKeyCount++;
+    [super makeKeyWindow];
+}
+#endif
 - (void)sendEvent:(NSEvent *)event {
-    if (event.type == NSEventTypeKeyDown && selecting &&
-        [self.contentView isKindOfClass:SNPSelectionView.class] &&
-        event.keyCode == kVK_Tab) {
-        if ([(SNPSelectionView *)self.contentView handleColorPickerKeyEvent:event]) {
-            return;
+    // The canvas owns the whole panel. AppKit hit testing can exclude a boundary
+    // point, so route pointer and cancel events through the same receiver.
+    if (selecting && [self.contentView isKindOfClass:SNPSelectionView.class]) {
+        SNPSelectionView *view = (SNPSelectionView *)self.contentView;
+        switch (event.type) {
+            case NSEventTypeLeftMouseDown: [view mouseDown:event]; return;
+            case NSEventTypeLeftMouseDragged: [view mouseDragged:event]; return;
+            case NSEventTypeLeftMouseUp: [view mouseUp:event]; return;
+            case NSEventTypeRightMouseDown: [view rightMouseDown:event]; return;
+            case NSEventTypeKeyDown:
+                if (event.keyCode == kVK_Tab && [view handleColorPickerKeyEvent:event]) return;
+                break;
+            default: break;
         }
     }
     [super sendEvent:event];
@@ -294,6 +334,49 @@ static NSColor *SelectionAccent(NSAppearance *appearance) {
 @end
 
 static NSMutableDictionary<NSNumber *, SNPSelectionPanel *> *panels;
+static BOOL HasAdjacentPanelAt(CGPoint probe, SNPSelectionPanel *excluding) {
+    for (NSNumber *display in panels) {
+        SNPSelectionPanel *other = panels[display];
+        if (other == excluding) continue;
+        if (CGRectContainsPoint(other.frame, probe)) return YES;
+    }
+    return NO;
+}
+
+// Include only outer display boundaries (excluding seams shared with an adjacent display).
+static SNPSelectionPanel *EdgePanelAt(CGPoint point) {
+    NSNumber *display = DisplayContainingScreenPoint(point);
+    SNPSelectionPanel *panel = display ? panels[display] : nil;
+    if (!panel) return nil;
+    CGRect frame = panel.frame;
+    CGFloat probeX = CGRectGetWidth(frame) > 1
+        ? MIN(MAX(point.x, CGRectGetMinX(frame) + 0.5), CGRectGetMaxX(frame) - 0.5)
+        : CGRectGetMidX(frame);
+    CGFloat probeY = CGRectGetHeight(frame) > 1
+        ? MIN(MAX(point.y, CGRectGetMinY(frame) + 0.5), CGRectGetMaxY(frame) - 0.5)
+        : CGRectGetMidY(frame);
+    if (point.x - CGRectGetMinX(frame) <= 1 &&
+        !HasAdjacentPanelAt(CGPointMake(CGRectGetMinX(frame) - 0.5, probeY), panel)) return panel;
+    if (CGRectGetMaxX(frame) - point.x <= 1 &&
+        !HasAdjacentPanelAt(CGPointMake(CGRectGetMaxX(frame) + 0.5, probeY), panel)) return panel;
+    if (point.y - CGRectGetMinY(frame) <= 1 &&
+        !HasAdjacentPanelAt(CGPointMake(probeX, CGRectGetMinY(frame) - 0.5), panel)) return panel;
+    if (CGRectGetMaxY(frame) - point.y <= 1 &&
+        !HasAdjacentPanelAt(CGPointMake(probeX, CGRectGetMaxY(frame) + 0.5), panel)) return panel;
+    return nil;
+}
+
+static void ActivateSelectionView(SNPSelectionView *view) {
+    NSWindow *window = view.window;
+    if (!window) return;
+    if (!window.isKeyWindow) [window makeKeyWindow];
+    if (window.firstResponder != view) [window makeFirstResponder:view];
+}
+
+static void ResetEdgeDragState(void) {
+    edgeDrag = (SNPEdgeDrag){0};
+}
+
 static void CancelSelection(void);
 static void FinishRegionSelection(NSScreen *screen, CGRect region, BOOL canMove);
 static void FinishWindowSelection(NSScreen *screen);
@@ -491,7 +574,7 @@ static void FreezeSelection(SNPSelectionMode mode, NSArray<NSScreen *> *screens,
 }
 
 - (BOOL)handleColorPickerKeyEvent:(NSEvent *)event {
-    if (!selecting || self.dragging || windowPressed) return NO;
+    if (!selecting || self.dragging || windowPressed || edgeDrag.active) return NO;
     NSEventModifierFlags mods = event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
     NSEventModifierFlags disallowed = NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption;
     if ((mods & disallowed) != 0) return NO;
@@ -550,8 +633,12 @@ static void FreezeSelection(SNPSelectionMode mode, NSArray<NSScreen *> *screens,
 
 - (void)mouseMoved:(NSEvent *)event {
     CGPoint mouse = NSEvent.mouseLocation;
-    if (selecting && SelectsWindows() && !windowPressed) HighlightWindowAt(mouse);
-    if (selecting && !self.dragging && !windowPressed) UpdateColorPickerAtScreenPoint(mouse);
+    if (selecting && !edgeDrag.down && !edgeDrag.active && !windowPressed && !AnySelectionViewDragging()) {
+        edgeDrag.lastPoint = mouse;
+        edgeDrag.hasLastPoint = YES;
+    }
+    if (selecting && SelectsWindows() && !windowPressed && !edgeDrag.active) HighlightWindowAt(mouse);
+    if (selecting && !self.dragging && !windowPressed && !edgeDrag.active) UpdateColorPickerAtScreenPoint(mouse);
 }
 
 - (void)updateOverlay {
@@ -577,10 +664,13 @@ static void FreezeSelection(SNPSelectionMode mode, NSArray<NSScreen *> *screens,
         _shade[3].frame = CGRectMake(right, bottom, NSMaxX(overlayBounds) - right, CGRectGetHeight(hole));
     }
 
-    _shadowOutline.hidden = !hasSelection;
-    _accentOutline.hidden = !hasSelection;
+    // A straight drag has no area yet. Draw its outline without changing the crop.
+    BOOL showOutline = hasSelection || (self.dragging && !windowMode &&
+        (selection.size.width > 0 || selection.size.height > 0));
+    _shadowOutline.hidden = !showOutline;
+    _accentOutline.hidden = !showOutline;
     _windowTint.hidden = !hasSelection || !windowMode;
-    if (hasSelection) {
+    if (showOutline) {
         if (windowMode) _windowTint.frame = selection;
         _shadowOutline.frame = CGRectInset(selection, -1.5, -1.5);
         _accentOutline.borderWidth = windowMode ? 2 : 1;
@@ -643,22 +733,65 @@ static void FreezeSelection(SNPSelectionMode mode, NSArray<NSScreen *> *screens,
     [CATransaction commit];
 }
 
-- (CGPoint)pointForEvent:(NSEvent *)event {
-    CGPoint point = [self convertPoint:event.locationInWindow fromView:nil];
+- (CGPoint)selectionPoint:(CGPoint)windowPoint {
+    CGPoint point = [self convertPoint:windowPoint fromView:nil];
     return CGPointMake(MAX(0, MIN(self.bounds.size.width, point.x)),
                        MAX(0, MIN(self.bounds.size.height, point.y)));
 }
 
 - (void)mouseDown:(NSEvent *)event {
     if (!selecting) return;
-    [self.window makeKeyWindow];
-    [self.window makeFirstResponder:self];
+    // Never let a delayed AppKit mouseDown reset anchor or selection when an
+    // edge fallback or drag gesture is already in flight.
+    if (self.dragging || AnySelectionViewDragging() || edgeDrag.tracking) {
+        if (edgeDrag.view == self) ActivateSelectionView(self);
+        return;
+    }
+    if (edgeDrag.active && edgeDrag.view) {
+        SNPSelectionView *edgeView = edgeDrag.view;
+        ActivateSelectionView(edgeView);
+        if (selectionMode == SNPSelectionModeWindow) return;
+        CGPoint edgeWindowPoint = [edgeView.window convertPointFromScreen:edgeDrag.start];
+        edgeView.anchor = [edgeView selectionPoint:edgeWindowPoint];
+        if (selectionMode == SNPSelectionModeAutomatic) {
+            edgeView.pointer = edgeView.anchor;
+            windowPressed = YES;
+            windowPressPoint = edgeDrag.start;
+            HideColorPickerOnAllPanels();
+            RefreshSelectionCursors();
+            HighlightWindowAt(edgeDrag.start);
+        } else {
+            CGPoint screenPoint = [self.window convertPointToScreen:event.locationInWindow];
+            CGPoint currentWindowPoint = [edgeView.window convertPointFromScreen:screenPoint];
+            edgeView.dragging = YES;
+            edgeView.moving = NO;
+            edgeDrag.tracking = YES;
+            HideColorPickerOnAllPanels();
+            RefreshSelectionCursors();
+            [edgeView dragToWindowPoint:currentWindowPoint];
+        }
+        return;
+    }
+    ActivateSelectionView(self);
     if (selectionMode == SNPSelectionModeWindow) return;
-    self.pointer = [self pointForEvent:event];
+    CGPoint screenPoint = [self.window convertPointToScreen:event.locationInWindow];
+    SNPSelectionPanel *edgePanel = EdgePanelAt(screenPoint);
+    self.pointer = [self selectionPoint:event.locationInWindow];
     self.anchor = self.pointer;
     if (selectionMode == SNPSelectionModeAutomatic) {
         windowPressed = YES;
-        windowPressPoint = [self.window convertPointToScreen:event.locationInWindow];
+        windowPressPoint = screenPoint;
+        if (edgePanel && edgePanel.contentView == self) {
+            edgeDrag.active = YES;
+            edgeDrag.tracking = NO;
+            edgeDrag.start = screenPoint;
+            edgeDrag.view = self;
+            edgeDrag.down = YES;
+        } else {
+            edgeDrag.active = NO;
+            edgeDrag.tracking = NO;
+            edgeDrag.view = nil;
+        }
         HideColorPickerOnAllPanels();
         RefreshSelectionCursors();
         HighlightWindowAt(windowPressPoint);
@@ -667,21 +800,53 @@ static void FreezeSelection(SNPSelectionMode mode, NSArray<NSScreen *> *screens,
     self.dragging = YES;
     self.moving = NO;
     self.selection = CGRectZero;
+    if (edgePanel && edgePanel.contentView == self) {
+        edgeDrag.active = YES;
+        edgeDrag.tracking = YES;
+        edgeDrag.start = screenPoint;
+        edgeDrag.view = self;
+        edgeDrag.down = YES;
+    } else {
+        edgeDrag.active = NO;
+        edgeDrag.tracking = NO;
+        edgeDrag.view = nil;
+    }
     HideColorPickerOnAllPanels();
     RefreshSelectionCursors();
     [self updateOverlay];
 }
 
 - (void)mouseDragged:(NSEvent *)event {
-    if (windowPressed) {
+    if (!selecting) return;
+    if (edgeDrag.active && edgeDrag.view && edgeDrag.view != self) {
+        CGPoint screenPoint = [self.window convertPointToScreen:event.locationInWindow];
+        SNPSelectionView *edgeView = edgeDrag.view;
+        [edgeView dragToWindowPoint:[edgeView.window convertPointFromScreen:screenPoint]];
+        return;
+    }
+    [self dragToWindowPoint:event.locationInWindow];
+}
+
+- (void)dragToWindowPoint:(CGPoint)windowPoint {
+    if (!windowPressed && !self.dragging && edgeDrag.active && edgeDrag.view == self) {
+        CGPoint point = [self.window convertPointToScreen:windowPoint];
+        if (hypot(point.x - edgeDrag.start.x, point.y - edgeDrag.start.y) < regionDragThreshold) return;
+        edgeDrag.tracking = YES;
+        ActivateSelectionView(self);
+        self.anchor = [self selectionPoint:[self.window convertPointFromScreen:edgeDrag.start]];
+        self.dragging = YES;
+        self.moving = NO;
+        SetSelectionMode(SNPSelectionModeRegion);
+    } else if (windowPressed) {
         // Measure before clamping to the display so a drag at its edge is still a drag.
-        CGPoint point = [self.window convertPointToScreen:event.locationInWindow];
+        CGPoint point = [self.window convertPointToScreen:windowPoint];
         if (hypot(point.x - windowPressPoint.x, point.y - windowPressPoint.y) < regionDragThreshold) return;
+        if (edgeDrag.active && edgeDrag.view == self) edgeDrag.tracking = YES;
         self.dragging = YES;
         SetSelectionMode(SNPSelectionModeRegion);
     }
     if (!self.dragging) return;
-    self.pointer = [self pointForEvent:event];
+    self.pointer = [self selectionPoint:windowPoint];
     if (self.moving) {
         CGFloat x = self.moveRect.origin.x + self.pointer.x - self.moveStart.x;
         CGFloat y = self.moveRect.origin.y + self.pointer.y - self.moveStart.y;
@@ -697,14 +862,41 @@ static void FreezeSelection(SNPSelectionMode mode, NSArray<NSScreen *> *screens,
     [self updateOverlay];
 }
 
-- (void)mouseUp:(NSEvent *)event {
+- (void)finishMouseUpAtWindowPoint:(CGPoint)windowPoint {
     if (!selecting) return;
-    if (windowPressed || self.dragging) [self mouseDragged:event];
+    BOOL ownedEdgePress = edgeDrag.active && edgeDrag.view == self;
+    BOOL edgeClickPending = !self.dragging && !edgeDrag.tracking &&
+        ((windowPressed && EdgePanelAt(windowPressPoint) != nil) || ownedEdgePress);
+    if (edgeClickPending) {
+        CGPoint targetPoint = ownedEdgePress ? edgeDrag.start : windowPressPoint;
+        windowPressed = NO;
+        edgeDrag.active = NO;
+        edgeDrag.tracking = NO;
+        edgeDrag.view = nil;
+        edgeDrag.down = NO;
+        SNPSelectionPanel *edgePanel = selectionMode == SNPSelectionModeAutomatic ? EdgePanelAt(targetPoint) : nil;
+        if (edgePanel) {
+            FinishRegionSelection(edgePanel.screen, edgePanel.contentView.bounds, YES);
+            return;
+        }
+    }
+    if (windowPressed || self.dragging) [self dragToWindowPoint:windowPoint];
+    if (ownedEdgePress) {
+        edgeDrag.active = NO;
+        edgeDrag.tracking = NO;
+        edgeDrag.view = nil;
+        edgeDrag.down = NO;
+    }
     if (SelectsWindows()) {
         if (selectionMode == SNPSelectionModeAutomatic && !windowPressed) return;
-        CGPoint releasePoint = [self.window convertPointToScreen:event.locationInWindow];
+        CGPoint releasePoint = [self.window convertPointToScreen:windowPoint];
         CGPoint targetPoint = windowPressed ? windowPressPoint : releasePoint;
         windowPressed = NO;
+        SNPSelectionPanel *edgePanel = selectionMode == SNPSelectionModeAutomatic ? EdgePanelAt(targetPoint) : nil;
+        if (edgePanel) {
+            FinishRegionSelection(edgePanel.screen, edgePanel.contentView.bounds, YES);
+            return;
+        }
         HighlightWindowAt(targetPoint);
         if (highlightedMenu) {
             FinishRegionSelection(self.window.screen, self.selection, NO);
@@ -718,7 +910,21 @@ static void FreezeSelection(SNPSelectionMode mode, NSArray<NSScreen *> *screens,
         return;
     }
     if (!self.dragging) return;
-    FinishRegionSelection(self.window.screen, self.selection, YES);
+    CGRect region = self.selection;
+    NSScreen *screen = self.window.screen;
+    self.dragging = NO;
+    FinishRegionSelection(screen, region, YES);
+}
+
+- (void)mouseUp:(NSEvent *)event {
+    if (!selecting) return;
+    if (edgeDrag.active && edgeDrag.view && edgeDrag.view != self) {
+        CGPoint screenPoint = [self.window convertPointToScreen:event.locationInWindow];
+        SNPSelectionView *edgeView = edgeDrag.view;
+        [edgeView finishMouseUpAtWindowPoint:[edgeView.window convertPointFromScreen:screenPoint]];
+        return;
+    }
+    [self finishMouseUpAtWindowPoint:event.locationInWindow];
 }
 
 - (void)rightMouseDown:(NSEvent *)event {
@@ -736,7 +942,7 @@ static void FreezeSelection(SNPSelectionMode mode, NSArray<NSScreen *> *screens,
                 self.moveStart = self.pointer;
                 self.moveRect = self.selection;
             }
-        } else if (!event.isARepeat && selecting && !windowPressed) {
+        } else if (!event.isARepeat && selecting && !windowPressed && !edgeDrag.active) {
             SetSelectionMode(SelectsWindows() ? SNPSelectionModeRegion : hoverMode);
         }
     } else {
@@ -753,7 +959,151 @@ static void FreezeSelection(SNPSelectionMode mode, NSArray<NSScreen *> *screens,
                               fromBottom ? CGRectGetMaxY(self.selection) : CGRectGetMinY(self.selection));
     self.moving = NO;
 }
+
+#ifdef SNP_ENABLE_TEST_SUPPORT
+- (BOOL)snpTestHasVisibleOutline {
+    return !_accentOutline.hidden && !CGRectIsEmpty(_accentOutline.frame);
+}
+#endif
 @end
+
+// At a display boundary macOS can withhold the entire mouse sequence from
+// the panel. Share unified edge state with normal AppKit dispatch.
+static void SampleEdgeDrag(SNPEdgeDrag *edge, BOOL down, CGPoint point) {
+    if (!selecting) {
+        edge->down = down;
+        edge->active = NO;
+        edge->tracking = NO;
+        edge->view = nil;
+        return;
+    }
+    BOOL began = down && !edge->down;
+    CGPoint prevPoint = edge->lastPoint;
+    BOOL hasPrevPoint = edge->hasLastPoint;
+    edge->down = down;
+    edge->lastPoint = point;
+    edge->hasLastPoint = YES;
+
+    if (began && !edge->active && selectionMode != SNPSelectionModeWindow &&
+        !windowPressed && !AnySelectionViewDragging()) {
+        CGPoint startPoint = point;
+        SNPSelectionPanel *panel = EdgePanelAt(point);
+        if (!panel && hasPrevPoint) {
+            panel = EdgePanelAt(prevPoint);
+            if (panel) startPoint = prevPoint;
+        }
+        if (panel && [panel.contentView isKindOfClass:SNPSelectionView.class]) {
+            SNPSelectionView *edgeView = (SNPSelectionView *)panel.contentView;
+            edge->active = YES;
+            edge->tracking = NO;
+            edge->start = startPoint;
+            edge->view = edgeView;
+            ActivateSelectionView(edgeView);
+            if (selectionMode == SNPSelectionModeAutomatic) {
+                edgeView.anchor = [edgeView selectionPoint:[edgeView.window convertPointFromScreen:startPoint]];
+                edgeView.pointer = edgeView.anchor;
+                HideColorPickerOnAllPanels();
+                RefreshSelectionCursors();
+                HighlightWindowAt(startPoint);
+            }
+        }
+    }
+    if (!edge->active) return;
+    SNPSelectionView *view = edge->view;
+    if (!view) {
+        edge->active = NO;
+        edge->tracking = NO;
+        return;
+    }
+    if (!edge->tracking) {
+        if (selectionMode == SNPSelectionModeWindow || (AnySelectionViewDragging() && !view.dragging)) {
+            edge->active = NO;
+            edge->view = nil;
+            return;
+        }
+        if (view.dragging) {
+            edge->tracking = YES;
+        } else if (!down) {
+            edge->active = NO;
+            edge->tracking = NO;
+            edge->view = nil;
+            windowPressed = NO;
+            if (selectionMode == SNPSelectionModeAutomatic) {
+                FinishRegionSelection(view.window.screen, view.bounds, YES);
+            }
+            return;
+        } else {
+            if (hypot(point.x - edge->start.x, point.y - edge->start.y) < regionDragThreshold) {
+                return;
+            }
+            edge->tracking = YES;
+            ActivateSelectionView(view);
+            view.anchor = [view selectionPoint:[view.window convertPointFromScreen:edge->start]];
+            view.dragging = YES;
+            view.moving = NO;
+            SetSelectionMode(SNPSelectionModeRegion);
+        }
+    }
+    [view dragToWindowPoint:[view.window convertPointFromScreen:point]];
+    if (!down) {
+        CGRect region = view.selection;
+        NSScreen *screen = view.window.screen;
+        edge->active = NO;
+        edge->tracking = NO;
+        edge->view = nil;
+        view.dragging = NO;
+        FinishRegionSelection(screen, region, YES);
+    }
+}
+
+static void EdgeDragTimerTick(BOOL down, CGPoint point) {
+    if (!selecting) return;
+    CGPoint prevPoint = edgeDrag.lastPoint;
+    BOOL hasPrevPoint = edgeDrag.hasLastPoint;
+    if (down || edgeDrag.down || edgeDrag.active) {
+        SampleEdgeDrag(&edgeDrag, down, point);
+        return;
+    }
+    edgeDrag.lastPoint = point;
+    edgeDrag.hasLastPoint = YES;
+    if (selectionMode == SNPSelectionModeAutomatic && !windowPressed &&
+        (!hasPrevPoint || !CGPointEqualToPoint(prevPoint, point))) {
+        SNPSelectionPanel *currentEdge = EdgePanelAt(point);
+        SNPSelectionPanel *prevEdge = hasPrevPoint ? EdgePanelAt(prevPoint) : nil;
+        if (currentEdge || prevEdge) {
+            // At the menu bar even mouseMoved can be missing.
+            if (currentEdge && [currentEdge.contentView isKindOfClass:SNPSelectionView.class]) {
+                ActivateSelectionView((SNPSelectionView *)currentEdge.contentView);
+            }
+            HighlightWindowAt(point);
+            UpdateColorPickerAtScreenPoint(point);
+        }
+    }
+}
+
+static void StopEdgeDragTimer(void) {
+    [edgeDragTimer invalidate];
+    edgeDragTimer = nil;
+}
+
+static void StartEdgeDragTimer(CGPoint initialPointer) {
+    StopEdgeDragTimer();
+    // Ignore a button already held when the overlay opened.
+    edgeDrag = (SNPEdgeDrag){
+        .down = (NSEvent.pressedMouseButtons & 1) != 0,
+        .hasLastPoint = YES,
+        .lastPoint = initialPointer,
+    };
+    edgeDragTimer = [NSTimer timerWithTimeInterval:1.0 / 120 repeats:YES block:^(NSTimer *timer) {
+        if (!selecting) {
+            [timer invalidate];
+            if (edgeDragTimer == timer) edgeDragTimer = nil;
+            return;
+        }
+        EdgeDragTimerTick((NSEvent.pressedMouseButtons & 1) != 0, NSEvent.mouseLocation);
+    }];
+    [NSRunLoop.mainRunLoop addTimer:edgeDragTimer forMode:NSRunLoopCommonModes];
+}
 
 #ifdef SNP_ENABLE_TEST_SUPPORT
 bool SNPTestInitialRegionHandles(void) {
@@ -921,6 +1271,322 @@ static NSEvent *SNPTestMouseEvent(NSEventType type, NSWindow *window, NSPoint wi
                               pressure:1.0];
 }
 
+static NSEvent *SNPTestKeyUpEvent(NSWindow *window, unsigned short keyCode, NSString *chars, NSEventModifierFlags mods) {
+    return [NSEvent keyEventWithType:NSEventTypeKeyUp
+                            location:NSZeroPoint
+                       modifierFlags:mods
+                           timestamp:0
+                        windowNumber:window.windowNumber
+                             context:nil
+                          characters:chars
+         charactersIgnoringModifiers:chars
+                           isARepeat:NO
+                             keyCode:keyCode];
+}
+
+static int SNPTestEdgeSelectionInteractions(char *errBuf, size_t errBufSize) {
+    @autoreleasepool {
+        NSMutableDictionary<NSNumber *, SNPSelectionPanel *> *savedPanels = panels;
+        SNPSelectionMode savedMode = selectionMode;
+        SNPSelectionMode savedHover = hoverMode;
+        BOOL savedSelecting = selecting;
+        BOOL savedWindowPressed = windowPressed;
+        SNPSelectionSnapshot *savedSnapshot = selectionSnapshot;
+        CGFloat savedDesktopTop = cachedDesktopTop;
+        SNPEdgeDrag savedEdgeDrag = edgeDrag;
+
+        __block NSUInteger finishCount = 0;
+        __block CGRect finishedRegion = CGRectZero;
+        __block BOOL finishedCanMove = NO;
+        __block NSUInteger cancelCount = 0;
+
+        SNPSelectionPanel *panel1 = nil;
+        SNPSelectionPanel *panel2 = nil;
+        SNPSelectionPanel *panelTop = nil;
+        @try {
+            CGRect frame1 = CGRectMake(50000, 50000, 400, 300);
+            CGRect frame2 = CGRectMake(50400, 50000, 500, 300);
+            CGRect frameTop = CGRectMake(50000, 50300, 400, 300);
+            panel1 = [[SNPSelectionPanel alloc] initWithContentRect:frame1
+                                                          styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+                                                            backing:NSBackingStoreBuffered defer:NO];
+            panel2 = [[SNPSelectionPanel alloc] initWithContentRect:frame2
+                                                          styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+                                                            backing:NSBackingStoreBuffered defer:NO];
+            panelTop = [[SNPSelectionPanel alloc] initWithContentRect:frameTop
+                                                            styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+                                                              backing:NSBackingStoreBuffered defer:NO];
+            SNPSelectionView *view1 = [[SNPSelectionView alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];
+            SNPSelectionView *view2 = [[SNPSelectionView alloc] initWithFrame:NSMakeRect(0, 0, 500, 300)];
+            SNPSelectionView *viewTop = [[SNPSelectionView alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];
+            panel1.contentView = view1;
+            panel2.contentView = view2;
+            panelTop.contentView = viewTop;
+
+            snpTestFinishRegionSink = ^(NSScreen *screen, CGRect region, BOOL canMove) {
+                finishCount++;
+                finishedRegion = region;
+                finishedCanMove = canMove;
+            };
+            snpTestCancelSelectionSink = ^{
+                cancelCount++;
+            };
+
+            panels = [@{@101: panel1, @102: panel2} mutableCopy];
+            cachedDesktopTop = 50300;
+
+            void (^resetSession)(void) = ^{
+                StopEdgeDragTimer();
+                ResetEdgeDragState();
+                view1.dragging = NO;
+                view1.moving = NO;
+                view1.selection = CGRectZero;
+                view2.dragging = NO;
+                view2.moving = NO;
+                view2.selection = CGRectZero;
+                selecting = YES;
+                hoverMode = SNPSelectionModeAutomatic;
+                selectionMode = SNPSelectionModeAutomatic;
+                windowPressed = NO;
+                highlightedWindow = kCGNullWindowID;
+                highlightedFrame = CGRectZero;
+                highlightedMenu = NO;
+                finishCount = 0;
+                finishedRegion = CGRectZero;
+                finishedCanMove = NO;
+                cancelCount = 0;
+                selectionSnapshot = [SNPSelectionSnapshot new];
+                SNPWindowEntry *fullScreen = calloc(1, sizeof(SNPWindowEntry));
+                fullScreen->windowID = 4241;
+                fullScreen->quartzBounds = CGRectMake(50400, 0, 500, 300);
+                fullScreen->appKitFrame = frame2;
+                selectionSnapshot.catalog = [[SNPWindowCatalog alloc] initWithEntries:fullScreen count:1];
+            };
+
+            // 1. Multi-display shared interior seams (horizontal and vertical) must not be treated as edges.
+            resetSession();
+            if (EdgePanelAt(CGPointMake(50400, 50220)) != nil ||
+                EdgePanelAt(CGPointMake(50399, 50220)) != nil ||
+                EdgePanelAt(CGPointMake(50401, 50220)) != nil) {
+                return SNPSelectionTestFail(errBuf, errBufSize, "shared horizontal seam was misclassified as an edge");
+            }
+            if (EdgePanelAt(CGPointMake(50400, 50300)) == nil) {
+                return SNPSelectionTestFail(errBuf, errBufSize, "outer top corner on shared seam should remain an edge");
+            }
+            HighlightWindowAt(CGPointMake(50400, 50220));
+            if (highlightedWindow != 4241) {
+                return SNPSelectionTestFail(errBuf, errBufSize, "shared seam did not preserve window hover");
+            }
+            panels = [@{@101: panel1, @103: panelTop} mutableCopy];
+            if (EdgePanelAt(CGPointMake(50200, 50300)) != nil ||
+                EdgePanelAt(CGPointMake(50200, 50299)) != nil ||
+                EdgePanelAt(CGPointMake(50200, 50301)) != nil) {
+                return SNPSelectionTestFail(errBuf, errBufSize, "shared vertical seam was misclassified as an edge");
+            }
+            if (EdgePanelAt(CGPointMake(50200, 50600)) != panelTop ||
+                EdgePanelAt(CGPointMake(50200, 50000)) != panel1) {
+                return SNPSelectionTestFail(errBuf, errBufSize, "outer vertical edges lost after seam check");
+            }
+            panels = [@{@101: panel1, @102: panel2} mutableCopy];
+
+            // 2. Outer boundaries on all four sides highlight full screen and drag inward cleanly.
+            struct {
+                SNPSelectionPanel *panel;
+                SNPSelectionView *view;
+                NSPoint start;
+                NSPoint inward;
+                NSPoint target;
+                CGRect expected;
+            } edges[] = {
+                {panel2, view2, NSMakePoint(120, 300), NSMakePoint(120, 160), NSMakePoint(180, 160), CGRectMake(120, 0, 60, 140)},
+                {panel1, view1, NSMakePoint(0, 220),   NSMakePoint(180, 220), NSMakePoint(180, 160), CGRectMake(0, 80, 180, 60)},
+                {panel2, view2, NSMakePoint(500, 220), NSMakePoint(180, 220), NSMakePoint(180, 160), CGRectMake(180, 80, 320, 60)},
+                {panel2, view2, NSMakePoint(120, 0),   NSMakePoint(120, 160), NSMakePoint(180, 160), CGRectMake(120, 140, 60, 160)},
+            };
+            for (NSUInteger i = 0; i < sizeof(edges) / sizeof(edges[0]); i++) {
+                resetSession();
+                [edges[i].panel sendEvent:SNPTestMouseEvent(NSEventTypeLeftMouseDown, edges[i].panel, edges[i].start)];
+                if (highlightedWindow != kCGNullWindowID || !CGRectEqualToRect(edges[i].view.selection, edges[i].view.bounds)) {
+                    return SNPSelectionTestFail(errBuf, errBufSize, "expected full display at outer edge %lu", (unsigned long)i);
+                }
+                [edges[i].panel sendEvent:SNPTestMouseEvent(NSEventTypeLeftMouseDragged, edges[i].panel, edges[i].inward)];
+                if (!edges[i].view.dragging || selectionMode != SNPSelectionModeRegion || windowPressed) {
+                    return SNPSelectionTestFail(errBuf, errBufSize, "outer edge %lu did not start region drag", (unsigned long)i);
+                }
+                if (![edges[i].view snpTestHasVisibleOutline] || !CGRectIsEmpty(edges[i].view.selection)) {
+                    return SNPSelectionTestFail(errBuf, errBufSize, "straight drag should show a line without adding area");
+                }
+                [edges[i].panel sendEvent:SNPTestMouseEvent(NSEventTypeLeftMouseDragged, edges[i].panel, edges[i].target)];
+                if (!CGRectEqualToRect(edges[i].view.selection, edges[i].expected)) {
+                    return SNPSelectionTestFail(errBuf, errBufSize, "outer edge %lu lost drag anchor", (unsigned long)i);
+                }
+            }
+
+            // 3. Leaving edge via hover restores window highlight.
+            resetSession();
+            EdgeDragTimerTick(NO, CGPointMake(50520, 50300));
+            if (highlightedWindow != kCGNullWindowID || !CGRectEqualToRect(view2.selection, view2.bounds)) {
+                return SNPSelectionTestFail(errBuf, errBufSize, "edge hover tick did not highlight full screen");
+            }
+            EdgeDragTimerTick(NO, CGPointMake(50520, 50290));
+            if (highlightedWindow != 4241) {
+                return SNPSelectionTestFail(errBuf, errBufSize, "leaving edge did not restore window hover");
+            }
+
+            // 4. Single click on edge with cursor micro-movement must confirm full screen (not cancel or tiny patch).
+            resetSession();
+            [panel2 sendEvent:SNPTestMouseEvent(NSEventTypeLeftMouseDown, panel2, NSMakePoint(120, 300))];
+            [panel2 sendEvent:SNPTestMouseEvent(NSEventTypeLeftMouseDragged, panel2, NSMakePoint(121, 299))];
+            [panel2 sendEvent:SNPTestMouseEvent(NSEventTypeLeftMouseUp, panel2, NSMakePoint(122, 298))];
+            if (finishCount != 1 || cancelCount != 0 || !CGRectEqualToRect(finishedRegion, view2.bounds) || !finishedCanMove) {
+                return SNPSelectionTestFail(errBuf, errBufSize, "AppKit edge click with jitter did not confirm full screen");
+            }
+
+            resetSession();
+            [panel2 sendEvent:SNPTestMouseEvent(NSEventTypeLeftMouseDown, panel2, NSMakePoint(120, 300))];
+            [panel2 sendEvent:SNPTestMouseEvent(NSEventTypeLeftMouseUp, panel2, NSMakePoint(120, 296))];
+            if (finishCount != 1 || cancelCount != 0 || !CGRectEqualToRect(finishedRegion, view2.bounds)) {
+                return SNPSelectionTestFail(errBuf, errBufSize, "AppKit edge click with release drift did not confirm full screen");
+            }
+
+            resetSession();
+            EdgeDragTimerTick(NO, CGPointMake(50520, 50300));
+            SampleEdgeDrag(&edgeDrag, YES, CGPointMake(50520, 50300));
+            SampleEdgeDrag(&edgeDrag, YES, CGPointMake(50520, 50299));
+            if (view2.dragging || highlightedWindow != kCGNullWindowID || !CGRectEqualToRect(view2.selection, view2.bounds)) {
+                return SNPSelectionTestFail(errBuf, errBufSize, "edge jitter started a drag");
+            }
+            SampleEdgeDrag(&edgeDrag, NO, CGPointMake(50524, 50296));
+            if (finishCount != 1 || cancelCount != 0 || !CGRectEqualToRect(finishedRegion, view2.bounds)) {
+                return SNPSelectionTestFail(errBuf, errBufSize, "timer edge click with release jitter did not confirm full screen");
+            }
+
+            // 5. Fast drag off edge where first down==YES sample is already off-edge must still anchor at previous edge point.
+            resetSession();
+            EdgeDragTimerTick(NO, CGPointMake(50520, 50300));
+            SampleEdgeDrag(&edgeDrag, YES, CGPointMake(50680, 50160));
+            if (!view2.dragging || selectionMode != SNPSelectionModeRegion ||
+                !CGPointEqualToPoint(view2.anchor, CGPointMake(120, 0)) ||
+                !CGRectEqualToRect(view2.selection, CGRectMake(120, 0, 160, 140))) {
+                return SNPSelectionTestFail(errBuf, errBufSize, "fast drag off edge lost edge origin");
+            }
+            SampleEdgeDrag(&edgeDrag, NO, CGPointMake(50680, 50160));
+            if (finishCount != 1 || cancelCount != 0 || !CGRectEqualToRect(finishedRegion, CGRectMake(120, 0, 160, 140))) {
+                return SNPSelectionTestFail(errBuf, errBufSize, "fast drag off edge did not finish expected region");
+            }
+
+            // 6. Event handoff and race conditions between SampleEdgeDrag and AppKit mouse events.
+            // 6a. Late mouseDown after timer already started tracking must not reset anchor or selection.
+            resetSession();
+            SampleEdgeDrag(&edgeDrag, YES, CGPointMake(50520, 50300));
+            SampleEdgeDrag(&edgeDrag, YES, CGPointMake(50720, 50180));
+            [panel2 sendEvent:SNPTestMouseEvent(NSEventTypeLeftMouseDown, panel2, NSMakePoint(300, 100))];
+            if (!view2.dragging || !CGPointEqualToPoint(view2.anchor, CGPointMake(120, 0)) ||
+                !CGRectEqualToRect(view2.selection, CGRectMake(120, 0, 200, 120))) {
+                return SNPSelectionTestFail(errBuf, errBufSize, "late mouseDown reset edge drag anchor or selection");
+            }
+
+            // 6b. Late mouseDown arriving before threshold at a jittered off-edge point must preserve edge start.
+            resetSession();
+            SampleEdgeDrag(&edgeDrag, YES, CGPointMake(50520, 50300));
+            [panel2 sendEvent:SNPTestMouseEvent(NSEventTypeLeftMouseDown, panel2, NSMakePoint(121, 298))];
+            [panel2 sendEvent:SNPTestMouseEvent(NSEventTypeLeftMouseUp, panel2, NSMakePoint(121, 298))];
+            if (finishCount != 1 || cancelCount != 0 || !CGRectEqualToRect(finishedRegion, view2.bounds)) {
+                return SNPSelectionTestFail(errBuf, errBufSize, "late jittered mouseDown broke full-screen edge click");
+            }
+
+            // 6c. Timer captures press when mouseDown is dropped, then AppKit mouseDragged/mouseUp finishes region.
+            resetSession();
+            SampleEdgeDrag(&edgeDrag, YES, CGPointMake(50520, 50300));
+            [panel2 sendEvent:SNPTestMouseEvent(NSEventTypeLeftMouseDragged, panel2, NSMakePoint(220, 180))];
+            [panel2 sendEvent:SNPTestMouseEvent(NSEventTypeLeftMouseUp, panel2, NSMakePoint(220, 180))];
+            if (finishCount != 1 || cancelCount != 0 || !CGRectEqualToRect(finishedRegion, CGRectMake(120, 0, 100, 120))) {
+                return SNPSelectionTestFail(errBuf, errBufSize, "handoff from timer press to AppKit drag/up failed");
+            }
+
+            // 6d. AppKit mouseDown on edge followed by dropped drag/up still finishes via SampleEdgeDrag.
+            resetSession();
+            [panel2 sendEvent:SNPTestMouseEvent(NSEventTypeLeftMouseDown, panel2, NSMakePoint(120, 300))];
+            SampleEdgeDrag(&edgeDrag, YES, CGPointMake(50620, 50200));
+            SampleEdgeDrag(&edgeDrag, NO, CGPointMake(50620, 50200));
+            if (finishCount != 1 || cancelCount != 0 || !CGRectEqualToRect(finishedRegion, CGRectMake(120, 0, 100, 100))) {
+                return SNPSelectionTestFail(errBuf, errBufSize, "handoff from AppKit mouseDown to timer finish failed");
+            }
+
+            // 7. Edge fallback switches keyWindow/firstResponder and supports Space (move) and Esc (cancel).
+            resetSession();
+            [panel1 makeKeyWindow];
+            [panel1 makeFirstResponder:view1];
+            [panel2 makeFirstResponder:nil];
+            NSUInteger beforeKeyCount = panel2.snpTestMakeKeyCount;
+            SampleEdgeDrag(&edgeDrag, YES, CGPointMake(50520, 50300));
+            SampleEdgeDrag(&edgeDrag, YES, CGPointMake(50620, 50200));
+            if (panel2.snpTestMakeKeyCount <= beforeKeyCount || panel2.firstResponder != view2) {
+                return SNPSelectionTestFail(errBuf, errBufSize, "edge fallback did not switch keyWindow/firstResponder to target panel");
+            }
+            [view2 keyDown:SNPTestKeyEvent(panel2, kVK_Space, @" ", 0)];
+            if (!view2.moving) {
+                return SNPSelectionTestFail(errBuf, errBufSize, "Space did not enter move mode during edge fallback drag");
+            }
+            SampleEdgeDrag(&edgeDrag, YES, CGPointMake(50650, 50170));
+            if (!CGRectEqualToRect(view2.selection, CGRectMake(150, 30, 100, 100))) {
+                return SNPSelectionTestFail(errBuf, errBufSize, "Space move during edge fallback drag produced wrong rect");
+            }
+            [view2 keyUp:SNPTestKeyUpEvent(panel2, kVK_Space, @" ", 0)];
+            if (view2.moving) {
+                return SNPSelectionTestFail(errBuf, errBufSize, "Space keyUp did not exit move mode");
+            }
+            [view2 keyDown:SNPTestKeyEvent(panel2, kVK_Escape, @"\x1b", 0)];
+            if (cancelCount != 1 || selecting || edgeDrag.active) {
+                return SNPSelectionTestFail(errBuf, errBufSize, "Esc did not cancel during edge fallback drag");
+            }
+
+            // 8. Right-click at exact display boundary must be forwarded by sendEvent to cancel selection.
+            resetSession();
+            [panel2 sendEvent:SNPTestMouseEvent(NSEventTypeRightMouseDown, panel2, NSMakePoint(500, 300))];
+            if (cancelCount != 1 || selecting) {
+                return SNPSelectionTestFail(errBuf, errBufSize, "boundary rightMouseDown did not cancel selection");
+            }
+
+            // 9. 120Hz edgeDragTimer uses NSRunLoopCommonModes, invalidates old timer, and guards selecting.
+            resetSession();
+            StartEdgeDragTimer(CGPointMake(50520, 50300));
+            NSTimer *firstTimer = edgeDragTimer;
+            if (!firstTimer || !firstTimer.valid ||
+                !CFRunLoopContainsTimer(CFRunLoopGetMain(), (__bridge CFRunLoopTimerRef)firstTimer, kCFRunLoopCommonModes)) {
+                return SNPSelectionTestFail(errBuf, errBufSize, "edgeDragTimer not scheduled on NSRunLoopCommonModes");
+            }
+            StartEdgeDragTimer(CGPointMake(50520, 50300));
+            NSTimer *secondTimer = edgeDragTimer;
+            if (firstTimer.valid || !secondTimer || secondTimer == firstTimer || !secondTimer.valid) {
+                return SNPSelectionTestFail(errBuf, errBufSize, "StartEdgeDragTimer did not invalidate previous timer");
+            }
+            selecting = NO;
+            [secondTimer fire];
+            if (secondTimer.valid || edgeDragTimer != nil) {
+                return SNPSelectionTestFail(errBuf, errBufSize, "edgeDragTimer callback did not guard selecting and invalidate");
+            }
+
+            return 0;
+        } @finally {
+            StopEdgeDragTimer();
+            snpTestFinishRegionSink = nil;
+            snpTestCancelSelectionSink = nil;
+            [panel1 orderOut:nil];
+            [panel2 orderOut:nil];
+            [panelTop orderOut:nil];
+            panels = savedPanels;
+            selectionMode = savedMode;
+            hoverMode = savedHover;
+            selecting = savedSelecting;
+            windowPressed = savedWindowPressed;
+            selectionSnapshot = savedSnapshot;
+            cachedDesktopTop = savedDesktopTop;
+            edgeDrag = savedEdgeDrag;
+        }
+    }
+}
+
 int SNPTestColorPickerSelectionInteractions(char *errBuf, size_t errBufSize) {
     @autoreleasepool {
         NSMutableDictionary<NSNumber *, SNPSelectionPanel *> *savedPanels = panels;
@@ -1078,8 +1744,8 @@ int SNPTestColorPickerSelectionInteractions(char *errBuf, size_t errBufSize) {
                 return SNPSelectionTestFail(errBuf, errBufSize, "window hover highlight broken: got %u", highlightedWindow);
             }
             // Empty desktop click (outside window) restores color picker on mouseUp.
-            [view2 mouseDown:SNPTestMouseEvent(NSEventTypeLeftMouseDown, panel2, NSMakePoint(10, 10))];
-            [view2 mouseUp:SNPTestMouseEvent(NSEventTypeLeftMouseUp, panel2, NSMakePoint(10, 10))];
+            [panel2 sendEvent:SNPTestMouseEvent(NSEventTypeLeftMouseDown, panel2, NSMakePoint(10, 10))];
+            [panel2 sendEvent:SNPTestMouseEvent(NSEventTypeLeftMouseUp, panel2, NSMakePoint(10, 10))];
             if (loupe2.hidden || guide2.hidden) {
                 return SNPSelectionTestFail(errBuf, errBufSize, "empty desktop click did not restore loupe");
             }
@@ -1173,7 +1839,6 @@ int SNPTestColorPickerSelectionInteractions(char *errBuf, size_t errBufSize) {
                 fabs(swC[2] - 0x16 / 255.0) > 0.01) {
                 return SNPSelectionTestFail(errBuf, errBufSize, "capsule swatch did not preserve exact untinted sRGB #F97316");
             }
-            return 0;
         } @finally {
             DismissColorCopyToast();
             colorCopyKey = savedCopyKey;
@@ -1190,6 +1855,7 @@ int SNPTestColorPickerSelectionInteractions(char *errBuf, size_t errBufSize) {
             selectionSnapshot = savedSnapshot;
             cachedDesktopTop = savedDesktopTop;
         }
+        return SNPTestEdgeSelectionInteractions(errBuf, errBufSize);
     }
 }
 #endif
@@ -1468,15 +2134,14 @@ uint32_t SNPTestFrontWindow(const SNPWindowCatalogTestWindow *windows, size_t co
 #endif
 
 static void ShowSelection(SNPSelectionMode mode) {
+    StopEdgeDragTimer();
+    ResetEdgeDragState();
     hoverMode = mode == SNPSelectionModeAutomatic ? SNPSelectionModeAutomatic : SNPSelectionModeWindow;
     selecting = YES;
     CGPoint pointer = NSEvent.mouseLocation;
     NSArray<SNPSelectionPanel *> *visiblePanels = panels.allValues;
-    SNPSelectionPanel *active = nil;
-    for (SNPSelectionPanel *panel in visiblePanels) {
-        if (CGRectContainsPoint(panel.frame, pointer)) active = panel;
-    }
-    if (!active) active = visiblePanels.firstObject;
+    NSNumber *activeDisplay = DisplayContainingScreenPoint(pointer);
+    SNPSelectionPanel *active = activeDisplay ? panels[activeDisplay] : visiblePanels.firstObject;
     for (NSNumber *display in panels) {
         SNPSelectionPanel *panel = panels[display];
         SNPSelectionView *view = (SNPSelectionView *)panel.contentView;
@@ -1491,6 +2156,7 @@ static void ShowSelection(SNPSelectionMode mode) {
     for (SNPSelectionPanel *panel in visiblePanels) [panel orderFrontRegardless];
     [active makeKeyWindow];
     [active makeFirstResponder:active.contentView];
+    StartEdgeDragTimer(pointer);
 }
 
 void SNPBeginSelection(bool fromShortcut, SNPSelectionMode mode, uintptr_t settingsHandle, char copyKey) {
@@ -1524,6 +2190,8 @@ void SNPBeginSelection(bool fromShortcut, SNPSelectionMode mode, uintptr_t setti
 }
 
 static void ResetSelectionStateKeepingWindow(SNPWindowSnapshot *keptWindow) {
+    StopEdgeDragTimer();
+    ResetEdgeDragState();
     selecting = NO;
     selectionMode = SNPSelectionModeRegion;
     windowPressed = NO;
@@ -1556,6 +2224,13 @@ static void FinishSelection(void) {
 }
 
 static void CancelSelection(void) {
+#ifdef SNP_ENABLE_TEST_SUPPORT
+    if (snpTestCancelSelectionSink) {
+        ResetSelectionState();
+        snpTestCancelSelectionSink();
+        return;
+    }
+#endif
     capturing = NO;
     FinishSelection();
     SNPSelectionCancelled();
@@ -1565,6 +2240,12 @@ static BOOL LookupWindowAt(CGPoint mouse, CGWindowID *outWindow, CGRect *outFram
     *outWindow = kCGNullWindowID;
     *outFrame = CGRectZero;
     *outIsMenu = NO;
+    // Preview the frozen display even when no window covers the edge.
+    SNPSelectionPanel *edgePanel = selectionMode == SNPSelectionModeAutomatic ? EdgePanelAt(mouse) : nil;
+    if (edgePanel) {
+        *outFrame = edgePanel.frame;
+        return YES;
+    }
     SNPWindowCatalog *windowCatalog = selectionSnapshot.catalog;
     if (!windowCatalog) return NO;
     CGPoint quartzPoint = CGPointMake(mouse.x, cachedDesktopTop - mouse.y);
@@ -1704,7 +2385,7 @@ static BOOL AnySelectionViewDragging(void) {
 }
 
 static BOOL ShouldShowColorPicker(void) {
-    return selecting && !windowPressed && !AnySelectionViewDragging();
+    return selecting && !windowPressed && !edgeDrag.active && !AnySelectionViewDragging();
 }
 
 static void RefreshSelectionCursors(void) {
@@ -4076,6 +4757,13 @@ CGImageRef SNPCopyDetachedRegionImage(CGImageRef source, CGRect pixels) {
 }
 
 static void FinishRegionSelection(NSScreen *screen, CGRect region, BOOL canMove) {
+#ifdef SNP_ENABLE_TEST_SUPPORT
+    if (snpTestFinishRegionSink) {
+        ResetSelectionState();
+        snpTestFinishRegionSink(screen, region, canMove);
+        return;
+    }
+#endif
     id frozenImage = screen ? selectionSnapshot.displays[DisplayID(screen)] : nil;
     if (!frozenImage) {
         CancelSelection();
