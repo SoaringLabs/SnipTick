@@ -7,7 +7,7 @@ import { locales } from './copy.mjs';
 const site = 'https://sniptick.soaring-labs.com';
 const organization = 'https://github.com/SoaringLabs';
 const repository = organization + '/SnipTick';
-const version = '0.5.2';
+const version = '0.5.3';
 const releaseUrl = repository + '/releases/latest';
 const homebrewCommand = 'brew install --cask soaringlabs/tap/sniptick';
 const file = (path) => new URL(path, import.meta.url);
