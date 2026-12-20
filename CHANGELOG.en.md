@@ -4,6 +4,19 @@
 
 For the GitHub release description, use the [release body template](docs/release-notes-template.md) and take the English notes from the matching version below.
 
+## v0.5.3 (Build 10) · 2026-12-20
+
+Make recent screenshots safer to manage, and make the app's small moments feel a little more alive.
+
+### New
+
+- **Clear all recent screenshots.** Confirm before removing the complete recent-capture history.
+
+### Improved
+
+- Animated Kubai icons now appear consistently in Settings, recent captures, and screenshot previews.
+- Region capture handles edge-triggered input more reliably, including when capture state changes near a screen edge.
+
 ## v0.5.2 (Build 9) · 2026-12-15
 
 Keep a screenshot on top while you work, or copy a color without taking a screenshot.
