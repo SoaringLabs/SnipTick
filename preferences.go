@@ -153,9 +153,10 @@ type preferences struct {
 	ScreenshotSaveFolder  string          `json:"screenshot_save_folder,omitempty"`
 	ScreenshotSaveFormat  string          `json:"screenshot_save_format,omitempty"`
 	PreviewPosition       previewPosition `json:"preview_position,omitempty"`
-	AIConnections         []aiConnection  `json:"ai_connections,omitempty"`
-	ActiveAIConnection    string          `json:"active_ai_connection,omitempty"`
-	AISelectionRequired   bool            `json:"ai_selection_required,omitempty"`
+	AIConnections         []aiConnection    `json:"ai_connections,omitempty"`
+	ActiveAIConnection    string            `json:"active_ai_connection,omitempty"`
+	AISelectionRequired   bool              `json:"ai_selection_required,omitempty"`
+	TranslationTarget     translationTarget `json:"translation_target,omitempty"`
 }
 
 func (p preferences) selectedShortcut() shortcut {
@@ -174,6 +175,7 @@ func defaultPreferences() preferences {
 		AIRedaction:           true,
 		ScreenshotSaveFormat:  screenshotFormatPNG,
 		PreviewPosition:       previewPositionBottomRight,
+		TranslationTarget:     translationTargetAuto,
 	}
 }
 
@@ -228,6 +230,7 @@ func loadPreferences(path string) (preferences, error) {
 		prefs.ScreenshotSaveFormat = screenshotFormatPNG
 	}
 	prefs.PreviewPosition = prefs.PreviewPosition.normalized()
+	prefs.TranslationTarget = prefs.TranslationTarget.normalized()
 	return prefs, nil
 }
 

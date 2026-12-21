@@ -42,6 +42,9 @@ var iconRecentExpand = ui.MustParseSVG([]byte(`<svg viewBox="0 0 16 16" fill="no
 var iconRecentClock = ui.MustParseSVG([]byte(
 	`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg"><circle cx="8" cy="8" r="5.8"/><path d="M8 4.8V8l2.2 1.4"/></svg>`,
 ))
+var iconRecentTranslate = ui.MustParseSVG([]byte(
+	`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg"><path d="M2.5 3.5h6m-3-1v1m-2 0c.5 2.2 1.7 3.8 3.8 5.1m-1.1-2.2c.8-.7 1.4-1.5 1.8-2.4"/><path d="M9.2 9.2h4.3m-2.15-1.5 2.15 5.8m0 0 .9 2.1m-.9-2.1h-4.3l-.8 2.1"/></svg>`,
+))
 
 type recentActionKind uint8
 
@@ -1878,6 +1881,8 @@ func (a *snipTick) recentGridTile(c *ui.Context, p dsPalette, item *recentCaptur
 	dsContextMenu(c, card, func(menu *ui.Menu) {
 		previewChosen := dsContextMenuItem(menu, localized("Open Large Screenshot Preview"), iconRecentExpand, p.textSecondary).
 			Disabled(item.deleting || r.loadingPreviewID != "" || a.capturing).Chosen()
+		translateChosen := dsContextMenuItem(menu, localized("Translate Text…"), iconRecentTranslate, p.textSecondary).
+			Disabled(item.deleting || r.loadingPreviewID != "" || a.capturing).Chosen()
 		copyChosen := dsContextMenuItem(menu, localized("Copy Image"), iconCopy, p.textSecondary).
 			Shortcut(ui.Cmd, ui.KeyC).Disabled(item.deleting || r.copyingID != "").Chosen()
 		saveChosen := dsContextMenuItem(menu, localized("Save Screenshot"), iconSave, p.textSecondary).
@@ -1890,7 +1895,7 @@ func (a *snipTick) recentGridTile(c *ui.Context, p dsPalette, item *recentCaptur
 			a.deleteRecentCapture(item)
 			return
 		}
-		if !previewChosen && !copyChosen && !saveChosen {
+		if !previewChosen && !translateChosen && !copyChosen && !saveChosen {
 			return
 		}
 		currentIndex := recentIndexByID(r.visibleItems(), item.record.ID)
@@ -1901,6 +1906,8 @@ func (a *snipTick) recentGridTile(c *ui.Context, p dsPalette, item *recentCaptur
 		now := a.currentLocalTime()
 		if previewChosen {
 			a.openRecentLargePreview(item)
+		} else if translateChosen {
+			a.translateRecentCapture(item)
 		} else if copyChosen {
 			a.copyRecentCapture(item, now)
 		} else {

@@ -660,11 +660,22 @@ func (a *snipTick) readyAIConnection() (aiConnection, bool) {
 
 func (a *snipTick) prepareRedactionAI() {
 	a.cancelRedactionAIPreparation()
-	if a.prefs.AIRedaction {
-		if conn, ok := a.readyAIConnection(); ok && conn.Protocol == aiCodex {
-			a.redactionCodex = (aiCodexBackend{email: conn.Account}).prepare()
-		}
+	// Warm the local Codex process during selection for either AI Redaction or Translation.
+	if conn, ok := a.readyAIConnection(); ok && conn.Protocol == aiCodex {
+		a.redactionCodex = (aiCodexBackend{email: conn.Account}).prepare(aiModel{ID: conn.Model, Effort: conn.Effort})
 	}
+}
+
+func (a *snipTick) takePreparedCodex(conn aiConnection) *aiCodexPreparation {
+	if conn.Protocol != aiCodex || a.redactionCodex == nil {
+		return nil
+	}
+	if !strings.EqualFold(a.redactionCodex.backend.email, conn.Account) {
+		return nil
+	}
+	prepared := a.redactionCodex
+	a.redactionCodex = nil
+	return prepared
 }
 
 func (a *snipTick) cancelRedactionAIPreparation() {
@@ -674,20 +685,29 @@ func (a *snipTick) cancelRedactionAIPreparation() {
 	}
 }
 
+type aiScanAnalyzer struct {
+	detect  func(context.Context, []byte) (aiDetection, error)
+	release func()
+}
+
 // currentAIAnalyzer snapshots the user-selected connection on the main thread.
-// The returned function performs a single request and can run off the UI thread.
-func (a *snipTick) currentAIAnalyzer() (func(context.Context, []byte) (aiDetection, error), bool) {
+// The scan owns the preparation even when encoding fails before detection.
+func (a *snipTick) currentAIAnalyzer() (aiScanAnalyzer, bool) {
 	conn, ok := a.readyAIConnection()
 	if !ok {
-		return nil, false
+		return aiScanAnalyzer{}, false
 	}
-	prepared := a.redactionCodex
+	prepared := a.takePreparedCodex(conn)
 	model := aiModel{ID: conn.Model, Effort: conn.Effort}
-	return func(ctx context.Context, png []byte) (aiDetection, error) {
+	release := func() {}
+	if prepared != nil {
+		release = prepared.cancel
+	}
+	return aiScanAnalyzer{release: release, detect: func(ctx context.Context, png []byte) (aiDetection, error) {
 		// Bound both HTTP and the Codex app-server from the time analysis starts.
 		ctx, cancel := context.WithTimeout(ctx, aiRequestTimeout)
 		defer cancel()
-		if prepared != nil && conn.Protocol == aiCodex && prepared.backend.email == conn.Account {
+		if prepared != nil {
 			detection, _, err := prepared.detect(ctx, model, png)
 			return detection, err
 		}
@@ -697,7 +717,63 @@ func (a *snipTick) currentAIAnalyzer() (func(context.Context, []byte) (aiDetecti
 		}
 		detection, _, err := backend.detect(ctx, model, png)
 		return detection, err
-	}, true
+	}}, true
+}
+
+func aiConnectionModelBadge(conn aiConnection) string {
+	provider := strings.TrimSpace(conn.Name)
+	if provider == "" {
+		provider = "AI"
+	}
+	model := strings.TrimSpace(conn.Model)
+	if model == "" || model == aiEndpointDefault {
+		return provider
+	}
+	return provider + " · " + model
+}
+
+// currentAITranslator snapshots the active verified AI connection on the main thread.
+func (a *snipTick) currentAITranslator() (func(context.Context, []byte, aiTranslationRequest) (aiTranslation, error), string, bool) {
+	conn, ok := a.readyAIConnection()
+	if !ok {
+		return nil, "", false
+	}
+	prepared := a.takePreparedCodex(conn)
+	model := aiModel{ID: conn.Model, Effort: conn.Effort}
+	badge := aiConnectionModelBadge(conn)
+	return func(ctx context.Context, png []byte, req aiTranslationRequest) (aiTranslation, error) {
+		ctx, cancel := context.WithTimeout(ctx, aiTranslationTimeout)
+		defer cancel()
+		if prepared != nil {
+			defer prepared.cancel()
+		}
+		// OCR uses the original pixels. Only image fallback needs upload compression.
+		ocr := localOCR.request(ctx, ocrText, png)
+		if ctx.Err() != nil {
+			return aiTranslation{}, ctx.Err()
+		}
+		if ocr.OK && translationTextCandidate(ocr.Text) {
+			req.SourceText = ocr.Text
+		}
+		if prepared != nil {
+			if req.SourceText != "" {
+				translated, _, err := prepared.translateText(ctx, model, req)
+				return translated, err
+			}
+			translated, _, err := prepared.translate(ctx, model, prepareTranslationImage(png), req)
+			return translated, err
+		}
+		backend, err := aiBackendFor(conn)
+		if err != nil {
+			return aiTranslation{}, err
+		}
+		if textBackend, ok := backend.(aiTextBackend); ok && req.SourceText != "" {
+			translated, _, err := textBackend.translateText(ctx, model, req)
+			return translated, err
+		}
+		translated, _, err := backend.translate(ctx, model, prepareTranslationImage(png), req)
+		return translated, err
+	}, badge, true
 }
 
 func (a *snipTick) aiSettingsView(c *ui.Context) {

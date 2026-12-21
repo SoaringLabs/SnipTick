@@ -284,6 +284,44 @@ func (a *snipTick) screenshotSettingsView(c *ui.Context) {
 	settingsGroup(c, localized("Redaction"), func() {
 		a.aiRedactionSettingsRow(c)
 	})
+	settingsGroup(c, localized("Translation"), func() {
+		a.translationSettingsRow(c)
+	})
+}
+
+func (a *snipTick) translationSettingsRow(c *ui.Context) {
+	p := snipTickPalette(c)
+	_, aiReady := a.readyAIConnection()
+	ui.Column(c).Children(func() {
+		settingsRow(c, localized("Default Target Language"), kubai.Accent("#0EA5E9").Languages, func(label string) {
+			if !aiReady {
+				dsLinkButton(c, localized("AI Settings"), localized("Open AI Settings")).OnClick(func() {
+					a.selectSettingsPage(settingsAI)
+				})
+			}
+			current := string(a.prefs.TranslationTarget.normalized())
+			options := make([]string, len(allTranslationTargets))
+			for i, item := range allTranslationTargets {
+				options[i] = string(item)
+			}
+			trigger, _ := dsSelectLabeled(c, &current, options, dsSelectLabels{
+				label: label,
+				value: translationTargetOptionLabel(a.prefs.TranslationTarget, true),
+				option: func(code string) string {
+					return translationTargetOptionLabel(translationTarget(code), true)
+				},
+			})
+			if trigger.MinWidth(176).Changed() {
+				a.setTranslationTarget(translationTarget(current), false)
+			}
+		})
+		description := localized("Translating sends the selected screenshot to your verified AI provider to generate the translation.")
+		if !aiReady {
+			description = localized("Translation requires a verified AI connection. Once connected, translating sends the selected screenshot to that provider.")
+		}
+		ui.Text(c, description).
+			Padding(0, 0, 10).FontSize(dsTypeCaption).TextColor(p.textSecondary).Wrap()
+	})
 }
 
 func (a *snipTick) aiRedactionSettingsRow(c *ui.Context) {

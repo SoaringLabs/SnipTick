@@ -136,7 +136,8 @@ func SNPStartRedactionScan(sessionID C.uint64_t, imagePtr C.uintptr_t) C.bool {
 		if analyzer, ok := app.currentAIAnalyzer(); ok {
 			C.SNPRetainCGImage(imagePtr)
 			cloudFn = func(ctx context.Context) ([]redactionCandidate, error) {
-				return runCloudRedactionOnCGImage(ctx, imagePtr, analyzer)
+				defer analyzer.release()
+				return runCloudRedactionOnCGImage(ctx, imagePtr, analyzer.detect)
 			}
 		}
 	}

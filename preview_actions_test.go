@@ -103,7 +103,7 @@ func TestPreviewMoreMenuKeepsScreenshotActionsTogether(t *testing.T) {
 	if err := view.Click(localized("More Screenshot Actions")); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{localized("Copy Text"), localized("Open in Preview"), localized("Share…")}
+	want := []string{localized("Copy Text"), localized("Translate Text…"), localized("Open in Preview"), localized("Share…")}
 	if got := view.Menu(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("More menu = %q, want %q", got, want)
 	}

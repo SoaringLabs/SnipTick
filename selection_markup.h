@@ -122,6 +122,7 @@ typedef NS_ENUM(NSInteger, SNPMarkupAction) {
     SNPMarkupActionCopyImage,
     SNPMarkupActionPinImage,
     SNPMarkupActionRecognizeText,
+    SNPMarkupActionTranslateText,
     SNPMarkupActionScroll,
 };
 

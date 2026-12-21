@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -167,5 +168,135 @@ func TestAIResponseValidationAndCredentialRedirect(t *testing.T) {
 	backend := aiAPI{connection: aiConnection{Endpoint: src.URL, Protocol: aiCompletions}, key: "fake", client: aiHTTPClient}
 	if _, err := backend.models(context.Background()); !errors.Is(err, errAIConnect) {
 		t.Errorf("unexpected redirect error: %v", err)
+	}
+}
+
+func TestAIStreamTextEmitsDeltasAndBuildsTranslation(t *testing.T) {
+	var body map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"你好\"}}]}\n\n")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"世界\"}}]}\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+	var parts []string
+	api := aiAPI{connection: aiConnection{Endpoint: srv.URL, Protocol: aiCompletions}, key: "fake", client: aiHTTPClient}
+	got, _, err := api.streamText(context.Background(), aiModel{ID: "test"}, aiTranslationRequest{Target: translationTargetZhHans, SourceText: "hello", Progress: func(part string) { parts = append(parts, part) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Translation != "你好世界" || !slices.Equal(parts, []string{"你好", "世界"}) {
+		t.Fatalf("got=%q parts=%v", got.Translation, parts)
+	}
+	if body["stream"] != true {
+		t.Fatalf("request stream=%v", body["stream"])
+	}
+}
+
+func TestAIStreamTextOtherProtocolsEmitsDeltas(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		protocol aiProtocol
+		path     string
+	}{
+		{"responses", aiResponses, "/responses"},
+		{"gemini", aiGemini, "/models/test:streamGenerateContent"},
+		{"anthropic", aiMessages, "/messages"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if !strings.HasPrefix(r.URL.Path, tc.path) {
+					t.Errorf("path=%s", r.URL.Path)
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				if tc.protocol == aiResponses {
+					fmt.Fprint(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"流\"}\n\n")
+					fmt.Fprint(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"式\"}\n\n")
+				} else if tc.protocol == aiGemini {
+					fmt.Fprint(w, "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"流\"}]}}]}\n\n")
+					fmt.Fprint(w, "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"式\"}]}}]}\n\n")
+				} else {
+					fmt.Fprint(w, "data: {\"type\":\"content_block_delta\",\"delta\":{\"text\":\"流\"}}\n\n")
+					fmt.Fprint(w, "data: {\"type\":\"content_block_delta\",\"delta\":{\"text\":\"式\"}}\n\n")
+				}
+				fmt.Fprint(w, "data: [DONE]\n\n")
+			}))
+			defer srv.Close()
+			var got string
+			api := aiAPI{connection: aiConnection{Endpoint: srv.URL, Protocol: tc.protocol}, key: "fake", client: aiHTTPClient}
+			out, _, err := api.streamTextOther(context.Background(), aiModel{ID: "test"}, aiTranslationRequest{Target: translationTargetZhHans, SourceText: "hello", Progress: func(part string) { got += part }})
+			if err != nil || out.Translation != "流式" || got != "流式" {
+				t.Fatalf("out=%q got=%q err=%v", out.Translation, got, err)
+			}
+		})
+	}
+}
+
+func TestTranslationStreamTerminals(t *testing.T) {
+	for _, tc := range []struct {
+		name                    string
+		protocol                aiProtocol
+		chunk, success, failure string
+	}{
+		{"responses", aiResponses, `{"type":"response.output_text.delta","delta":"hello"}`, `{"type":"response.completed","response":{"status":"completed"}}`, `{"type":"response.failed","response":{"status":"failed"}}`},
+		{"chat", aiCompletions, `{"choices":[{"delta":{"content":"hello"}}]}`, `{"choices":[{"finish_reason":"stop"}]}`, `{"choices":[{"finish_reason":"length"}]}`},
+		{"gemini", aiGemini, `{"candidates":[{"content":{"parts":[{"text":"hel"},{"text":"lo"}]}}]}`, `{"candidates":[{"finishReason":"STOP"}]}`, `{"candidates":[{"finishReason":"MAX_TOKENS"}]}`},
+		{"messages", aiMessages, `{"type":"content_block_delta","delta":{"text":"hello"}}`, `{"type":"message_stop"}`, `{"type":"message_delta","delta":{"stop_reason":"max_tokens"}}`},
+	} {
+		for name, end := range map[string]string{"complete": tc.success, "failed": tc.failure, "truncated": "", "error": `{"error":{"message":"failed"}}`, "incomplete": `{"type":"response.incomplete"}`} {
+			t.Run(tc.name+"/"+name, func(t *testing.T) {
+				var calls atomic.Int32
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					calls.Add(1)
+					w.Header().Set("Content-Type", "text/event-stream")
+					fmt.Fprintf(w, "data: %s\n\n", tc.chunk)
+					if end != "" {
+						fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", end)
+					}
+				}))
+				defer srv.Close()
+				api := aiAPI{connection: aiConnection{Protocol: tc.protocol, Endpoint: srv.URL}, key: "fake", client: aiHTTPClient}
+				var partial string
+				got, _, err := api.translateText(context.Background(), aiModel{ID: "test"}, aiTranslationRequest{Target: translationTargetEn, SourceText: "你好", Progress: func(s string) { partial += s }})
+				if calls.Load() != 1 || partial != "hello" {
+					t.Fatalf("requests=%d partial=%q", calls.Load(), partial)
+				}
+				if name == "complete" {
+					if err != nil || got.Translation != "hello" {
+						t.Fatalf("%+v %v", got, err)
+					}
+				} else if err == nil || got.HasText || got.Translation != "" {
+					t.Fatalf("accepted partial result: %+v", got)
+				}
+			})
+		}
+	}
+}
+
+func TestTranslationNonStreamingFallback(t *testing.T) {
+	for _, status := range []int{200, 400} {
+		t.Run(fmt.Sprint(status), func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body map[string]any
+				json.NewDecoder(r.Body).Decode(&body)
+				w.Header().Set("Content-Type", "application/json")
+				if body["stream"] == true {
+					w.WriteHeader(status)
+					fmt.Fprint(w, `{}`)
+					return
+				}
+				fmt.Fprintf(w, `{"choices":[{"message":{"content":%q}}]}`, `{"has_text":true,"source_language":"en","target_language":"zh-Hans","source_text":"Hello","translation":"你好"}`)
+			}))
+			defer srv.Close()
+			api := aiAPI{connection: aiConnection{Endpoint: srv.URL, Protocol: aiCompletions}, key: "fake", client: aiHTTPClient}
+			out, _, err := api.translateText(context.Background(), aiModel{ID: "test"}, aiTranslationRequest{Target: translationTargetZhHans, SourceText: "Hello", Progress: func(string) { t.Error("unexpected partial") }})
+			if err != nil || out.Translation != "你好" {
+				t.Fatalf("fallback failed %v", err)
+			}
+		})
 	}
 }
