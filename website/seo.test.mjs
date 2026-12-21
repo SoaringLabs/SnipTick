@@ -89,6 +89,10 @@ test('every published page has a canonical URL and reciprocal alternatives for t
     await access(join(output, shareImage));
     assert.equal([...html.matchAll(/<h1[ >]/g)].length, 1, route.path);
     assert.doesNotMatch(html, /\[\[\w+\]\]|content="[^"]*noindex/i, route.path);
+    assert.ok(html.includes('<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">'));
+    assert.ok(html.includes('<meta name="application-name" content="SnipTick">'));
+    assert.ok(html.includes('<link rel="sitemap" type="application/xml" href="/sitemap.xml">'));
+    assert.ok(html.includes('<meta property="og:updated_time" content="2026-12-20T00:00:00Z">'));
     titles.add(title);
     descriptions.add(description);
   }
@@ -120,6 +124,8 @@ test('sitemap lists all canonical pages and robots.txt points to it', async () =
   const sitemap = await readFile(join(output, 'sitemap.xml'), 'utf8');
   const robots = await readFile(join(output, 'robots.txt'), 'utf8');
   assert.deepEqual([...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map(([, url]) => url).sort(), [...routes.map(({ path }) => site + path), ...policies.map((path) => site + path)].sort());
+  assert.equal([...sitemap.matchAll(/<lastmod>([^<]+)<\/lastmod>/g)].length, routes.length + policies.length);
+  assert.ok(sitemap.includes('<lastmod>2026-12-20</lastmod>'));
   assert.equal(robots, `User-agent: *\nAllow: /\nSitemap: ${site}/sitemap.xml\n`);
 });
 
@@ -131,6 +137,8 @@ test('structured data describes the free app and connects each localized guide',
     const page = data['@graph'].find((item) => item['@type'] === 'WebPage');
     assert.equal(page.url, site + route.path);
     assert.equal(page.inLanguage, route.hreflang);
+    assert.equal(page.dateModified, '2026-12-20T00:00:00Z');
+    assert.deepEqual(page.publisher, { '@id': site + '/#publisher' });
     const description = page.description.replaceAll('&', '&amp;').replaceAll('"', '&quot;');
     for (const tag of ['name="description"', 'property="og:description"', 'name="twitter:description"']) {
       assert.ok(html.includes(`<meta ${tag} content="${description}">`), route.path);
@@ -147,6 +155,9 @@ test('structured data describes the free app and connects each localized guide',
     assert.equal(website.url, site + '/');
     assert.deepEqual(publisher, {
       '@type': 'Organization', '@id': publisherId, name: 'Soaring Labs', url: 'https://github.com/SoaringLabs',
+      logo: site + '/assets/sniptick.png',
+      brand: { '@type': 'Brand', name: 'SnipTick', url: site + '/' },
+      sameAs: [release.replace('/releases/latest', '')],
     });
     assert.deepEqual(website.publisher, { '@id': publisherId });
     assert.deepEqual(page.mainEntity, { '@id': appId });

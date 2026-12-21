@@ -8,6 +8,8 @@ const site = 'https://sniptick.soaring-labs.com';
 const organization = 'https://github.com/SoaringLabs';
 const repository = organization + '/SnipTick';
 const version = '0.5.3';
+const updatedTime = '2026-12-20T00:00:00Z';
+const updatedDate = updatedTime.slice(0, 10);
 const releaseUrl = repository + '/releases/latest';
 const homebrewCommand = 'brew install --cask soaringlabs/tap/sniptick';
 const file = (path) => new URL(path, import.meta.url);
@@ -101,7 +103,9 @@ function structuredData({ locale, copy }, canonical, isHome) {
     name: copy.title,
     description: copy.description,
     inLanguage: locale.hreflang,
+    dateModified: updatedTime,
     isPartOf: { '@id': websiteId },
+    publisher: { '@id': publisherId },
     [isHome ? 'mainEntity' : 'about']: { '@id': appId },
   };
   const graph = [page];
@@ -119,6 +123,9 @@ function structuredData({ locale, copy }, canonical, isHome) {
         '@id': publisherId,
         name: 'Soaring Labs',
         url: organization,
+        logo: site + '/assets/sniptick.png',
+        brand: { '@type': 'Brand', name: 'SnipTick', url: site + '/' },
+        sameAs: [repository],
       },
       {
         '@type': 'SoftwareApplication',
@@ -141,6 +148,8 @@ function structuredData({ locale, copy }, canonical, isHome) {
         processorRequirements: 'Apple silicon or Intel',
         screenshot: site + '/assets/guide-capture.webp',
         sameAs: repository,
+        brand: { '@type': 'Brand', name: 'SnipTick', url: site + '/' },
+        author: { '@id': publisherId },
         publisher: { '@id': publisherId },
         softwareHelp: { '@id': site + locale.path + 'guide/#page' },
         isAccessibleForFree: true,
@@ -198,6 +207,7 @@ for (const { template, isHome, pages } of routeGroups) {
       previewName: locale.tabPreview.replace(/^04\s*/, ''),
       ocrName: locale.tabOcr.replace(/^05\s*/, ''),
       canonical,
+      updatedTime,
       currentLanguageName: locale.lang === 'pt-BR' ? 'Português' : locale.languageName,
       homePath: locale.path,
       scrollHeading: locale.guide.scrollHeading ?? locale.demo.scrollLabel,
@@ -251,7 +261,7 @@ for (const { template, isHome, pages } of routeGroups) {
 }
 
 const urls = routeGroups.flatMap(({ pages }) => pages.map(({ path }) => (
-  `  <url><loc>${site}${path}</loc></url>`
+  `  <url><loc>${site}${path}</loc><lastmod>${updatedDate}</lastmod></url>`
 ))).join('\n');
 await writeFile(file('dist/sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`);
 await writeFile(file('dist/robots.txt'), `User-agent: *\nAllow: /\nSitemap: ${site}/sitemap.xml\n`);
