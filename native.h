@@ -195,8 +195,9 @@ void SNPResetPin(uintptr_t handle);
 void *SNPPinPixels(const void *bytes, size_t length, int maxPixelSize, int *width, int *height);
 
 char *SNPTranslationLanguage(const char *text);
-void SNPConfigureTranslationWindow(uintptr_t handle);
+void SNPConfigureTranslationWindow(uintptr_t handle, double padX, double padTop, double padBottom);
 void SNPDetachTranslationWindow(uintptr_t handle);
+void SNPTranslationPointer(double *x, double *y);
 void SNPGetTranslationScreenVisibleFrame(unsigned displayID,
                                          double anchorX, double anchorY, double anchorW, double anchorH,
                                          double *outX, double *outY, double *outW, double *outH);

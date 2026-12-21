@@ -615,24 +615,24 @@ func (a aiAPI) translateText(ctx context.Context, m aiModel, req aiTranslationRe
 		path = "/responses"
 		body["store"] = false
 		body["max_output_tokens"] = 4096
-		body["input"] = []any{map[string]any{"role": "user", "content": []any{map[string]any{"type": "input_text", "text": prompt + "\n\nOCR transcript:\n" + req.SourceText}}}}
+		body["input"] = []any{map[string]any{"role": "user", "content": []any{map[string]any{"type": "input_text", "text": prompt + req.transcriptPrompt()}}}}
 		body["text"] = map[string]any{"format": map[string]any{"type": "json_schema", "name": "screenshot_translation", "strict": true, "schema": aiTranslationSchema}}
 	case aiGemini:
 		path = "/models/" + url.PathEscape(m.ID) + ":generateContent"
 		delete(body, "model")
-		body["contents"] = []any{map[string]any{"parts": []any{map[string]any{"text": prompt + "\n\nOCR transcript:\n" + req.SourceText}}}}
+		body["contents"] = []any{map[string]any{"parts": []any{map[string]any{"text": prompt + req.transcriptPrompt()}}}}
 		body["generationConfig"] = map[string]any{"responseMimeType": "application/json", "maxOutputTokens": 4096}
 	case aiMessages:
 		path = "/messages"
 		body["max_tokens"] = 4096
-		body["messages"] = []any{map[string]any{"role": "user", "content": prompt + "\n\nOCR transcript:\n" + req.SourceText}}
+		body["messages"] = []any{map[string]any{"role": "user", "content": prompt + req.transcriptPrompt()}}
 	default:
 		path = "/chat/completions"
 		if m.ID == aiEndpointDefault {
 			delete(body, "model")
 		}
 		body["max_tokens"] = 4096
-		body["messages"] = []any{map[string]any{"role": "user", "content": prompt + "\n\nOCR transcript:\n" + req.SourceText}}
+		body["messages"] = []any{map[string]any{"role": "user", "content": prompt + req.transcriptPrompt()}}
 		body["response_format"] = map[string]string{"type": "json_object"}
 	}
 	raw, usage, err := a.completePrompt(ctx, path, body)

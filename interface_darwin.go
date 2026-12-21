@@ -312,7 +312,7 @@ func (a *snipTick) translationSettingsRow(c *ui.Context) {
 				},
 			})
 			if trigger.MinWidth(176).Changed() {
-				a.setTranslationTarget(translationTarget(current), false)
+				a.setTranslationTarget(translationTarget(current))
 			}
 		})
 		description := localized("Translating sends the selected screenshot to your verified AI provider to generate the translation.")

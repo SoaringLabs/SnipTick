@@ -36,11 +36,17 @@ static NSScreen *SNPTranslationResolveScreen(unsigned displayID, NSRect anchor) 
     return NSScreen.mainScreen ?: NSScreen.screens.firstObject;
 }
 
-static BOOL SNPPointInsideWindowTree(NSWindow *root, NSPoint screenPoint, NSWindow *eventWindow) {
+static BOOL SNPPointInsideWindowTree(NSWindow *root, NSPoint screenPoint, NSWindow *eventWindow, NSEdgeInsets padding) {
     if (!root || !root.isVisible) return NO;
-    if (eventWindow == root || NSPointInRect(screenPoint, root.frame)) return YES;
+    // The painted shadow belongs to the window but is outside the card.
+    NSRect content = root.frame;
+    content.origin.x += padding.left;
+    content.origin.y += padding.bottom;
+    content.size.width -= padding.left + padding.right;
+    content.size.height -= padding.top + padding.bottom;
+    if (NSPointInRect(screenPoint, content) || (root != snpTranslationWindow && eventWindow == root)) return YES;
     for (NSWindow *child in root.childWindows) {
-        if (SNPPointInsideWindowTree(child, screenPoint, eventWindow)) return YES;
+        if (SNPPointInsideWindowTree(child, screenPoint, eventWindow, NSEdgeInsetsZero)) return YES;
     }
     return NO;
 }
@@ -56,7 +62,7 @@ static void SNPRemoveTranslationMonitors(void) {
     }
 }
 
-void SNPConfigureTranslationWindow(uintptr_t handle) {
+void SNPConfigureTranslationWindow(uintptr_t handle, double padX, double padTop, double padBottom) {
     NSWindow *window = (__bridge NSWindow *)(void *)handle;
     if (!window) return;
 
@@ -71,6 +77,7 @@ void SNPConfigureTranslationWindow(uintptr_t handle) {
     window.opaque = NO;
     window.backgroundColor = NSColor.clearColor;
 
+    NSEdgeInsets padding = NSEdgeInsetsMake(padTop, padX, padBottom, padX);
     NSEventMask mask = NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown | NSEventMaskOtherMouseDown;
     if (!snpTranslationGlobalMonitor) {
         snpTranslationGlobalMonitor = [NSEvent addGlobalMonitorForEventsMatchingMask:mask
@@ -79,9 +86,9 @@ void SNPConfigureTranslationWindow(uintptr_t handle) {
             NSWindow *w = snpTranslationWindow;
             if (!w || !w.isVisible) return;
             NSPoint loc = NSEvent.mouseLocation;
-            if (!SNPPointInsideWindowTree(w, loc, nil)) {
+            if (!SNPPointInsideWindowTree(w, loc, nil, padding)) {
                 dispatch_async(dispatch_get_main_queue(), ^{
-                    SNPTranslationOutsideClicked();
+                    SNPTranslationOutsideClicked(handle);
                 });
             }
         }];
@@ -92,9 +99,9 @@ void SNPConfigureTranslationWindow(uintptr_t handle) {
             NSWindow *w = snpTranslationWindow;
             if (w && w.isVisible) {
                 NSPoint loc = NSEvent.mouseLocation;
-                if (!SNPPointInsideWindowTree(w, loc, event.window)) {
+                if (!SNPPointInsideWindowTree(w, loc, event.window, padding)) {
                     dispatch_async(dispatch_get_main_queue(), ^{
-                        SNPTranslationOutsideClicked();
+                        SNPTranslationOutsideClicked(handle);
                     });
                 }
             }
@@ -109,6 +116,12 @@ void SNPDetachTranslationWindow(uintptr_t handle) {
         snpTranslationHandle = 0;
         SNPRemoveTranslationMonitors();
     }
+}
+
+void SNPTranslationPointer(double *x, double *y) {
+    NSPoint p = NSEvent.mouseLocation;
+    *x = p.x;
+    *y = p.y;
 }
 
 void SNPGetTranslationScreenVisibleFrame(unsigned displayID,

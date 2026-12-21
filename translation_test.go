@@ -13,6 +13,7 @@ import (
 	"image"
 	"image/jpeg"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -310,6 +311,258 @@ func TestTranslationCardPlacementAndTopAnchoredResize(t *testing.T) {
 	}
 }
 
+func TestPreviewAndTranslationShadowMatch(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		now := time.Now()
+		opts := ui.TesterOptions{Now: now, Dark: dark}
+		item := &previewItem{id: 1, created: now.Add(-time.Second)}
+		h := testPreviewHeight(item)
+		a := snipTick{prefs: defaultPreferences(), previews: previewStack{items: []*previewItem{item}, height: h}}
+		preview := ui.NewTesterWith(a.previewView, previewWidth, h, opts)
+		translation := ui.NewTesterWith(a.transientTranslation().translationCardView, translationWindowWidth, 320, opts)
+		for _, x := range []float32{150, 2} {
+			preview.Move(x, 90)
+			translation.Move(x, 90)
+			for step := range 9 {
+				left, right := preview.Image(), translation.Image()
+				for px := 0; px < previewPadX; px++ {
+					if left.RGBAAt(px, 90) != right.RGBAAt(px, 90) {
+						t.Fatalf("shadow mismatch dark=%t pointer=%v step=%d pixel=%d", dark, x, step, px)
+					}
+				}
+				preview.Advance(50 * time.Millisecond)
+				translation.Advance(50 * time.Millisecond)
+			}
+		}
+	}
+}
+
+func TestTranslationHoverShadow(t *testing.T) {
+	card := translationRect{120, 160, 384, 200}
+	if got := translationContentFrame(translationWindowFrame(card)); got != card {
+		t.Fatalf("shadow padding moved the card: %+v", got)
+	}
+	a := snipTick{prefs: defaultPreferences()}
+	for _, dark := range []bool{false, true} {
+		t.Run(fmt.Sprintf("dark=%t", dark), func(t *testing.T) {
+			view := ui.NewTesterWith(a.transientTranslation().translationCardView, translationWindowWidth, 320, ui.TesterOptions{Dark: dark})
+			// Sum a strip of the shadow so a single pixel's alpha rounding cannot
+			// hide a gradual fade. The outline itself must stay unchanged.
+			border := view.Image().RGBAAt(previewPadX, 90)
+			shadow := func() int {
+				img := view.Image()
+				if img.RGBAAt(previewPadX, 90) != border {
+					t.Fatal("hover changed the card outline")
+				}
+				total := 0
+				for x := 0; x < previewPadX; x++ {
+					total += int(img.RGBAAt(x, 90).A)
+				}
+				return total
+			}
+			fade := func(direction int) int {
+				t.Helper()
+				values := []int{shadow()}
+				steps := 0
+				for range 10 {
+					view.Advance(50 * time.Millisecond)
+					next := shadow()
+					delta := direction * (next - values[len(values)-1])
+					values = append(values, next)
+					if delta < 0 {
+						t.Fatalf("shadow reversed during fade: %v", values)
+					}
+					if delta > 0 {
+						steps++
+					}
+				}
+				t.Logf("shadow at 50ms intervals: %v", values)
+				if steps < 4 {
+					t.Fatalf("shadow changed too abruptly: %v", values)
+				}
+				return values[len(values)-1]
+			}
+			base := shadow()
+			view.Move(150, 90)
+			full := fade(1)
+			// The shadow must fade before the transparent window clips it.
+			img := view.Image()
+			bottom := previewPadTop + a.transientTranslation().measureDesiredTranslationCardHeight(nil) + previewPadBottom - 1
+			if edge := max(img.RGBAAt(0, 90).A, img.RGBAAt(180, 0).A, img.RGBAAt(180, bottom).A); edge > 2 {
+				t.Fatalf("visible shadow cutoff at the window edge: alpha=%d", edge)
+			}
+			view.ClickAt(150, 90)
+			view.Advance(time.Second)
+			if shadow() != full {
+				t.Fatal("click changed hover shadow")
+			}
+			view.Move(2, 90)
+			if fade(-1) != base {
+				t.Fatal("shadow remained after pointer exit")
+			}
+			view.Move(150, 90)
+			view.Advance(150 * time.Millisecond)
+			mid := shadow()
+			view.Move(2, 90)
+			if mid <= base || mid >= full || shadow() != mid {
+				t.Fatal("interrupted fade jumped on pointer exit")
+			}
+			view.Advance(time.Second)
+			if shadow() != base {
+				t.Fatal("interrupted fade did not settle")
+			}
+			view.SetPreferences(ui.Preferences{ReduceMotion: true})
+			view.Move(150, 90)
+			if shadow() != full {
+				t.Fatal("reduced motion should apply hover immediately")
+			}
+			view.Move(2, 90)
+			if shadow() != base {
+				t.Fatal("reduced motion should clear hover immediately")
+			}
+		})
+	}
+}
+
+func TestTranslationInitialSize(t *testing.T) {
+	card := translationController{loading: true}
+	if h := card.measureDesiredTranslationCardHeight(nil); h != 256 || translationCardWidth != 512 {
+		t.Fatalf("initial size %dx%d", translationCardWidth, h)
+	}
+	card.manualHeight = translationMinCardHeight
+	if h := card.measureDesiredTranslationCardHeight(nil); h != 156 {
+		t.Fatalf("manual height %d", h)
+	}
+}
+
+func TestTranslationResizeEdges(t *testing.T) {
+	d := translationResizeDrag{start: translationRect{200, 300, 384, 220}, visible: translationRect{0, 0, 1200, 900}, x: 300, y: 400}
+	for _, tc := range []struct {
+		x, y   int
+		dx, dy float64
+		want   translationRect
+	}{
+		{-1, 1, -60, 120, translationRect{140, 300, 444, 340}},
+		{1, -1, 100, -90, translationRect{200, 210, 484, 310}},
+		{-1, -1, 500, 500, translationRect{264, 364, 320, 156}},
+		{1, 1, 1400, 1200, translationRect{200, 300, 1000, 600}},
+		{1, 0, 100, -180, translationRect{200, 300, 484, 220}},
+		{0, -1, 100, -180, translationRect{200, 120, 384, 400}},
+	} {
+		if got := d.frame(tc.x, tc.y, d.x+tc.dx, d.y+tc.dy); got != tc.want {
+			t.Fatalf("resize %+v got %+v", tc, got)
+		}
+	}
+}
+
+func TestTranslationManualSizeAndHandles(t *testing.T) {
+	a := snipTick{prefs: defaultPreferences()}
+	card := a.transientTranslation()
+	card.manualHeight = 520
+	card.result = aiTranslation{HasText: true, SourceLanguage: "en", TargetLanguage: "zh-Hans", Translation: strings.Repeat("translation ", 24)}
+	view := ui.NewTester(card.translationCardView, 600+2*previewPadX, 520+translationShadowHeight)
+	for _, hit := range []struct {
+		x, y   float32
+		cursor ui.Cursor
+	}{
+		{3, 150, ui.CursorResizeEW}, {597, 150, ui.CursorResizeEW}, {160, 3, ui.CursorResizeNS}, {160, 517, ui.CursorResizeNS},
+		{7, 7, ui.CursorResizeNWSE}, {593, 7, ui.CursorResizeNESW}, {7, 513, ui.CursorResizeNESW}, {593, 513, ui.CursorResizeNWSE},
+	} {
+		view.Move(previewPadX+hit.x, previewPadTop+hit.y)
+		if got := view.Cursor(); got != hit.cursor {
+			t.Errorf("cursor at %v,%v = %v, want %v", hit.x, hit.y, got, hit.cursor)
+		}
+	}
+	body, ok := view.Find(card.result.Translation)
+	if !ok || body.W < 540 {
+		t.Fatalf("text did not reflow: %+v", body)
+	}
+	copyBtn, ok := view.Find(localized("Copy"))
+	if !ok || copyBtn.Y < 480 || copyBtn.X < 500 {
+		t.Fatalf("copy button misplaced: %+v", copyBtn)
+	}
+	card.loading = true
+	if got := card.measureDesiredTranslationCardHeight(nil); got != 520 {
+		t.Fatalf("stream reset height to %d", got)
+	}
+	trigger, ok := view.AccessByRole(ui.RolePopUpButton, localized("Target Language"))
+	if !ok {
+		t.Fatal("missing language selector")
+	}
+	view.ClickAt(trigger.Bounds.X+16, trigger.Bounds.Y+13)
+	if !card.dropdownOpened {
+		t.Fatal("clicking language icon did not open menu")
+	}
+}
+
+func TestTranslationPreviewLayout(t *testing.T) {
+	for _, lines := range []int{1, 60} {
+		a := snipTick{prefs: defaultPreferences()}
+		result := aiTranslation{HasText: true, SourceLanguage: "en", TargetLanguage: "ko", Translation: strings.Repeat("번역문입니다.\n", lines)}
+		a.translation = &translationController{owner: &a, result: result, modelBadge: "Codex · gpt-6.1-terra"}
+		view := ui.NewTester(a.transientTranslation().translationCardView, translationWindowWidth, translationMaxCardHeight+translationShadowHeight)
+		pin, pinOK := view.Find(localized("Pin Translation"))
+		closeBtn, closeOK := view.Find(localized("Close"))
+		trigger, triggerOK := view.AccessByRole(ui.RolePopUpButton, localized("Target Language"))
+		if !pinOK || !closeOK || !triggerOK || pin.W != 26 || pin.H != 26 || closeBtn.W != 26 || closeBtn.H != 26 ||
+			pin.Y != closeBtn.Y || trigger.Bounds.H != 26 || trigger.Bounds.Y != pin.Y || math.Abs(float64(trigger.Bounds.X+trigger.Bounds.W/2)-translationWindowWidth/2) > 0.01 {
+			t.Fatalf("header: pin=%+v close=%+v language=%+v", pin, closeBtn, trigger.Bounds)
+		}
+		copyBtn, ok := view.Find(localized("Copy"))
+		if !ok || copyBtn.W != 70 || copyBtn.H != 26 {
+			t.Fatalf("copy button: %+v, texts=%v", copyBtn, view.Texts())
+		}
+		if lines == 1 {
+			view.ClickAt(trigger.Bounds.X+12, trigger.Bounds.Y+13)
+			if !a.translation.dropdownOpened {
+				t.Fatal("clicking the source side of the language capsule should open the menu")
+			}
+			continue
+		}
+		before, found := view.Find(result.Translation)
+		view.Scroll(190, 120, 0, 120)
+		after, visible := view.Find(result.Translation)
+		if !found || !visible || after.Y >= before.Y {
+			t.Fatalf("translation did not scroll: %+v -> %+v", before, after)
+		}
+		if btn, ok := view.Find(localized("Copy")); !ok || btn != copyBtn {
+			t.Fatalf("footer moved with the text: %+v -> %+v", copyBtn, btn)
+		}
+	}
+}
+
+func TestTranslationSparkles(t *testing.T) {
+	for _, reduced := range []bool{false, true} {
+		a := snipTick{prefs: defaultPreferences()}
+		card := a.transientTranslation()
+		card.loading = true
+		view := ui.NewTesterWith(card.translationCardView, translationWindowWidth, 320, ui.TesterOptions{
+			Now: time.Unix(100, 0), Preferences: ui.Preferences{ReduceMotion: reduced},
+		})
+		for _, stage := range []string{"waiting", "streaming"} {
+			if !view.HasText(localized("Translating…")) {
+				t.Fatalf("missing %s status", stage)
+			}
+			if stage == "streaming" && !view.HasText("partial") {
+				t.Fatal("missing streamed text")
+			}
+			before := bytes.Clone(view.Image().Pix)
+			view.Advance(180 * time.Millisecond)
+			if bytes.Equal(before, view.Image().Pix) != reduced {
+				t.Fatalf("unexpected %s motion, reduced=%v", stage, reduced)
+			}
+			card.result = aiTranslation{HasText: true, Translation: "partial"}
+			view.SetSize(translationWindowWidth, 321)
+			view.Advance(1320 * time.Millisecond)
+		}
+		card.loading = false
+		view.SetSize(translationWindowWidth, 320)
+		if view.HasText(localized("Translating…")) {
+			t.Fatal("loading status remained after completion")
+		}
+	}
+}
+
 func TestFloatingTranslationCardUIStatesAndInteractions(t *testing.T) {
 	var copiedText string
 	prevWriter := writeTranslationClipboard
@@ -326,12 +579,12 @@ func TestFloatingTranslationCardUIStatesAndInteractions(t *testing.T) {
 	}
 
 	// 1. Loading state
-	a.translation = translationController{
+	a.translation = &translationController{owner: &a,
 		png:        testCopyPNG(0, 40, 40),
 		loading:    true,
 		modelBadge: "Codex · gpt-5.4-mini",
 	}
-	view := ui.NewTesterWith(a.translationCardView, translationCardWidth, 320, ui.TesterOptions{Now: now})
+	view := ui.NewTesterWith(a.transientTranslation().translationCardView, translationWindowWidth, 320, ui.TesterOptions{Now: now})
 	if !view.HasText(localized("Translating…")) || !view.HasText("Codex · gpt-5.4-mini") {
 		t.Fatalf("loading card missing status or model badge; texts=%v", view.Texts())
 	}
@@ -345,29 +598,31 @@ func TestFloatingTranslationCardUIStatesAndInteractions(t *testing.T) {
 		SourceText:     "Downstream service timed out.",
 		Translation:    "下游服务响应超时。",
 	}
-	view = ui.NewTesterWith(a.translationCardView, translationCardWidth, 360, ui.TesterOptions{Now: now})
+	view = ui.NewTesterWith(a.transientTranslation().translationCardView, translationWindowWidth, 360, ui.TesterOptions{Now: now})
 	if !view.HasText("下游服务响应超时。") {
 		t.Fatalf("card missing translated text; texts=%v", view.Texts())
 	}
 	if view.HasText("Downstream service timed out.") {
 		t.Fatal("original text must be collapsed by default")
 	}
-	if err := view.Click(localized("View Original")); err != nil {
-		t.Fatalf("click View Original: %v", err)
+	if err := view.Click(localized("Compare")); err != nil {
+		t.Fatalf("click Compare: %v", err)
 	}
+	view.Advance(300 * time.Millisecond)
 	if !view.HasText("Downstream service timed out.") {
-		t.Fatal("expanding View Original did not reveal source text")
+		t.Fatal("expanding Compare did not reveal source text")
 	}
-	if err := view.Click(localized("View Original")); err != nil {
-		t.Fatalf("collapse View Original: %v", err)
+	if err := view.Click(localized("Compare")); err != nil {
+		t.Fatalf("collapse Compare: %v", err)
 	}
+	view.Advance(300 * time.Millisecond)
 	if view.HasText("Downstream service timed out.") {
-		t.Fatal("collapsing View Original did not hide source text")
+		t.Fatal("collapsing Compare did not hide source text")
 	}
 
 	// Copy button writes plain text and displays Copied feedback
-	if err := view.Click(localized("Copy Translation")); err != nil {
-		t.Fatalf("click Copy Translation: %v", err)
+	if err := view.Click(localized("Copy")); err != nil {
+		t.Fatalf("click Copy: %v", err)
 	}
 	if copiedText != "下游服务响应超时。" {
 		t.Fatalf("copiedText = %q; want translated text", copiedText)
@@ -383,7 +638,7 @@ func TestFloatingTranslationCardUIStatesAndInteractions(t *testing.T) {
 	if err := view.Click(localized("Pin Translation")); err != nil {
 		t.Fatalf("click Pin Translation: %v", err)
 	}
-	if !a.translation.pinned {
+	if a.translation != nil || len(a.translationPins) != 1 {
 		t.Fatal("clicking Pin Translation did not pin the card")
 	}
 	if err := view.Click(localized("Unpin Translation")); err != nil {
@@ -396,7 +651,7 @@ func TestFloatingTranslationCardUIStatesAndInteractions(t *testing.T) {
 	// 3. Empty / No text state
 	a.translation.result = aiTranslation{HasText: false}
 	a.translation.errKind = translationErrNone
-	view = ui.NewTesterWith(a.translationCardView, translationCardWidth, 260, ui.TesterOptions{Now: now})
+	view = ui.NewTesterWith(a.transientTranslation().translationCardView, translationWindowWidth, 260, ui.TesterOptions{Now: now})
 	if !view.HasText(localized("No translatable text found.")) {
 		t.Fatalf("empty state missing notice; texts=%v", view.Texts())
 	}
@@ -404,7 +659,7 @@ func TestFloatingTranslationCardUIStatesAndInteractions(t *testing.T) {
 	// 4. All closed-loop error states (No AI -> Open AI Settings…, Network -> Retry, Auth/Credit/Model -> Check AI Settings…)
 	a.settingsPage = settingsGeneral
 	a.translation.errKind = translationErrNoAI
-	view = ui.NewTesterWith(a.translationCardView, translationCardWidth, 280, ui.TesterOptions{Now: now})
+	view = ui.NewTesterWith(a.transientTranslation().translationCardView, translationWindowWidth, 280, ui.TesterOptions{Now: now})
 	if !view.HasText(localized("AI Connection Required")) || !view.HasText(localized("Open AI Settings…")) {
 		t.Fatalf("No-AI state missing prompt or button; texts=%v", view.Texts())
 	}
@@ -426,7 +681,7 @@ func TestFloatingTranslationCardUIStatesAndInteractions(t *testing.T) {
 		{translationErrModel, localized("AI Model Unavailable"), localized("Check AI Settings…")},
 	} {
 		a.translation.errKind = tc.kind
-		view = ui.NewTesterWith(a.translationCardView, translationCardWidth, 280, ui.TesterOptions{Now: now})
+		view = ui.NewTesterWith(a.transientTranslation().translationCardView, translationWindowWidth, 280, ui.TesterOptions{Now: now})
 		if !view.HasText(tc.wantTitle) || !view.HasText(tc.wantBtn) {
 			t.Errorf("error state %v missing %q or %q; texts=%v", tc.kind, tc.wantTitle, tc.wantBtn, view.Texts())
 		}
@@ -562,7 +817,7 @@ func TestTranslationLocalizationsCompleteAndValidPlist(t *testing.T) {
 		`"Translating…" = `,
 		`"Pin Translation" = `,
 		`"Unpin Translation" = `,
-		`"View Original" = `,
+		`"Compare" = `,
 		`"Copy Translation" = `,
 		`"No translatable text found." = `,
 		`"AI Settings" = `,
@@ -607,7 +862,7 @@ func TestTranslationTargetSwitchingPersistsAndCloseResetsState(t *testing.T) {
 	a := snipTick{
 		prefs:     defaultPreferences(),
 		prefsPath: prefsPath,
-		translation: translationController{
+		translation: &translationController{
 			png:          testCopyPNG(0, 40, 40),
 			pinned:       true,
 			showOriginal: true,
@@ -615,7 +870,8 @@ func TestTranslationTargetSwitchingPersistsAndCloseResetsState(t *testing.T) {
 		},
 	}
 
-	a.setTranslationTarget(translationTargetJa, false)
+	a.translation.owner = &a
+	a.setTranslationTarget(translationTargetJa)
 	loaded, err := loadPreferences(prefsPath)
 	if err != nil {
 		t.Fatalf("loadPreferences after setTranslationTarget: %v", err)
@@ -624,7 +880,7 @@ func TestTranslationTargetSwitchingPersistsAndCloseResetsState(t *testing.T) {
 		t.Fatalf("saved TranslationTarget = %q; want %q", loaded.TranslationTarget, translationTargetJa)
 	}
 
-	a.closeTranslationCard()
+	a.transientTranslation().closeTranslationCard()
 	if len(a.translation.png) != 0 || a.translation.pinned || a.translation.showOriginal || a.translation.result.HasText {
 		t.Fatalf("closeTranslationCard did not reset state cleanly: %+v", a.translation)
 	}
@@ -657,9 +913,55 @@ func TestStreamedTranslationLanguageLabels(t *testing.T) {
 	}
 }
 
+func TestTranslationTargetChangesReuseSource(t *testing.T) {
+	a := snipTick{prefs: defaultPreferences(), prefsPath: filepath.Join(t.TempDir(), "prefs.json")}
+	card := a.transientTranslation()
+	const original = "The network connection was interrupted. Please try again later."
+	calls := 0
+	read := func(context.Context, byte, []byte) ocrResult {
+		calls++
+		return ocrResult{OK: true, Text: original}
+	}
+	first := card.translationRequest("zh-Hans")
+	first.SourceReady = func(text, language string) { card.result.SourceText = text; card.result.SourceLanguage = language }
+	if err := first.resolveTranslationSource(context.Background(), nil, read); err != nil {
+		t.Fatal(err)
+	}
+	if card.result.SourceLanguage != "en" {
+		t.Fatalf("missing initial source: %+v", card.result)
+	}
+	for _, target := range []translationTarget{translationTargetJa, translationTargetZhHans, translationTargetAuto} {
+		card.changeTranslationTarget(target)
+		card.clearTranslationOutput()
+		card.loading = true
+		view := ui.NewTester(card.translationCardView, translationWindowWidth, 320)
+		if !view.HasText(localizedLanguageDisplay("en")) || view.HasText(localized("Detecting…")) {
+			t.Fatalf("source reset while waiting: %v", view.Texts())
+		}
+		req := card.translationRequest("zh-Hans")
+		if err := req.resolveTranslationSource(context.Background(), nil, read); err != nil {
+			t.Fatal(err)
+		}
+		if req.SourceText != original || req.SourceLanguage != "en" || req.Target != target || calls != 1 {
+			t.Fatalf("source was not reused for %s, OCR calls=%d", target, calls)
+		}
+		card.result.HasText = true
+		card.result.Translation = "partial"
+	}
+	card.prepareTranslationCard([]byte("new screenshot"), 1, translationRect{})
+	if card.result.SourceLanguage != "" || card.result.SourceText != "" {
+		t.Fatal("source leaked into a new capture")
+	}
+	card.result = aiTranslation{SourceLanguage: "ja", SourceText: "sample"}
+	card.closeTranslationCard()
+	if card.result.SourceLanguage != "" || card.result.SourceText != "" {
+		t.Fatal("source retained after close")
+	}
+}
+
 func TestRetranslationResetsPreviousStream(t *testing.T) {
 	a := snipTick{prefs: defaultPreferences()}
-	c := &a.translation
+	c := a.transientTranslation()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	c.cancel = cancel
@@ -667,12 +969,12 @@ func TestRetranslationResetsPreviousStream(t *testing.T) {
 	c.showOriginal = true
 	c.result = aiTranslation{HasText: true, Translation: "旧译文"}
 	old := c.requestID
-	a.startTranslationRequest()
+	a.transientTranslation().startTranslationRequest()
 	if ctx.Err() == nil || c.requestID == old || c.result.HasText || c.result.Translation != "" || c.showOriginal {
 		t.Fatal("old stream still active")
 	}
 	next := c.requestID
-	a.closeTranslationCard()
+	a.transientTranslation().closeTranslationCard()
 	if c.requestID == next {
 		t.Fatal("close did not invalidate pending callbacks")
 	}
@@ -743,14 +1045,119 @@ func TestTranslationTruncatedFallbackAndImageMIME(t *testing.T) {
 	}
 }
 
+func TestNewTranslationsStartPinned(t *testing.T) {
+	a := snipTick{prefs: defaultPreferences()}
+	a.prefs.CaptureSound = false
+	first := a.transientTranslation()
+	first.prepareTranslationCard([]byte("first"), 1, translationRect{})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	first.cancel, first.loading = cancel, true
+	view := ui.NewTester(first.translationCardView, translationWindowWidth, 320)
+	if _, ok := view.Find(localized("Unpin Translation")); !ok || !first.pinned || a.translation != nil {
+		t.Fatal("translation should already be pinned while loading")
+	}
+
+	second := a.transientTranslation()
+	second.prepareTranslationCard([]byte("second"), 2, translationRect{})
+	if first == second || len(a.translationPins) != 2 || ctx.Err() != nil || string(first.png) != "first" {
+		t.Fatal("new selection replaced or cancelled the first translation")
+	}
+	if err := view.Click(localized("Unpin Translation")); err != nil {
+		t.Fatal(err)
+	}
+	if first.pinned || a.translation != first || ctx.Err() != nil {
+		t.Fatal("unpin should keep the active request and make the window reusable")
+	}
+	reused := a.transientTranslation()
+	reused.prepareTranslationCard([]byte("third"), 3, translationRect{})
+	reused.startTranslationRequest()
+	if reused != first || !reused.pinned || a.translation != nil || ctx.Err() == nil || !second.pinned {
+		t.Fatal("replacement should cancel only the temporary request and restore default pinning")
+	}
+	reused.closeTranslationCard()
+	if len(a.translationPins) != 1 || string(second.png) != "second" {
+		t.Fatal("closing the reused window should preserve the other pin")
+	}
+	a.shutdownTranslation()
+}
+
+func TestPinnedTranslationCardsAreIndependent(t *testing.T) {
+	a := snipTick{prefs: defaultPreferences(), prefsPath: filepath.Join(t.TempDir(), "prefs.json")}
+	a.prefs.CaptureSound = false
+	first := a.transientTranslation()
+	first.png = []byte("first")
+	first.target = translationTargetJa
+	first.result = aiTranslation{HasText: true, Translation: "こんにちは"}
+	first.anchor = translationRect{10, 20, 100, 100}
+	firstView := ui.NewTester(first.translationCardView, translationWindowWidth, 320)
+	click := func(view *ui.Tester, label string) {
+		t.Helper()
+		if err := view.Click(localized(label)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	click(firstView, "Pin Translation")
+	second := a.transientTranslation()
+	second.png = []byte("second")
+	second.result = aiTranslation{HasText: true, Translation: "second result"}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	second.cancel = cancel
+	second.loading = true
+	second.toggleTranslationPin()
+	third := a.transientTranslation()
+	if len(a.translationPins) != 2 || third.pinned || first == second || second == third || first == third || third != a.transientTranslation() {
+		t.Fatal("expected two independent pins and one reusable card")
+	}
+	third.startTranslationRequest()
+	if ctx.Err() != nil || !second.loading || string(first.png) != "first" || first.anchor.X != 10 || first.result.Translation != "こんにちは" {
+		t.Fatal("new request disturbed an existing pin")
+	}
+	old := writeTranslationClipboard
+	defer func() { writeTranslationClipboard = old }()
+	var copied string
+	writeTranslationClipboard = func(text string) clipboardResult { copied = text; return clipboardCopied }
+	click(firstView, "Copy")
+	if copied != "こんにちは" || !second.copiedAt.IsZero() || !third.copiedAt.IsZero() {
+		t.Fatal("copy targeted the wrong window")
+	}
+	first.changeTranslationTarget(translationTargetEn)
+	if first.target != translationTargetEn || second.target == translationTargetEn || ctx.Err() != nil {
+		t.Fatal("language switch escaped the selected card")
+	}
+	click(firstView, "Close")
+	if len(a.translationPins) != 1 || ctx.Err() != nil || a.translation != third || !second.pinned {
+		t.Fatal("closing first pin affected a sibling")
+	}
+	second.toggleTranslationPin()
+	if a.transientTranslation() != second || second.pinned || len(a.translationPins) != 0 || ctx.Err() != nil {
+		t.Fatal("unpin should preserve the card and its active request")
+	}
+	a.shutdownTranslation()
+	if ctx.Err() == nil {
+		t.Fatal("shutdown left the request active")
+	}
+}
+
+func TestTranslationCardOffset(t *testing.T) {
+	visible := translationRect{0, 0, 1440, 900}
+	first := translationRect{120, 500, 384, 156}
+	second := offsetTranslationCard(first, visible, []translationRect{first})
+	third := offsetTranslationCard(first, visible, []translationRect{first, second})
+	if first == second || second == third || first == third {
+		t.Fatal("repeated translation hid a pinned header")
+	}
+}
+
 func TestTranslationDefaultAndCardTargetsAreIndependent(t *testing.T) {
 	a := snipTick{prefs: defaultPreferences(), prefsPath: filepath.Join(t.TempDir(), "prefs.json")}
-	a.translation = translationController{target: translationTargetJa, pinned: true, requestID: 3, result: aiTranslation{Translation: "こんにちは"}}
-	a.setTranslationTarget(translationTargetEn, false)
+	a.translation = &translationController{owner: &a, target: translationTargetJa, pinned: true, requestID: 3, result: aiTranslation{Translation: "こんにちは"}}
+	a.setTranslationTarget(translationTargetEn)
 	if a.translation.target != translationTargetJa || a.translation.requestID != 3 || a.translation.result.Translation != "こんにちは" || a.prefs.TranslationTarget != translationTargetEn {
 		t.Fatal("default changed existing card")
 	}
-	a.setTranslationTarget(translationTargetEn, true)
+	a.translation.changeTranslationTarget(translationTargetEn)
 	if a.translation.target != translationTargetEn {
 		t.Fatal("explicit card selection ignored")
 	}
@@ -811,5 +1218,232 @@ func TestScanReleaseBeforeDetection(t *testing.T) {
 	analyzer.release()
 	if ctx.Err() == nil {
 		t.Fatal("scan left Codex running")
+	}
+}
+
+func TestTranslationComparisonHover(t *testing.T) {
+	a := snipTick{prefs: defaultPreferences()}
+	tr := &translationController{owner: &a, showOriginal: true, manualHeight: 360}
+	a.translation = tr
+	tr.result = aiTranslation{HasText: true, SourceText: "First\nSecond\nThird\nFourth\nFifth\nSixth", Translation: "第一\n第二\n第三\n第四\n第五\n第六"}
+	v := ui.NewTesterWith(tr.translationCardView, translationWindowWidth, 450, ui.TesterOptions{Now: time.Now()})
+	v.Advance(time.Millisecond)
+	hover := func(text string, expected int) {
+		r, ok := v.Find(text)
+		if !ok {
+			t.Fatalf("missing %s: %v", text, v.Texts())
+		}
+		v.Move(r.X+5, r.Y+5)
+		v.Advance(10 * time.Millisecond)
+		if tr.comparison.hover != expected {
+			t.Fatalf("hover %s: got %d at %+v, source %+v", text, tr.comparison.hover, r, tr.comparison.source)
+		}
+	}
+	hover("First", -1)
+	hover("第六", 6)
+	v.Advance(250 * time.Millisecond)
+	if tr.comparison.source.Y != 0 {
+		t.Fatal("short hover scrolled")
+	}
+	v.Advance(70 * time.Millisecond)
+	for i := 0; i < 20; i++ {
+		v.Advance(20 * time.Millisecond)
+	}
+	if tr.comparison.source.Y <= 0 || tr.comparison.target.Y != 0 {
+		t.Fatalf("unexpected scroll: %+v", tr.comparison)
+	}
+	if a, b := translationParagraphs("One\nTwo", "一二"); a != nil || b != nil {
+		t.Fatal("mismatched lines paired")
+	}
+}
+
+func TestTranslationCompareKeepsReadingPosition(t *testing.T) {
+	a := snipTick{prefs: defaultPreferences()}
+	tr := &translationController{owner: &a}
+	a.translation = tr
+	tr.result = aiTranslation{HasText: true, SourceText: strings.Repeat("First\n\nSecond\n\n", 12), Translation: strings.Repeat("第一\n\n第二\n\n", 12)}
+	v := ui.NewTesterWith(tr.translationCardView, translationWindowWidth, 800, ui.TesterOptions{Now: time.Now()})
+	base := tr.measureDesiredTranslationCardHeight(nil)
+	tr.comparison.target.Y = 130
+	v.Advance(time.Millisecond)
+	for _, open := range []bool{true, false} {
+		if err := v.Click(localized("Compare")); err != nil {
+			t.Fatal(err)
+		}
+		v.Advance(85 * time.Millisecond)
+		if f := tr.comparison.reveal; f <= 0 || f >= 1 {
+			t.Fatalf("missing intermediate fade open=%v fraction=%v", open, f)
+		}
+		if tr.comparison.target.Y != 130 {
+			t.Fatal("translation moved during transition")
+		}
+		v.Advance(250 * time.Millisecond)
+		if tr.showOriginal != open || tr.comparison.target.Y != 130 {
+			t.Fatalf("open=%v scroll=%v", tr.showOriginal, tr.comparison.target.Y)
+		}
+		if (tr.measureDesiredTranslationCardHeight(nil) > base) != open {
+			t.Fatal("unexpected comparison height")
+		}
+	}
+}
+
+func TestComparisonEnglishReflow(t *testing.T) {
+	raw := "Getting Started\nThis is a long sentence that was\nbroken across several lines by OCR.\n\n1. First item\n2. Second item\n\nKeep the original\n- list entry"
+	want := "Getting Started\nThis is a long sentence that was broken across several lines by OCR.\n\n1. First item\n2. Second item\n\nKeep the original\n- list entry"
+	if got, _ := comparisonSource(aiTranslation{SourceLanguage: "en-US", SourceText: raw}); got != want {
+		t.Fatalf("reflow: %q", got)
+	}
+	if got, _ := comparisonSource(aiTranslation{SourceLanguage: "de", SourceText: raw}); got != raw {
+		t.Fatal("non-English transcript changed")
+	}
+}
+
+func TestStreamingTranslationScrollFollow(t *testing.T) {
+	a := snipTick{prefs: defaultPreferences()}
+	tr := &translationController{owner: &a, loading: true, manualHeight: 320}
+	tr.result = aiTranslation{HasText: true, Translation: strings.Repeat("line\n", 30)}
+	v := ui.NewTester(tr.translationCardView, translationWindowWidth, 450)
+	s := &tr.comparison.target
+	appendLines := func() { tr.result.Translation += strings.Repeat("next\n", 5); v.Advance(time.Millisecond) }
+	bottom := func() {
+		t.Helper()
+		if s.MaxY <= 0 || s.Y != s.MaxY {
+			t.Fatalf("not following: %v/%v", s.Y, s.MaxY)
+		}
+	}
+	bottom()
+	appendLines()
+	bottom()
+	v.Scroll(190, 160, 0, -100)
+	paused := s.Y
+	if paused >= s.MaxY {
+		t.Fatal("manual scroll ignored")
+	}
+	appendLines()
+	if s.Y != paused {
+		t.Fatalf("manual position lost: %v -> %v", paused, s.Y)
+	}
+	v.Scroll(190, 160, 0, 5000)
+	appendLines()
+	bottom()
+	tr.loading = false
+	appendLines()
+	bottom()
+	v.Scroll(190, 160, 0, -100)
+	v.Advance(time.Second)
+	if s.Y >= s.MaxY {
+		t.Fatal("completed translation pulled reader back")
+	}
+}
+
+func TestCompareStreamingPanesScrollIndependently(t *testing.T) {
+	a := snipTick{prefs: defaultPreferences()}
+	tr := &translationController{owner: &a, loading: true, manualHeight: 400, showOriginal: true, stream: &translationStream{}}
+	tr.result = aiTranslation{HasText: true, SourceLanguage: "en", SourceText: strings.Repeat("A long sentence starts here\nand ends here.\n", 25), Translation: strings.Repeat("第一段译文。\n", 40)}
+	v := ui.NewTester(tr.translationCardView, translationWindowWidth, 500)
+	advance := func() {
+		for i := 0; i < 35; i++ {
+			v.Advance(20 * time.Millisecond)
+		}
+	}
+	advance()
+	v.Scroll(170, 95, 0, 90)
+	y := tr.comparison.source.Y
+	old := tr.comparison.target.MaxY
+	tr.result.Translation += strings.Repeat("追加译文。\n", 15)
+	advance()
+	if y <= 0 || tr.comparison.source.Y != y || tr.comparison.target.Y <= old || tr.comparison.target.Y != tr.comparison.target.MaxY {
+		t.Fatalf("source=%v -> %v target=%v -> %v/%v", y, tr.comparison.source.Y, old, tr.comparison.target.Y, tr.comparison.target.MaxY)
+	}
+}
+
+func TestComparisonHoverAfterEnglishReflow(t *testing.T) {
+	a := snipTick{prefs: defaultPreferences()}
+	tr := &translationController{owner: &a, showOriginal: true, manualHeight: 400}
+	tr.result = aiTranslation{HasText: true, SourceLanguage: "en", SourceText: "The first paragraph is\nwrapped across two lines.\nAnother paragraph.", Translation: "第一段\n分成两行。\n另一段。"}
+	if raw, _ := translationParagraphs(tr.result.SourceText, tr.result.Translation); len(raw) != 3 {
+		t.Fatal("expected three original line pairs")
+	}
+	v := ui.NewTester(tr.translationCardView, translationWindowWidth, 500)
+	v.Advance(time.Millisecond)
+	for _, tc := range []struct {
+		text  string
+		index int
+	}{{"The first paragraph is wrapped across two lines.", -1}, {"第一段\n分成两行。", 1}, {"另一段。", 2}} {
+		r, ok := v.Find(tc.text)
+		if !ok {
+			t.Fatalf("missing %q in %v", tc.text, v.Texts())
+		}
+		v.Move(r.X+4, r.Y+4)
+		v.Advance(20 * time.Millisecond)
+		if tr.comparison.hover != tc.index {
+			t.Fatalf("hover %q: got %d, want %d", tc.text, tr.comparison.hover, tc.index)
+		}
+	}
+}
+
+func TestComparisonOCRListAlignment(t *testing.T) {
+	// The translation inserts a blank after the heading and joins the
+	// continuation of item four. Neither change should shift item five.
+	src := []string{
+		"Markup, redaction, previews, recent captures, and OCR",
+		"• Mark up with shapes and text.",
+		"• Hide sensitive details.",
+		"• Work from the preview.",
+		"• Pin screenshots for comparison. Resize with a corner, scroll wheel, or pinch.\nDouble-click to switch between actual pixels and the default size. Hold C while moving to disable snapping.",
+		"• Drag images as files.",
+		"• Manage pins.",
+		"• Reopen today's captures.",
+		"• Copy text from an image.",
+		"▶ See the preview card and text recognition window",
+	}
+	dst := []string{
+		"標註、遮蔽、預覽、最近擷取項目與 OCR",
+		"\n• 使用形狀和文字進行標註。",
+		"• 隱藏敏感資訊。",
+		"• 從預覽繼續操作。",
+		"• 釘選螢幕截圖以進行比較。按兩下可在實際像素大小與預設大小之間切換。移動時按住 C 可停用貼齊。",
+		"• 將影像作為檔案拖曳。",
+		"• 管理釘選項目。",
+		"• 重新開啟今天的擷取項目。",
+		"• 從影像複製文字。",
+		"▶ 查看預覽卡片與文字辨識視窗",
+	}
+	r := aiTranslation{SourceLanguage: "en", HasText: true, SourceText: strings.Join(src, "\n"), Translation: strings.Join(dst, "\n")}
+	source, starts := comparisonSource(r)
+	a, b := comparisonParagraphs(r, source, starts)
+	if len(a) != 10 || len(b) != 10 {
+		t.Fatalf("expected title, eight items and link, got %d/%d", len(a), len(b))
+	}
+	for i := range src {
+		if a[i] != src[i] || b[i] != dst[i] {
+			t.Fatalf("pair %d: %q / %q", i, a[i], b[i])
+		}
+	}
+	app := snipTick{prefs: defaultPreferences()}
+	tr := &translationController{owner: &app, result: r, showOriginal: true, manualHeight: 680}
+	v := ui.NewTester(tr.translationCardView, translationWindowWidth, 760)
+	v.Advance(time.Millisecond)
+	for _, tc := range []struct {
+		text  string
+		index int
+	}{{dst[4], 5}, {dst[5], 6}} {
+		box, ok := v.Find(tc.text)
+		if !ok {
+			t.Fatalf("missing %q", tc.text)
+		}
+		v.Move(box.X+5, box.Y+5)
+		v.Advance(time.Millisecond)
+		if tr.comparison.hover != tc.index {
+			t.Fatalf("hover %q got %d", tc.text, tr.comparison.hover)
+		}
+	}
+}
+
+func TestComparisonIndependentBlankLines(t *testing.T) {
+	src, dst := "Title\nFirst.\nSecond.", "标题\n\n第一段。\n第二段。"
+	a, b := translationParagraphs(src, dst)
+	if len(a) != 3 || len(b) != 3 || strings.Join(a, "\n") != src || strings.Join(b, "\n") != dst {
+		t.Fatalf("lost paragraph spacing: %q / %q", a, b)
 	}
 }

@@ -89,7 +89,8 @@ type previewPalette struct {
 	cardTop          ui.Color
 	cardBottom       ui.Color
 	cardBorder       ui.Color
-	cardBorderHover  ui.Color
+	floatingBorder   ui.Color
+	floatingContact  ui.Color
 	cardHighlight    ui.Color
 	shadowContact    ui.Color
 	shadowAmbient    ui.Color
@@ -125,11 +126,12 @@ func paletteForPreview(dark bool) previewPalette {
 			cardTop:          ui.RGBA(44, 46, 54, 0.97),
 			cardBottom:       ui.RGBA(33, 34, 41, 0.97),
 			cardBorder:       ui.RGBA(255, 255, 255, 0.14),
-			cardBorderHover:  ui.RGBA(255, 255, 255, 0.24),
+			floatingBorder:   ui.RGBA(255, 255, 255, 0.08),
+			floatingContact:  ui.RGBA(0, 0, 0, 0.20),
 			cardHighlight:    ui.RGBA(255, 255, 255, 0.10),
 			shadowContact:    ui.RGBA(0, 0, 0, 0.45),
-			shadowAmbient:    ui.RGBA(0, 0, 0, 0.52),
-			shadowHover:      ui.RGBA(0, 0, 0, 0.64),
+			shadowAmbient:    ui.RGBA(0, 0, 0, 0.26),
+			shadowHover:      ui.RGBA(0, 0, 0, 0.54),
 			stageBg:          ui.RGB(21, 23, 28),
 			toolbarDivider:   ui.RGBA(255, 255, 255, 0.08),
 			stageInset:       ui.RGBA(0, 0, 0, 0.40),
@@ -159,11 +161,12 @@ func paletteForPreview(dark bool) previewPalette {
 		cardTop:          ui.RGBA(255, 255, 255, 0.98),
 		cardBottom:       ui.RGBA(247, 248, 252, 0.97),
 		cardBorder:       ui.RGBA(15, 23, 42, 0.11),
-		cardBorderHover:  ui.RGBA(15, 23, 42, 0.19),
+		floatingBorder:   ui.RGBA(15, 23, 42, 0.07),
+		floatingContact:  ui.RGBA(15, 23, 42, 0.035),
 		cardHighlight:    ui.RGBA(255, 255, 255, 0.95),
 		shadowContact:    ui.RGBA(15, 23, 42, 0.08),
-		shadowAmbient:    ui.RGBA(15, 23, 42, 0.15),
-		shadowHover:      ui.RGBA(15, 23, 42, 0.21),
+		shadowAmbient:    ui.RGBA(15, 23, 42, 0.10),
+		shadowHover:      ui.RGBA(15, 23, 42, 0.25),
 		stageBg:          ui.RGB(230, 234, 240),
 		toolbarDivider:   ui.RGBA(15, 23, 42, 0.07),
 		stageInset:       ui.RGBA(15, 23, 42, 0.07),
@@ -852,6 +855,27 @@ func (a *snipTick) previewView(c *ui.Context) {
 	})
 }
 
+var floatingCardEase = ui.CubicBezier(0.37, 0, 0.63, 1)
+
+// Keep the outline and shadow footprint fixed inside the preview gutters.
+// AnimateTo handles interrupted fades and the system Reduce Motion preference.
+func applyFloatingCardShadow(c *ui.Context, card ui.Element, p previewPalette, active bool) {
+	var target float32
+	if active {
+		target = 1
+	}
+	hover := card.AnimateTo("floating-card-hover", target, ui.Animation{
+		Duration: 360 * time.Millisecond, Ease: floatingCardEase,
+	})
+	border := p.floatingBorder
+	if c.Preferences().HighContrast {
+		border = snipTickPalette(c).hairline
+	}
+	card.Border(1, border).
+		Shadow(0, 1, 2, 0, p.floatingContact).
+		Shadow(0, 4, 12, -3, p.shadowAmbient.Mix(p.shadowHover, hover))
+}
+
 func (a *snipTick) previewCard(c *ui.Context, item *previewItem, p previewPalette, pos previewPosition) {
 	s, now := &a.previews, c.Now()
 	dir := pos.outwardSign()
@@ -942,15 +966,7 @@ func (a *snipTick) previewCard(c *ui.Context, item *previewItem, p previewPalett
 		s.schedule(a, now)
 	}
 
-	if (hovered || item.dragging) && !leaving {
-		card.Border(1, p.cardBorderHover).
-			Shadow(0, 1, 2, 0, p.shadowContact).
-			Shadow(0, 8, 22, -2, p.shadowHover)
-	} else {
-		card.Border(1, p.cardBorder).
-			Shadow(0, 1, 2, 0, p.shadowContact).
-			Shadow(0, 6, 18, -3, p.shadowAmbient)
-	}
+	applyFloatingCardShadow(c, card, p, (hovered || item.dragging) && !leaving)
 
 	card.Children(func() {
 		ui.Column(c).Fill().Radius(14).Clip().Children(func() {

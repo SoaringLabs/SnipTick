@@ -211,13 +211,16 @@ func languageEnglishLabelKey(code string) string {
 }
 
 type aiTranslationRequest struct {
-	Target     translationTarget
-	AppLocale  string
-	SourceText string
-	Progress   func(string) `json:"-"`
+	Target         translationTarget
+	AppLocale      string
+	SourceText     string
+	SourceLanguage string
+	SourceReady    func(text, language string) `json:"-"`
+	Progress       func(string)                `json:"-"`
 }
 
 type aiTranslation struct {
+	ranges         []translationRange
 	HasText        bool   `json:"has_text"`
 	SourceLanguage string `json:"source_language"`
 	TargetLanguage string `json:"target_language"`
@@ -250,12 +253,15 @@ func translationTextCandidate(text string) bool {
 }
 
 func (r aiTranslationRequest) streamedTranslation(output string) (aiTranslation, aiUsage, error) {
-	translated := normalizeTranslationMultiline(output)
+	translated, ranges := cleanAlignedTranslation(r.SourceText, output)
 	if translated == "" {
 		return aiTranslation{}, aiUsage{}, errAIOutput
 	}
 	source := normalizeTranslationMultiline(r.SourceText)
-	src := detectTranslationLanguage(source)
+	src := r.SourceLanguage
+	if src == "" {
+		src = detectTranslationLanguage(source)
+	}
 	target := r.Target.normalized()
 	if target == translationTargetAuto {
 		primary, alternate := resolveAutoTranslationTargets(r.AppLocale)
@@ -269,7 +275,7 @@ func (r aiTranslationRequest) streamedTranslation(output string) (aiTranslation,
 			target = translationTarget(detected)
 		}
 	}
-	return aiTranslation{HasText: true, SourceText: source, Translation: translated, SourceLanguage: src, TargetLanguage: string(target)}, aiUsage{}, nil
+	return aiTranslation{ranges: ranges, HasText: true, SourceText: source, Translation: translated, SourceLanguage: src, TargetLanguage: string(target)}, aiUsage{}, nil
 }
 
 func (r aiTranslationRequest) plainTextPrompt() string {
@@ -283,7 +289,7 @@ func (r aiTranslationRequest) plainTextPrompt() string {
 		}
 		language = primary.promptLanguageName() + " unless the source is already " + source + ", then use " + alternate.promptLanguageName()
 	}
-	return "Translate the OCR transcript below into " + language + ". Preserve paragraph breaks, URLs, numbers, code symbols, and proper nouns. Output only the translated text. Do not output JSON, labels, explanations, or markdown fences.\n\nOCR transcript:\n" + r.SourceText
+	return "Translate the OCR transcript below into " + language + ". Preserve paragraph breaks, URLs, numbers, code symbols, and proper nouns. Output only the translated text. Do not output JSON, labels, explanations, or markdown fences." + r.transcriptPrompt()
 }
 
 func (r aiTranslationRequest) prompt() string {
@@ -354,7 +360,10 @@ func parseAITranslation(raw string, req aiTranslationRequest) (aiTranslation, er
 		return aiTranslation{}, errAIOutput
 	}
 	sourceText := normalizeTranslationMultiline(wire.SourceText)
-	translated := normalizeTranslationMultiline(wire.Translation)
+	translated, ranges := cleanAlignedTranslation(req.SourceText, wire.Translation)
+	if len(ranges) > 0 {
+		sourceText = req.SourceText
+	}
 	if wire.HasText == nil && sourceText == "" && translated == "" {
 		return aiTranslation{}, errAIOutput
 	}
@@ -370,7 +379,10 @@ func parseAITranslation(raw string, req aiTranslationRequest) (aiTranslation, er
 	if translated == "" {
 		return aiTranslation{}, errAIOutput
 	}
-	srcLang := canonicalLanguageKey(wire.SourceLanguage)
+	srcLang := req.SourceLanguage
+	if srcLang == "" {
+		srcLang = canonicalLanguageKey(wire.SourceLanguage)
+	}
 	dstLang := canonicalLanguageKey(wire.TargetLanguage)
 	target := req.Target.normalized()
 	if target != translationTargetAuto {
@@ -389,7 +401,7 @@ func parseAITranslation(raw string, req aiTranslationRequest) (aiTranslation, er
 		}
 	}
 	return aiTranslation{
-		HasText:        true,
+		ranges: ranges, HasText: true,
 		SourceLanguage: srcLang,
 		TargetLanguage: dstLang,
 		SourceText:     sourceText,

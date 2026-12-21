@@ -732,6 +732,30 @@ func aiConnectionModelBadge(conn aiConnection) string {
 	return provider + " · " + model
 }
 
+// Once the source is known, changing the target only needs a translation.
+// Keep image fallback for selections without a usable transcript.
+func (req *aiTranslationRequest) resolveTranslationSource(ctx context.Context, png []byte, read func(context.Context, byte, []byte) ocrResult) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if req.SourceText == "" && req.SourceLanguage == "" {
+		ocr := read(ctx, ocrText, png)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if ocr.OK && translationTextCandidate(ocr.Text) {
+			req.SourceText = normalizeTranslationMultiline(ocr.Text)
+		}
+	}
+	if req.SourceText != "" && req.SourceLanguage == "" {
+		req.SourceLanguage = detectTranslationLanguage(req.SourceText)
+		if req.SourceReady != nil {
+			req.SourceReady(req.SourceText, req.SourceLanguage)
+		}
+	}
+	return ctx.Err()
+}
+
 // currentAITranslator snapshots the active verified AI connection on the main thread.
 func (a *snipTick) currentAITranslator() (func(context.Context, []byte, aiTranslationRequest) (aiTranslation, error), string, bool) {
 	conn, ok := a.readyAIConnection()
@@ -747,13 +771,8 @@ func (a *snipTick) currentAITranslator() (func(context.Context, []byte, aiTransl
 		if prepared != nil {
 			defer prepared.cancel()
 		}
-		// OCR uses the original pixels. Only image fallback needs upload compression.
-		ocr := localOCR.request(ctx, ocrText, png)
-		if ctx.Err() != nil {
-			return aiTranslation{}, ctx.Err()
-		}
-		if ocr.OK && translationTextCandidate(ocr.Text) {
-			req.SourceText = ocr.Text
+		if err := req.resolveTranslationSource(ctx, png, localOCR.request); err != nil {
+			return aiTranslation{}, err
 		}
 		if prepared != nil {
 			if req.SourceText != "" {
