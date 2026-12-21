@@ -60,7 +60,9 @@ type snipTick struct {
 	choosingSaveFolder bool
 	ai                 aiSettings
 	redactionCodex     *aiCodexPreparation
-	translation        translationController
+	translation        *translationController // Only the reusable, unpinned card.
+	translationPins    map[*translationController]struct{}
+	codexTranslations  map[chan struct{}]struct{}
 
 	loginItemStatus  int
 	loginItemEnabled bool
