@@ -71,6 +71,7 @@ func TestPreferencesRoundTrip(t *testing.T) {
 	want.ScreenshotSaveFolder = filepath.Join(t.TempDir(), "截图 Archives")
 	want.ScreenshotSaveFormat = screenshotFormatWebP
 	want.PreviewPosition = previewPositionTopLeft
+	want.TranslationTarget = translationTargetJa
 	want.ActiveAIConnection = "test"
 	want.AIConnections = []aiConnection{{ID: "test", Name: "Service", Protocol: aiCompletions, Endpoint: "https://example.test/v1", Model: "vision-mini"}}
 	if err := savePreferences(path, want); err != nil {
@@ -341,6 +342,50 @@ func TestPreviewPositionPreferences(t *testing.T) {
 		loaded, err := loadPreferences(path)
 		if err != nil || loaded.PreviewPosition != previewPositionBottomRight || loaded.CaptureSound {
 			t.Fatalf("invalid position %q loaded %+v, %v; want bottom-right and preserved capture_sound", invalid, loaded, err)
+		}
+	}
+}
+
+func TestTranslationTargetPreferences(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "prefs.json")
+
+	got, err := loadPreferences(path)
+	if err != nil || got.TranslationTarget != translationTargetAuto {
+		t.Fatalf("missing file translation target = %q, %v; want %q", got.TranslationTarget, err, translationTargetAuto)
+	}
+
+	for _, target := range allTranslationTargets {
+		p := defaultPreferences()
+		p.TranslationTarget = target
+		if err := savePreferences(path, p); err != nil {
+			t.Fatal(err)
+		}
+		loaded, err := loadPreferences(path)
+		if err != nil || loaded.TranslationTarget != target {
+			t.Fatalf("target %q round-trip = %q, %v", target, loaded.TranslationTarget, err)
+		}
+	}
+
+	for _, tc := range []struct {
+		raw  translationTarget
+		want translationTarget
+	}{
+		{"", translationTargetAuto},
+		{"AUTO", translationTargetAuto},
+		{"zh-CN", translationTargetZhHans},
+		{"zh-TW", translationTargetZhHant},
+		{"en-US", translationTargetEn},
+		{"unknown-lang", translationTargetAuto},
+	} {
+		p := defaultPreferences()
+		p.CaptureSound = false
+		p.TranslationTarget = tc.raw
+		if err := savePreferences(path, p); err != nil {
+			t.Fatal(err)
+		}
+		loaded, err := loadPreferences(path)
+		if err != nil || loaded.TranslationTarget != tc.want || loaded.CaptureSound {
+			t.Fatalf("raw target %q loaded %+v, %v; want %q and preserved capture_sound", tc.raw, loaded, err, tc.want)
 		}
 	}
 }

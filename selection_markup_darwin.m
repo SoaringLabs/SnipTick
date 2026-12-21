@@ -67,8 +67,8 @@ static const CGFloat SNPMarkupToolbarDividerSpacing = 5.0;
 static const CGFloat SNPMarkupButtonSize = 30.0;
 static const CGFloat SNPMarkupToolbarStandardWidth =
     2.0 * SNPMarkupToolbarEdgeInsetX +
-    10.0 * SNPMarkupButtonSize +
-    7.0 * SNPMarkupToolbarButtonSpacing +
+    11.0 * SNPMarkupButtonSize +
+    8.0 * SNPMarkupToolbarButtonSpacing +
     2.0 * (2.0 * SNPMarkupToolbarDividerSpacing + 1.0);
 static const CGFloat SNPMarkupSwatchSize = 24.0;
 static const CGFloat SNPMarkupButtonCornerRadius = 6.0;
@@ -2090,6 +2090,9 @@ static NSString *const SNPRedactionDotPulseKey = @"redactionDotPulse";
 
 static NSImage *SNPToolbarSourceImage(NSString *symbolName) {
     NSImage *symbol = [NSImage imageWithSystemSymbolName:symbolName accessibilityDescription:nil];
+    if (!symbol && [symbolName isEqualToString:@"translate"]) {
+        symbol = [NSImage imageWithSystemSymbolName:@"character.bubble" accessibilityDescription:nil];
+    }
     NSImageSymbolConfiguration *config =
         [NSImageSymbolConfiguration configurationWithPointSize:15 weight:NSFontWeightRegular];
     if (!symbol) return nil;
@@ -2224,6 +2227,7 @@ static NSStackView *SNPInstallToolbar(NSView *surface, NSArray<NSView *> *views,
 @property (nonatomic, readonly) SNPMarkupIconButton *textButton;
 @property (nonatomic, readonly) SNPMarkupIconButton *undoButton;
 @property (nonatomic, readonly) SNPMarkupIconButton *recognizeTextButton;
+@property (nonatomic, readonly) SNPMarkupIconButton *translateButton;
 @property (nonatomic, readonly) SNPMarkupIconButton *pinButton;
 @property (nonatomic, readonly) SNPMarkupIconButton *scrollButton;
 @property (nonatomic, readonly) SNPMarkupIconButton *cancelButton;
@@ -2279,6 +2283,9 @@ static NSStackView *SNPInstallToolbar(NSView *surface, NSArray<NSView *> *views,
     _recognizeTextButton = [self makeButtonWithSymbol:@"text.viewfinder" type:NSButtonTypeMomentaryPushIn role:SNPMarkupButtonRoleNeutral];
     _recognizeTextButton.hint = SNPMarkupLocalized(@"Recognize Text");
     _recognizeTextButton.accessibilityLabel = SNPMarkupLocalized(@"Recognize Text");
+    _translateButton = [self makeButtonWithSymbol:@"translate" type:NSButtonTypeMomentaryPushIn role:SNPMarkupButtonRoleNeutral];
+    _translateButton.hint = SNPMarkupLocalized(@"Translate Text");
+    _translateButton.accessibilityLabel = SNPMarkupLocalized(@"Translate Text");
 
     _actionSeparator = [self makeSeparatorViewWithHeight:16.0];
     _scrollButton = [self makeButtonWithSymbol:@"arrow.up.and.down.square" type:NSButtonTypeMomentaryPushIn role:SNPMarkupButtonRoleNeutral];
@@ -2298,7 +2305,7 @@ static NSStackView *SNPInstallToolbar(NSView *surface, NSArray<NSView *> *views,
     _scrollButton.hidden = !showsScrollButton;
     NSMutableArray<NSView *> *items = [@[
         _rectangleButton, _circleButton, _redactButton, _textButton, _undoButton,
-        _separator, _pinButton, _recognizeTextButton,
+        _separator, _pinButton, _recognizeTextButton, _translateButton,
     ] mutableCopy];
     if (showsScrollButton) [items addObject:_scrollButton];
     [items addObjectsFromArray:@[_actionSeparator, _cancelButton, _confirmButton]];
@@ -2353,6 +2360,7 @@ static NSStackView *SNPInstallToolbar(NSView *surface, NSArray<NSView *> *views,
 - (void)setPendingAction:(SNPMarkupAction)action {
     _pinButton.pendingEmphasis = action == SNPMarkupActionPinImage;
     _recognizeTextButton.pendingEmphasis = action == SNPMarkupActionRecognizeText;
+    _translateButton.pendingEmphasis = action == SNPMarkupActionTranslateText;
     _confirmButton.pendingEmphasis = action == SNPMarkupActionCopyImage;
 }
 
@@ -6480,6 +6488,7 @@ typedef NS_ENUM(NSInteger, SNPMarkupKeyAction) {
     SNPMarkupKeySizePopupMoveUp,
     SNPMarkupKeySizePopupMoveDown,
     SNPMarkupKeySizePopupConfirm,
+    SNPMarkupKeyTranslateScreenshot,
 };
 
 static BOOL SNPMarkupKeyMatchesCommand(unsigned short keyCode,
@@ -6551,6 +6560,9 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
     }
     if (SNPMarkupKeyMatchesCommand(keyCode, modifiers, charsLower, @"c", kVK_ANSI_C)) {
         return SNPMarkupKeyConfirmScreenshot;
+    }
+    if (SNPMarkupKeyMatchesCommand(keyCode, modifiers, charsLower, @"t", kVK_ANSI_T)) {
+        return SNPMarkupKeyTranslateScreenshot;
     }
     if (keyCode == kVK_Return || keyCode == kVK_ANSI_KeypadEnter) {
         NSEventModifierFlags blocked = modifiers &
@@ -6730,6 +6742,8 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
     _toolbarView.pinButton.action = @selector(pinAction:);
     _toolbarView.recognizeTextButton.target = self;
     _toolbarView.recognizeTextButton.action = @selector(recognizeTextAction:);
+    _toolbarView.translateButton.target = self;
+    _toolbarView.translateButton.action = @selector(translateTextAction:);
     _toolbarView.scrollButton.target = self;
     _toolbarView.scrollButton.action = @selector(scrollCaptureAction:);
     _toolbarView.cancelButton.target = self;
@@ -7209,6 +7223,7 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
     }
     [loop addObject:_toolbarView.pinButton];
     [loop addObject:_toolbarView.recognizeTextButton];
+    [loop addObject:_toolbarView.translateButton];
     if (!_toolbarView.scrollButton.hidden) [loop addObject:_toolbarView.scrollButton];
     [loop addObject:_toolbarView.cancelButton];
     [loop addObject:_toolbarView.confirmButton];
@@ -7923,8 +7938,19 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
        textAnnotations:[_canvasView textAnnotationsForConfirmation]];
 }
 
+- (void)translateTextAction:(id)sender {
+    (void)sender;
+    [self closeTextPopups];
+    [_canvasView commitActiveTextEditing];
+    [self commitAction:SNPMarkupActionTranslateText
+              outlines:[_canvasView outlinesForConfirmation]
+            redactions:[_canvasView redactionsForConfirmation]
+       textAnnotations:[_canvasView textAnnotationsForConfirmation]];
+}
+
 - (void)refreshPendingPayload {
-    if (_pendingAction == SNPMarkupActionCopyImage || _pendingAction == SNPMarkupActionPinImage || _pendingAction == SNPMarkupActionRecognizeText) {
+    if (_pendingAction == SNPMarkupActionCopyImage || _pendingAction == SNPMarkupActionPinImage ||
+        _pendingAction == SNPMarkupActionRecognizeText || _pendingAction == SNPMarkupActionTranslateText) {
         _pendingOutlines = [_canvasView outlinesForConfirmation];
         _pendingRedactions = [_canvasView redactionsForConfirmation];
         _pendingTextAnnotations = [_canvasView textAnnotationsForConfirmation];
@@ -8023,6 +8049,9 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
             return YES;
         case SNPMarkupKeySizePopupConfirm:
             [_fontSizePopupView confirmHighlighted];
+            return YES;
+        case SNPMarkupKeyTranslateScreenshot:
+            [self translateTextAction:nil];
             return YES;
     }
     return NO;
@@ -8145,6 +8174,8 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
         [_toolbarView setPendingAction:action];
         if (action == SNPMarkupActionRecognizeText) {
             [self showTooltipText:SNPMarkupLocalized(@"Preparing Screenshot…") forButton:_toolbarView.recognizeTextButton];
+        } else if (action == SNPMarkupActionTranslateText) {
+            [self showTooltipText:SNPMarkupLocalized(@"Preparing Screenshot…") forButton:_toolbarView.translateButton];
         }
         return;
     }
@@ -8695,7 +8726,7 @@ int SNPTestMarkupRegionMove(char *errBuf, size_t errBufSize) {
         }
         [windowToolbar layoutSubtreeIfNeeded];
         CGFloat expectedWidth = SNPMarkupToolbarStandardWidth - SNPMarkupButtonSize - SNPMarkupToolbarButtonSpacing;
-        CGFloat gap = NSMinX(windowToolbar.cancelButton.frame) - NSMaxX(windowToolbar.recognizeTextButton.frame);
+        CGFloat gap = NSMinX(windowToolbar.cancelButton.frame) - NSMaxX(windowToolbar.translateButton.frame);
         if (NSWidth(windowToolbar.frame) != expectedWidth || gap != 2 * SNPMarkupToolbarDividerSpacing + 1) {
             return SNPTestFail(errBuf, errBufSize, "window toolbar reserved space for the hidden scroll button");
         }
@@ -9416,6 +9447,15 @@ int SNPTestTextMarkupInteractions(char *errBuf, size_t errBufSize) {
             if (SNPMarkupResolveKeyAction(kVK_ANSI_Z, NSEventModifierFlagCommand, @"z", NO, NO, NO, NO, NO, YES, NO) != SNPMarkupKeyUndoMarkup) {
                 return SNPTestFail(errBuf, errBufSize, "Cmd+Z when not editing must undo markup");
             }
+            if (SNPMarkupResolveKeyAction(kVK_ANSI_T, NSEventModifierFlagCommand, @"t", NO, NO, NO, NO, NO, YES, NO) != SNPMarkupKeyTranslateScreenshot) {
+                return SNPTestFail(errBuf, errBufSize, "Cmd+T when not editing must trigger screenshot translation");
+            }
+            if (SNPMarkupResolveKeyAction(kVK_ANSI_T, NSEventModifierFlagCommand, @"t", YES, NO, NO, NO, NO, NO, NO) != SNPMarkupKeyPassThrough) {
+                return SNPTestFail(errBuf, errBufSize, "Cmd+T while editing text must not exit markup");
+            }
+            if (SNPMarkupResolveKeyAction(kVK_ANSI_T, NSEventModifierFlagCommand, @"t", NO, NO, YES, NO, NO, NO, NO) != SNPMarkupKeyPassThrough) {
+                return SNPTestFail(errBuf, errBufSize, "Cmd+T while font picker is open must pass through");
+            }
 
             // 5. Toolbar groups: annotation, capture modes, exit and copy.
             SNPMarkupToolbarView *toolbar = [[SNPMarkupToolbarView alloc] initWithFrame:NSMakeRect(0, 0, 400, 44) showsScrollButton:YES];
@@ -9428,7 +9468,7 @@ int SNPTestTextMarkupInteractions(char *errBuf, size_t errBufSize) {
             }
             if (!stack) return SNPTestFail(errBuf, errBufSize, "toolbar stack missing");
             NSArray<NSView *> *arranged = stack.arrangedSubviews;
-            if (arranged.count != 12) return SNPTestFail(errBuf, errBufSize, "unexpected toolbar button count");
+            if (arranged.count != 13) return SNPTestFail(errBuf, errBufSize, "unexpected toolbar button count");
             if (arranged[0] != toolbar.rectangleButton ||
                 arranged[1] != toolbar.circleButton ||
                 arranged[2] != toolbar.redactButton ||
@@ -9436,9 +9476,10 @@ int SNPTestTextMarkupInteractions(char *errBuf, size_t errBufSize) {
                 arranged[4] != toolbar.undoButton ||
                 arranged[6] != toolbar.pinButton ||
                 arranged[7] != toolbar.recognizeTextButton ||
-                arranged[8] != toolbar.scrollButton ||
-                arranged[10] != toolbar.cancelButton ||
-                arranged[11] != toolbar.confirmButton) {
+                arranged[8] != toolbar.translateButton ||
+                arranged[9] != toolbar.scrollButton ||
+                arranged[11] != toolbar.cancelButton ||
+                arranged[12] != toolbar.confirmButton) {
                 return SNPTestFail(errBuf, errBufSize, "toolbar icon order mismatch");
             }
 
@@ -9479,7 +9520,7 @@ int SNPTestTextMarkupInteractions(char *errBuf, size_t errBufSize) {
             CGPoint scrollOrigin = SNPMarkupComputeToolbarOrigin(testScreen, testScreen, testRegion, scrollBar.frame.size);
             if (!CGPointEqualToPoint(outerOrigin, scrollOrigin))
                 return SNPTestFail(errBuf, errBufSize, "toolbar origin shifted on entering scroll capture");
-            NSView *outerActionDivider = arranged[9];
+            NSView *outerActionDivider = arranged[10];
             for (NSArray<NSView *> *pair in @[@[toolbar.scrollButton, scrollBar.previewButton],
                                               @[outerActionDivider, scrollBar.dividerView],
                                               @[toolbar.cancelButton, scrollBar.cancelButton],

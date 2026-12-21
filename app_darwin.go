@@ -60,6 +60,7 @@ type snipTick struct {
 	choosingSaveFolder bool
 	ai                 aiSettings
 	redactionCodex     *aiCodexPreparation
+	translation        translationController
 
 	loginItemStatus  int
 	loginItemEnabled bool
@@ -105,6 +106,7 @@ func (a *snipTick) ready() {
 	go pruneScreenshotDragCache()
 	go pruneScreenshotActionCache()
 	a.initRecentCaptures()
+	go localOCR.warm()
 	a.version = mygo.App.Version()
 	a.permission = C.SNPHasCaptureAccess() != 0
 	if isDevelopmentBuild() {
@@ -204,6 +206,7 @@ func (a *snipTick) ready() {
 		cancelAllRedactionScans()
 		a.cancelRedactionAIPreparation()
 		a.previews.stopTimer()
+		a.shutdownTranslation()
 		a.shutdownPins()
 		a.shutdownRecentCaptures()
 	})
@@ -281,6 +284,7 @@ func (a *snipTick) beginCapture(fromShortcut bool, mode C.SNPSelectionMode) {
 	a.capturing = true
 	a.pins.direct = false
 	a.capturePins(true)
+	a.captureTranslation(true)
 	a.recent.stopOCRTimer()
 	C.SNPHideLargePreview()
 	if len(a.previews.items) > 0 {
@@ -368,6 +372,7 @@ func (a *snipTick) stopRecording() {
 func (a *snipTick) result(png, thumbPixels []byte, thumbW, thumbH, width, height int, display uint, clipboard clipboardResult, message string) {
 	direct := a.pins.direct
 	a.finishCapture()
+	a.captureTranslation(false)
 	if message != "" {
 		log.Print("capture: ", message)
 		a.status = localized("Couldn’t take a screenshot. Try again.")
@@ -461,6 +466,7 @@ func SNPShortcutRecordInvalid() {
 //export SNPSelectionCancelled
 func SNPSelectionCancelled() {
 	app.finishCapture()
+	app.captureTranslation(false)
 	app.cancelRedactionAIPreparation()
 	app.previews.syncWindow(&app)
 }
@@ -468,6 +474,26 @@ func SNPSelectionCancelled() {
 //export SNPSelectionCompletedForText
 func SNPSelectionCompletedForText() {
 	app.finishCapture()
+	app.captureTranslation(false)
+	app.cancelRedactionAIPreparation()
+}
+
+//export SNPSelectionCompletedForTranslation
+func SNPSelectionCompletedForTranslation(png unsafe.Pointer, pngSize C.int, display C.uint, anchorX, anchorY, anchorW, anchorH C.double) {
+	app.finishCapture()
+	app.captureTranslation(false)
+	var pngBytes []byte
+	if png != nil && pngSize > 0 {
+		pngBytes = C.GoBytes(png, pngSize)
+	}
+	if len(pngBytes) > 0 {
+		app.presentTranslationCard(pngBytes, uint(display), translationRect{
+			X: float64(anchorX),
+			Y: float64(anchorY),
+			W: float64(anchorW),
+			H: float64(anchorH),
+		})
+	}
 	app.cancelRedactionAIPreparation()
 }
 

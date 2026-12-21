@@ -909,7 +909,7 @@ func TestRecentCapturesUIKeyboardNavigationLiveColumnsPreviewAndActions(t *testi
 	// Context actions operate on the right-clicked capture, including when it is not selected.
 	tile2 := tiles[2].Bounds
 	view.RightClickAt(tile2.X+tile2.W/2, tile2.Y+tile2.H/2)
-	if got := view.Menu(); !slices.Equal(got, []string{localized("Open Large Screenshot Preview"), localized("Copy Image"), localized("Save Screenshot"), "-", localized("Delete")}) {
+	if got := view.Menu(); !slices.Equal(got, []string{localized("Open Large Screenshot Preview"), localized("Translate Text…"), localized("Copy Image"), localized("Save Screenshot"), "-", localized("Delete")}) {
 		t.Fatalf("unexpected capture menu: %v", got)
 	}
 	if err := view.ChooseMenuItem(localized("Save Screenshot")); err != nil {

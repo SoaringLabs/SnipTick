@@ -11,6 +11,7 @@ import "C"
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"io"
@@ -49,6 +50,15 @@ type ocrQueue struct {
 }
 
 var localOCR ocrQueue
+
+// warm starts the local OCR worker before the first user capture. The tiny
+// transparent PNG is intentionally not a real screenshot and its result is ignored.
+func (q *ocrQueue) warm() {
+	data, err := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+	if err == nil {
+		_ = q.request(context.Background(), ocrText, data)
+	}
+}
 
 func (q *ocrQueue) request(ctx context.Context, kind byte, data []byte) ocrResult {
 	if len(data) == 0 || ctx.Err() != nil {

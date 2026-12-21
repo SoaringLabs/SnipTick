@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"cmp"
 	"context"
@@ -12,10 +13,13 @@ import (
 	"image/draw"
 	"image/png"
 	"io"
+	"log"
 	"math"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -160,6 +164,11 @@ type aiUsage struct {
 type aiBackend interface {
 	models(context.Context) ([]aiModel, error)
 	detect(context.Context, aiModel, []byte) (aiDetection, aiUsage, error)
+	translate(context.Context, aiModel, []byte, aiTranslationRequest) (aiTranslation, aiUsage, error)
+}
+
+type aiTextBackend interface {
+	translateText(context.Context, aiModel, aiTranslationRequest) (aiTranslation, aiUsage, error)
 }
 
 func normalizeAIEndpoint(raw string) (string, error) {
@@ -175,10 +184,17 @@ func normalizeAIEndpoint(raw string) (string, error) {
 	return strings.TrimRight(u.String(), "/"), nil
 }
 
-const aiRequestTimeout = 22 * time.Second
+const (
+	aiRequestTimeout     = 22 * time.Second
+	aiTranslationTimeout = 45 * time.Second
+)
+
+func translationMetricsEnabled() bool {
+	return os.Getenv("SNIPTICK_TRANSLATION_METRICS") == "1"
+}
 
 var aiHTTPClient = &http.Client{
-	Timeout:       aiRequestTimeout,
+	Timeout:       aiTranslationTimeout,
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }
 
@@ -186,6 +202,13 @@ type aiAPI struct {
 	connection aiConnection
 	key        string
 	client     *http.Client
+}
+
+func elapsedSince(start, at time.Time) string {
+	if at.IsZero() {
+		return "-"
+	}
+	return at.Sub(start).Round(time.Millisecond).String()
 }
 
 func (a aiAPI) request(ctx context.Context, method, path string, body any, dst any) error {
@@ -215,7 +238,27 @@ func (a aiAPI) request(ctx context.Context, method, path string, body any, dst a
 	default:
 		req.Header.Set("Authorization", "Bearer "+a.key)
 	}
+	startedAt := time.Now()
+	var dnsAt, connectAt, tlsAt, wroteAt, firstByteAt time.Time
+	if translationMetricsEnabled() {
+		trace := &httptrace.ClientTrace{
+			DNSStart:             func(httptrace.DNSStartInfo) { dnsAt = time.Now() },
+			ConnectStart:         func(string, string) { connectAt = time.Now() },
+			TLSHandshakeStart:    func() { tlsAt = time.Now() },
+			WroteRequest:         func(httptrace.WroteRequestInfo) { wroteAt = time.Now() },
+			GotFirstResponseByte: func() { firstByteAt = time.Now() },
+		}
+		req = req.WithContext(httptrace.WithClientTrace(req.Context(), trace))
+	}
 	res, err := a.client.Do(req)
+	if translationMetricsEnabled() {
+		log.Printf("translation http: protocol=%s path=%s status=%d total=%s dns=%s connect=%s tls=%s wrote=%s first_byte=%s", a.connection.Protocol, path, func() int {
+			if res == nil {
+				return 0
+			}
+			return res.StatusCode
+		}(), time.Since(startedAt).Round(time.Millisecond), elapsedSince(startedAt, dnsAt), elapsedSince(startedAt, connectAt), elapsedSince(startedAt, tlsAt), elapsedSince(startedAt, wroteAt), elapsedSince(startedAt, firstByteAt))
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -298,20 +341,31 @@ func aiPrice(raw json.RawMessage) float64 {
 	return 0
 }
 
-func (a aiAPI) detect(ctx context.Context, m aiModel, png []byte) (aiDetection, aiUsage, error) {
+func (a aiAPI) visionPrompt(
+	ctx context.Context,
+	m aiModel,
+	png []byte,
+	prompt string,
+	responsesTokens, otherTokens int,
+	schemaName string,
+	schema map[string]any,
+) (string, aiUsage, error) {
 	img := base64.StdEncoding.EncodeToString(png)
-	imageURL := "data:image/png;base64," + img
+	mime := aiImageMIME(png)
+	imageURL := "data:" + mime + ";base64," + img
 	body := map[string]any{"model": m.ID}
 	var path string
 	switch a.connection.Protocol {
 	case aiResponses:
 		path = "/responses"
 		body["store"] = false
-		body["max_output_tokens"] = 750
+		body["max_output_tokens"] = responsesTokens
 		body["input"] = []any{map[string]any{"role": "user", "content": []any{
-			map[string]any{"type": "input_text", "text": aiPrompt}, map[string]any{"type": "input_image", "image_url": imageURL},
+			map[string]any{"type": "input_text", "text": prompt}, map[string]any{"type": "input_image", "image_url": imageURL},
 		}}}
-		body["text"] = map[string]any{"format": map[string]any{"type": "json_schema", "name": "privacy_regions", "strict": true, "schema": aiSchema}}
+		if schemaName != "" && schema != nil {
+			body["text"] = map[string]any{"format": map[string]any{"type": "json_schema", "name": schemaName, "strict": true, "schema": schema}}
+		}
 		if strings.HasPrefix(m.ID, "gpt-6") {
 			body["reasoning"] = map[string]string{"effort": "none"}
 		}
@@ -319,25 +373,25 @@ func (a aiAPI) detect(ctx context.Context, m aiModel, png []byte) (aiDetection, 
 		path = "/models/" + url.PathEscape(m.ID) + ":generateContent"
 		delete(body, "model")
 		body["contents"] = []any{map[string]any{"parts": []any{
-			map[string]any{"text": aiPrompt}, map[string]any{"inline_data": map[string]string{"mime_type": "image/png", "data": img}},
+			map[string]any{"text": prompt}, map[string]any{"inline_data": map[string]string{"mime_type": mime, "data": img}},
 		}}}
 		// Gemini accepts a restricted JSON Schema subset.
-		body["generationConfig"] = map[string]any{"responseMimeType": "application/json", "maxOutputTokens": 850}
+		body["generationConfig"] = map[string]any{"responseMimeType": "application/json", "maxOutputTokens": otherTokens}
 	case aiMessages:
 		path = "/messages"
-		body["max_tokens"] = 850
+		body["max_tokens"] = otherTokens
 		body["messages"] = []any{map[string]any{"role": "user", "content": []any{
-			map[string]any{"type": "image", "source": map[string]string{"type": "base64", "media_type": "image/png", "data": img}},
-			map[string]any{"type": "text", "text": aiPrompt},
+			map[string]any{"type": "image", "source": map[string]string{"type": "base64", "media_type": mime, "data": img}},
+			map[string]any{"type": "text", "text": prompt},
 		}}}
 	default:
 		path = "/chat/completions"
 		if m.ID == aiEndpointDefault {
 			delete(body, "model")
 		}
-		body["max_tokens"] = 850
+		body["max_tokens"] = otherTokens
 		body["messages"] = []any{map[string]any{"role": "user", "content": []any{
-			map[string]any{"type": "text", "text": aiPrompt}, map[string]any{"type": "image_url", "image_url": map[string]string{"url": imageURL}},
+			map[string]any{"type": "text", "text": prompt}, map[string]any{"type": "image_url", "image_url": map[string]string{"url": imageURL}},
 		}}}
 		if a.connection.Endpoint == "https://api.deepseek.com" {
 			body["response_format"] = map[string]string{"type": "json_object"}
@@ -345,22 +399,39 @@ func (a aiAPI) detect(ctx context.Context, m aiModel, png []byte) (aiDetection, 
 		}
 	}
 
+	return a.completePrompt(ctx, path, body)
+}
+
+func aiImageMIME(data []byte) string {
+	if http.DetectContentType(data) == "image/jpeg" {
+		return "image/jpeg"
+	}
+	return "image/png"
+}
+
+func (a aiAPI) completePrompt(ctx context.Context, path string, body map[string]any) (string, aiUsage, error) {
 	type textPart struct {
 		Text    string `json:"text"`
 		Thought bool   `json:"thought"`
 	}
 	var result struct {
-		Output []struct {
+		Status     string
+		Error      json.RawMessage
+		StopReason string          `json:"stop_reason"`
+		Incomplete json.RawMessage `json:"incomplete_details"`
+		Output     []struct {
 			Content []textPart `json:"content"`
 		} `json:"output"`
 		Content    []textPart `json:"content"`
 		Candidates []struct {
-			Content struct {
+			FinishReason string
+			Content      struct {
 				Parts []textPart `json:"parts"`
 			} `json:"content"`
 		} `json:"candidates"`
 		Choices []struct {
-			Message struct {
+			FinishReason string `json:"finish_reason"`
+			Message      struct {
 				Content string `json:"content"`
 			} `json:"message"`
 		} `json:"choices"`
@@ -377,7 +448,23 @@ func (a aiAPI) detect(ctx context.Context, m aiModel, png []byte) (aiDetection, 
 		} `json:"usageMetadata"`
 	}
 	if err := a.request(ctx, http.MethodPost, path, body, &result); err != nil {
-		return aiDetection{}, aiUsage{}, err
+		return "", aiUsage{}, err
+	}
+	// Compatible endpoints can omit completion metadata. Never ignore an explicit failure.
+	if (len(result.Error) > 0 && string(result.Error) != "null") || (len(result.Incomplete) > 0 && string(result.Incomplete) != "null") ||
+		(result.Status != "" && result.Status != "completed") ||
+		(result.StopReason != "" && result.StopReason != "end_turn" && result.StopReason != "stop_sequence") {
+		return "", aiUsage{}, errAIOutput
+	}
+	if len(result.Choices) > 0 {
+		if reason := result.Choices[0].FinishReason; reason != "" && reason != "stop" {
+			return "", aiUsage{}, errAIOutput
+		}
+	}
+	if len(result.Candidates) > 0 {
+		if reason := result.Candidates[0].FinishReason; reason != "" && reason != "STOP" {
+			return "", aiUsage{}, errAIOutput
+		}
 	}
 	var value strings.Builder
 	add := func(parts []textPart) {
@@ -399,8 +486,170 @@ func (a aiAPI) detect(ctx context.Context, m aiModel, png []byte) (aiDetection, 
 	}
 	usage := aiUsage{input: max(result.Usage.Input, result.Usage.Prompt, result.GeminiUsage.Prompt),
 		output: max(result.Usage.Output, result.Usage.Completion, result.GeminiUsage.Output), cost: result.Usage.Cost}
-	detected, err := parseAIDetection(value.String())
+	return value.String(), usage, nil
+}
+
+func (a aiAPI) detect(ctx context.Context, m aiModel, png []byte) (aiDetection, aiUsage, error) {
+	raw, usage, err := a.visionPrompt(ctx, m, png, aiPrompt, 750, 850, "privacy_regions", aiSchema)
+	if err != nil {
+		return aiDetection{}, aiUsage{}, err
+	}
+	detected, err := parseAIDetection(raw)
 	return detected, usage, err
+}
+
+func (a aiAPI) streamText(ctx context.Context, m aiModel, req aiTranslationRequest) (aiTranslation, aiUsage, error) {
+	endpoint, err := normalizeAIEndpoint(a.connection.Endpoint)
+	if err != nil {
+		return aiTranslation{}, aiUsage{}, err
+	}
+	body := map[string]any{"model": m.ID, "stream": true, "max_tokens": 4096,
+		"messages": []any{map[string]any{"role": "user", "content": req.plainTextPrompt()}}}
+	if m.ID == aiEndpointDefault {
+		delete(body, "model")
+	}
+	data, err := json.Marshal(body)
+	if err != nil {
+		return aiTranslation{}, aiUsage{}, errAIOutput
+	}
+	reqHTTP, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint+"/chat/completions", bytes.NewReader(data))
+	if err != nil {
+		return aiTranslation{}, aiUsage{}, errAIEndpoint
+	}
+	reqHTTP.Header.Set("Content-Type", "application/json")
+	reqHTTP.Header.Set("Accept", "text/event-stream")
+	if a.key != "" {
+		reqHTTP.Header.Set("Authorization", "Bearer "+a.key)
+	}
+	res, err := a.client.Do(reqHTTP)
+	if err != nil {
+		if ctx.Err() != nil {
+			return aiTranslation{}, aiUsage{}, ctx.Err()
+		}
+		return aiTranslation{}, aiUsage{}, errAIConnect
+	}
+	defer res.Body.Close()
+	return a.readTranslationStream(ctx, res, req)
+}
+
+func (a aiAPI) streamTextOther(ctx context.Context, m aiModel, req aiTranslationRequest) (aiTranslation, aiUsage, error) {
+	endpoint, err := normalizeAIEndpoint(a.connection.Endpoint)
+	if err != nil {
+		return aiTranslation{}, aiUsage{}, err
+	}
+	textPrompt := req.plainTextPrompt()
+	body := map[string]any{"stream": true}
+	var path string
+	switch a.connection.Protocol {
+	case aiResponses:
+		path = "/responses"
+		body["store"] = false
+		body["model"] = m.ID
+		body["max_output_tokens"] = 4096
+		body["input"] = []any{map[string]any{"role": "user", "content": []any{map[string]any{"type": "input_text", "text": textPrompt}}}}
+	case aiGemini:
+		path = "/models/" + url.PathEscape(m.ID) + ":streamGenerateContent?alt=sse"
+		body["contents"] = []any{map[string]any{"parts": []any{map[string]any{"text": textPrompt}}}}
+		delete(body, "stream")
+	case aiMessages:
+		path = "/messages"
+		body["model"] = m.ID
+		body["max_tokens"] = 4096
+		body["messages"] = []any{map[string]any{"role": "user", "content": textPrompt}}
+	default:
+		return aiTranslation{}, aiUsage{}, errAIOutput
+	}
+	data, err := json.Marshal(body)
+	if err != nil {
+		return aiTranslation{}, aiUsage{}, errAIOutput
+	}
+	reqHTTP, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint+path, bytes.NewReader(data))
+	if err != nil {
+		return aiTranslation{}, aiUsage{}, errAIEndpoint
+	}
+	reqHTTP.Header.Set("Content-Type", "application/json")
+	reqHTTP.Header.Set("Accept", "text/event-stream")
+	switch a.connection.Protocol {
+	case aiGemini:
+		reqHTTP.Header.Set("x-goog-api-key", a.key)
+	case aiMessages:
+		reqHTTP.Header.Set("x-api-key", a.key)
+		reqHTTP.Header.Set("anthropic-version", "2023-06-01")
+	default:
+		reqHTTP.Header.Set("Authorization", "Bearer "+a.key)
+	}
+	res, err := a.client.Do(reqHTTP)
+	if err != nil {
+		if ctx.Err() != nil {
+			return aiTranslation{}, aiUsage{}, ctx.Err()
+		}
+		return aiTranslation{}, aiUsage{}, errAIConnect
+	}
+	defer res.Body.Close()
+	return a.readTranslationStream(ctx, res, req)
+}
+
+func (a aiAPI) translateText(ctx context.Context, m aiModel, req aiTranslationRequest) (aiTranslation, aiUsage, error) {
+	if req.Progress != nil {
+		var streamed aiTranslation
+		var err error
+		if a.connection.Protocol == aiCompletions {
+			streamed, _, err = a.streamText(ctx, m, req)
+		} else {
+			streamed, _, err = a.streamTextOther(ctx, m, req)
+		}
+		if err == nil {
+			return streamed, aiUsage{}, nil
+		}
+		if !errors.Is(err, errStreamUnsupported) {
+			return aiTranslation{}, aiUsage{}, err
+		}
+		// Only retry a rejected stream request, never a failed partial translation.
+		req.Progress = nil
+	}
+	prompt := req.prompt()
+	body := map[string]any{"model": m.ID}
+	var path string
+	switch a.connection.Protocol {
+	case aiResponses:
+		path = "/responses"
+		body["store"] = false
+		body["max_output_tokens"] = 4096
+		body["input"] = []any{map[string]any{"role": "user", "content": []any{map[string]any{"type": "input_text", "text": prompt + "\n\nOCR transcript:\n" + req.SourceText}}}}
+		body["text"] = map[string]any{"format": map[string]any{"type": "json_schema", "name": "screenshot_translation", "strict": true, "schema": aiTranslationSchema}}
+	case aiGemini:
+		path = "/models/" + url.PathEscape(m.ID) + ":generateContent"
+		delete(body, "model")
+		body["contents"] = []any{map[string]any{"parts": []any{map[string]any{"text": prompt + "\n\nOCR transcript:\n" + req.SourceText}}}}
+		body["generationConfig"] = map[string]any{"responseMimeType": "application/json", "maxOutputTokens": 4096}
+	case aiMessages:
+		path = "/messages"
+		body["max_tokens"] = 4096
+		body["messages"] = []any{map[string]any{"role": "user", "content": prompt + "\n\nOCR transcript:\n" + req.SourceText}}
+	default:
+		path = "/chat/completions"
+		if m.ID == aiEndpointDefault {
+			delete(body, "model")
+		}
+		body["max_tokens"] = 4096
+		body["messages"] = []any{map[string]any{"role": "user", "content": prompt + "\n\nOCR transcript:\n" + req.SourceText}}
+		body["response_format"] = map[string]string{"type": "json_object"}
+	}
+	raw, usage, err := a.completePrompt(ctx, path, body)
+	if err != nil {
+		return aiTranslation{}, aiUsage{}, err
+	}
+	translated, err := parseAITranslation(raw, req)
+	return translated, usage, err
+}
+
+func (a aiAPI) translate(ctx context.Context, m aiModel, png []byte, req aiTranslationRequest) (aiTranslation, aiUsage, error) {
+	raw, usage, err := a.visionPrompt(ctx, m, png, req.prompt(), 4096, 4096, "screenshot_translation", aiTranslationSchema)
+	if err != nil {
+		return aiTranslation{}, aiUsage{}, err
+	}
+	translated, err := parseAITranslation(raw, req)
+	return translated, usage, err
 }
 
 func parseAIDetection(raw string) (aiDetection, error) {
@@ -650,4 +899,148 @@ func chooseAIModel(ctx context.Context, backend aiBackend, manual string) (aiMod
 		return aiModel{}, errAIModel
 	}
 	return selected, nil
+}
+
+var errStreamUnsupported = errors.New("translation streaming unsupported")
+
+func (a aiAPI) readTranslationStream(ctx context.Context, res *http.Response, req aiTranslationRequest) (aiTranslation, aiUsage, error) {
+	switch res.StatusCode {
+	case 401, 403:
+		return aiTranslation{}, aiUsage{}, errAIAuth
+	case 402, 429:
+		return aiTranslation{}, aiUsage{}, errAICredit
+	case 400, 404, 405, 406, 415, 422, 501:
+		return aiTranslation{}, aiUsage{}, errStreamUnsupported
+	}
+	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		return aiTranslation{}, aiUsage{}, errAIConnect
+	}
+	if !strings.Contains(strings.ToLower(res.Header.Get("Content-Type")), "text/event-stream") {
+		return aiTranslation{}, aiUsage{}, errStreamUnsupported
+	}
+	var full strings.Builder
+	scanner := bufio.NewScanner(io.LimitReader(res.Body, 8<<20))
+	scanner.Buffer(make([]byte, 4096), 1<<20)
+	for scanner.Scan() {
+		if ctx.Err() != nil {
+			return aiTranslation{}, aiUsage{}, ctx.Err()
+		}
+		line := strings.TrimSpace(scanner.Text())
+		if !strings.HasPrefix(line, "data:") {
+			continue
+		}
+		payload := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+		if payload == "" {
+			continue
+		}
+		if payload == "[DONE]" {
+			return req.streamedTranslation(full.String())
+		}
+		part, done, err := translationStreamEvent(a.connection.Protocol, []byte(payload))
+		if err != nil {
+			return aiTranslation{}, aiUsage{}, err
+		}
+		if part != "" {
+			full.WriteString(part)
+			if req.Progress != nil {
+				req.Progress(part)
+			}
+		}
+		if done {
+			return req.streamedTranslation(full.String())
+		}
+	}
+	// EOF alone can also mean a dropped connection.
+	if ctx.Err() != nil {
+		return aiTranslation{}, aiUsage{}, ctx.Err()
+	}
+	return aiTranslation{}, aiUsage{}, errAIConnect
+}
+
+func translationStreamEvent(protocol aiProtocol, payload []byte) (string, bool, error) {
+	var e struct {
+		Type     string
+		Error    json.RawMessage
+		Delta    json.RawMessage
+		Response struct{ Status string }
+		Choices  []struct {
+			Delta  struct{ Content string }
+			Finish string `json:"finish_reason"`
+		}
+		Candidates []struct {
+			FinishReason string
+			Content      struct {
+				Parts []struct {
+					Text    string
+					Thought bool
+				}
+			}
+		}
+		PromptFeedback struct{ BlockReason string }
+	}
+	if json.Unmarshal(payload, &e) != nil || (len(e.Error) > 0 && string(e.Error) != "null") {
+		return "", false, errAIOutput
+	}
+	switch e.Type {
+	case "error", "response.failed", "response.incomplete", "response.cancelled":
+		return "", false, errAIOutput
+	}
+	switch protocol {
+	case aiCompletions:
+		if len(e.Choices) == 0 {
+			return "", false, nil
+		}
+		c := e.Choices[0]
+		if c.Finish != "" && c.Finish != "stop" {
+			return "", false, errAIOutput
+		}
+		return c.Delta.Content, c.Finish == "stop", nil
+	case aiResponses:
+		switch e.Type {
+		case "response.completed":
+			if e.Response.Status != "" && e.Response.Status != "completed" {
+				return "", false, errAIOutput
+			}
+			return "", true, nil
+		case "response.output_text.delta":
+			var part string
+			if json.Unmarshal(e.Delta, &part) != nil {
+				return "", false, errAIOutput
+			}
+			return part, false, nil
+		}
+	case aiGemini:
+		if e.PromptFeedback.BlockReason != "" {
+			return "", false, errAIOutput
+		}
+		if len(e.Candidates) == 0 {
+			return "", false, nil
+		}
+		c := e.Candidates[0]
+		if c.FinishReason != "" && c.FinishReason != "STOP" {
+			return "", false, errAIOutput
+		}
+		var text strings.Builder
+		for _, p := range c.Content.Parts {
+			if !p.Thought {
+				text.WriteString(p.Text)
+			}
+		}
+		return text.String(), c.FinishReason == "STOP", nil
+	case aiMessages:
+		if e.Type == "message_stop" {
+			return "", true, nil
+		}
+		if e.Type == "content_block_delta" || e.Type == "message_delta" {
+			var d struct {
+				Text string
+				Stop string `json:"stop_reason"`
+			}
+			if json.Unmarshal(e.Delta, &d) != nil || (d.Stop != "" && d.Stop != "end_turn" && d.Stop != "stop_sequence") {
+				return "", false, errAIOutput
+			}
+			return d.Text, false, nil
+		}
+	}
+	return "", false, nil
 }

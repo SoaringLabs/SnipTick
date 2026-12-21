@@ -53,6 +53,9 @@ func (a *snipTick) previewMoreButton(c *ui.Context, item *previewItem, p preview
 		if menu.Item(localized("Copy Text")).Disabled(s.reading != nil).Chosen() {
 			s.copyScreenshotText(a, item)
 		}
+		if menu.Item(localized("Translate Text…")).Chosen() {
+			a.translateScreenshotItem(item)
+		}
 		if menu.Item(localized("Open in Preview")).Chosen() {
 			s.runScreenshotSystemAction(a, item, false, ui.Rect{})
 		}

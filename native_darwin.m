@@ -4238,6 +4238,40 @@ static SNPMarkupCapture *BeginMarkupCapture(NSScreen *screen, CGRect selectionFr
                     SNPShowScreenshotTextWindow((__bridge CGImageRef)snapshot, screen);
                 });
             }
+        } else if (action == SNPMarkupActionTranslateText && image) {
+            CGRect screenFrame = screen ? screen.frame : selectionFrame;
+            CGRect anchorRect = !CGRectIsEmpty(displayRegion)
+                ? CGRectMake(CGRectGetMinX(screenFrame) + CGRectGetMinX(displayRegion),
+                             CGRectGetMaxY(screenFrame) - CGRectGetMaxY(displayRegion),
+                             CGRectGetWidth(displayRegion),
+                             CGRectGetHeight(displayRegion))
+                : selectionFrame;
+            CGImageRef sourceImage = image;
+            CGImageRetain(sourceImage);
+            BOOL needsFlatten = (outlines.count > 0 || redactions.count > 0 || textAnnotations.count > 0);
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
+                CGImageRef targetImage = sourceImage;
+                if (needsFlatten) {
+                    targetImage = CopyImageWithMarkupAndRedactions(sourceImage, outlines, redactions, textAnnotations, imageShortSide);
+                    CGImageRelease(sourceImage);
+                }
+                size_t pngLen = 0;
+                void *pngBytes = targetImage ? SNPCopyCloudRedactionPNG((uintptr_t)targetImage, &pngLen) : NULL;
+                if (targetImage) CGImageRelease(targetImage);
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (!pngBytes || pngLen == 0) {
+                        if (pngBytes) free(pngBytes);
+                        ReturnCapture(nil, nil, 0, 0, 0, 0, capture.displayID, 0,
+                                      SNPLocalized(@"Couldn’t create a PNG screenshot."));
+                        return;
+                    }
+                    capturing = NO;
+                    SNPSelectionCompletedForTranslation(pngBytes, (int)pngLen, capture.displayID,
+                                                        anchorRect.origin.x, anchorRect.origin.y,
+                                                        anchorRect.size.width, anchorRect.size.height);
+                    free(pngBytes);
+                });
+            });
         } else if ((action == SNPMarkupActionCopyImage || action == SNPMarkupActionPinImage) && image) {
             if (action == SNPMarkupActionPinImage) SNPRequestPin();
             EncodeCapture(image, outlines, redactions, textAnnotations, imageShortSide, capture.displayID);
