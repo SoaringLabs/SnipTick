@@ -498,7 +498,8 @@ func (t *translationController) clearTranslationOutput() {
 func (t *translationController) translationRequest(locale string) aiTranslationRequest {
 	reqID := t.requestID
 	return aiTranslationRequest{
-		Target: t.target.normalized(), AppLocale: locale,
+		TextOnly: t.owner.prefs.TranslationTextOnly,
+		Target:   t.target.normalized(), AppLocale: locale,
 		SourceLanguage: t.result.SourceLanguage, SourceText: t.result.SourceText,
 		SourceReady: func(text, language string) {
 			mygo.RunOnMain(func() {
@@ -909,6 +910,8 @@ func (a *snipTick) translationErrorTitle(kind translationErrorKind) string {
 
 func (a *snipTick) translationErrorMessage(kind translationErrorKind) string {
 	switch kind {
+	case translationErrOCR:
+		return localized("Your Mac couldn’t recognize the text. Send Text Only is on, so no image was sent. Try a clearer selection.")
 	case translationErrNoAI:
 		return localized("Connect and verify an AI provider in Settings to translate screenshots.")
 	case translationErrAuth:

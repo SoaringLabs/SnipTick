@@ -750,6 +750,9 @@ func (req *aiTranslationRequest) resolveTranslationSource(ctx context.Context, p
 			req.SourceText = normalizeTranslationMultiline(ocr.Text)
 		}
 	}
+	if req.TextOnly && strings.TrimSpace(req.SourceText) == "" {
+		return errTranslationOCR
+	}
 	if req.SourceText != "" && req.SourceLanguage == "" {
 		req.SourceLanguage = detectTranslationLanguage(req.SourceText)
 		if req.SourceReady != nil {
@@ -793,24 +796,26 @@ func (a *snipTick) currentAITranslator(timing *translationTiming) (func(context.
 			return aiTranslation{}, err
 		}
 		if prepared != nil {
-			if req.SourceText != "" {
-				translated, _, err := prepared.translateText(ctx, model, req)
-				return translated, err
-			}
-			translated, _, err := prepared.translate(ctx, model, prepareTranslationImage(png), req)
-			return translated, err
+			return req.sendTranslation(ctx, prepared, model, png)
 		}
 		backend, err := aiBackendFor(conn)
 		if err != nil {
 			return aiTranslation{}, err
 		}
-		if textBackend, ok := backend.(aiTextBackend); ok && req.SourceText != "" {
-			translated, _, err := textBackend.translateText(ctx, model, req)
-			return translated, err
-		}
-		translated, _, err := backend.translate(ctx, model, prepareTranslationImage(png), req)
-		return translated, err
+		return req.sendTranslation(ctx, backend, model, png)
 	}, badge, true
+}
+
+func (req aiTranslationRequest) sendTranslation(ctx context.Context, backend aiTranslationBackend, model aiModel, png []byte) (aiTranslation, error) {
+	if req.SourceText != "" {
+		translated, _, err := backend.translateText(ctx, model, req)
+		return translated, err
+	}
+	if req.TextOnly {
+		return aiTranslation{}, errTranslationOCR
+	}
+	translated, _, err := backend.translate(ctx, model, prepareTranslationImage(png), req)
+	return translated, err
 }
 
 func (a *snipTick) aiSettingsView(c *ui.Context) {

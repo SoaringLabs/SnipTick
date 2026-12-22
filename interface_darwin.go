@@ -324,9 +324,19 @@ func (a *snipTick) translationSettingsView(c *ui.Context) {
 				a.selectSettingsPage(settingsAI)
 			})
 		})
-		description := localized("Translation sends locally recognized text to your AI provider. If text recognition fails, the selected image is sent instead.")
 		if !ready {
-			description = localized("Connect and verify an AI provider in Settings to translate screenshots.")
+			ui.Text(c, localized("Connect and verify an AI provider in Settings to translate screenshots.")).
+				Padding(0, 0, 10).FontSize(dsTypeCaption).TextColor(p.textSecondary).Wrap()
+		}
+		ui.Divider(c).Background(settingsHairline(c))
+		settingsRow(c, localized("Send Text Only"), kubai.Accent("#26B769").ShieldCheck, func(label string) {
+			if dsSwitch(c, &a.prefs.TranslationTextOnly).Label(label).Changed() {
+				a.savePreferences()
+			}
+		})
+		description := localized("Translation sends locally recognized text to your AI provider. If text recognition fails, the selected image is sent instead.")
+		if a.prefs.TranslationTextOnly {
+			description = localized("Your Mac recognizes text locally. Only the recognized text is sent to your AI provider. If recognition fails, translation stops.")
 		}
 		ui.Text(c, description).
 			Padding(0, 0, 10).FontSize(dsTypeCaption).TextColor(p.textSecondary).Wrap()

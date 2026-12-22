@@ -157,6 +157,7 @@ type preferences struct {
 	AIConnections         []aiConnection    `json:"ai_connections,omitempty"`
 	ActiveAIConnection    string            `json:"active_ai_connection,omitempty"`
 	AISelectionRequired   bool              `json:"ai_selection_required,omitempty"`
+	TranslationTextOnly   bool              `json:"translation_text_only,omitempty"`
 	TranslationTarget     translationTarget `json:"translation_target,omitempty"`
 }
 
