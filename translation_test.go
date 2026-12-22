@@ -1505,3 +1505,120 @@ func TestComparisonIndependentBlankLines(t *testing.T) {
 		t.Fatalf("lost paragraph spacing: %q / %q", a, b)
 	}
 }
+
+func TestTranslationOCRRouting(t *testing.T) {
+	const mixed = "部署失败：API token expired.\n请勿执行 git reset --hard"
+	const korean = "무료 체험은 7일 후 종료됩니다."
+	const english = "Your changes have been saved."
+	const joined = "Do not run git reset--hard."
+	const spaced = "Do not run git reset --hard."
+	for _, tc := range []struct {
+		name, text string
+		score      float32
+		kind       byte
+		retry      string
+		confidence float32
+		want       string
+	}{
+		{"clean", english, 1, 0, "", 0, english},
+		{"mixed", mixed, 1, 0, "", 0, mixed},
+		{"korean", "早豆 利計号7号享吾豆哥 。\n号合L", 0.6, ocrAutomatic, korean, 1, korean},
+		{"missing", "", 0, ocrAutomatic, korean, 1, korean},
+		{"lost Chinese negation", mixed, 0.5, ocrAutomatic, "EM: API token expired.\nI git reset hard", 1, ""},
+		{"lost line", joined + "\n" + english, 1, ocrLatin, spaced, 1, joined + "\n" + english},
+		{"both unreliable", english, 0.3, ocrAutomatic, english, 0.5, ""},
+		{"retry timed out", english, 0.3, ocrAutomatic, "", 0, ""},
+		{"flag", joined, 1, ocrLatin, spaced, 1, spaced},
+		{"preserve on timeout", joined, 1, ocrLatin, "", 0, joined},
+		{"reject partial", joined, 1, ocrLatin, "run", 1, joined},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls int
+			got := translationOCR(ocrResult{OK: tc.text != "", Text: tc.text, Confidence: tc.score}, func(kind byte) ocrResult {
+				calls++
+				if kind != tc.kind {
+					t.Fatalf("unexpected retry %d", kind)
+				}
+				return ocrResult{OK: tc.retry != "", Text: tc.retry, Confidence: tc.confidence}
+			})
+			if got.Text != tc.want || got.OK != (tc.want != "") || (calls == 1) != (tc.kind != 0) {
+				t.Fatalf("got %+v, calls=%d", got, calls)
+			}
+		})
+	}
+}
+
+func TestTranslationOCRFallbackAndCancellation(t *testing.T) {
+	for _, cancelDuringRead := range []bool{false, true} {
+		ctx, cancel := context.WithCancel(context.Background())
+		req := aiTranslationRequest{SourceReady: func(string, string) { t.Fatal("unusable transcript published") }}
+		err := req.resolveTranslationSource(ctx, nil, func(_ context.Context, kind byte, _ []byte) ocrResult {
+			if kind != ocrTranslation {
+				t.Fatalf("wrong OCR kind %d", kind)
+			}
+			if cancelDuringRead {
+				cancel()
+			}
+			return ocrResult{}
+		})
+		cancel()
+		if (cancelDuringRead && !errors.Is(err, context.Canceled)) || (!cancelDuringRead && err != nil) || req.SourceText != "" || req.SourceLanguage != "" {
+			t.Fatalf("err=%v source=%q", err, req.SourceText)
+		}
+	}
+}
+
+func TestMixedEnglishCorrection(t *testing.T) {
+	for _, tc := range []struct {
+		before, after string
+		accept        bool
+	}{
+		{"APl token expired", "API token expired", true},
+		{"git reset--hard", "git reset --hard", true},
+		{"APl.json", "API.json", true},
+		{"https://example.com/APl", "https://example.com/API", true},
+		{"APl token expired", "API token expired.", false},
+		{"APl token expired", "API expired", false},
+		{"APl token expired", "API token renewed", false},
+		{"git reset--hard", "• git reset --hard", false},
+		{"git reset--hard", "git reset --soft", false},
+		{"config.json", "Config.json", false},
+		{"my--file.txt", "my --file.txt", false},
+		{"https://example.com/a--b", "https://example.com/a --b", false},
+		{"https://example.com/APl", "https://example.org/API", false},
+		{"ABlog", "ABIog", false},
+	} {
+		if safeEnglishCorrection(tc.before, tc.after) != tc.accept {
+			t.Errorf("%q -> %q", tc.before, tc.after)
+		}
+	}
+}
+
+func TestMixedEnglishOffsetsAndFallback(t *testing.T) {
+	const text = "第一行：git reset--hard。\n第二行：APl token expired.\n保留 config.json"
+	makeBase := func() ocrResult {
+		result := ocrResult{OK: true, Text: text, Confidence: 1}
+		for _, s := range []string{"git reset--hard", "APl token expired", "config.json"} {
+			result.Segments = append(result.Segments, englishSegment{Offset: strings.Index(text, s), Text: s, PNG: []byte(s)})
+		}
+		return result
+	}
+	for _, confidence := range []float32{0, 0.5, 1} {
+		calls := 0
+		got := refineEnglish(makeBase(), func(png []byte) ocrResult {
+			calls++
+			output := map[string]string{"git reset--hard": "git reset --hard", "APl token expired": "API token expired"}[string(png)]
+			if output == "" {
+				t.Fatal("unexpected crop")
+			}
+			return ocrResult{OK: confidence != 0, Confidence: confidence, Text: output}
+		})
+		want := text
+		if confidence == 1 {
+			want = "第一行：git reset --hard。\n第二行：API token expired.\n保留 config.json"
+		}
+		if got.Text != want || calls != 2 || got.Segments != nil {
+			t.Fatalf("score=%v calls=%d got=%+v", confidence, calls, got)
+		}
+	}
+}
