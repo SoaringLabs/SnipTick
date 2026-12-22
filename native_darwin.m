@@ -157,6 +157,7 @@ static BOOL SNPDraggingLargePreview(void);
 static BOOL selecting;
 static BOOL capturing;
 static SNPSelectionMode selectionMode;
+static BOOL translateOnRelease;
 static SNPSelectionMode hoverMode;
 static BOOL windowPressed;
 static CGPoint windowPressPoint;
@@ -238,7 +239,7 @@ typedef struct {
 static SNPEdgeDrag edgeDrag;
 static NSTimer *edgeDragTimer;
 #ifdef SNP_ENABLE_TEST_SUPPORT
-static void (^snpTestFinishRegionSink)(NSScreen *screen, CGRect region, BOOL canMove);
+static void (^snpTestFinishRegionSink)(NSScreen *screen, CGRect region, BOOL canMove, BOOL translate);
 static void (^snpTestCancelSelectionSink)(void);
 #endif
 static NSNumber *DisplayContainingScreenPoint(CGPoint mouse);
@@ -532,7 +533,7 @@ static void FreezeSelection(SNPSelectionMode mode, NSArray<NSScreen *> *screens,
 }
 
 - (BOOL)updateColorPickerAtPoint:(CGPoint)viewPoint format:(SNPColorFormat)format {
-    if (!_colorSampler.hasImage || CGRectIsEmpty(self.bounds)) {
+    if (translateOnRelease || !_colorSampler.hasImage || CGRectIsEmpty(self.bounds)) {
         [self hideColorPicker];
         return NO;
     }
@@ -942,7 +943,7 @@ static void FreezeSelection(SNPSelectionMode mode, NSArray<NSScreen *> *screens,
                 self.moveStart = self.pointer;
                 self.moveRect = self.selection;
             }
-        } else if (!event.isARepeat && selecting && !windowPressed && !edgeDrag.active) {
+        } else if (!translateOnRelease && !event.isARepeat && selecting && !windowPressed && !edgeDrag.active) {
             SetSelectionMode(SelectsWindows() ? SNPSelectionModeRegion : hoverMode);
         }
     } else {
@@ -1297,7 +1298,8 @@ static int SNPTestEdgeSelectionInteractions(char *errBuf, size_t errBufSize) {
 
         __block NSUInteger finishCount = 0;
         __block CGRect finishedRegion = CGRectZero;
-        __block BOOL finishedCanMove = NO;
+        __block BOOL finishedCanMove = NO, finishedTranslation = NO;
+        BOOL savedTranslation = translateOnRelease;
         __block NSUInteger cancelCount = 0;
 
         SNPSelectionPanel *panel1 = nil;
@@ -1323,7 +1325,8 @@ static int SNPTestEdgeSelectionInteractions(char *errBuf, size_t errBufSize) {
             panel2.contentView = view2;
             panelTop.contentView = viewTop;
 
-            snpTestFinishRegionSink = ^(NSScreen *screen, CGRect region, BOOL canMove) {
+            snpTestFinishRegionSink = ^(NSScreen *screen, CGRect region, BOOL canMove, BOOL translate) {
+                finishedTranslation = translate;
                 finishCount++;
                 finishedRegion = region;
                 finishedCanMove = canMove;
@@ -1548,6 +1551,26 @@ static int SNPTestEdgeSelectionInteractions(char *errBuf, size_t errBufSize) {
                 return SNPSelectionTestFail(errBuf, errBufSize, "boundary rightMouseDown did not cancel selection");
             }
 
+            // Direct translation must stay region-only and never leak into the next capture.
+            resetSession();
+            selectionMode = SNPSelectionModeRegion;
+            translateOnRelease = YES;
+            [view2 keyDown:SNPTestKeyEvent(panel2, kVK_Space, @" ", 0)];
+            if (SelectsWindows()) return SNPSelectionTestFail(errBuf, errBufSize, "translation switched to window mode");
+            [view2 keyDown:SNPTestKeyEvent(panel2, kVK_Escape, @"", 0)];
+            if (finishCount || cancelCount != 1 || translateOnRelease)
+                return SNPSelectionTestFail(errBuf, errBufSize, "translation cancel left pending capture");
+            for (int direct = 1; direct >= 0; direct--) {
+                resetSession();
+                selectionMode = SNPSelectionModeRegion;
+                if (direct) translateOnRelease = YES;
+                [view2 mouseDown:SNPTestMouseEvent(NSEventTypeLeftMouseDown, panel2, NSMakePoint(40, 250))];
+                [view2 mouseUp:SNPTestMouseEvent(NSEventTypeLeftMouseUp, panel2, NSMakePoint(140, 180))];
+                if (finishCount != 1 || cancelCount || finishedTranslation != direct || translateOnRelease ||
+                    !CGRectEqualToRect(finishedRegion, CGRectMake(40, 50, 100, 70)))
+                    return SNPSelectionTestFail(errBuf, errBufSize, "translation release routed to incorrect action or region");
+            }
+
             // 9. 120Hz edgeDragTimer uses NSRunLoopCommonModes, invalidates old timer, and guards selecting.
             resetSession();
             StartEdgeDragTimer(CGPointMake(50520, 50300));
@@ -1570,6 +1593,7 @@ static int SNPTestEdgeSelectionInteractions(char *errBuf, size_t errBufSize) {
             return 0;
         } @finally {
             StopEdgeDragTimer();
+            translateOnRelease = savedTranslation;
             snpTestFinishRegionSink = nil;
             snpTestCancelSelectionSink = nil;
             [panel1 orderOut:nil];
@@ -2134,6 +2158,8 @@ uint32_t SNPTestFrontWindow(const SNPWindowCatalogTestWindow *windows, size_t co
 #endif
 
 static void ShowSelection(SNPSelectionMode mode) {
+    translateOnRelease = mode == SNPSelectionModeTranslate;
+    if (translateOnRelease) mode = SNPSelectionModeRegion;
     StopEdgeDragTimer();
     ResetEdgeDragState();
     hoverMode = mode == SNPSelectionModeAutomatic ? SNPSelectionModeAutomatic : SNPSelectionModeWindow;
@@ -2193,6 +2219,7 @@ static void ResetSelectionStateKeepingWindow(SNPWindowSnapshot *keptWindow) {
     StopEdgeDragTimer();
     ResetEdgeDragState();
     selecting = NO;
+    translateOnRelease = NO;
     selectionMode = SNPSelectionModeRegion;
     windowPressed = NO;
     SNPSelectionSnapshot *discarded = selectionSnapshot;
@@ -4158,6 +4185,37 @@ static void EncodeCapture(CGImageRef image,
     });
 }
 
+static void TranslateSelectionImage(CGImageRef image, CGDirectDisplayID displayID, CGRect anchorRect,
+                                    NSArray<SNPMarkupOutline *> *outlines, NSArray<SNPRedactionMark *> *redactions,
+                                    NSArray<SNPMarkupTextAnnotation *> *textAnnotations, CGFloat imageShortSide) {
+    CGImageRef sourceImage = image;
+    CGImageRetain(sourceImage);
+    BOOL needsFlatten = (outlines.count > 0 || redactions.count > 0 || textAnnotations.count > 0);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
+        CGImageRef targetImage = sourceImage;
+        if (needsFlatten) {
+            targetImage = CopyImageWithMarkupAndRedactions(sourceImage, outlines, redactions, textAnnotations, imageShortSide);
+            CGImageRelease(sourceImage);
+        }
+        size_t pngLen = 0;
+        void *pngBytes = targetImage ? SNPCopyCloudRedactionPNG((uintptr_t)targetImage, &pngLen) : NULL;
+        if (targetImage) CGImageRelease(targetImage);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!pngBytes || pngLen == 0) {
+                if (pngBytes) free(pngBytes);
+                ReturnCapture(nil, nil, 0, 0, 0, 0, displayID, 0,
+                              SNPLocalized(@"Couldn’t create a PNG screenshot."));
+                return;
+            }
+            capturing = NO;
+            SNPSelectionCompletedForTranslation(pngBytes, (int)pngLen, displayID,
+                                                anchorRect.origin.x, anchorRect.origin.y,
+                                                anchorRect.size.width, anchorRect.size.height);
+            free(pngBytes);
+        });
+    });
+}
+
 static SNPMarkupCapture *BeginMarkupCapture(NSScreen *screen, CGRect selectionFrame,
                                             SNPWindowSnapshot *keptWindow, BOOL canMove) {
     NSNumber *display = screen ? DisplayID(screen) : nil;
@@ -4246,32 +4304,7 @@ static SNPMarkupCapture *BeginMarkupCapture(NSScreen *screen, CGRect selectionFr
                              CGRectGetWidth(displayRegion),
                              CGRectGetHeight(displayRegion))
                 : selectionFrame;
-            CGImageRef sourceImage = image;
-            CGImageRetain(sourceImage);
-            BOOL needsFlatten = (outlines.count > 0 || redactions.count > 0 || textAnnotations.count > 0);
-            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
-                CGImageRef targetImage = sourceImage;
-                if (needsFlatten) {
-                    targetImage = CopyImageWithMarkupAndRedactions(sourceImage, outlines, redactions, textAnnotations, imageShortSide);
-                    CGImageRelease(sourceImage);
-                }
-                size_t pngLen = 0;
-                void *pngBytes = targetImage ? SNPCopyCloudRedactionPNG((uintptr_t)targetImage, &pngLen) : NULL;
-                if (targetImage) CGImageRelease(targetImage);
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    if (!pngBytes || pngLen == 0) {
-                        if (pngBytes) free(pngBytes);
-                        ReturnCapture(nil, nil, 0, 0, 0, 0, capture.displayID, 0,
-                                      SNPLocalized(@"Couldn’t create a PNG screenshot."));
-                        return;
-                    }
-                    capturing = NO;
-                    SNPSelectionCompletedForTranslation(pngBytes, (int)pngLen, capture.displayID,
-                                                        anchorRect.origin.x, anchorRect.origin.y,
-                                                        anchorRect.size.width, anchorRect.size.height);
-                    free(pngBytes);
-                });
-            });
+            TranslateSelectionImage(image, capture.displayID, anchorRect, outlines, redactions, textAnnotations, imageShortSide);
         } else if ((action == SNPMarkupActionCopyImage || action == SNPMarkupActionPinImage) && image) {
             if (action == SNPMarkupActionPinImage) SNPRequestPin();
             EncodeCapture(image, outlines, redactions, textAnnotations, imageShortSide, capture.displayID);
@@ -4793,8 +4826,9 @@ CGImageRef SNPCopyDetachedRegionImage(CGImageRef source, CGRect pixels) {
 static void FinishRegionSelection(NSScreen *screen, CGRect region, BOOL canMove) {
 #ifdef SNP_ENABLE_TEST_SUPPORT
     if (snpTestFinishRegionSink) {
+        BOOL translate = translateOnRelease;
         ResetSelectionState();
-        snpTestFinishRegionSink(screen, region, canMove);
+        snpTestFinishRegionSink(screen, region, canMove, translate);
         return;
     }
 #endif
@@ -4822,6 +4856,18 @@ static void FinishRegionSelection(NSScreen *screen, CGRect region, BOOL canMove)
     region = CGRectApplyAffineTransform(pixels, CGAffineTransformInvert(toPixels));
     CGRect screenFrame = CGRectOffset(region, CGRectGetMinX(displayFrame), 0);
     screenFrame.origin.y = CGRectGetMaxY(displayFrame) - CGRectGetMaxY(region);
+    if (translateOnRelease) {
+        CGImageRef selection = SNPCopyDetachedRegionImage(source, pixels);
+        if (!selection) {
+            CancelSelection();
+            return;
+        }
+        capturing = YES;
+        FinishSelection();
+        TranslateSelectionImage(selection, DisplayID(screen).unsignedIntValue, screenFrame, @[], @[], @[], 0);
+        CGImageRelease(selection);
+        return;
+    }
     CGImageRetain(source);
     SNPMarkupCapture *capture = BeginMarkupCapture(screen, screenFrame, nil, canMove);
     if (!capture) {
@@ -4853,7 +4899,7 @@ static unsigned currentKey;
 static unsigned currentModifiers;
 static UInt32 currentShortcutID;
 static id recordingMonitor;
-static BOOL recordingColorKey, recordingPinKey;
+static BOOL recordingColorKey, recordingPinKey, recordingTranslationKey;
 static id menuKeyMonitor;
 static CFRunLoopObserverRef menuKeyObserver;
 
@@ -5086,23 +5132,27 @@ static unsigned ShortcutModifiers(NSEvent *event) {
 
 static EventHotKeyRef pinShortcut;
 static UInt32 pinShortcutID;
+static EventHotKeyRef translationShortcut;
+static UInt32 translationShortcutID;
 static OSStatus HandleShortcut(EventHandlerCallRef next, EventRef event, void *context) {
     EventHotKeyID keyID;
     if (GetEventParameter(event, kEventParamDirectObject, typeEventHotKeyID,
                           NULL, sizeof(keyID), NULL, &keyID) != noErr) return eventNotHandledErr;
-    if (keyID.signature == 'SnPn' && keyID.id == pinShortcutID && pinShortcut) {
+    BOOL translation = keyID.signature == 'SnTr' && keyID.id == translationShortcutID && translationShortcut;
+    if (translation || (keyID.signature == 'SnPn' && keyID.id == pinShortcutID && pinShortcut)) {
         if (recordingMonitor) {
-            if (recordingPinKey) SNPShortcutRecordCancelled(); // Keep the existing binding.
-            else SNPShortcutRecordInvalid();
+            if (translation ? recordingTranslationKey : recordingPinKey) SNPShortcutRecordCancelled(); // Keep the existing binding.
+            else SNPShortcutRecordConflict();
         } else if (!selecting && !capturing && !trackedMenus.count && !shortcutSuspendedForMenu) {
-            SNPTogglePins();
+            if (translation) SNPTranslationShortcutPressed();
+            else SNPTogglePins();
         }
         return noErr;
     }
     if (!shortcut || keyID.signature != 'SnTk' || keyID.id != currentShortcutID) return eventNotHandledErr;
     if (selecting || capturing) return noErr;
     if (recordingMonitor) {
-        if (recordingColorKey || recordingPinKey) { SNPShortcutRecordInvalid(); return noErr; }
+        if (recordingColorKey || recordingPinKey || recordingTranslationKey) { SNPShortcutRecordConflict(); return noErr; }
         SNPStopRecording();
         SNPShortcutRecorded(currentKey, currentModifiers, false, NULL);
     } else {
@@ -5111,7 +5161,7 @@ static OSStatus HandleShortcut(EventHandlerCallRef next, EventRef event, void *c
     return noErr;
 }
 
-int SNPSetPinShortcut(unsigned key, unsigned modifiers) {
+static int SetChordShortcut(unsigned key, unsigned modifiers, OSType signature, EventHotKeyRef *binding, UInt32 *generation) {
     if (!shortcutHandler && modifiers) {
         EventTypeSpec type = {kEventClassKeyboard, kEventHotKeyPressed};
         OSStatus status = InstallEventHandler(GetApplicationEventTarget(), HandleShortcut, 1, &type, NULL, &shortcutHandler);
@@ -5119,17 +5169,25 @@ int SNPSetPinShortcut(unsigned key, unsigned modifiers) {
     }
     EventHotKeyRef replacement = NULL;
     if (modifiers) {
-        EventHotKeyID ident = {'SnPn', pinShortcutID + 1};
+        EventHotKeyID ident = {signature, *generation + 1};
         OSStatus status = RegisterEventHotKey(key, modifiers, ident, GetApplicationEventTarget(), kEventHotKeyExclusive, &replacement);
         if (status != noErr) return status;
     }
-    if (pinShortcut && UnregisterEventHotKey(pinShortcut) != noErr) {
+    if (*binding && UnregisterEventHotKey(*binding) != noErr) {
         if (replacement) UnregisterEventHotKey(replacement);
         return paramErr;
     }
-    pinShortcut = replacement;
-    pinShortcutID++;
+    *binding = replacement;
+    (*generation)++;
     return noErr;
+}
+
+int SNPSetPinShortcut(unsigned key, unsigned modifiers) {
+    return SetChordShortcut(key, modifiers, 'SnPn', &pinShortcut, &pinShortcutID);
+}
+
+int SNPSetTranslationShortcut(unsigned key, unsigned modifiers) {
+    return SetChordShortcut(key, modifiers, 'SnTr', &translationShortcut, &translationShortcutID);
 }
 
 int SNPRegisterShortcut(unsigned key, unsigned modifiers, bool doubleTap) {
@@ -5255,14 +5313,15 @@ void SNPStopRecording(void) {
     if (!recordingMonitor) return;
     [NSEvent removeMonitor:recordingMonitor];
     recordingMonitor = nil;
-    recordingColorKey = recordingPinKey = NO;
+    recordingColorKey = recordingPinKey = recordingTranslationKey = NO;
     globalModifierTap = (ModifierTapState){0};
 }
 
-void SNPRecordShortcut(uintptr_t handle, bool colorOnly, bool chordsOnly) {
+void SNPRecordShortcut(uintptr_t handle, bool colorOnly, bool chordsOnly, bool translation) {
     SNPStopRecording();
     recordingColorKey = colorOnly;
-    recordingPinKey = chordsOnly;
+    recordingPinKey = chordsOnly && !translation;
+    recordingTranslationKey = translation;
     globalModifierTap = (ModifierTapState){0};
     NSWindow *window = (__bridge NSWindow *)(void *)handle;
     __block ModifierTapState modifierTap = {0};

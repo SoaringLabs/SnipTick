@@ -395,7 +395,8 @@
 "This cannot be undone. Files saved elsewhere will be kept." = "清空后无法恢复。已另存到其他位置的文件会保留。";
 
 /* Screenshot Translation */
-"Translation" = "截图翻译";
+"Translation" = "翻译";
+"AI Service" = "AI 服务";
 "Translate Text" = "翻译文字";
 "Translate Text…" = "翻译文字…";
 "SnipTick Translation" = "SnipTick 截图翻译";
@@ -428,8 +429,7 @@
 "The AI provider reported a usage limit or insufficient quota." = "AI 服务商提示额度不足或请求受限。";
 "The selected AI model couldn’t process this screenshot. Check AI settings." = "当前所选 AI 模型无法处理该截图，请检查 AI 设置。";
 "Translation timed out or couldn’t connect. Please try again." = "翻译请求超时或网络异常，请重试。";
-"Translating sends the selected screenshot to your verified AI provider to generate the translation." = "点击翻译会将所选截图发送至当前已验证的 AI 服务以生成译文。";
-"Translation requires a verified AI connection. Once connected, translating sends the selected screenshot to that provider." = "截图翻译需要先连接并验证 AI 服务；连接后点击翻译会将所选截图发送至该服务商。";
+"Translation sends locally recognized text to your AI provider. If text recognition fails, the selected image is sent instead." = "翻译时优先发送本机识别出的文字。无法识别文字时，会将所选图片发送给 AI 服务商。";
 "Simplified Chinese" = "简体中文";
 "Traditional Chinese" = "繁体中文";
 "English" = "英语";
@@ -449,3 +449,8 @@
 "Polish" = "波兰语";
 "Turkish" = "土耳其语";
 "Ukrainian" = "乌克兰语";
+
+"Translation Shortcut" = "翻译快捷键";
+"Record Translation Shortcut" = "录制翻译快捷键";
+"Shortcut already in use." = "快捷键已被占用";
+"Shortcut unavailable. Choose another combination for translation." = "快捷键不可用，请为翻译选择其他组合键。";

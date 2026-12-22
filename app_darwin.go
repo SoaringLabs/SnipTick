@@ -26,43 +26,45 @@ import (
 // All app state belongs to the main thread. ScreenCaptureKit encodes PNG data
 // on its completion queue, then reports the result back on the main thread.
 type snipTick struct {
-	prefs              preferences
-	prefsPath          string
-	settings           *mygo.Window
-	preview            *mygo.Window
-	tray               *mygo.Tray
-	captureItem        *mygo.MenuItem
-	version            string
-	checking           bool
-	lastUpdateCheck    updateCheck
-	updateText         string
-	updateWindow       *mygo.Window
-	updateRelease      releaseManifest
-	installingUpdate   bool
-	updateProgress     float64
-	updateInstallError bool
-	updateNotes        string
-	updateLinkError    bool
-	permission         bool
-	capturing          bool
-	recording          recordingTarget
-	recordingFeedback  shortcutRecordingFeedback
-	registered         bool
-	quitting           bool
-	status             string
-	shortcutError      string
-	pins               pinManager
-	previews           previewStack
-	recent             recentCapturesController
-	language           string
-	settingsPage       settingsPage
-	settingsPageFocus  bool
-	choosingSaveFolder bool
-	ai                 aiSettings
-	redactionCodex     *aiCodexPreparation
-	translation        *translationController // Only the reusable, unpinned card.
-	translationPins    map[*translationController]struct{}
-	codexTranslations  map[chan struct{}]struct{}
+	prefs                         preferences
+	prefsPath                     string
+	settings                      *mygo.Window
+	preview                       *mygo.Window
+	tray                          *mygo.Tray
+	captureItem                   *mygo.MenuItem
+	version                       string
+	checking                      bool
+	lastUpdateCheck               updateCheck
+	updateText                    string
+	updateWindow                  *mygo.Window
+	updateRelease                 releaseManifest
+	installingUpdate              bool
+	updateProgress                float64
+	updateInstallError            bool
+	updateNotes                   string
+	updateLinkError               bool
+	permission                    bool
+	capturing                     bool
+	recording                     recordingTarget
+	recordingFeedback             shortcutRecordingFeedback
+	registered                    bool
+	quitting                      bool
+	status                        string
+	shortcutError                 string
+	translationShortcutError      string
+	translationShortcutRegistered bool
+	pins                          pinManager
+	previews                      previewStack
+	recent                        recentCapturesController
+	language                      string
+	settingsPage                  settingsPage
+	settingsPageFocus             bool
+	choosingSaveFolder            bool
+	ai                            aiSettings
+	redactionCodex                *aiCodexPreparation
+	translation                   *translationController // Only the reusable, unpinned card.
+	translationPins               map[*translationController]struct{}
+	codexTranslations             map[chan struct{}]struct{}
 
 	loginItemStatus  int
 	loginItemEnabled bool
@@ -195,6 +197,9 @@ func (a *snipTick) ready() {
 	if a.prefs.PinShortcut.valid() {
 		a.installPinShortcut(a.prefs.PinShortcut)
 	}
+	if a.prefs.TranslationShortcut.valid() {
+		a.installTranslationShortcut(a.prefs.TranslationShortcut)
+	}
 	if pending := a.prefs.PendingShortcut; pending != nil {
 		a.setShortcut(*pending)
 	}
@@ -282,7 +287,9 @@ func (a *snipTick) beginCapture(fromShortcut bool, mode C.SNPSelectionMode) {
 	}
 	a.stopRecording()
 	cancelAllRedactionScans()
-	a.prepareRedactionAI()
+	if mode != C.SNPSelectionModeTranslate {
+		a.prepareRedactionAI()
+	}
 	a.capturing = true
 	a.pins.direct = false
 	a.capturePins(true)
@@ -296,7 +303,46 @@ func (a *snipTick) beginCapture(fromShortcut bool, mode C.SNPSelectionMode) {
 	C.SNPBeginSelection(C.bool(fromShortcut), mode, C.uintptr_t(a.settings.NativeHandle()), C.char(a.prefs.ColorCopyKey[0]))
 }
 
+func sameChord(a, b shortcut) bool {
+	return a.valid() && !a.DoubleTap && !b.DoubleTap && a.Key == b.Key && a.Modifiers == b.Modifiers
+}
+
+func (a *snipTick) installTranslationShortcut(next shortcut) bool {
+	if a.translationShortcutRegistered && sameChord(next, a.prefs.TranslationShortcut) {
+		a.translationShortcutError = ""
+		a.invalidateSettingsIfReady()
+		return true
+	}
+	if next.DoubleTap || sameChord(next, a.prefs.Shortcut) || sameChord(next, a.prefs.PinShortcut) ||
+		C.SNPSetTranslationShortcut(C.uint(next.Key), C.uint(next.Modifiers)) != 0 {
+		a.translationShortcutError = localized("Shortcut unavailable. Choose another combination for translation.")
+		a.invalidateSettingsIfReady()
+		return false
+	}
+	a.translationShortcutRegistered = next.valid()
+	a.translationShortcutError = ""
+	return true
+}
+
+func (a *snipTick) setTranslationShortcut(next shortcut) {
+	if a.installTranslationShortcut(next) {
+		a.status = ""
+		a.prefs.TranslationShortcut = next
+		a.savePreferences()
+	}
+}
+
+//export SNPTranslationShortcutPressed
+func SNPTranslationShortcutPressed() {
+	app.beginCapture(true, C.SNPSelectionModeTranslate)
+}
+
 func (a *snipTick) installShortcut(next shortcut) bool {
+	if a.translationShortcutRegistered && sameChord(next, a.prefs.TranslationShortcut) {
+		a.shortcutError = localized("Shortcut already in use.")
+		a.invalidateSettingsIfReady()
+		return false
+	}
 	status := C.SNPRegisterShortcut(C.uint(next.Key), C.uint(next.Modifiers), C.bool(next.DoubleTap))
 	if status != 0 {
 		log.Printf("register shortcut %s: OSStatus %d", next, int(status))
@@ -341,6 +387,7 @@ const (
 	recordingScreenshot
 	recordingColor
 	recordingPins
+	recordingTranslation
 )
 
 func (a *snipTick) setColorCopyKey(key string) {
@@ -359,7 +406,7 @@ func (a *snipTick) beginRecording(target recordingTarget) {
 		a.shortcutError = ""
 	}
 	a.status = ""
-	C.SNPRecordShortcut(C.uintptr_t(a.settings.NativeHandle()), C.bool(target == recordingColor), C.bool(target == recordingPins))
+	C.SNPRecordShortcut(C.uintptr_t(a.settings.NativeHandle()), C.bool(target == recordingColor), C.bool(target == recordingPins || target == recordingTranslation), C.bool(target == recordingTranslation))
 	a.settings.Invalidate()
 }
 
@@ -434,6 +481,10 @@ func SNPShortcutRecorded(key, modifiers C.uint, doubleTap C.bool, label *C.char)
 	} else if !next.DoubleTap {
 		next.Label = app.prefs.Shortcut.Label
 	}
+	if target == recordingTranslation {
+		app.setTranslationShortcut(next)
+		return
+	}
 	if target == recordingPins {
 		app.setPinShortcut(next)
 		return
@@ -448,14 +499,21 @@ func SNPShortcutRecordCancelled() {
 
 //export SNPShortcutRecordingChanged
 func SNPShortcutRecordingChanged(held, pending C.uint) {
-	if app.recording != recordingScreenshot && app.recording != recordingPins {
+	if app.recording != recordingScreenshot && app.recording != recordingPins && app.recording != recordingTranslation {
 		return
 	}
 	app.recordingFeedback = shortcutRecordingFeedback{
+		conflict:     app.recordingFeedback.conflict && held == 0,
 		held:         uint32(held),
 		pending:      uint32(pending),
 		pendingUntil: time.Now().Add(C.SNP_MODIFIER_TAP_INTERVAL_MS * time.Millisecond),
 	}
+	app.settings.Invalidate()
+}
+
+//export SNPShortcutRecordConflict
+func SNPShortcutRecordConflict() {
+	app.recordingFeedback.conflict = true
 	app.settings.Invalidate()
 }
 
