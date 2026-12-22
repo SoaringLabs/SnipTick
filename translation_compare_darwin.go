@@ -51,6 +51,8 @@ func (t *translationController) compareButton(c *ui.Context, p dsPalette, pp pre
 	btn := ui.ButtonBase(c.Key("toggle-original")).Height(previewActionHeight).Padding(0, 8).Gap(4).Shrink(0).Radius(dsRadiusSM).Center().
 		Label(label).Cursor(ui.CursorPointer).Transition(dsColorTransition(dsDurMicro)).OnClick(func() {
 		t.showOriginal = !t.showOriginal
+		t.owner.prefs.TranslationShowOriginal = t.showOriginal
+		t.owner.savePreferences()
 		t.comparison.hover = 0
 		if t.window != nil {
 			t.window.Invalidate()
