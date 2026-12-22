@@ -210,6 +210,7 @@ func languageEnglishLabelKey(code string) string {
 }
 
 type aiTranslationRequest struct {
+	TextOnly       bool `json:"-"`
 	Target         translationTarget
 	AppLocale      string
 	SourceText     string
@@ -356,10 +357,13 @@ func parseAITranslation(raw string, req aiTranslationRequest) (aiTranslation, er
 	}, nil
 }
 
+var errTranslationOCR = errors.New("no usable local text for text-only translation")
+
 type translationErrorKind uint8
 
 const (
 	translationErrNone translationErrorKind = iota
+	translationErrOCR
 	translationErrNoAI
 	translationErrNetwork
 	translationErrAuth
@@ -372,6 +376,8 @@ func classifyTranslationError(err error) translationErrorKind {
 		return translationErrNone
 	}
 	switch {
+	case errors.Is(err, errTranslationOCR):
+		return translationErrOCR
 	case errors.Is(err, errAIAuth), errors.Is(err, errAIKey):
 		return translationErrAuth
 	case errors.Is(err, errAICredit):
@@ -388,7 +394,7 @@ func (k translationErrorKind) needsAISettings() bool {
 }
 
 func (k translationErrorKind) allowsRetry() bool {
-	return k == translationErrNetwork || k == translationErrAuth || k == translationErrCredit || k == translationErrModel
+	return k == translationErrOCR || k == translationErrNetwork || k == translationErrAuth || k == translationErrCredit || k == translationErrModel
 }
 
 // translationRect uses AppKit bottom-left screen coordinates (Y increases upward).

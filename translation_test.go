@@ -20,6 +20,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1671,5 +1672,99 @@ func TestTranslationStackedDisplaysAndNarrowScreen(t *testing.T) {
 	next := offsetTranslationCard(start, screen, []translationRect{start})
 	if next.maxY() < start.Y+translationMaxCardHeight+translationHeaderHeight || next.maxY() > screen.maxY()-translationScreenMargin {
 		t.Fatalf("no horizontal space, expected distinct header after growth: %+v", next)
+	}
+}
+
+func TestTranslationTextOnlySettings(t *testing.T) {
+	a := snipTick{prefs: defaultPreferences(), prefsPath: filepath.Join(t.TempDir(), "preferences.json")}
+	view := ui.NewTester(a.translationSettingsView, 680, 820)
+	if a.prefs.TranslationTextOnly {
+		t.Fatal("image fallback should remain available by default")
+	}
+	for _, enabled := range []bool{true, false} {
+		toggle, found := view.AccessByRole(ui.RoleSwitch, localized("Send Text Only"))
+		if !found {
+			t.Fatal("missing text-only switch")
+		}
+		view.ClickAt(toggle.Bounds.X+toggle.Bounds.W/2, toggle.Bounds.Y+toggle.Bounds.H/2)
+		saved, err := loadPreferences(a.prefsPath)
+		if err != nil || saved.TranslationTextOnly != enabled {
+			t.Fatalf("saved text-only=%v, want %v, err=%v", saved.TranslationTextOnly, enabled, err)
+		}
+		if view.HasText(localized("Your Mac recognizes text locally. Only the recognized text is sent to your AI provider. If recognition fails, translation stops.")) != enabled {
+			t.Fatal(view.Texts())
+		}
+	}
+}
+
+func TestTranslationTextOnlyRequests(t *testing.T) {
+	a := snipTick{prefs: defaultPreferences()}
+	a.prefs.TranslationTextOnly = true
+	card := a.transientTranslation()
+	card.target = translationTargetZhHans
+	png := testCopyPNG(0, 48, 32)
+	ctx := context.Background()
+	model := aiModel{ID: "test"}
+	const original = "Downstream timeout"
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		n := calls.Add(1)
+		if n == 4 {
+			if !bytes.Contains(body, []byte(base64.StdEncoding.EncodeToString(prepareTranslationImage(png)))) {
+				t.Error("default image fallback missing")
+			}
+		} else if !bytes.Contains(body, []byte(original)) || bytes.Contains(body, []byte("image_url")) || bytes.Contains(body, []byte("base64")) {
+			t.Error("expected text-only request")
+		}
+		switch n {
+		case 1:
+			w.WriteHeader(503)
+		case 2:
+			w.WriteHeader(400) // Reject streaming on retry.
+		default:
+			writeAICompletion(w, `{"has_text":true,"source_language":"en","target_language":"zh-Hans","source_text":"Downstream timeout","translation":"下游服务超时"}`)
+		}
+	}))
+	defer srv.Close()
+	api := aiAPI{connection: aiConnection{Protocol: aiCompletions, Endpoint: srv.URL}, client: aiHTTPClient}
+	for _, result := range []ocrResult{{}, {OK: true, Text: "  "}} {
+		req := card.translationRequest("zh-Hans")
+		err := req.resolveTranslationSource(ctx, png, func(context.Context, byte, []byte) ocrResult { return result })
+		if classifyTranslationError(err) != translationErrOCR || !translationErrOCR.allowsRetry() {
+			t.Fatalf("OCR failure: %v", err)
+		}
+		if _, err := req.sendTranslation(ctx, api, model, png); !errors.Is(err, errTranslationOCR) {
+			t.Fatalf("unguarded image dispatch: %v", err)
+		}
+	}
+	if calls.Load() != 0 {
+		t.Fatal("OCR failure sent a request")
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		card.clearTranslationOutput()
+		req := card.translationRequest("zh-Hans")
+		req.SourceReady = func(text, lang string) { card.result.SourceText, card.result.SourceLanguage = text, lang }
+		req.Progress = func(string) {}
+		if err := req.resolveTranslationSource(ctx, png, func(context.Context, byte, []byte) ocrResult {
+			if attempt != 0 {
+				t.Fatal("retry lost cached text")
+			}
+			return ocrResult{OK: true, Text: original}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		out, err := req.sendTranslation(ctx, api, model, png)
+		if attempt == 0 && !errors.Is(err, errAIConnect) || attempt == 1 && (err != nil || out.Translation != "下游服务超时") {
+			t.Fatalf("attempt %d: %+v %v", attempt, out, err)
+		}
+	}
+	if calls.Load() != 3 {
+		t.Fatalf("got %d requests", calls.Load())
+	}
+	a.prefs.TranslationTextOnly = false
+	card.result = aiTranslation{}
+	if _, err := card.translationRequest("zh-Hans").sendTranslation(ctx, api, model, png); err != nil || calls.Load() != 4 {
+		t.Fatalf("default fallback: %v", err)
 	}
 }

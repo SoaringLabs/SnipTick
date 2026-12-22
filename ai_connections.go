@@ -162,12 +162,13 @@ type aiUsage struct {
 }
 
 type aiBackend interface {
+	aiTranslationBackend
 	models(context.Context) ([]aiModel, error)
 	detect(context.Context, aiModel, []byte) (aiDetection, aiUsage, error)
-	translate(context.Context, aiModel, []byte, aiTranslationRequest) (aiTranslation, aiUsage, error)
 }
 
-type aiTextBackend interface {
+type aiTranslationBackend interface {
+	translate(context.Context, aiModel, []byte, aiTranslationRequest) (aiTranslation, aiUsage, error)
 	translateText(context.Context, aiModel, aiTranslationRequest) (aiTranslation, aiUsage, error)
 }
 

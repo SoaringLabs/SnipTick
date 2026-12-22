@@ -429,6 +429,9 @@
 "The AI provider reported a usage limit or insufficient quota." = "AI 服务商提示额度不足或请求受限。";
 "The selected AI model couldn’t process this screenshot. Check AI settings." = "当前所选 AI 模型无法处理该截图，请检查 AI 设置。";
 "Translation timed out or couldn’t connect. Please try again." = "翻译请求超时或网络异常，请重试。";
+"Send Text Only" = "仅发送文字";
+"Your Mac recognizes text locally. Only the recognized text is sent to your AI provider. If recognition fails, translation stops." = "翻译时仅将本机识别出的文字发送给 AI 服务商。识别失败时停止翻译，不会发送图片。";
+"Your Mac couldn’t recognize the text. Send Text Only is on, so no image was sent. Try a clearer selection." = "本机未能识别文字。已开启「仅发送文字」，未发送图片。请尝试框选更清晰的文字。";
 "Translation sends locally recognized text to your AI provider. If text recognition fails, the selected image is sent instead." = "翻译时优先发送本机识别出的文字。无法识别文字时，会将所选图片发送给 AI 服务商。";
 "Simplified Chinese" = "简体中文";
 "Traditional Chinese" = "繁体中文";
