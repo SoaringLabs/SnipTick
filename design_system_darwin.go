@@ -624,14 +624,14 @@ func dsContextMenu(c *ui.Context, target ui.Element, build func(*ui.Menu)) {
 	c.SetTheme(theme)
 }
 
-func dsActionMenu(c *ui.Context, label, tooltip string, icon *ui.SVG, disabled bool, maxWidth float32, actions ...dsMenuAction) {
+func dsActionMenu(c *ui.Context, label, tooltip string, icon *ui.SVG, disabled bool, width float32, actions ...dsMenuAction) {
 	p := snipTickPalette(c)
-	group := ui.Row(c).MaxWidth(maxWidth).MinWidth(0).Shrink(1)
+	group := ui.Row(c).Width(width).Shrink(0)
 	open := ui.Local(group, "open", func() bool { return false })
 	group.Children(func() {
 		menu := ui.MenuBase(c, open)
 		trigger := dsSelectTrigger(menu.Trigger.Label(label).Tooltip(tooltip).Disabled(disabled), p, menu.Open()).
-			MinWidth(0).Shrink(1)
+			MinWidth(0).Width(width)
 		trigger.Children(func() {
 			ui.Icon(c, icon).Size(14, 14).Shrink(0).TextColor(p.textSecondary).AccessHidden(true)
 			ui.Text(c, label).Grow(1).MinWidth(0).FontSize(dsTypeControl).FontWeight(500).
