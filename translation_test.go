@@ -1622,3 +1622,54 @@ func TestMixedEnglishOffsetsAndFallback(t *testing.T) {
 		}
 	}
 }
+
+func TestTranslationLongTextScreenChange(t *testing.T) {
+	text := strings.Repeat("Long translated paragraph with wrapped words. ", 40)
+	card := &translationController{result: aiTranslation{HasText: true, Translation: text}, stream: &translationStream{shown: len(text)}}
+	large := translationRect{0, 32, 1440, 860}
+	small := translationRect{-720, -120, 720, 380}
+	if got := card.cardHeightForScreen(512, large); got != translationMaxCardHeight {
+		t.Fatalf("large screen height %d", got)
+	}
+	wide := card.stream.measuredHeight
+	card.comparison.reveal = 1
+	if got := card.cardHeightForScreen(320, small); got != 356 || card.stream.measuredHeight <= wide {
+		t.Fatalf("small screen height %d, wrapping %v -> %v", got, wide, card.stream.measuredHeight)
+	}
+	card.manualHeight = 700
+	if card.cardHeightForScreen(512, small) != 356 || card.cardHeightForScreen(512, large) != 700 {
+		t.Fatal("manual height should fit the current display and recover on return")
+	}
+}
+
+func TestTranslationRepeatedLongCardsAtDock(t *testing.T) {
+	screen := translationRect{-1440, -220, 1440, 900}
+	start := translationRect{-524, -208, 512, 256}
+	var pins []translationRect
+	for i := 0; i < 4; i++ {
+		next := offsetTranslationCard(start, screen, pins)
+		grown := resizeTranslationCardFrame(next, screen, next.W, translationMaxCardHeight)
+		if grown.X < screen.X+translationScreenMargin || grown.maxX() > screen.maxX()-translationScreenMargin || grown.Y < screen.Y+translationScreenMargin || grown.maxY() > screen.maxY()-translationScreenMargin {
+			t.Fatalf("offscreen: %+v", grown)
+		}
+		for _, pin := range pins {
+			if grown == pin {
+				t.Fatalf("expanded card covered pin: %+v", pin)
+			}
+		}
+		pins = append(pins, grown)
+	}
+}
+
+func TestTranslationStackedDisplaysAndNarrowScreen(t *testing.T) {
+	screen := translationRect{0, 900, 536, 860}
+	start := translationRect{12, 912, 512, 256}
+	below := translationRect{12, 200, 512, 440}
+	if got := offsetTranslationCard(start, screen, []translationRect{below}); got != start {
+		t.Fatalf("pin on another display displaced card: %+v", got)
+	}
+	next := offsetTranslationCard(start, screen, []translationRect{start})
+	if next.maxY() < start.Y+translationMaxCardHeight+translationHeaderHeight || next.maxY() > screen.maxY()-translationScreenMargin {
+		t.Fatalf("no horizontal space, expected distinct header after growth: %+v", next)
+	}
+}
