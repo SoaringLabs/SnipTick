@@ -29,6 +29,8 @@ const (
 	settingsSectionHeaderInset = 10
 	settingsSectionGap         = 6
 	settingsRowHeight          = 44
+	settingsRowGap             = 8
+	settingsControlWidth       = previewPositionPickerWidth
 	snipTickWebsiteURL         = "https://sniptick.soaring-labs.com/"
 )
 
@@ -277,7 +279,7 @@ func (a *snipTick) screenshotSettingsView(c *ui.Context) {
 		ui.Divider(c).Background(settingsHairline(c))
 		settingsRow(c, localized("Default Save Format"), kubai.Accent("#4A8AEC").FileImage, func(label string) {
 			formats := []string{screenshotFormatPNG, screenshotFormatJPEG, screenshotFormatTIFF, screenshotFormatWebP}
-			if dsSelect(c, &a.prefs.ScreenshotSaveFormat, formats, label).Width(previewPositionPickerWidth).Changed() {
+			if dsSelect(c, &a.prefs.ScreenshotSaveFormat, formats, label).Width(settingsControlWidth).Changed() {
 				a.status = ""
 				a.savePreferences()
 			}
@@ -301,14 +303,15 @@ func (a *snipTick) translationSettingsView(c *ui.Context) {
 			for i, item := range allTranslationTargets {
 				options[i] = string(item)
 			}
+			value := translationTargetOptionLabel(a.prefs.TranslationTarget, true)
 			trigger, _ := dsSelectLabeled(c, &current, options, dsSelectLabels{
 				label: label,
-				value: translationTargetOptionLabel(a.prefs.TranslationTarget, true),
+				value: value,
 				option: func(code string) string {
 					return translationTargetOptionLabel(translationTarget(code), true)
 				},
 			})
-			if trigger.MinWidth(176).Changed() {
+			if trigger.Width(settingsControlWidth).Tooltip(value).Changed() {
 				a.setTranslationTarget(translationTarget(current))
 			}
 		})
@@ -369,19 +372,20 @@ func (a *snipTick) aiRedactionSettingsRow(c *ui.Context) {
 func (a *snipTick) screenshotSaveFolderSettingsRow(c *ui.Context) {
 	p := snipTickPalette(c)
 	folder := a.prefs.ScreenshotSaveFolder
+	// Keep the folder label on one line in narrow windows.
+	width, _ := c.Size()
+	available := width - settingsSidebarWidth - 2*(settingsContentInset+settingsCardInset(c)) - 164
+	folderWidth := min(settingsControlWidth, max(110, available))
 	settingsRow(c, localized("Default Save Folder"), kubai.Accent("#ECA322").Folder, func(string) {
 		if folder != "" {
-			width, _ := c.Size()
-			// Reserve space for the label and row gap before truncating the folder name.
-			available := width - settingsSidebarWidth - 2*(settingsContentInset+settingsCardInset(c)) - 164
-			dsActionMenu(c, filepath.Base(folder), folder, iconSaveFolder, a.choosingSaveFolder, min(192, max(110, available)),
+			dsActionMenu(c, filepath.Base(folder), folder, iconSaveFolder, a.choosingSaveFolder, folderWidth,
 				dsMenuAction{label: localized("Change Folder…"), run: a.chooseScreenshotSaveFolder},
 				dsMenuAction{label: localized("Reset to Default"), run: func() { a.setScreenshotSaveFolder("") }, separatorBefore: true},
 			)
 			return
 		}
 		label := localized("Choose Folder…")
-		dsButton(c, "").Gap(6).Label(label).Disabled(a.choosingSaveFolder).
+		dsButton(c, "").Width(folderWidth).Gap(6).Label(label).Disabled(a.choosingSaveFolder).
 			OnClick(a.chooseScreenshotSaveFolder).Children(func() {
 			ui.Icon(c, iconSaveFolder).Size(14, 14).Shrink(0).TextColor(p.textSecondary).AccessHidden(true)
 			ui.Text(c, label).FontSize(dsTypeControl).FontWeight(500).
@@ -442,7 +446,7 @@ func settingsHairline(c *ui.Context) ui.Color {
 
 func settingsRow(c *ui.Context, label string, icon settingsIcon, controls func(string)) {
 	p := snipTickPalette(c)
-	row := ui.Row(c).MinHeight(settingsRowHeight).Gap(8).AlignItems(ui.Center)
+	row := ui.Row(c).MinHeight(settingsRowHeight).Gap(settingsRowGap).AlignItems(ui.Center)
 	row.Children(func() {
 		drawSettingsIcon(c, row, label, icon, 20, 26)
 		ui.Text(c, label).Grow(1).MinWidth(0).FontSize(dsTypeLabel).FontWeight(500).TextColor(p.textPrimary).Wrap()
@@ -483,7 +487,7 @@ func (a *snipTick) shortcutSettingsRow(c *ui.Context, target recordingTarget) {
 			icon = kubai.Accent("#E95199").Pipette
 		}
 		settingsRow(c, title, icon, func(string) {
-			button := ui.Button(c, value).MinWidth(96).Height(dsControlHeight).
+			button := ui.Button(c, value).Width(settingsControlWidth-settingsRowGap-dsControlHeight).Height(dsControlHeight).
 				Padding(0, 10).Radius(dsRadiusSM).FontSize(dsTypeControl).FontWeight(500).
 				Shrink(0).Transition(dsColorTransition(dsDurMicro)).
 				Label(label).OnClick(func() {
@@ -640,7 +644,7 @@ func shortcutKeycap(c *ui.Context, key string, color ui.Color, active bool) {
 func (a *snipTick) languageSettingsRow(c *ui.Context) {
 	settingsRow(c, localized("Language"), kubai.Accent("#248DE8").Languages, func(label string) {
 		choices := settingsLanguageLabels()
-		if dsSelect(c, &a.language, choices[:], label).Changed() {
+		if dsSelect(c, &a.language, choices[:], label).Width(settingsControlWidth).Tooltip(a.language).Changed() {
 			tag := settingsLanguageTags[slices.Index(choices[:], a.language)]
 			a.settings.Update(func() {
 				mygo.App.SetLocale(tag)
@@ -724,7 +728,7 @@ func (a *snipTick) settingsFooter(c *ui.Context) {
 					// Show the pending state even when a fast reply coalesces with the click frame.
 					c.After(100 * time.Millisecond)
 				}
-				button := dsButton(c, checkLabel).
+				button := dsButton(c, checkLabel).Width(settingsControlWidth).
 					Disabled(dev || a.checking || a.installingUpdate || a.version == "").
 					OnClick(func() { a.checkForUpdate(true) })
 				if dev {

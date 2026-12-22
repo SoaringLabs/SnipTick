@@ -1393,7 +1393,7 @@ func (a *snipTick) aiModelSelect(c *ui.Context, conn aiConnection, label string)
 	}
 	trigger, open := dsSelectLabeled(c, &chosen, options, labels)
 	probing := a.ai.jobs[conn.ID] != nil
-	trigger.Grow(1).Shrink(1).MinWidth(0).Tooltip(value).Disabled(probing)
+	trigger.Width(settingsControlWidth).Shrink(1).MinWidth(0).Tooltip(value).Disabled(probing)
 	if trigger.Changed() && chosen != conn.ManualModel && !probing {
 		if chosen == "" {
 			a.selectAIModel(conn.ID, aiModel{})

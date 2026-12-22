@@ -31,6 +31,26 @@ func TestPreviewPositionSettingsLayoutAndAlignment(t *testing.T) {
 			if !okFormat {
 				t.Fatal("missing Default Save Format select")
 			}
+			for _, label := range []string{"Record Screenshot Shortcut", "Record Color Copy Key", "Record Pin Shortcut"} {
+				control, found := view.AccessByRole(ui.RoleButton, localized(label))
+				if !found || math.Abs(float64(control.Bounds.X-formatSelect.Bounds.X)) > 1 {
+					t.Errorf("%s should start at %.1f, got %+v", label, formatSelect.Bounds.X, control.Bounds)
+				}
+			}
+			choose, found := view.AccessByRole(ui.RoleButton, localized("Choose Folder…"))
+			if !found || choose.Bounds.X+choose.Bounds.W != formatSelect.Bounds.X+formatSelect.Bounds.W ||
+				(winWidth == settingsWindowWidth && choose.Bounds.W != formatSelect.Bounds.W) {
+				t.Errorf("folder button %+v should align with format selector %+v", choose.Bounds, formatSelect.Bounds)
+			}
+			for _, folder := range []string{"A", strings.Repeat("Long folder ", 6)} {
+				a.prefs.ScreenshotSaveFolder = filepath.Join("/tmp", folder)
+				folderView := ui.NewTester(a.settingsView, winWidth, 640)
+				menu, found := folderView.AccessByRole(ui.RoleMenuButton, folder)
+				if !found || menu.Bounds.X != choose.Bounds.X || menu.Bounds.W != choose.Bounds.W {
+					t.Errorf("folder menu %+v should align with folder button %+v", menu.Bounds, choose.Bounds)
+				}
+			}
+			a.prefs.ScreenshotSaveFolder = ""
 			posTitle, okTitle := view.Find(localized("Preview Position"))
 			if !okTitle {
 				t.Fatal("missing Preview Position title")

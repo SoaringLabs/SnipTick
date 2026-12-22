@@ -288,7 +288,7 @@ func TestAIConnectionOptionAStructureDisclosureSwapAndFocus(t *testing.T) {
 			menuCodex.Bounds.X, menuOpenAI.Bounds.X, menuGemini.Bounds.X)
 	}
 	currentPicker, found := view.AccessByRole(ui.RolePopUpButton, localized("Current Model"))
-	if !found || currentPicker.Offscreen || currentPicker.Value != fmt.Sprintf(localized("Automatic · %s"), "gpt-5.4") {
+	if !found || currentPicker.Bounds.W != settingsControlWidth || currentPicker.Offscreen || currentPicker.Value != fmt.Sprintf(localized("Automatic · %s"), "gpt-5.4") {
 		t.Fatalf("current model select = %+v, found=%v", currentPicker, found)
 	}
 	view.ClickAt(currentPicker.Bounds.X+currentPicker.Bounds.W/2, currentPicker.Bounds.Y+currentPicker.Bounds.H/2)
@@ -321,7 +321,7 @@ func TestAIConnectionOptionAStructureDisclosureSwapAndFocus(t *testing.T) {
 		t.Fatalf("inspecting details must never switch current connection, got active=%q", a.prefs.ActiveAIConnection)
 	}
 	picker, hasPicker := view.AccessByRole(ui.RolePopUpButton, localized("Model"))
-	if !view.HasText("https://api.openai.com/v1") || !hasPicker || picker.Value != fmt.Sprintf(localized("Automatic · %s"), "gpt-5-mini") {
+	if !view.HasText("https://api.openai.com/v1") || !hasPicker || picker.Bounds.W != settingsControlWidth || picker.Value != fmt.Sprintf(localized("Automatic · %s"), "gpt-5-mini") {
 		t.Fatal("disclosure drawer should reveal safe endpoint and model mode")
 	}
 	modelLabel, foundLabel := view.Find(localized("Model"))
@@ -615,5 +615,24 @@ func TestGeneralPageNarrowWidthAndPermissionPillHeight(t *testing.T) {
 	verText := fmt.Sprintf(localized("Version %s"), formatDisplayVersion(a.version, buildCommit))
 	if _, ok := view.Find(verText); !ok {
 		t.Fatalf("expected version text %q in General app identity row", verText)
+	}
+}
+
+func TestSettingsControlWidths(t *testing.T) {
+	for _, width := range []int{settingsWindowWidth, 480} {
+		a := snipTick{prefs: defaultPreferences(), language: settingsLanguageLabel(""), permission: true, settingsPage: settingsGeneral}
+		view := ui.NewTester(a.settingsView, width, 640)
+		language, ok := view.AccessByRole(ui.RolePopUpButton, localized("Language"))
+		update, hasUpdate := view.AccessByRole(ui.RoleButton, localized("Check for Updates"))
+		if !ok || !hasUpdate || language.Bounds.W != settingsControlWidth || update.Bounds.W != settingsControlWidth {
+			t.Errorf("width %d: language %+v update %+v", width, language.Bounds, update.Bounds)
+		}
+		a.settingsPage = settingsTranslation
+		view = ui.NewTester(a.settingsView, width, 640)
+		target, found := view.AccessByRole(ui.RolePopUpButton, localized("Default Target Language"))
+		shortcut, hasShortcut := view.AccessByRole(ui.RoleButton, localized("Record Translation Shortcut"))
+		if !found || !hasShortcut || target.Bounds.W != settingsControlWidth || target.Bounds.X != shortcut.Bounds.X {
+			t.Errorf("width %d: target %+v shortcut %+v", width, target.Bounds, shortcut.Bounds)
+		}
 	}
 }
