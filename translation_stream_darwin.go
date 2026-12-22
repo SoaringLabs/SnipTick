@@ -18,13 +18,13 @@ const (
 // Byte offsets into the received text. Only the unrevealed tail is segmented
 // again when a chunk arrives. A frame can reveal several graphemes at once.
 type translationStream struct {
-	received, shown int
-	pending         []int
-	last, deadline  time.Time
-	credit          float64
-	fades           []translationFadeRun
-	measuredBytes   int
-	measuredHeight  float32
+	received, shown               int
+	pending                       []int
+	last, deadline                time.Time
+	credit                        float64
+	fades                         []translationFadeRun
+	measuredBytes                 int
+	measuredHeight, measuredWidth float32
 }
 
 type translationFadeRun struct {
@@ -114,18 +114,18 @@ func (t *translationController) visibleTranslation() string {
 	return t.result.Translation
 }
 
-// Automatic sizing always uses the default width. Opacity-only frames
+// At a fixed width, opacity-only frames
 // cannot change wrapping, so reuse the preceding measurement.
 func (t *translationController) translationTextHeight(width float32) float32 {
 	text := t.visibleTranslation()
 	s := t.stream
-	if s != nil && s.measuredBytes == len(text) && s.measuredHeight > 0 {
+	if s != nil && s.measuredBytes == len(text) && s.measuredWidth == width && s.measuredHeight > 0 {
 		return s.measuredHeight
 	}
 	_, height := ui.ShapeText(text, ui.Font{Size: translationBodyFontSize, LineHeight: translationBodyLineHeight}, width).Size()
 	if s != nil {
 		s.measuredBytes = len(text)
-		s.measuredHeight = height
+		s.measuredWidth, s.measuredHeight = width, height
 	}
 	return height
 }

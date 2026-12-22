@@ -368,16 +368,28 @@ func offsetTranslationCard(card, visible translationRect, pinned []translationRe
 		return card
 	}
 	const step = 44
-	for i := 0; i <= len(pinned); i++ {
-		for _, direction := range []float64{-1, 1} {
+	// Near the Dock, expanding a short loading card pushes its header up.
+	// Reserve that path and stagger horizontally before trying another row.
+	grownTop := visible.Y + translationScreenMargin + translationMaxCardHeight
+	free := func(next translationRect) bool {
+		return !slices.ContainsFunc(pinned, func(r translationRect) bool {
+			return r.maxY() > visible.Y && r.Y < visible.maxY() && math.Abs(next.X-r.X) < step &&
+				max(r.maxY(), grownTop) > next.maxY()-step && r.maxY() < max(next.maxY(), grownTop)+step
+		})
+	}
+	if free(card) {
+		return card
+	}
+	for distance := float64(step); distance <= max(visible.W, visible.H); distance += step {
+		for _, delta := range []float64{-distance, distance} {
 			next := card
-			next.Y += float64(i) * step * direction
-			if next.Y < visible.Y+translationScreenMargin || next.maxY() > visible.maxY()-translationScreenMargin {
-				continue
+			next.X += delta
+			if next.X >= visible.X+translationScreenMargin && next.maxX() <= visible.maxX()-translationScreenMargin && free(next) {
+				return next
 			}
-			if !slices.ContainsFunc(pinned, func(r translationRect) bool {
-				return math.Abs(next.X-r.X) < step && math.Abs(next.maxY()-r.maxY()) < step
-			}) {
+			next = card
+			next.Y += delta
+			if next.Y >= visible.Y+translationScreenMargin && next.maxY() <= visible.maxY()-translationScreenMargin && free(next) {
 				return next
 			}
 		}
@@ -723,17 +735,34 @@ func translationTargetOptionLabel(target translationTarget, inSettings bool) str
 }
 
 func (t *translationController) measureDesiredTranslationCardHeight(_ *ui.Context) int {
+	width := float64(translationCardWidth)
+	displayID, anchor := t.displayID, t.anchor
+	if t.window != nil {
+		if card := translationContentFrame(windowScreenFrame(t.handle())); !card.empty() {
+			displayID, anchor, width = 0, card, card.W
+		}
+	}
+	return t.cardHeightForScreen(width, translationVisibleFrame(displayID, anchor))
+}
+
+func (t *translationController) cardHeightForScreen(width float64, visible translationRect) int {
+	limit := func(h int) int {
+		if visible.empty() {
+			return h
+		}
+		return min(h, max(1, int(visible.H)-2*translationScreenMargin))
+	}
 	if t.manualHeight > 0 {
-		return t.manualHeight
+		return limit(t.manualHeight)
 	}
 	const (
 		// Both the outer frame and the reading surface have a 1pt border.
 		frameInsets = 4
 		chrome      = frameInsets + translationHeaderHeight + translationCardInset + 1 + translationFooterHeight
-		innerWidth  = float32(translationCardWidth - frameInsets - 2*translationCardInset - 2*translationReadingPadX)
 		padY        = float32(2 * translationReadingPadY)
 	)
 
+	innerWidth := max(1, float32(width)-frameInsets-2*translationCardInset-2*translationReadingPadX)
 	var bodyH float32
 	switch {
 	case t.loading && !t.result.HasText:
@@ -752,17 +781,10 @@ func (t *translationController) measureDesiredTranslationCardHeight(_ *ui.Contex
 	}
 
 	total := int(math.Ceil(float64(chrome + bodyH)))
-	visible := translationVisibleFrame(t.displayID, t.anchor)
-	maxH := translationMaxCardHeight
-	if visible.H > 0 {
-		maxH = min(maxH, max(translationMinCardHeight, int(visible.H)-32))
-	}
-	base := min(maxH, max(translationInitialCardHeight, total))
+	base := limit(min(translationMaxCardHeight, max(translationInitialCardHeight, total)))
 	if t.comparison.reveal > 0 {
 		expanded := base + (base-chrome)*35/65 + 1
-		if visible.H > 0 {
-			expanded = min(expanded, max(base, int(visible.H)-32))
-		}
+		expanded = limit(max(base, expanded))
 		return base + int(math.Round(float64(expanded-base)*float64(t.comparison.reveal)))
 	}
 	return base
