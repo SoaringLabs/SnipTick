@@ -4,6 +4,21 @@
 
 For the GitHub release description, use the [release body template](docs/release-notes-template.md) and take the English notes from the matching version below.
 
+## v0.6.0 (Build 11) · 2026-12-22
+
+Translate text in images and other places where you can’t select the words directly.
+
+### New
+
+- **Screenshot translation.** Connect and verify an AI provider in Settings, choose a target language, then use a global shortcut to select an area of the screen.
+- **Compare and pin.** Read the original and translation in the same window, copy the translation, or pin the window for reference. New windows remember your Compare setting.
+- **Send Text Only.** By default, SnipTick sends locally recognized text to your AI provider and falls back to the selected image if recognition fails. Turn on Send Text Only to stop instead of sending an image.
+
+### Improved
+
+- Improved recognition of mixed-language text and reduced the wait for translations.
+- Long translations are easier to read across displays. Controls now line up across Settings pages.
+
 ## v0.5.3 (Build 10) · 2026-12-20
 
 Make recent screenshots safer to manage, and make the app's small moments feel a little more alive.

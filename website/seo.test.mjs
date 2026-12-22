@@ -172,7 +172,7 @@ test('structured data describes the free app and connects each localized guide',
     assert.equal(new Set(app.featureList).size, 6);
     assert.ok(app.featureList.every(feature => typeof feature === 'string' && feature.trim()));
     assert.ok(app.featureList.includes(html.match(/<h2 id="pin-title">([^<]+)<\/h2>/)[1]));
-    assert.equal(app.softwareVersion, '0.5.3');
+    assert.equal(app.softwareVersion, '0.6.0');
     assert.ok(html.includes('v' + app.softwareVersion));
     assert.deepEqual(app.softwareHelp, { '@id': site + route.guide + '#page' });
   }
