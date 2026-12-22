@@ -17,8 +17,8 @@ import (
 
 func TestAlignmentResponse(t *testing.T) {
 	req := aiTranslationRequest{SourceText: "Heading\r\n\r\n• Pin screenshots.\nDouble-click to switch.\n• Drag images.", SourceLanguage: "en", Target: translationTargetZhHant}
-	if !strings.Contains(req.plainTextPrompt(), "[[L1]] Heading\n\n[[L2]] • Pin screenshots.\n[[L3]] Double-click to switch.\n[[L4]] • Drag images.") {
-		t.Fatal(req.plainTextPrompt())
+	if !strings.Contains(req.prompt(promptTextStream), "[[L1]] Heading\n\n[[L2]] • Pin screenshots.\n[[L3]] Double-click to switch.\n[[L4]] • Drag images.") {
+		t.Fatal(req.prompt(promptTextStream))
 	}
 	raw := "[[L1]] 標題\n\n[[L2-3]] • 釘選。按兩下切換。\n[[L4]] • 拖曳 [1]。"
 	want := "標題\n\n• 釘選。按兩下切換。\n• 拖曳 [1]。"

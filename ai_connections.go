@@ -504,7 +504,7 @@ func (a aiAPI) streamText(ctx context.Context, m aiModel, req aiTranslationReque
 		return aiTranslation{}, aiUsage{}, err
 	}
 	body := map[string]any{"model": m.ID, "stream": true, "max_tokens": 4096,
-		"messages": []any{map[string]any{"role": "user", "content": req.plainTextPrompt()}}}
+		"messages": []any{map[string]any{"role": "user", "content": req.prompt(promptTextStream)}}}
 	if m.ID == aiEndpointDefault {
 		delete(body, "model")
 	}
@@ -537,7 +537,7 @@ func (a aiAPI) streamTextOther(ctx context.Context, m aiModel, req aiTranslation
 	if err != nil {
 		return aiTranslation{}, aiUsage{}, err
 	}
-	textPrompt := req.plainTextPrompt()
+	textPrompt := req.prompt(promptTextStream)
 	body := map[string]any{"stream": true}
 	var path string
 	switch a.connection.Protocol {
@@ -607,7 +607,7 @@ func (a aiAPI) translateText(ctx context.Context, m aiModel, req aiTranslationRe
 		// Only retry a rejected stream request, never a failed partial translation.
 		req.Progress = nil
 	}
-	prompt := req.prompt()
+	prompt := req.prompt(promptTextJSON)
 	body := map[string]any{"model": m.ID}
 	var path string
 	switch a.connection.Protocol {
@@ -615,24 +615,24 @@ func (a aiAPI) translateText(ctx context.Context, m aiModel, req aiTranslationRe
 		path = "/responses"
 		body["store"] = false
 		body["max_output_tokens"] = 4096
-		body["input"] = []any{map[string]any{"role": "user", "content": []any{map[string]any{"type": "input_text", "text": prompt + req.transcriptPrompt()}}}}
+		body["input"] = []any{map[string]any{"role": "user", "content": []any{map[string]any{"type": "input_text", "text": prompt}}}}
 		body["text"] = map[string]any{"format": map[string]any{"type": "json_schema", "name": "screenshot_translation", "strict": true, "schema": aiTranslationSchema}}
 	case aiGemini:
 		path = "/models/" + url.PathEscape(m.ID) + ":generateContent"
 		delete(body, "model")
-		body["contents"] = []any{map[string]any{"parts": []any{map[string]any{"text": prompt + req.transcriptPrompt()}}}}
+		body["contents"] = []any{map[string]any{"parts": []any{map[string]any{"text": prompt}}}}
 		body["generationConfig"] = map[string]any{"responseMimeType": "application/json", "maxOutputTokens": 4096}
 	case aiMessages:
 		path = "/messages"
 		body["max_tokens"] = 4096
-		body["messages"] = []any{map[string]any{"role": "user", "content": prompt + req.transcriptPrompt()}}
+		body["messages"] = []any{map[string]any{"role": "user", "content": prompt}}
 	default:
 		path = "/chat/completions"
 		if m.ID == aiEndpointDefault {
 			delete(body, "model")
 		}
 		body["max_tokens"] = 4096
-		body["messages"] = []any{map[string]any{"role": "user", "content": prompt + req.transcriptPrompt()}}
+		body["messages"] = []any{map[string]any{"role": "user", "content": prompt}}
 		body["response_format"] = map[string]string{"type": "json_object"}
 	}
 	raw, usage, err := a.completePrompt(ctx, path, body)
@@ -644,7 +644,7 @@ func (a aiAPI) translateText(ctx context.Context, m aiModel, req aiTranslationRe
 }
 
 func (a aiAPI) translate(ctx context.Context, m aiModel, png []byte, req aiTranslationRequest) (aiTranslation, aiUsage, error) {
-	raw, usage, err := a.visionPrompt(ctx, m, png, req.prompt(), 4096, 4096, "screenshot_translation", aiTranslationSchema)
+	raw, usage, err := a.visionPrompt(ctx, m, png, req.prompt(promptImageJSON), 4096, 4096, "screenshot_translation", aiTranslationSchema)
 	if err != nil {
 		return aiTranslation{}, aiUsage{}, err
 	}

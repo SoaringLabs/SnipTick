@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -23,26 +22,6 @@ func alignmentLines(text string) []string {
 		}
 	}
 	return out
-}
-
-func (r aiTranslationRequest) transcriptPrompt() string {
-	lines := alignmentLines(r.SourceText)
-	if len(lines) < 2 || strings.Contains(r.SourceText, "[[L") {
-		return "\n\nOCR transcript:\n" + r.SourceText
-	}
-	var b strings.Builder
-	b.WriteString("\nFor the translation only, output one line per logical paragraph. Start each with its source tag [[L1]] or a contiguous range like [[L2-4]] followed by a space. Merge visual wraps within a paragraph. Keep headings, list items, links and controls separate. Cover every numbered line exactly once in order, without gaps or overlaps. Preserve actual bullets and citations. Tags are metadata, not content.\n\nOCR transcript:\n")
-	n := 0
-	for i, line := range strings.Split(normalizeTranslationMultiline(r.SourceText), "\n") {
-		if i > 0 {
-			b.WriteByte('\n')
-		}
-		if strings.TrimSpace(line) != "" {
-			n++
-			fmt.Fprintf(&b, "[[L%d]] %s", n, line)
-		}
-	}
-	return b.String()
 }
 
 var alignmentTag = regexp.MustCompile(`^\[\[L([0-9]+)(?:-([0-9]+))?\]\][ \t]*`)
@@ -75,12 +54,17 @@ type alignmentDecoder struct {
 	invalid bool
 }
 
-func newAlignmentDecoder(source string) *alignmentDecoder {
+// Enable numbering only when the decoder can distinguish tags from source text.
+func alignmentLineCount(source string) int {
 	n := len(alignmentLines(source))
 	if n < 2 || strings.Contains(source, "[[L") {
-		n = 0
+		return 0
 	}
-	return &alignmentDecoder{total: n}
+	return n
+}
+
+func newAlignmentDecoder(source string) *alignmentDecoder {
+	return &alignmentDecoder{total: alignmentLineCount(source)}
 }
 
 func (d *alignmentDecoder) push(chunk string, final bool) (string, []translationRange) {

@@ -600,7 +600,7 @@ func (r *aiCodexRPC) detect(m aiModel, png []byte) (aiDetection, aiUsage, error)
 }
 
 func (r *aiCodexRPC) translate(m aiModel, png []byte, req aiTranslationRequest) (aiTranslation, aiUsage, error) {
-	output, err := r.runVisionTurn(m, png, true, aiTranslationBaseInstructions, req.prompt(), aiTranslationSchema)
+	output, err := r.runVisionTurn(m, png, true, aiTranslationBaseInstructions, req.prompt(promptImageJSON), aiTranslationSchema)
 	if err != nil {
 		return aiTranslation{}, aiUsage{}, err
 	}
@@ -610,13 +610,13 @@ func (r *aiCodexRPC) translate(m aiModel, png []byte, req aiTranslationRequest) 
 
 func (r *aiCodexRPC) translateText(m aiModel, req aiTranslationRequest, threadID string) (aiTranslation, aiUsage, error) {
 	streaming := req.Progress != nil
-	prompt := req.prompt() + req.transcriptPrompt()
+	mode := promptTextJSON
 	schema := aiTranslationSchema
 	if streaming {
-		prompt = req.plainTextPrompt()
+		mode = promptTextStream
 		schema = nil
 	}
-	output, err := r.runTextTurn(m, aiTranslationBaseInstructions, prompt, schema, req.Progress, threadID)
+	output, err := r.runTextTurn(m, aiTranslationBaseInstructions, req.prompt(mode), schema, req.Progress, threadID)
 	if err != nil {
 		return aiTranslation{}, aiUsage{}, err
 	}
