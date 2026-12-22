@@ -58,6 +58,7 @@ const (
 	settingsRecent
 	settingsAI
 	settingsGeneral
+	settingsTranslation
 )
 
 var settingsSections = [...]struct {
@@ -68,6 +69,7 @@ var settingsSections = [...]struct {
 	{settingsRecent, "Recents", kubai.Accent("#3987F7").History},
 	{settingsGeneral, "General", kubai.Accent("#78859A").Settings},
 	{settingsScreenshot, "Screenshot", kubai.Accent("#8654EC").Camera},
+	{settingsTranslation, "Translation", kubai.Accent("#0EA5E9").Languages},
 	{settingsAI, "AI", kubai.Accent("#FF942E").Sparkles},
 }
 
@@ -223,6 +225,8 @@ func (a *snipTick) settingsBody(c *ui.Context) {
 			}
 			content.Children(func() {
 				switch a.settingsPage {
+				case settingsTranslation:
+					a.translationSettingsView(c)
 				case settingsAI:
 					a.aiSettingsView(c)
 				case settingsGeneral:
@@ -284,21 +288,14 @@ func (a *snipTick) screenshotSettingsView(c *ui.Context) {
 	settingsGroup(c, localized("Redaction"), func() {
 		a.aiRedactionSettingsRow(c)
 	})
-	settingsGroup(c, localized("Translation"), func() {
-		a.translationSettingsRow(c)
-	})
 }
 
-func (a *snipTick) translationSettingsRow(c *ui.Context) {
+func (a *snipTick) translationSettingsView(c *ui.Context) {
 	p := snipTickPalette(c)
-	_, aiReady := a.readyAIConnection()
-	ui.Column(c).Children(func() {
+	settingsGroup(c, localized("Translation"), func() {
+		a.shortcutSettingsRow(c, recordingTranslation)
+		ui.Divider(c).Background(settingsHairline(c))
 		settingsRow(c, localized("Default Target Language"), kubai.Accent("#0EA5E9").Languages, func(label string) {
-			if !aiReady {
-				dsLinkButton(c, localized("AI Settings"), localized("Open AI Settings")).OnClick(func() {
-					a.selectSettingsPage(settingsAI)
-				})
-			}
 			current := string(a.prefs.TranslationTarget.normalized())
 			options := make([]string, len(allTranslationTargets))
 			for i, item := range allTranslationTargets {
@@ -315,9 +312,21 @@ func (a *snipTick) translationSettingsRow(c *ui.Context) {
 				a.setTranslationTarget(translationTarget(current))
 			}
 		})
-		description := localized("Translating sends the selected screenshot to your verified AI provider to generate the translation.")
-		if !aiReady {
-			description = localized("Translation requires a verified AI connection. Once connected, translating sends the selected screenshot to that provider.")
+	})
+	settingsGroup(c, localized("AI Service"), func() {
+		conn, ready := a.readyAIConnection()
+		name := localized("AI Not Configured")
+		if ready {
+			name = aiConnectionModelBadge(conn)
+		}
+		settingsRow(c, name, kubai.Accent("#FF942E").Sparkles, func(string) {
+			dsLinkButton(c, localized("AI Settings"), localized("Open AI Settings")).OnClick(func() {
+				a.selectSettingsPage(settingsAI)
+			})
+		})
+		description := localized("Translation sends locally recognized text to your AI provider. If text recognition fails, the selected image is sent instead.")
+		if !ready {
+			description = localized("Connect and verify an AI provider in Settings to translate screenshots.")
 		}
 		ui.Text(c, description).
 			Padding(0, 0, 10).FontSize(dsTypeCaption).TextColor(p.textSecondary).Wrap()
@@ -437,6 +446,13 @@ func (a *snipTick) shortcutSettingsRow(c *ui.Context, target recordingTarget) {
 		selected := a.prefs.selectedShortcut()
 		title, label, value := localized("Screenshot Shortcut"), localized("Record Screenshot Shortcut"), selected.displayLabel()
 		atDefault := a.registered && selected == defaultScreenshotShortcut()
+		if target == recordingTranslation {
+			title, label, value = localized("Translation Shortcut"), localized("Record Translation Shortcut"), localized("Not Set")
+			atDefault = !a.prefs.TranslationShortcut.valid()
+			if !atDefault {
+				value = a.prefs.TranslationShortcut.displayLabel()
+			}
+		}
 		if target == recordingPins {
 			title, label, value = localized("Show or Hide Pins"), localized("Record Pin Shortcut"), localized("Not Set")
 			atDefault = !a.prefs.PinShortcut.valid()
@@ -478,6 +494,8 @@ func (a *snipTick) shortcutSettingsRow(c *ui.Context, target recordingTarget) {
 				a.stopRecording()
 				if target == recordingColor {
 					a.setColorCopyKey(defaultColorCopyKey)
+				} else if target == recordingTranslation {
+					a.setTranslationShortcut(shortcut{})
 				} else if target == recordingPins {
 					a.setPinShortcut(shortcut{})
 				} else {
@@ -493,6 +511,8 @@ func (a *snipTick) shortcutSettingsRow(c *ui.Context, target recordingTarget) {
 			feedback = a.shortcutError
 		case recordingPins:
 			feedback = a.pins.shortcutError
+		case recordingTranslation:
+			feedback = a.translationShortcutError
 		}
 		if feedback != "" {
 			ui.Text(c, feedback).Padding(0, 0, 8).FontSize(dsTypeCaption).TextColor(p.danger).Wrap()
@@ -505,6 +525,7 @@ type shortcutRecordingFeedback struct {
 	pending      uint32
 	pendingUntil time.Time
 	invalid      bool
+	conflict     bool
 }
 
 func (a *snipTick) shortcutRecorderPopover(c *ui.Context, button ui.Element, target recordingTarget) {
@@ -519,6 +540,8 @@ func (a *snipTick) shortcutRecorderPopover(c *ui.Context, button ui.Element, tar
 	prompt, promptColor := localized("Press a shortcut…"), p.textPrimary
 	chord, key, tap := "⌘", "S", "⌃"
 	switch {
+	case feedback.conflict:
+		prompt, promptColor = localized("Shortcut already in use."), p.danger
 	case feedback.invalid:
 		prompt, promptColor = localized("Try another shortcut"), p.danger
 	case feedback.pending != 0:
@@ -555,7 +578,7 @@ func (a *snipTick) shortcutRecorderPopover(c *ui.Context, button ui.Element, tar
 		}
 		ui.Row(c).Gap(6).Children(func() {
 			shortcutExample(c, localized("Key Combination"), chord, "+", key, feedback.held != 0 && feedback.pending == 0)
-			if target != recordingPins {
+			if target == recordingScreenshot {
 				shortcutExample(c, localized("Double-Tap Modifier"), tap, "→", tap, feedback.pending != 0)
 			}
 		})

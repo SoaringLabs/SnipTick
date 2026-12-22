@@ -731,17 +731,26 @@ func TestFloatingTranslationCardUIStatesAndInteractions(t *testing.T) {
 	}
 }
 
-func TestScreenshotSettingsIncludesTranslationGroup(t *testing.T) {
+func TestTranslationSettingsNavigation(t *testing.T) {
 	a := snipTick{prefs: defaultPreferences()}
-	view := ui.NewTester(a.screenshotSettingsView, 680, 820)
+	view := ui.NewTester(a.settingsView, settingsWindowWidth, settingsWindowHeight())
+	if view.HasText(localized("Translation Shortcut")) || view.HasText(localized("Default Target Language")) {
+		t.Fatal("translation controls still present in screenshot settings")
+	}
+	if err := view.Click(localized("Translation")); err != nil {
+		t.Fatal(err)
+	}
+	if a.settingsPage != settingsTranslation {
+		t.Fatal("translation tab did not open")
+	}
 	for _, want := range []string{
-		localized("Translation"),
+		localized("Translation Shortcut"),
 		localized("Default Target Language"),
 		localized("Auto (Follow App Language)"),
-		localized("Translation requires a verified AI connection. Once connected, translating sends the selected screenshot to that provider."),
+		localized("Connect and verify an AI provider in Settings to translate screenshots."),
 	} {
 		if !view.HasText(want) {
-			t.Errorf("Screenshot settings missing %q; texts=%v", want, view.Texts())
+			t.Errorf("Translation settings missing %q; texts=%v", want, view.Texts())
 		}
 	}
 
@@ -749,9 +758,15 @@ func TestScreenshotSettingsIncludesTranslationGroup(t *testing.T) {
 		ID: "c1", Name: "OpenAI", Protocol: aiResponses, Endpoint: "https://api.openai.com/v1", Model: "gpt-4.1-mini",
 	}}
 	a.prefs.ActiveAIConnection = "c1"
-	readyView := ui.NewTester(a.screenshotSettingsView, 680, 820)
-	if !readyView.HasText(localized("Translating sends the selected screenshot to your verified AI provider to generate the translation.")) {
-		t.Errorf("Screenshot settings with verified AI missing active privacy caption; texts=%v", readyView.Texts())
+	readyView := ui.NewTester(a.translationSettingsView, 680, 820)
+	if !readyView.HasText("OpenAI · gpt-4.1-mini") {
+		t.Fatal("missing current translation provider")
+	}
+	if err := readyView.Click(localized("AI Settings")); err != nil || a.settingsPage != settingsAI {
+		t.Fatalf("AI navigation failed: %v", err)
+	}
+	if !readyView.HasText(localized("Translation sends locally recognized text to your AI provider. If text recognition fails, the selected image is sent instead.")) {
+		t.Errorf("Translation settings with verified AI missing active privacy caption; texts=%v", readyView.Texts())
 	}
 }
 
@@ -878,8 +893,8 @@ func TestTranslationLocalizationsCompleteAndValidPlist(t *testing.T) {
 		`"The AI provider reported a usage limit or insufficient quota." = `,
 		`"The selected AI model couldn’t process this screenshot. Check AI settings." = `,
 		`"Translation timed out or couldn’t connect. Please try again." = `,
-		`"Translating sends the selected screenshot to your verified AI provider to generate the translation." = `,
-		`"Translation requires a verified AI connection. Once connected, translating sends the selected screenshot to that provider." = `,
+		`"Translation sends locally recognized text to your AI provider. If text recognition fails, the selected image is sent instead." = `,
+		`"AI Service" = `,
 		`"Simplified Chinese" = `,
 		`"Traditional Chinese" = `,
 		`"English" = `,
