@@ -323,7 +323,7 @@ func (t *translationController) prepareTranslationCard(png []byte, displayID uin
 	t.displayID = displayID
 	t.anchor = anchor
 	t.hiddenForCapture = false
-	t.showOriginal = false
+	t.showOriginal = t.owner.prefs.TranslationShowOriginal
 	t.comparison = translationComparison{}
 	t.dropdownOpened = false
 	t.result = aiTranslation{}
@@ -524,7 +524,6 @@ func (t *translationController) startTranslationRequest() { t.startTranslationRe
 func (t *translationController) startTranslationRequestAt(started time.Time) {
 	t.cancelTranslationJob()
 	t.clearTranslationOutput()
-	t.showOriginal = false
 	t.comparison = translationComparison{}
 	t.copiedAt = time.Time{}
 	t.copyFailed = false

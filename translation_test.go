@@ -1029,8 +1029,11 @@ func TestRetranslationResetsPreviousStream(t *testing.T) {
 	c.result = aiTranslation{HasText: true, Translation: "旧译文"}
 	old := c.requestID
 	a.transientTranslation().startTranslationRequest()
-	if ctx.Err() == nil || c.requestID == old || c.result.HasText || c.result.Translation != "" || c.showOriginal {
+	if ctx.Err() == nil || c.requestID == old || c.result.HasText || c.result.Translation != "" {
 		t.Fatal("old stream still active")
+	}
+	if !c.showOriginal {
+		t.Fatal("retranslation lost this card's comparison mode")
 	}
 	next := c.requestID
 	a.transientTranslation().closeTranslationCard()
@@ -1316,8 +1319,44 @@ func TestTranslationComparisonHover(t *testing.T) {
 	}
 }
 
+func TestTranslationComparePreference(t *testing.T) {
+	a := snipTick{prefs: defaultPreferences(), prefsPath: filepath.Join(t.TempDir(), "preferences.json")}
+	newCard := func(app *snipTick) *translationController {
+		card := app.transientTranslation()
+		card.prepareTranslationCard(nil, 0, translationRect{})
+		card.result = aiTranslation{HasText: true, SourceText: "Hello", Translation: "你好"}
+		return card
+	}
+	first := newCard(&a)
+	if first.comparing() {
+		t.Fatal("new installations should show only the translation")
+	}
+	view := ui.NewTester(first.translationCardView, translationWindowWidth, 480)
+	previous := newCard(&a)
+	for _, enabled := range []bool{true, false} {
+		if err := view.Click(localized("Compare")); err != nil {
+			t.Fatal(err)
+		}
+		view.Advance(300 * time.Millisecond)
+		if previous.comparing() == enabled || previous.result.Translation != "你好" {
+			t.Fatal("toggling Compare changed an existing card")
+		}
+		previous = newCard(&a)
+		if previous.comparing() != enabled {
+			t.Fatal("new card did not inherit Compare")
+		}
+		saved, err := loadPreferences(a.prefsPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if newCard(&snipTick{prefs: saved}).comparing() != enabled {
+			t.Fatal("Compare did not survive preferences reload")
+		}
+	}
+}
+
 func TestTranslationCompareKeepsReadingPosition(t *testing.T) {
-	a := snipTick{prefs: defaultPreferences()}
+	a := snipTick{prefs: defaultPreferences(), prefsPath: filepath.Join(t.TempDir(), "preferences.json")}
 	tr := &translationController{owner: &a}
 	a.translation = tr
 	tr.result = aiTranslation{HasText: true, SourceText: strings.Repeat("First\n\nSecond\n\n", 12), Translation: strings.Repeat("第一\n\n第二\n\n", 12)}

@@ -141,24 +141,25 @@ func validColorCopyKey(key string) bool {
 }
 
 type preferences struct {
-	ColorCopyKey          string            `json:"color_copy_key"`
-	Shortcut              shortcut          `json:"shortcut"`
-	PendingShortcut       *shortcut         `json:"pending_shortcut,omitempty"`
-	DisableImageFileDrag  bool              `json:"disable_image_file_drag,omitempty"`
-	HidePinsDuringCapture bool              `json:"hide_pins_during_capture"`
-	TranslationShortcut   shortcut          `json:"translation_shortcut,omitzero"`
-	PinShortcut           shortcut          `json:"pin_shortcut,omitzero"`
-	CaptureSound          bool              `json:"capture_sound"`
-	Appearance            appearanceMode    `json:"appearance,omitempty"`
-	AIRedaction           bool              `json:"ai_redaction"`
-	ScreenshotSaveFolder  string            `json:"screenshot_save_folder,omitempty"`
-	ScreenshotSaveFormat  string            `json:"screenshot_save_format,omitempty"`
-	PreviewPosition       previewPosition   `json:"preview_position,omitempty"`
-	AIConnections         []aiConnection    `json:"ai_connections,omitempty"`
-	ActiveAIConnection    string            `json:"active_ai_connection,omitempty"`
-	AISelectionRequired   bool              `json:"ai_selection_required,omitempty"`
-	TranslationTextOnly   bool              `json:"translation_text_only,omitempty"`
-	TranslationTarget     translationTarget `json:"translation_target,omitempty"`
+	ColorCopyKey            string            `json:"color_copy_key"`
+	Shortcut                shortcut          `json:"shortcut"`
+	PendingShortcut         *shortcut         `json:"pending_shortcut,omitempty"`
+	DisableImageFileDrag    bool              `json:"disable_image_file_drag,omitempty"`
+	HidePinsDuringCapture   bool              `json:"hide_pins_during_capture"`
+	TranslationShortcut     shortcut          `json:"translation_shortcut,omitzero"`
+	PinShortcut             shortcut          `json:"pin_shortcut,omitzero"`
+	CaptureSound            bool              `json:"capture_sound"`
+	Appearance              appearanceMode    `json:"appearance,omitempty"`
+	AIRedaction             bool              `json:"ai_redaction"`
+	ScreenshotSaveFolder    string            `json:"screenshot_save_folder,omitempty"`
+	ScreenshotSaveFormat    string            `json:"screenshot_save_format,omitempty"`
+	PreviewPosition         previewPosition   `json:"preview_position,omitempty"`
+	AIConnections           []aiConnection    `json:"ai_connections,omitempty"`
+	ActiveAIConnection      string            `json:"active_ai_connection,omitempty"`
+	AISelectionRequired     bool              `json:"ai_selection_required,omitempty"`
+	TranslationShowOriginal bool              `json:"translation_show_original,omitempty"`
+	TranslationTextOnly     bool              `json:"translation_text_only,omitempty"`
+	TranslationTarget       translationTarget `json:"translation_target,omitempty"`
 }
 
 func (p preferences) selectedShortcut() shortcut {
