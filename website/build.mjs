@@ -7,7 +7,7 @@ import { locales } from './copy.mjs';
 const site = 'https://sniptick.soaring-labs.com';
 const organization = 'https://github.com/SoaringLabs';
 const repository = organization + '/SnipTick';
-const version = '0.5.3';
+const version = '0.6.0';
 const updatedTime = '2026-12-20T00:00:00Z';
 const updatedDate = updatedTime.slice(0, 10);
 const releaseUrl = repository + '/releases/latest';
