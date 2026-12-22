@@ -17,8 +17,11 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"regexp"
+	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unsafe"
 )
 
@@ -28,12 +31,25 @@ const (
 	ocrText        byte = iota
 	ocrFile
 	ocrRedact
+	ocrTranslation
+	ocrAutomatic
+	ocrLatin
+	ocrBilingual
+	ocrEnglish
 )
 
+type englishSegment struct {
+	Offset int
+	Text   string
+	PNG    []byte
+}
+
 type ocrResult struct {
-	OK      bool
-	Text    string
-	Regions []redactionCandidate
+	Segments   []englishSegment `json:",omitempty"`
+	OK         bool
+	Confidence float32 `json:",omitempty"`
+	Text       string
+	Regions    []redactionCandidate
 }
 
 type ocrJob struct {
@@ -49,7 +65,7 @@ type ocrQueue struct {
 	background chan ocrJob
 }
 
-var localOCR ocrQueue
+var localOCR, multilingualOCR ocrQueue
 
 // warm starts the local OCR worker before the first user capture. The tiny
 // transparent PNG is intentionally not a real screenshot and its result is ignored.
@@ -63,6 +79,21 @@ func (q *ocrQueue) warm() {
 func (q *ocrQueue) request(ctx context.Context, kind byte, data []byte) ocrResult {
 	if len(data) == 0 || ctx.Err() != nil {
 		return ocrResult{}
+	}
+	if kind == ocrTranslation {
+		base := q.request(ctx, ocrBilingual, data)
+		// Vision can spend tens of seconds compiling a language model.
+		// Share one deadline across all retries for this capture.
+		retry, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		if len(base.Segments) > 0 {
+			return refineEnglish(base, func(png []byte) ocrResult {
+				return multilingualOCR.request(retry, ocrEnglish, png)
+			})
+		}
+		return translationOCR(base, func(kind byte) ocrResult {
+			return multilingualOCR.request(retry, kind, data)
+		})
 	}
 	q.once.Do(func() {
 		q.manual = make(chan ocrJob)
@@ -217,6 +248,34 @@ func runOCRWorker() {
 func performOCR(kind byte, data []byte) ocrResult {
 	var text *C.char
 	switch kind {
+	case ocrBilingual, ocrAutomatic, ocrLatin, ocrEnglish:
+		mode := C.int(C.SNPTextBilingual)
+		if kind == ocrAutomatic {
+			mode = C.SNPTextAutomatic
+		} else if kind == ocrLatin {
+			mode = C.SNPTextLatin
+		} else if kind == ocrEnglish {
+			mode = C.SNPTextEnglish
+		}
+		var segments *C.char
+		var output **C.char
+		if kind == ocrBilingual {
+			output = &segments
+		}
+		var confidence C.float
+		text = C.SNPCopyTranslationOCR(unsafe.Pointer(unsafe.SliceData(data)), C.size_t(len(data)), mode, &confidence, output)
+		if text == nil {
+			return ocrResult{}
+		}
+		defer C.free(unsafe.Pointer(text))
+		result := ocrResult{OK: true, Text: C.GoString(text), Confidence: float32(confidence)}
+		if segments != nil {
+			defer C.free(unsafe.Pointer(segments))
+			if json.Unmarshal([]byte(C.GoString(segments)), &result.Segments) != nil {
+				result.Segments = nil
+			}
+		}
+		return result
 	case ocrRedact:
 		regions, err := localRedactionFromPNG(data)
 		return ocrResult{OK: err == nil, Regions: regions}
@@ -251,4 +310,80 @@ func SNPWorkerRecognizeSelection(bytes unsafe.Pointer, size C.size_t) *C.char {
 		return nil
 	}
 	return C.CString(text)
+}
+
+func containsCJK(text string) bool {
+	return strings.IndexFunc(text, func(r rune) bool {
+		return unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul)
+	}) >= 0
+}
+
+func translationOCR(base ocrResult, retry func(byte) ocrResult) ocrResult {
+	// Revision 2 gave the corrupted Korean transcript ~0.6 and the
+	// intact Japanese and mixed-language examples 1.0. This is a
+	// retry threshold, not a probability of correct translation.
+	const minimum = 0.7
+	if !base.OK || base.Text == "" || base.Confidence < minimum {
+		auto := retry(ocrAutomatic)
+		if auto.OK && auto.Confidence >= minimum && (!containsCJK(base.Text) || containsCJK(auto.Text)) {
+			return auto
+		}
+		return ocrResult{}
+	}
+	// Automatic Vision can erase Chinese negations at full confidence.
+	if containsCJK(base.Text) {
+		return base
+	}
+	// Leave clean ASCII prose on the fast path. Recheck unexpected
+	// punctuation, non-ASCII letters and potentially joined CLI flags.
+	if !strings.Contains(base.Text, "--") && strings.IndexFunc(base.Text, func(r rune) bool { return r > unicode.MaxASCII }) < 0 {
+		return base
+	}
+	// Separate Latin recognition avoids full-width punctuation in code.
+	latin := retry(ocrLatin)
+	if latin.OK && latin.Confidence >= base.Confidence && translationTextCandidate(latin.Text) &&
+		strings.Count(latin.Text, "\n") >= strings.Count(base.Text, "\n") {
+		return latin
+	}
+	return base
+}
+
+var ambiguousAcronym = regexp.MustCompile(`\b[A-Z]{2,}l\b`)
+var joinedOption = regexp.MustCompile(`^[a-z][a-z0-9-]*( [a-z][a-z0-9-]*)+--[a-zA-Z][a-zA-Z0-9-]*$`)
+
+// Accept only a single, corroborated glyph or spacing correction. No
+// punctuation or other text from outside the crop may enter the transcript.
+func safeEnglishCorrection(original, candidate string) bool {
+	if len(candidate) == len(original)+1 && joinedOption.MatchString(original) {
+		return candidate == strings.Replace(original, "--", " --", 1)
+	}
+	if len(candidate) != len(original) {
+		return false
+	}
+	for _, loc := range ambiguousAcronym.FindAllStringIndex(original, -1) {
+		i := loc[1] - 1
+		if candidate[i] == 'I' && candidate[:i] == original[:i] && candidate[i+1:] == original[i+1:] {
+			return true
+		}
+	}
+	return false
+}
+
+func refineEnglish(base ocrResult, read func([]byte) ocrResult) ocrResult {
+	// Work backwards so inserting a space cannot move a pending byte offset.
+	for i := len(base.Segments) - 1; i >= 0; i-- {
+		part := base.Segments[i]
+		if part.Offset < 0 || part.Offset > len(base.Text) || !strings.HasPrefix(base.Text[part.Offset:], part.Text) {
+			continue
+		}
+		if !ambiguousAcronym.MatchString(part.Text) && !joinedOption.MatchString(part.Text) {
+			continue
+		}
+		local := read(part.PNG)
+		if local.OK && local.Confidence >= 0.9 && safeEnglishCorrection(part.Text, local.Text) {
+			base.Text = base.Text[:part.Offset] + local.Text + base.Text[part.Offset+len(part.Text):]
+		}
+	}
+	base.Segments = nil
+	return base
 }

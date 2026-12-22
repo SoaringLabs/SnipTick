@@ -9,6 +9,7 @@ import (
 	"image/draw"
 	"image/png"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -44,7 +45,7 @@ func TestTranslationEval(t *testing.T) {
 			defer cancel()
 			req := aiTranslationRequest{Target: translationTargetAuto, AppLocale: "zh-CN"}
 			start := time.Now()
-			ocr := localOCR.request(ctx, ocrText, data)
+			ocr := localOCR.request(ctx, ocrTranslation, data)
 			read := time.Now()
 			if !ocr.OK || !translationTextCandidate(ocr.Text) {
 				t.Fatalf("OCR failed after %s", time.Since(start))
@@ -66,6 +67,12 @@ func TestTranslationEval(t *testing.T) {
 
 func evalConnection(t *testing.T) aiConnection {
 	t.Helper()
+	_, conn := evalApp(t)
+	return conn
+}
+
+func evalApp(t *testing.T) (*snipTick, aiConnection) {
+	t.Helper()
 
 	base, err := os.UserConfigDir()
 	if err != nil {
@@ -81,7 +88,7 @@ func evalConnection(t *testing.T) aiConnection {
 		t.Fatal("select a verified Codex connection in SnipTick Dev")
 	}
 	t.Logf("model=%s effort=%s", conn.Model, conn.Effort)
-	return conn
+	return &app, conn
 }
 
 func evalCodexTurn(t *testing.T, conn aiConnection, req aiTranslationRequest) aiTranslation {
@@ -270,5 +277,141 @@ func TestTranslationQuality(t *testing.T) {
 				t.Logf("L%d-%d %q", r.first, r.last, result.Translation[r.start:r.end])
 			}
 		})
+	}
+}
+
+// Keep the original suite and its request count stable. The checklist is local only.
+func TestTranslationScenes(t *testing.T) {
+	mode := os.Getenv("SNIPTICK_SCENES")
+	var conn aiConnection
+	switch mode {
+	case "":
+		t.Skip("set SNIPTICK_SCENES=local, ocr, text or image")
+	case "local":
+	case "ocr", "text", "image":
+		conn = evalConnection(t)
+	default:
+		t.Fatal("unknown scene mode")
+	}
+	for _, c := range []struct{ name, source, review string }{
+		{"godoc", "func Cut(s, sep string) (before, after string, found bool)\nCut slices s around the first instance of sep, returning the text\nbefore and after sep. The found result reports whether sep appears in s.\nIf sep does not appear in s, cut returns s, \"\", false.", "首个 sep，保留签名和未命中时三个返回值"},
+		{"error", "fatal: cannot change to '/nonexistent/s95': No such file or directory", "目录不存在，路径逐字保留"},
+		{"game", "Frost Ward\nAbsorbs 1,200 damage for 8 sec.\nDoes not stack with Ice Shield.\nCooldown: 45 sec", "吸收量、持续和冷却分开，不可与冰盾叠加"},
+		{"ja", "同期を停止しますか？\nこの端末の写真は削除されません。\nキャンセル\n同期を停止", "停止同步不删除本机照片，两个按钮分开"},
+		{"ko", "무료 체험은 7일 후 종료됩니다.\n자동 결제를 해제하면 요금이 청구되지 않습니다.", "七天后结束，关闭自动扣款则不收费"},
+		{"mixed", "部署失败：API token expired.\nUpdate config.json, then retry.\n请勿执行 git reset --hard", "先更新再重试，保留文件名、命令空格和禁止语气"},
+		{"tall", "Offline guide\n\n01 Before leaving\nDownload the map.\nSave your ticket.\nDo not sign out.\n\n02 At the station\nUse gate 12.\nShow the saved ticket.\nKeep the receipt.\n\n03 On the train\nSwitch to offline mode.\nOpen the map.\nCheck stop 6.\n\n04 After arrival\nReconnect to Wi-Fi.\nSync your notes.\nDo not delete the map\nuntil sync completes.\n\n05 Need help?\nDesk B opens at 09:30.\nClosed on Sundays.", "五段顺序、12号门、第6站、同步后才可删除、末段营业限制"},
+		{"columns", "Free plan\n2 devices\nNo cloud backup\fPro plan\n8 devices\nDaily cloud backup", "左栏免费2台无备份，右栏专业8台每日备份，检查串行"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			source := strings.ReplaceAll(c.source, "\f", "\n\n")
+			req := aiTranslationRequest{Target: translationTargetAuto, AppLocale: "zh-CN", SourceText: source}
+			var data []byte
+			read := localOCR.request
+			if mode != "text" {
+				args := append([]string{"testdata/translation/render.swift"}, strings.Split(c.source, "\f")...)
+				cmd := exec.Command("swift", args...)
+				cmd.Stderr = os.Stderr
+				var err error
+				data, err = cmd.Output()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := png.DecodeConfig(bytes.NewReader(data)); err != nil {
+					t.Fatal(err)
+				}
+				req.SourceText = ""
+				if mode == "image" {
+					// Simulate an OCR miss without changing the image.
+					read = func(context.Context, byte, []byte) ocrResult { return ocrResult{} }
+				}
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), aiTranslationTimeout)
+			defer cancel()
+			if err := req.resolveTranslationSource(ctx, data, read); err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("fixture=%q input=%q language=%s", source, req.SourceText, req.SourceLanguage)
+			if mode == "local" || mode == "ocr" {
+				if req.SourceText == "" {
+					t.Fatal("no OCR text, use image mode explicitly")
+				}
+				if mode == "local" {
+					return
+				}
+			}
+			var result aiTranslation
+			if mode == "image" {
+				if req.SourceText != "" {
+					t.Fatal("expected empty OCR")
+				}
+				backend := aiCodexBackend{email: conn.Account}
+				var err error
+				result, _, err = backend.translate(ctx, aiModel{ID: conn.Model, Effort: conn.Effort}, prepareTranslationImage(data), req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Logf("vision source=%q", result.SourceText)
+				if !result.HasText || result.Translation == "" {
+					t.Fatal("missing image translation")
+				}
+			} else {
+				result = evalCodexTurn(t, conn, req)
+			}
+			t.Logf("target=%s translation=%q review=%s", result.TargetLanguage, result.Translation, c.review)
+			for _, r := range result.ranges {
+				t.Logf("L%d-%d %q", r.first, r.last, result.Translation[r.start:r.end])
+			}
+		})
+	}
+}
+
+// Exercise the app's own routing with a label below the OCR text threshold.
+func TestTranslationShortFallback(t *testing.T) {
+	if os.Getenv("SNIPTICK_SCENES") != "fallback" {
+		t.Skip("set SNIPTICK_SCENES=fallback to send one synthetic image")
+	}
+	app, _ := evalApp(t)
+	translate, _, ok := app.currentAITranslator(nil)
+	if !ok {
+		t.Fatal("translator unavailable")
+	}
+	usedText := false
+	req := aiTranslationRequest{Target: translationTargetAuto, AppLocale: "zh-CN",
+		SourceReady: func(string, string) { usedText = true }}
+	result, err := translate(context.Background(), evalScreenshot(t, "Retry"), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if usedText || !result.HasText || result.Translation == "" {
+		t.Fatalf("expected image fallback, text route=%t result=%+v", usedText, result)
+	}
+	t.Logf("vision source=%q translation=%q", result.SourceText, result.Translation)
+}
+
+// Compare the actual bilingual worker with translation-only refinement.
+// This check never opens a model connection.
+func TestMixedScreenshotOCR(t *testing.T) {
+	if os.Getenv("SNIPTICK_SCENES") != "local" {
+		t.Skip("set SNIPTICK_SCENES=local")
+	}
+	for _, source := range []string{
+		"部署失败：API token expired.\nUpdate config.json, then retry.\n请勿执行 git reset --hard",
+		"文件 config.json\n访问 https://example.com/docs\n请运行 git status --short",
+	} {
+		cmd := exec.Command("swift", "testdata/translation/render.swift", source)
+		cmd.Stderr = os.Stderr
+		data, err := cmd.Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), aiTranslationTimeout)
+		before := localOCR.request(ctx, ocrText, data)
+		after := localOCR.request(ctx, ocrTranslation, data)
+		cancel()
+		t.Logf("ordinary=%q translation=%q", before.Text, after.Text)
+		if !before.OK || !after.OK || after.Text != source {
+			t.Errorf("expected %q", source)
+		}
 	}
 }

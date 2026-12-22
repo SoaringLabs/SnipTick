@@ -70,6 +70,8 @@ int SNPShowRecentLightbox(uintptr_t ownerWindow, const void *bytes, size_t size,
 void SNPUpdateRecentLightboxState(const SNPRecentLightboxState *state);
 void SNPHideRecentLightbox(void);
 SNPClipboardResult SNPWriteClipboard(const void *bytes, int size);
+enum { SNPTextBilingual, SNPTextLatin, SNPTextAutomatic, SNPTextEnglish };
+char *SNPCopyTranslationOCR(const void *bytes, size_t size, int mode, float *confidence, char **segments);
 char *SNPCopyRecognizedScreenshotText(const void *bytes, size_t size);
 char *SNPCopyRecognizedRecentScreenshotText(const char *path);
 void *SNPCopyLocalRedactionRectsFromPNG(const void *bytes, size_t len, size_t *outCount, bool *outFailed);

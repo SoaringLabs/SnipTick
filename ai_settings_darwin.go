@@ -742,7 +742,7 @@ func (req *aiTranslationRequest) resolveTranslationSource(ctx context.Context, p
 		return err
 	}
 	if req.SourceText == "" && req.SourceLanguage == "" {
-		ocr := read(ctx, ocrText, png)
+		ocr := read(ctx, ocrTranslation, png)
 		if err := ctx.Err(); err != nil {
 			return err
 		}

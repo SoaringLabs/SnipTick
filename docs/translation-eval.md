@@ -27,6 +27,32 @@ Literal and alignment warnings are review cues. PASS only means the request
 and replay succeeded. It does not certify semantic accuracy. These samples
 cover English to Simplified Chinese, not mixed languages or image fallback.
 
+## Multilingual and layout review
+
+The [scene report](translation-quality.md) covers eight more fixtures and a
+short-label routing check. Run from the repository root on macOS with Swift
+and AppKit. The renderer uses system font fallback and draws independent
+columns. It does not read the screen or screenshot history.
+
+```sh
+# Offline, render all eight PNGs and inspect the local OCR transcripts.
+SNIPTICK_SCENES=local go test -count=1 -v -run '^TestTranslationScenes$' .
+# Live, send OCR text only. Empty OCR fails without sending an image.
+SNIPTICK_SCENES=ocr go test -count=1 -v -run '^TestTranslationScenes$' .
+# Compare exact text and a forced OCR miss on the same Korean example.
+SNIPTICK_SCENES=text go test -count=1 -v -run '^TestTranslationScenes$/^ko$' .
+SNIPTICK_SCENES=image go test -count=1 -v -run '^TestTranslationScenes$/^ko$' .
+# Live, let the app route a short label through actual OCR and image fallback.
+SNIPTICK_SCENES=fallback go test -count=1 -v -run '^TestTranslationShortFallback$' .
+```
+
+Each live case uses the verified Dev Codex account and consumes quota.
+Only image and fallback modes send generated pictures. Keep the test name
+filter. Image mode deliberately substitutes empty OCR and calls the vision
+backend directly. Only the short-label test exercises automatic routing.
+Compare the input, reported target, actual output and nonblank line ranges.
+A successful request can still lose the entire meaning.
+
 ## Latency diagnostics
 
 From the repository root, run the synthetic OCR fixtures offline:
