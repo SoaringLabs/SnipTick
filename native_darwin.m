@@ -4185,7 +4185,7 @@ static void EncodeCapture(CGImageRef image,
     });
 }
 
-static void TranslateSelectionImage(CGImageRef image, CGDirectDisplayID displayID, CGRect anchorRect,
+static void TranslateSelectionImage(NSTimeInterval started, CGImageRef image, CGDirectDisplayID displayID, CGRect anchorRect,
                                     NSArray<SNPMarkupOutline *> *outlines, NSArray<SNPRedactionMark *> *redactions,
                                     NSArray<SNPMarkupTextAnnotation *> *textAnnotations, CGFloat imageShortSide) {
     CGImageRef sourceImage = image;
@@ -4210,7 +4210,7 @@ static void TranslateSelectionImage(CGImageRef image, CGDirectDisplayID displayI
             capturing = NO;
             SNPSelectionCompletedForTranslation(pngBytes, (int)pngLen, displayID,
                                                 anchorRect.origin.x, anchorRect.origin.y,
-                                                anchorRect.size.width, anchorRect.size.height);
+                                                anchorRect.size.width, anchorRect.size.height, NSProcessInfo.processInfo.systemUptime - started);
             free(pngBytes);
         });
     });
@@ -4304,7 +4304,7 @@ static SNPMarkupCapture *BeginMarkupCapture(NSScreen *screen, CGRect selectionFr
                              CGRectGetWidth(displayRegion),
                              CGRectGetHeight(displayRegion))
                 : selectionFrame;
-            TranslateSelectionImage(image, capture.displayID, anchorRect, outlines, redactions, textAnnotations, imageShortSide);
+            TranslateSelectionImage(NSProcessInfo.processInfo.systemUptime, image, capture.displayID, anchorRect, outlines, redactions, textAnnotations, imageShortSide);
         } else if ((action == SNPMarkupActionCopyImage || action == SNPMarkupActionPinImage) && image) {
             if (action == SNPMarkupActionPinImage) SNPRequestPin();
             EncodeCapture(image, outlines, redactions, textAnnotations, imageShortSide, capture.displayID);
@@ -4857,6 +4857,7 @@ static void FinishRegionSelection(NSScreen *screen, CGRect region, BOOL canMove)
     CGRect screenFrame = CGRectOffset(region, CGRectGetMinX(displayFrame), 0);
     screenFrame.origin.y = CGRectGetMaxY(displayFrame) - CGRectGetMaxY(region);
     if (translateOnRelease) {
+        NSTimeInterval started = NSProcessInfo.processInfo.systemUptime;
         CGImageRef selection = SNPCopyDetachedRegionImage(source, pixels);
         if (!selection) {
             CancelSelection();
@@ -4864,7 +4865,7 @@ static void FinishRegionSelection(NSScreen *screen, CGRect region, BOOL canMove)
         }
         capturing = YES;
         FinishSelection();
-        TranslateSelectionImage(selection, DisplayID(screen).unsignedIntValue, screenFrame, @[], @[], @[], 0);
+        TranslateSelectionImage(started, selection, DisplayID(screen).unsignedIntValue, screenFrame, @[], @[], @[], 0);
         CGImageRelease(selection);
         return;
     }

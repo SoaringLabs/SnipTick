@@ -19,7 +19,6 @@ import (
 	"image/draw"
 	"image/jpeg"
 	"image/png"
-	"log"
 	"math"
 	"slices"
 	"time"
@@ -50,6 +49,7 @@ const (
 )
 
 type translationController struct {
+	timing           *translationTiming
 	stream           *translationStream
 	owner            *snipTick
 	window           *mygo.Window
@@ -103,6 +103,7 @@ func detectTranslationLanguage(text string) string {
 func (t *translationController) cancelTranslationJob() {
 	// Invalidate callbacks already queued on the main thread, even on close.
 	t.requestID++
+	t.timing = nil
 	t.stream = nil
 	if t.cancel != nil {
 		t.cancel()
@@ -251,6 +252,22 @@ func translationContentFrame(window translationRect) translationRect {
 	return translationRect{window.X + previewPadX, window.Y + previewPadBottom, window.W - 2*previewPadX, window.H - translationShadowHeight}
 }
 
+// Start after desktop capture has been dispatched. A canceled selection
+// leaves at most one hidden, empty card and no active Codex preparation.
+func (a *snipTick) prepareTranslationShortcut() {
+	a.cancelRedactionAIPreparation()
+	if conn, ok := a.readyAIConnection(); ok && conn.Protocol == aiCodex {
+		a.redactionCodex = (aiCodexBackend{email: conn.Account}).prepareShortcut()
+	}
+	go localOCR.warm()
+	card := a.transientTranslation()
+	go mygo.RunOnMain(func() {
+		if !a.quitting && a.capturing && a.translation == card && card.window == nil {
+			card.ensureTranslationWindow()
+		}
+	})
+}
+
 func (t *translationController) ensureTranslationWindow() {
 	if t.window != nil {
 		return
@@ -270,6 +287,8 @@ func (t *translationController) ensureTranslationWindow() {
 		Content:        ui.View(t.translationCardView),
 	})
 	C.SNPConfigureTranslationWindow(t.handle(), previewPadX, previewPadTop, previewPadBottom)
+	// New windows always start pinned. Only unpinning needs outside-click monitors.
+	C.SNPDetachTranslationWindow(t.handle())
 	t.window.OnBlur(func() {
 		t.dismissUnpinnedTranslationCard()
 	})
@@ -314,14 +333,16 @@ func (t *translationController) prepareTranslationCard(png []byte, displayID uin
 	t.openedAt = time.Now()
 }
 
-func (a *snipTick) presentTranslationCard(png []byte, displayID uint, anchor translationRect) {
+func (a *snipTick) presentTranslationCard(started time.Time, png []byte, displayID uint, anchor translationRect) {
 	if a.quitting || len(png) == 0 {
 		return
 	}
 	t := a.transientTranslation()
-	t.ensureTranslationWindow()
-
 	t.prepareTranslationCard(png, displayID, anchor)
+	// OCR and connection setup can run while AppKit creates and places the
+	// card. All result callbacks are serialized on this same main thread.
+	t.startTranslationRequestAt(started)
+	t.ensureTranslationWindow()
 	initialH := translationInitialCardHeight
 	t.appliedCardH = initialH
 	t.appliedWinH = initialH
@@ -336,7 +357,6 @@ func (a *snipTick) presentTranslationCard(png []byte, displayID uint, anchor tra
 	placed := translationWindowFrame(offsetTranslationCard(card, visible, pinned))
 	C.SNPSetWindowScreenFrame(t.handle(), C.double(placed.X), C.double(placed.Y), C.double(placed.W), C.double(placed.H))
 
-	t.startTranslationRequest()
 	t.window.Invalidate()
 	t.window.Show()
 	t.window.Focus()
@@ -400,8 +420,9 @@ func (a *snipTick) translateScreenshotItem(item *previewItem) {
 	if item == nil || len(item.png) == 0 || !a.previews.canUseScreenshot(a, item) {
 		return
 	}
+	started := time.Now()
 	display, anchor := a.screenshotItemScreenAnchor(item)
-	a.presentTranslationCard(item.png, display, anchor)
+	a.presentTranslationCard(started, item.png, display, anchor)
 }
 
 // translateRecentCapture provides a stable entry point for regression testing
@@ -412,6 +433,7 @@ func (a *snipTick) translateRecentCapture(item *recentCaptureItem) {
 	if a.quitting || a.capturing || item == nil || item.deleting {
 		return
 	}
+	started := time.Now()
 	itemID := item.record.ID
 	a.loadRecentPNGBytes(item, func(data []byte, err error) {
 		if a.quitting || a.capturing || item.deleting || a.recent.indexByID(itemID) < 0 {
@@ -429,7 +451,7 @@ func (a *snipTick) translateRecentCapture(item *recentCaptureItem) {
 			displayID = uint(C.SNPWindowDisplayID(handle))
 			anchor = windowScreenFrame(handle)
 		}
-		a.presentTranslationCard(data, displayID, anchor)
+		a.presentTranslationCard(started, data, displayID, anchor)
 	})
 }
 
@@ -471,6 +493,9 @@ func (t *translationController) translationRequest(locale string) aiTranslationR
 				if t.owner.quitting || t.requestID != reqID {
 					return
 				}
+				if t.timing != nil {
+					t.timing.source = time.Now()
+				}
 				t.result.SourceText = text
 				t.result.SourceLanguage = language
 				if t.window != nil {
@@ -481,7 +506,9 @@ func (t *translationController) translationRequest(locale string) aiTranslationR
 	}
 }
 
-func (t *translationController) startTranslationRequest() {
+func (t *translationController) startTranslationRequest() { t.startTranslationRequestAt(time.Now()) }
+
+func (t *translationController) startTranslationRequestAt(started time.Time) {
 	t.cancelTranslationJob()
 	t.clearTranslationOutput()
 	t.showOriginal = false
@@ -492,8 +519,13 @@ func (t *translationController) startTranslationRequest() {
 		return
 	}
 
-	translator, badge, ok := t.owner.currentAITranslator()
+	if translationMetricsEnabled() {
+		conn, _ := t.owner.readyAIConnection()
+		t.timing = &translationTiming{start: started, protocol: conn.Protocol}
+	}
+	translator, badge, ok := t.owner.currentAITranslator(t.timing)
 	if !ok {
+		t.timing = nil
 		t.loading = false
 		t.modelBadge = ""
 		if conn, exists := t.owner.aiConnection(t.owner.prefs.ActiveAIConnection); exists {
@@ -513,8 +545,6 @@ func (t *translationController) startTranslationRequest() {
 	t.errKind = translationErrNone
 	t.modelBadge = badge
 	pngData := t.png // Immutable snapshot retained by the worker until it returns.
-	requestBytes := len(pngData)
-	startedAt := time.Now()
 	req := t.translationRequest(mygo.App.Locale())
 	var decoder *alignmentDecoder
 	req.Progress = func(part string) {
@@ -556,13 +586,14 @@ func (t *translationController) startTranslationRequest() {
 		if done != nil {
 			close(done)
 		}
-		if translationMetricsEnabled() {
-			log.Printf("translation timing: source_bytes=%d elapsed=%s success=%t", requestBytes, time.Since(startedAt).Round(time.Millisecond), err == nil)
-		}
+		finished := time.Now()
 		mygo.RunOnMain(func() {
 			delete(t.owner.codexTranslations, done)
 			if t.owner.quitting || t.requestID != reqID {
 				return
+			}
+			if t.timing != nil {
+				t.timing.done = finished
 			}
 			t.cancel = nil
 			t.loading = false
@@ -920,6 +951,10 @@ func (t *translationController) translationCardView(c *ui.Context) {
 		card.Children(func() {
 			dropdownOpenNow = t.translationHeaderView(c, p, pp)
 			t.translationBodyView(c, p, pp)
+			if m := t.timing; m != nil && !m.reported && t.window != nil && t.window.IsVisible() {
+				visible := t.visibleTranslation()
+				m.frame(time.Now(), visible, !t.loading && visible == t.result.Translation, t.errKind == translationErrNone)
+			}
 			ui.Box(c).FillWidth().Height(1).Shrink(0).Background(pp.toolbarDivider)
 			t.translationFooterView(c, p, pp, canCopy)
 			if !dropdownOpenNow {

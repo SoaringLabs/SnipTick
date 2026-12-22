@@ -301,6 +301,9 @@ func (a *snipTick) beginCapture(fromShortcut bool, mode C.SNPSelectionMode) {
 		a.preview.Hide()
 	}
 	C.SNPBeginSelection(C.bool(fromShortcut), mode, C.uintptr_t(a.settings.NativeHandle()), C.char(a.prefs.ColorCopyKey[0]))
+	if mode == C.SNPSelectionModeTranslate && a.capturing {
+		a.prepareTranslationShortcut()
+	}
 }
 
 func sameChord(a, b shortcut) bool {
@@ -539,7 +542,8 @@ func SNPSelectionCompletedForText() {
 }
 
 //export SNPSelectionCompletedForTranslation
-func SNPSelectionCompletedForTranslation(png unsafe.Pointer, pngSize C.int, display C.uint, anchorX, anchorY, anchorW, anchorH C.double) {
+func SNPSelectionCompletedForTranslation(png unsafe.Pointer, pngSize C.int, display C.uint, anchorX, anchorY, anchorW, anchorH, elapsed C.double) {
+	started := time.Now().Add(-time.Duration(float64(elapsed) * float64(time.Second)))
 	app.finishCapture()
 	app.captureTranslation(false)
 	var pngBytes []byte
@@ -547,7 +551,7 @@ func SNPSelectionCompletedForTranslation(png unsafe.Pointer, pngSize C.int, disp
 		pngBytes = C.GoBytes(png, pngSize)
 	}
 	if len(pngBytes) > 0 {
-		app.presentTranslationCard(pngBytes, uint(display), translationRect{
+		app.presentTranslationCard(started, pngBytes, uint(display), translationRect{
 			X: float64(anchorX),
 			Y: float64(anchorY),
 			W: float64(anchorW),
