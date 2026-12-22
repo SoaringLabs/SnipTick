@@ -13,6 +13,7 @@ typedef enum {
     SNPSelectionModeRegion,
     SNPSelectionModeWindow,
     SNPSelectionModeAutomatic,
+    SNPSelectionModeTranslate,
 } SNPSelectionMode;
 
 typedef enum {
@@ -35,7 +36,7 @@ void SNPRequestCaptureAccess(void);
 void SNPOpenCaptureSettings(void);
 void SNPBeginSelection(bool fromShortcut, SNPSelectionMode mode, uintptr_t settingsHandle, char copyKey);
 int SNPRegisterShortcut(unsigned key, unsigned modifiers, bool doubleTap);
-void SNPRecordShortcut(uintptr_t window, bool colorOnly, bool chordsOnly);
+void SNPRecordShortcut(uintptr_t window, bool colorOnly, bool chordsOnly, bool translation);
 void SNPStopRecording(void);
 int SNPPreviewHeightLimit(unsigned displayID, int maximum);
 void SNPPlacePreview(uintptr_t window, unsigned displayID, int width, int height, SNPPreviewPosition position);
@@ -181,6 +182,7 @@ void SNPTestPreviewFrame(double areaX, double areaY, double areaW, double areaH,
                          double *outX, double *outY, double *outW, double *outH);
 #endif
 
+int SNPSetTranslationShortcut(unsigned key, unsigned modifiers);
 int SNPSetPinShortcut(unsigned key, unsigned modifiers);
 bool SNPHasHiddenPins(void);
 void SNPInterruptPinGestures(void);

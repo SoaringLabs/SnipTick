@@ -3,6 +3,8 @@
 package main
 
 import (
+	"github.com/egoist/mygo/ui"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -105,5 +107,39 @@ func TestBackgroundModifierTapRejectsInputSinceFirstPress(t *testing.T) {
 	}
 	if !testInputAgeInterruptsModifierTap(startedAt, startedAt-time.Millisecond, time.Second) {
 		t.Error("a gesture with a non-monotonic timestamp should be rejected")
+	}
+}
+
+func TestTranslationShortcutPreferencesAndConflicts(t *testing.T) {
+	a := snipTick{prefs: defaultPreferences(), prefsPath: filepath.Join(t.TempDir(), "preferences.json")}
+	if a.prefs.TranslationShortcut.valid() {
+		t.Fatal("unexpected default binding")
+	}
+	previous := shortcut{Key: 17, Modifiers: modCommand | modShift, Label: "T"}
+	a.prefs.TranslationShortcut = previous
+	a.prefs.PinShortcut = shortcut{Key: 35, Modifiers: modCommand | modShift, Label: "P"}
+	a.translationShortcutRegistered = true
+	for _, candidate := range []shortcut{a.prefs.Shortcut, a.prefs.PinShortcut, {Modifiers: modOption, DoubleTap: true}} {
+		a.setTranslationShortcut(candidate)
+		if a.translationShortcutError == "" || !a.translationShortcutRegistered || a.prefs.TranslationShortcut != previous {
+			t.Fatal("conflict replaced existing shortcut")
+		}
+	}
+	view := ui.NewTester(a.translationSettingsView, 680, 960)
+	if !view.HasText(localized("Translation Shortcut")) || !view.HasText(a.translationShortcutError) {
+		t.Fatal("missing shortcut or inline error")
+	}
+	if a.installShortcut(previous) || a.installPinShortcut(previous) {
+		t.Fatal("another action accepted the translation shortcut")
+	}
+	a.setTranslationShortcut(previous)
+	saved, err := loadPreferences(a.prefsPath)
+	if err != nil || saved.TranslationShortcut != previous || a.translationShortcutError != "" {
+		t.Fatalf("failed to retain shortcut: %v", err)
+	}
+	a.setTranslationShortcut(shortcut{})
+	saved, err = loadPreferences(a.prefsPath)
+	if err != nil || saved.TranslationShortcut.valid() || a.translationShortcutRegistered || saved.Shortcut != a.prefs.Shortcut || saved.PinShortcut != a.prefs.PinShortcut {
+		t.Fatalf("reset affected other shortcuts: %v", err)
 	}
 }

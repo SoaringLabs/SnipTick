@@ -162,7 +162,7 @@ func (a *snipTick) shutdownPins() {
 func (a *snipTick) installPinShortcut(s shortcut) bool {
 	capture := a.prefs.Shortcut
 	conflict := s.valid() && !capture.DoubleTap && s.Key == capture.Key && s.Modifiers == capture.Modifiers
-	if s.DoubleTap || conflict || C.SNPSetPinShortcut(C.uint(s.Key), C.uint(s.Modifiers)) != 0 {
+	if s.DoubleTap || conflict || (a.translationShortcutRegistered && sameChord(s, a.prefs.TranslationShortcut)) || C.SNPSetPinShortcut(C.uint(s.Key), C.uint(s.Modifiers)) != 0 {
 		a.pins.shortcutError = localized("Choose another key combination for pins.")
 		a.invalidateSettingsIfReady()
 		return false
