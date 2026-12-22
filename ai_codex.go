@@ -297,6 +297,7 @@ type aiCodexPreparation struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
 	opened  <-chan aiCodexPreparedConnection
+	confirm chan aiModel // shortcut only, delivered once on the main thread
 }
 
 type aiCodexPreparedConnection struct {
@@ -308,10 +309,37 @@ type aiCodexPreparedConnection struct {
 // prepare overlaps the first account lookup with screenshot selection. The
 // opened process belongs to one capture and receives no image during preparation.
 func (b aiCodexBackend) prepare(model aiModel) *aiCodexPreparation {
+	return b.prepareCapture(model, nil)
+}
+
+// The translation shortcut can be canceled. Start only the local stdio
+// transport until a confirmed selection supplies the current model.
+func (b aiCodexBackend) prepareShortcut() *aiCodexPreparation {
+	return b.prepareCapture(aiModel{}, make(chan aiModel, 1))
+}
+
+func (b aiCodexBackend) prepareCapture(model aiModel, confirm chan aiModel) *aiCodexPreparation {
 	ctx, cancel := context.WithCancel(context.Background())
 	opened := make(chan aiCodexPreparedConnection)
 	go func() {
-		rpc, err := b.open(ctx)
+		rpc, err := newAICodexRPC(ctx)
+		if confirm != nil {
+			select {
+			case model = <-confirm:
+			case <-ctx.Done():
+				if rpc != nil {
+					rpc.close()
+				}
+				return
+			}
+		}
+		if err == nil {
+			err = b.checkAccount(rpc)
+			if err != nil {
+				rpc.close()
+				rpc = nil
+			}
+		}
 		threadID := ""
 		if err == nil {
 			threadID, err = rpc.startThread(model, aiTranslationBaseInstructions)
@@ -328,7 +356,7 @@ func (b aiCodexBackend) prepare(model aiModel) *aiCodexPreparation {
 			}
 		}
 	}()
-	return &aiCodexPreparation{backend: b, ctx: ctx, cancel: cancel, opened: opened}
+	return &aiCodexPreparation{backend: b, ctx: ctx, cancel: cancel, opened: opened, confirm: confirm}
 }
 
 func (p *aiCodexPreparation) detect(ctx context.Context, m aiModel, png []byte) (aiDetection, aiUsage, error) {

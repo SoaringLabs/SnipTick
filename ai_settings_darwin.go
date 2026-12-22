@@ -675,6 +675,9 @@ func (a *snipTick) takePreparedCodex(conn aiConnection) *aiCodexPreparation {
 	}
 	prepared := a.redactionCodex
 	a.redactionCodex = nil
+	if prepared.confirm != nil {
+		prepared.confirm <- aiModel{ID: conn.Model, Effort: conn.Effort}
+	}
 	return prepared
 }
 
@@ -757,21 +760,36 @@ func (req *aiTranslationRequest) resolveTranslationSource(ctx context.Context, p
 }
 
 // currentAITranslator snapshots the active verified AI connection on the main thread.
-func (a *snipTick) currentAITranslator() (func(context.Context, []byte, aiTranslationRequest) (aiTranslation, error), string, bool) {
+func (a *snipTick) currentAITranslator(timing *translationTiming) (func(context.Context, []byte, aiTranslationRequest) (aiTranslation, error), string, bool) {
 	conn, ok := a.readyAIConnection()
 	if !ok {
 		return nil, "", false
 	}
-	prepared := a.takePreparedCodex(conn)
+	selection := a.takePreparedCodex(conn)
 	model := aiModel{ID: conn.Model, Effort: conn.Effort}
 	badge := aiConnectionModelBadge(conn)
 	return func(ctx context.Context, png []byte, req aiTranslationRequest) (aiTranslation, error) {
 		ctx, cancel := context.WithTimeout(ctx, aiTranslationTimeout)
 		defer cancel()
+		prepared := selection
+		// Preview and recent captures have no selection phase. Overlap
+		// their one-shot Codex handshake with OCR, without sending input.
+		if prepared == nil && conn.Protocol == aiCodex && req.SourceText == "" && req.SourceLanguage == "" {
+			prepared = (aiCodexBackend{email: conn.Account}).prepare(model)
+		}
 		if prepared != nil {
 			defer prepared.cancel()
 		}
-		if err := req.resolveTranslationSource(ctx, png, localOCR.request); err != nil {
+		read := localOCR.request
+		if timing != nil {
+			read = func(ctx context.Context, kind byte, data []byte) ocrResult {
+				start := time.Now()
+				result := localOCR.request(ctx, kind, data)
+				timing.ocr = time.Since(start)
+				return result
+			}
+		}
+		if err := req.resolveTranslationSource(ctx, png, read); err != nil {
 			return aiTranslation{}, err
 		}
 		if prepared != nil {
