@@ -67,8 +67,8 @@ static const CGFloat SNPMarkupToolbarDividerSpacing = 5.0;
 static const CGFloat SNPMarkupButtonSize = 30.0;
 static const CGFloat SNPMarkupToolbarStandardWidth =
     2.0 * SNPMarkupToolbarEdgeInsetX +
-    11.0 * SNPMarkupButtonSize +
-    8.0 * SNPMarkupToolbarButtonSpacing +
+    13.0 * SNPMarkupButtonSize +
+    10.0 * SNPMarkupToolbarButtonSpacing +
     2.0 * (2.0 * SNPMarkupToolbarDividerSpacing + 1.0);
 static const CGFloat SNPMarkupSwatchSize = 24.0;
 static const CGFloat SNPMarkupButtonCornerRadius = 6.0;
@@ -577,12 +577,99 @@ static CGFloat SNPMarkupStrokeWidthForRect(CGFloat strokeWidthPoints, CGRect mar
 
 @end
 
+static CGPoint SNPPathPoint(NSValue *value, CGRect rect) {
+    CGPoint p = value.pointValue;
+    return CGPointMake(rect.origin.x + p.x * rect.size.width, rect.origin.y + p.y * rect.size.height);
+}
+
+static CGFloat SNPPointDistance(CGPoint a, CGPoint b) {
+    return hypot(a.x - b.x, a.y - b.y);
+}
+
+@implementation SNPMarkupPath
+
+- (instancetype)initWithPoints:(NSArray<NSValue *> *)points width:(CGFloat)width rgb:(uint32_t)rgb shape:(SNPMarkupShape)shape {
+    self = [super initWithBounds:CGRectZero strokeWidth:width rgb:rgb shape:shape];
+    if (self) _points = [points copy];
+    return self;
+}
+
+- (void)drawInContext:(CGContextRef)c imageRect:(CGRect)rect scale:(CGFloat)scale {
+    if (_points.count < 2) return;
+    CGPoint a = SNPPathPoint(_points.firstObject, rect), b = SNPPathPoint(_points.lastObject, rect);
+    CGFloat w = self.strokeWidth * scale;
+    NSColor *ink = [NSColor colorWithSRGBRed:((self.rgb >> 16) & 255)/255.0
+                                      green:((self.rgb >> 8) & 255)/255.0
+                                       blue:(self.rgb & 255)/255.0 alpha:1];
+    CGContextSaveGState(c);
+    CGContextSetFillColorWithColor(c, ink.CGColor);
+    CGContextSetStrokeColorWithColor(c, ink.CGColor);
+    CGContextSetLineWidth(c, w);
+    CGContextSetLineCap(c, kCGLineCapRound);
+    CGContextSetLineJoin(c, kCGLineJoinRound);
+    if (self.shape == SNPMarkupShapePen || self.shape == SNPMarkupShapeLine) {
+        CGContextMoveToPoint(c, a.x, a.y);
+        for (NSUInteger i = 1; i + 1 < _points.count; i++) {
+            CGPoint p = SNPPathPoint(_points[i], rect), q = SNPPathPoint(_points[i+1], rect);
+            CGContextAddQuadCurveToPoint(c, p.x, p.y, (p.x+q.x)/2, (p.y+q.y)/2);
+        }
+        CGContextAddLineToPoint(c, b.x, b.y);
+        CGContextStrokePath(c);
+    } else {
+        // Work along the local x axis. Shrink both heads together on short arrows.
+        BOOL two = self.shape == SNPMarkupShapeDoubleArrow;
+        CGFloat length = SNPPointDistance(a, b);
+        CGFloat head = MIN(10*scale + 4*w, length * (two ? 0.4 : 0.68));
+        CGFloat wing = head * 0.46, neck = MIN(w, wing * 0.45);
+        CGFloat tail = neck * 0.23;
+        CGContextTranslateCTM(c, a.x, a.y);
+        CGContextRotateCTM(c, atan2(b.y-a.y, b.x-a.x));
+        CGContextMoveToPoint(c, 0, 0);
+        if (two) {
+            CGContextAddLineToPoint(c, head, -wing);
+            CGContextAddLineToPoint(c, head*0.76, -neck);
+            CGContextAddQuadCurveToPoint(c, length/2, -tail, length-head*0.76, -neck);
+        } else {
+            CGContextAddLineToPoint(c, 0, -tail);
+            CGContextAddLineToPoint(c, length-head*0.76, -neck);
+        }
+        CGContextAddLineToPoint(c, length-head, -wing);
+        CGContextAddLineToPoint(c, length, 0);
+        CGContextAddLineToPoint(c, length-head, wing);
+        CGContextAddLineToPoint(c, length-head*0.76, neck);
+        if (two) {
+            CGContextAddQuadCurveToPoint(c, length/2, tail, head*0.76, neck);
+            CGContextAddLineToPoint(c, head, wing);
+        } else {
+            CGContextAddLineToPoint(c, 0, tail);
+        }
+        CGContextClosePath(c);
+        CGContextFillPath(c);
+    }
+    CGContextRestoreGState(c);
+}
+@end
+
+static NSString *const SNPLineTypeKey = @"SnipTickLineType";
+static SNPMarkupShape SNPSavedLineType(void) {
+    NSInteger type = [NSUserDefaults.standardUserDefaults integerForKey:SNPLineTypeKey];
+    return type >= SNPMarkupShapeLine && type <= SNPMarkupShapeDoubleArrow ? type : SNPMarkupShapeArrow;
+}
+
+static NSString *SNPLineSymbol(SNPMarkupShape type) {
+    if (type == SNPMarkupShapeLine) return @"line.diagonal";
+    if (type == SNPMarkupShapeDoubleArrow) return @"arrow.up.right.and.arrow.down.left";
+    return @"arrow.up.right";
+}
+
 typedef NS_ENUM(NSInteger, SNPMarkupTool) {
     SNPMarkupToolNone = 0,
     SNPMarkupToolRectangle,
     SNPMarkupToolCircle,
     SNPMarkupToolRedact,
     SNPMarkupToolText,
+    SNPMarkupToolLine,
+    SNPMarkupToolPen,
 };
 
 typedef struct {
@@ -593,6 +680,8 @@ typedef struct {
 static NSString *SNPMarkupStyleKey(SNPMarkupTool tool) {
     switch (tool) {
         case SNPMarkupToolRectangle: return @"SnipTickRectangleMarkupStyle";
+        case SNPMarkupToolLine: return @"SnipTickLineMarkupStyle";
+        case SNPMarkupToolPen: return @"SnipTickPenMarkupStyle";
         case SNPMarkupToolCircle: return @"SnipTickCircleMarkupStyle";
         case SNPMarkupToolRedact: return nil;
         case SNPMarkupToolText: return nil;
@@ -603,6 +692,7 @@ static NSString *SNPMarkupStyleKey(SNPMarkupTool tool) {
 
 static SNPMarkupStyle SNPMarkupSavedStyle(SNPMarkupTool tool) {
     SNPMarkupStyle style = { SNPMarkupDefaultStrokeWidth, SNPMarkupDefaultColorRGB };
+    if (tool == SNPMarkupToolLine || tool == SNPMarkupToolPen) style.strokeWidth = 2;
     NSDictionary *saved = [NSUserDefaults.standardUserDefaults dictionaryForKey:SNPMarkupStyleKey(tool)];
     for (NSUInteger i = 0; i < SNPMarkupWidthPresetCount; i++) {
         if ([@(SNPMarkupWidthPresets[i]) isEqual:saved[@"strokeWidth"]]) {
@@ -2146,15 +2236,17 @@ static CGRect SNPToolbarInkBounds(NSBitmapImageRep *rep) {
 static CGFloat SNPToolbarSymbolHeight(NSString *symbolName) {
     if ([symbolName isEqualToString:@"checkerboard.rectangle"] || [symbolName isEqualToString:@"xmark"]) return 12;
     if ([symbolName isEqualToString:@"rectangle"] || [symbolName isEqualToString:@"checkmark"]) return 13;
+    if ([symbolName isEqualToString:@"arrow.up.right"]) return 13;
     if ([symbolName isEqualToString:@"circle"]) return 15;
     return 14;
 }
 
-static NSImage *SNPMarkupToolbarImage(NSString *symbolName) {
+static NSImage *SNPMarkupSymbolImage(NSString *symbolName, CGFloat height) {
     // The toolbar is built on the main thread from a fixed set of symbols.
     static NSMutableDictionary<NSString *, NSImage *> *cache;
     if (!cache) cache = [NSMutableDictionary dictionary];
-    NSImage *image = cache[symbolName];
+    NSString *key = [NSString stringWithFormat:@"%@-%g", symbolName, height];
+    NSImage *image = cache[key];
     if (image) return image;
 
     NSImage *original = SNPToolbarSourceImage(symbolName);
@@ -2164,7 +2256,6 @@ static NSImage *SNPMarkupToolbarImage(NSString *symbolName) {
     if (CGRectIsEmpty(ink)) return original;
     CGImageRef cropped = CGImageCreateWithImageInRect(rep.CGImage, ink);
     if (!cropped) return original;
-    CGFloat height = SNPToolbarSymbolHeight(symbolName);
     NSSize size = NSMakeSize(height * ink.size.width / ink.size.height, height);
     NSImage *glyph = [[NSImage alloc] initWithCGImage:cropped size:size];
     CGImageRelease(cropped);
@@ -2177,8 +2268,12 @@ static NSImage *SNPMarkupToolbarImage(NSString *symbolName) {
         return YES;
     }];
     image.template = YES;
-    cache[symbolName] = image;
+    cache[key] = image;
     return image;
+}
+
+static NSImage *SNPMarkupToolbarImage(NSString *symbolName) {
+    return SNPMarkupSymbolImage(symbolName, SNPToolbarSymbolHeight(symbolName));
 }
 
 static SNPMarkupIconButton *SNPToolbarButton(NSString *symbolName, NSButtonType buttonType, SNPMarkupButtonRole role) {
@@ -2223,6 +2318,8 @@ static NSStackView *SNPInstallToolbar(NSView *surface, NSArray<NSView *> *views,
 - (instancetype)initWithFrame:(NSRect)frame showsScrollButton:(BOOL)showsScrollButton;
 @property (nonatomic, readonly) SNPMarkupIconButton *rectangleButton;
 @property (nonatomic, readonly) SNPMarkupIconButton *circleButton;
+@property (nonatomic, readonly) SNPMarkupIconButton *lineButton;
+@property (nonatomic, readonly) SNPMarkupIconButton *penButton;
 @property (nonatomic, readonly) SNPMarkupIconButton *redactButton;
 @property (nonatomic, readonly) SNPMarkupIconButton *textButton;
 @property (nonatomic, readonly) SNPMarkupIconButton *undoButton;
@@ -2260,6 +2357,12 @@ static NSStackView *SNPInstallToolbar(NSView *surface, NSArray<NSView *> *views,
     _circleButton = [self makeButtonWithSymbol:@"circle" type:NSButtonTypePushOnPushOff role:SNPMarkupButtonRoleToggleAccent];
     _circleButton.accessibilityLabel = SNPMarkupLocalized(@"Circle");
 
+    _lineButton = [self makeButtonWithSymbol:SNPLineSymbol(SNPMarkupShapeArrow) type:NSButtonTypePushOnPushOff role:SNPMarkupButtonRoleToggleAccent];
+    _lineButton.accessibilityLabel = SNPMarkupLocalized(@"Line or Arrow");
+    _lineButton.hint = _lineButton.accessibilityLabel;
+    _penButton = [self makeButtonWithSymbol:@"scribble" type:NSButtonTypePushOnPushOff role:SNPMarkupButtonRoleToggleAccent];
+    _penButton.accessibilityLabel = SNPMarkupLocalized(@"Freehand Pen");
+    _penButton.hint = _penButton.accessibilityLabel;
     _redactButton = [self makeButtonWithSymbol:@"checkerboard.rectangle" type:NSButtonTypePushOnPushOff role:SNPMarkupButtonRoleToggleAccent];
     _redactButton.accessibilityLabel = SNPMarkupLocalized(@"Redact");
     _redactButton.wantsLayer = YES;
@@ -2304,7 +2407,7 @@ static NSStackView *SNPInstallToolbar(NSView *surface, NSArray<NSView *> *views,
     // Omit unsupported actions before computing the stack's divider spacing and fitting size.
     _scrollButton.hidden = !showsScrollButton;
     NSMutableArray<NSView *> *items = [@[
-        _rectangleButton, _circleButton, _redactButton, _textButton, _undoButton,
+        _rectangleButton, _circleButton, _lineButton, _penButton, _redactButton, _textButton, _undoButton,
         _separator, _pinButton, _recognizeTextButton, _translateButton,
     ] mutableCopy];
     if (showsScrollButton) [items addObject:_scrollButton];
@@ -2337,6 +2440,10 @@ static NSStackView *SNPInstallToolbar(NSView *surface, NSArray<NSView *> *views,
     _rectangleButton.accentSelected = rectangleActive;
     _rectangleButton.hint = SNPMarkupLocalized(rectangleActive ? @"Stop Drawing Rectangle" : @"Draw Rectangle");
 
+    _lineButton.accentSelected = activeTool == SNPMarkupToolLine;
+    _lineButton.state = _lineButton.accentSelected ? NSControlStateValueOn : NSControlStateValueOff;
+    _penButton.accentSelected = activeTool == SNPMarkupToolPen;
+    _penButton.state = _penButton.accentSelected ? NSControlStateValueOn : NSControlStateValueOff;
     BOOL circleActive = (activeTool == SNPMarkupToolCircle);
     _circleButton.state = circleActive ? NSControlStateValueOn : NSControlStateValueOff;
     _circleButton.accentSelected = circleActive;
@@ -2413,6 +2520,8 @@ static NSStackView *SNPInstallToolbar(NSView *surface, NSArray<NSView *> *views,
         [self refreshSurfaceAppearance];
         _separator.layer.backgroundColor = [self separatorColorForAppearance:appearance].CGColor;
         [_rectangleButton refreshAppearance];
+        [_lineButton refreshAppearance];
+        [_penButton refreshAppearance];
         [_circleButton refreshAppearance];
         [_redactButton refreshAppearance];
         [self refreshRedactionDotForAppearance:appearance];
@@ -2639,7 +2748,51 @@ static NSStackView *SNPInstallToolbar(NSView *surface, NSArray<NSView *> *views,
 #endif
 @end
 
-@interface SNPMarkupStyleStripView : SNPMarkupFloatingSurfaceView
+@interface SNPMarkupIconStripView : SNPMarkupFloatingSurfaceView
+@property (nonatomic, copy) void (^onHoverChange)(SNPMarkupIconButton *button, BOOL hovering);
+- (SNPMarkupIconButton *)makeStripIconButtonWithImage:(NSImage *)image
+                                           buttonType:(NSButtonType)buttonType
+                                                 role:(SNPMarkupButtonRole)role
+                                               action:(SEL)action;
+@end
+
+@implementation SNPMarkupIconStripView
+- (SNPMarkupIconButton *)makeStripIconButtonWithImage:(NSImage *)image
+                                           buttonType:(NSButtonType)buttonType
+                                                 role:(SNPMarkupButtonRole)role
+                                               action:(SEL)action {
+    SNPMarkupIconButton *button = [[SNPMarkupIconButton alloc] initWithFrame:NSZeroRect];
+    button.translatesAutoresizingMaskIntoConstraints = NO;
+    button.buttonSideLength = SNPMarkupSwatchSize;
+    [button setButtonType:buttonType];
+    button.buttonRole = role;
+    button.image = image;
+    button.target = self;
+    button.action = action;
+
+    [NSLayoutConstraint activateConstraints:@[
+        [button.widthAnchor constraintEqualToConstant:SNPMarkupSwatchSize],
+        [button.heightAnchor constraintEqualToConstant:SNPMarkupSwatchSize],
+    ]];
+
+    __weak typeof(self) weakSelf = self;
+    button.onRightClick = ^{
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (strongSelf && strongSelf.onRightClick) strongSelf.onRightClick();
+    };
+    button.onHoverChange = ^(SNPMarkupIconButton *hoveredButton, BOOL hovering) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (strongSelf && strongSelf.onHoverChange) strongSelf.onHoverChange(hoveredButton, hovering);
+    };
+    return button;
+}
+
+@end
+
+@interface SNPMarkupStyleStripView : SNPMarkupIconStripView
+@property (nonatomic, readonly) NSArray<SNPMarkupIconButton *> *lineButtons;
+@property (nonatomic) SNPMarkupShape selectedLineType;
+@property (nonatomic, copy) void (^onSelectLineType)(SNPMarkupShape type);
 @property (nonatomic, readonly) NSArray<SNPMarkupSwatchButton *> *widthButtons;
 @property (nonatomic, readonly) NSArray<SNPMarkupSwatchButton *> *colorButtons;
 @property (nonatomic) CGFloat selectedStrokeWidth;
@@ -2651,6 +2804,8 @@ static NSStackView *SNPInstallToolbar(NSView *surface, NSArray<NSView *> *views,
 @end
 
 @implementation SNPMarkupStyleStripView {
+    NSStackView *_lineGroup;
+    NSView *_lineSeparator;
     NSStackView *_stack;
     NSView *_separator;
     NSArray<SNPMarkupSwatchButton *> *_widthButtons;
@@ -2689,6 +2844,28 @@ static NSStackView *SNPInstallToolbar(NSView *surface, NSArray<NSView *> *views,
         [arranged addObject:button];
     }
     _widthButtons = [widths copy];
+    NSArray *labels = @[SNPMarkupLocalized(@"Straight Line"), SNPMarkupLocalized(@"Single Arrow"), SNPMarkupLocalized(@"Double Arrow")];
+    NSMutableArray *lines = [NSMutableArray array];
+    for (NSUInteger i = 0; i < labels.count; i++) {
+        SNPMarkupShape type = SNPMarkupShapeLine + i;
+        SNPMarkupIconButton *button = [self makeStripIconButtonWithImage:SNPMarkupSymbolImage(SNPLineSymbol(type), 13)
+                                                             buttonType:NSButtonTypePushOnPushOff
+                                                                   role:SNPMarkupButtonRoleToggleAccent
+                                                                 action:@selector(handleLineButton:)];
+        button.tag = type;
+        button.accessibilityLabel = labels[i];
+        button.hint = labels[i];
+        [lines addObject:button];
+    }
+    _lineButtons = [lines copy];
+    _selectedLineType = SNPSavedLineType();
+    _lineSeparator = [self makeSeparatorViewWithHeight:14.0];
+    _lineGroup = [NSStackView stackViewWithViews:_lineButtons];
+    [_lineGroup addArrangedSubview:_lineSeparator];
+    _lineGroup.orientation = NSUserInterfaceLayoutOrientationHorizontal;
+    _lineGroup.alignment = NSLayoutAttributeCenterY;
+    _lineGroup.spacing = 2;
+    [_lineGroup setCustomSpacing:5 afterView:_lineButtons.lastObject];
 
     _separator = [self makeSeparatorViewWithHeight:14.0];
     [arranged addObject:_separator];
@@ -2749,10 +2926,18 @@ static NSStackView *SNPInstallToolbar(NSView *surface, NSArray<NSView *> *views,
 }
 
 - (NSArray<NSView *> *)focusableControls {
-    return [_widthButtons arrayByAddingObjectsFromArray:_colorButtons];
+    NSArray *controls = [_widthButtons arrayByAddingObjectsFromArray:_colorButtons];
+    return _lineGroup.superview ? [_lineButtons arrayByAddingObjectsFromArray:controls] : controls;
 }
 
 - (void)updateForActiveTool:(SNPMarkupTool)activeTool {
+    if (activeTool == SNPMarkupToolLine && !_lineGroup.superview) {
+        [_stack insertArrangedSubview:_lineGroup atIndex:0];
+        [_stack setCustomSpacing:5 afterView:_lineGroup];
+    } else if (activeTool != SNPMarkupToolLine && _lineGroup.superview) {
+        [_stack removeArrangedSubview:_lineGroup];
+        [_lineGroup removeFromSuperview];
+    }
     if (activeTool == SNPMarkupToolCircle) {
         [self setAccessibilityLabel:SNPMarkupLocalized(@"Circle Style")];
     } else if (activeTool == SNPMarkupToolRectangle) {
@@ -2762,7 +2947,22 @@ static NSStackView *SNPInstallToolbar(NSView *surface, NSArray<NSView *> *views,
     }
 }
 
+- (void)setSelectedLineType:(SNPMarkupShape)type {
+    _selectedLineType = type;
+    [self syncSelectionStates];
+}
+
+- (void)handleLineButton:(SNPMarkupIconButton *)sender {
+    self.selectedLineType = sender.tag;
+    if (self.onSelectLineType) self.onSelectLineType(_selectedLineType);
+}
+
 - (void)syncSelectionStates {
+    for (SNPMarkupIconButton *button in _lineButtons) {
+        BOOL selected = button.tag == _selectedLineType;
+        button.state = selected ? NSControlStateValueOn : NSControlStateValueOff;
+        button.accentSelected = selected;
+    }
     for (SNPMarkupSwatchButton *button in _widthButtons) {
         button.swatchSelected = (fabs(button.strokeWidth - _selectedStrokeWidth) < 0.001);
     }
@@ -2804,6 +3004,8 @@ static NSStackView *SNPInstallToolbar(NSView *surface, NSArray<NSView *> *views,
     [appearance performAsCurrentDrawingAppearance:^{
         [self refreshSurfaceAppearance];
         _separator.layer.backgroundColor = [self separatorColorForAppearance:appearance].CGColor;
+        _lineSeparator.layer.backgroundColor = _separator.layer.backgroundColor;
+        for (SNPMarkupIconButton *button in _lineButtons) [button refreshAppearance];
         for (SNPMarkupSwatchButton *button in _widthButtons) {
             [button refreshAppearance];
         }
@@ -2927,12 +3129,11 @@ static NSImage *SNPMarkupClearAutoGlyphImage(void) {
     return image;
 }
 
-@interface SNPMarkupRedactionStripView : SNPMarkupFloatingSurfaceView
+@interface SNPMarkupRedactionStripView : SNPMarkupIconStripView
 @property (nonatomic) SNPRedactionStyle selectedStyle;
 @property (nonatomic, copy) void (^onSelectStyle)(SNPRedactionStyle style);
 @property (nonatomic, copy) void (^onToggleAuto)(void);
 @property (nonatomic, copy) void (^onRemoveSelected)(void);
-@property (nonatomic, copy) void (^onHoverChange)(SNPMarkupIconButton *button, BOOL hovering);
 - (void)updateWithAutoCount:(NSUInteger)autoCount
                 autoCleared:(BOOL)autoCleared
                 hasSelected:(BOOL)hasSelected;
@@ -3024,36 +3225,6 @@ static NSImage *SNPMarkupClearAutoGlyphImage(void) {
     [self syncStyleSelection];
     [self refreshAppearance];
     return self;
-}
-
-- (SNPMarkupIconButton *)makeStripIconButtonWithImage:(NSImage *)image
-                                           buttonType:(NSButtonType)buttonType
-                                                 role:(SNPMarkupButtonRole)role
-                                               action:(SEL)action {
-    SNPMarkupIconButton *button = [[SNPMarkupIconButton alloc] initWithFrame:NSZeroRect];
-    button.translatesAutoresizingMaskIntoConstraints = NO;
-    button.buttonSideLength = SNPMarkupSwatchSize;
-    [button setButtonType:buttonType];
-    button.buttonRole = role;
-    button.image = image;
-    button.target = self;
-    button.action = action;
-
-    [NSLayoutConstraint activateConstraints:@[
-        [button.widthAnchor constraintEqualToConstant:SNPMarkupSwatchSize],
-        [button.heightAnchor constraintEqualToConstant:SNPMarkupSwatchSize],
-    ]];
-
-    __weak typeof(self) weakSelf = self;
-    button.onRightClick = ^{
-        __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (strongSelf && strongSelf.onRightClick) strongSelf.onRightClick();
-    };
-    button.onHoverChange = ^(SNPMarkupIconButton *hoveredButton, BOOL hovering) {
-        __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (strongSelf && strongSelf.onHoverChange) strongSelf.onHoverChange(hoveredButton, hovering);
-    };
-    return button;
 }
 
 - (void)syncStyleSelection {
@@ -4491,7 +4662,13 @@ static NSCursor *SNPRegionDragCursor(SNPMarkupResizeEdges edges, BOOL dragging) 
 @implementation SNPMarkupUndoSnapshot
 @end
 
+typedef NS_ENUM(NSInteger, SNPLineDrag) {
+    SNPLineDragNew, SNPLineDragStart, SNPLineDragEnd, SNPLineDragBody
+};
+
 @interface SNPMarkupCanvasView : NSView
+@property (nonatomic) SNPMarkupShape lineType;
+- (BOOL)deleteLine;
 @property (nonatomic) CGRect imageRect;
 @property (nonatomic) SNPMarkupTool activeTool;
 @property (nonatomic) CGFloat strokeWidth;
@@ -4591,6 +4768,9 @@ static NSCursor *SNPRegionDragCursor(SNPMarkupResizeEdges edges, BOOL dragging) 
     BOOL _hasDraft;
     BOOL _draftConstrained;
     SNPMarkupShape _draftShape;
+    SNPMarkupPath *_selectedLine;
+    SNPLineDrag _lineDrag;
+    NSMutableArray<NSValue *> *_penPoints;
     CGPoint _dragAnchor;
     CGPoint _dragCurrent;
     NSMutableArray<SNPMarkupOutline *> *_outlines;
@@ -4641,6 +4821,7 @@ static NSCursor *SNPRegionDragCursor(SNPMarkupResizeEdges edges, BOOL dragging) 
     _textFontFamily = [savedFamily copy] ?: @"";
     _textFontSize = savedSize;
     _textColorRGB = savedRGB;
+    _lineType = SNPSavedLineType();
     _outlines = [NSMutableArray array];
     _redactions = [NSMutableArray array];
     _textItems = [NSMutableArray array];
@@ -4685,7 +4866,9 @@ static NSCursor *SNPRegionDragCursor(SNPMarkupResizeEdges edges, BOOL dragging) 
 }
 
 - (void)updateAccessibilityLabel {
-    if (_activeTool == SNPMarkupToolCircle) {
+    if (_activeTool == SNPMarkupToolLine || _activeTool == SNPMarkupToolPen) {
+        [self setAccessibilityLabel:SNPMarkupLocalized(_activeTool == SNPMarkupToolLine ? @"Line or Arrow" : @"Freehand Pen")];
+    } else if (_activeTool == SNPMarkupToolCircle) {
         [self setAccessibilityLabel:SNPMarkupLocalized(@"Draw Circle on Screenshot")];
     } else if (_activeTool == SNPMarkupToolRectangle) {
         [self setAccessibilityLabel:SNPMarkupLocalized(@"Draw Rectangle on Screenshot")];
@@ -4814,7 +4997,31 @@ static NSCursor *SNPRegionDragCursor(SNPMarkupResizeEdges edges, BOOL dragging) 
     }
 }
 
+- (void)setLineType:(SNPMarkupShape)type {
+    if (_lineType == type) return;
+    _lineType = type;
+    if (_activeTool == SNPMarkupToolLine) [self restyleLastMarkup];
+    self.needsDisplay = YES;
+}
+
+- (BOOL)deleteLine {
+    if (!_selectedLine || _dragging) return NO;
+    [self pushUndoSnapshotWithIsAutoBatch:NO autoBatchRects:nil];
+    [_outlines removeObjectIdenticalTo:_selectedLine];
+    _selectedLine = nil;
+    self.needsDisplay = YES;
+    [self.controller markupStateDidChange];
+    return YES;
+}
+
 - (void)restyleLastMarkup {
+    if (_selectedLine && !_dragging) {
+        [self pushUndoSnapshotWithIsAutoBatch:NO autoBatchRects:nil];
+        NSUInteger index = [_outlines indexOfObjectIdenticalTo:_selectedLine];
+        _selectedLine = [[SNPMarkupPath alloc] initWithPoints:_selectedLine.points width:_strokeWidth rgb:_strokeColorRGB shape:_lineType];
+        _outlines[index] = _selectedLine;
+        return;
+    }
     // Style controls can still adjust the outline just drawn with the active tool.
     if (!_stylesLastMarkup || _dragging) return;
     SNPMarkupOutline *last = _outlines.lastObject;
@@ -4856,6 +5063,8 @@ static NSCursor *SNPRegionDragCursor(SNPMarkupResizeEdges edges, BOOL dragging) 
         [self commitActiveTextEditing];
     }
     _activeTool = activeTool;
+    if (_selectedLine) self.needsDisplay = YES;
+    _selectedLine = nil;
     _stylesLastMarkup = NO;
     if (_dragging || _redactionDragMode != SNPRedactionDragNone || _textDragging) {
         [self cancelActiveDrag];
@@ -4887,6 +5096,7 @@ static NSCursor *SNPRegionDragCursor(SNPMarkupResizeEdges edges, BOOL dragging) 
         }
     }
     _dragging = NO;
+    _penPoints = nil;
     _hasDraft = NO;
     _draftConstrained = NO;
     _redactionDragMode = SNPRedactionDragNone;
@@ -4910,6 +5120,7 @@ static NSCursor *SNPRegionDragCursor(SNPMarkupResizeEdges edges, BOOL dragging) 
     if (_undoStack.count > 0) {
         SNPMarkupUndoSnapshot *snap = _undoStack.lastObject;
         [_undoStack removeLastObject];
+        _selectedLine = nil;
         [_outlines setArray:snap.outlines ?: @[]];
         [_redactions setArray:snap.redactions ?: @[]];
         [_textItems setArray:snap.textItems ?: @[]];
@@ -4935,6 +5146,7 @@ static NSCursor *SNPRegionDragCursor(SNPMarkupResizeEdges edges, BOOL dragging) 
         return;
     }
     if (_outlines.count > 0) {
+        _selectedLine = nil;
         [_outlines removeLastObject];
         _stylesLastMarkup = NO;
         self.needsDisplay = YES;
@@ -5748,6 +5960,83 @@ static NSCursor *SNPRegionDragCursor(SNPMarkupResizeEdges edges, BOOL dragging) 
     );
 }
 
+- (NSValue *)unitPoint:(CGPoint)p {
+    return [NSValue valueWithPoint:CGPointMake((p.x-_imageRect.origin.x)/_imageRect.size.width,
+                                              (p.y-_imageRect.origin.y)/_imageRect.size.height)];
+}
+
+- (void)beginPathAt:(CGPoint)p {
+    _lineDrag = SNPLineDragNew;
+    _selectedLine = nil;
+    _stylesLastMarkup = NO;
+    if (_activeTool == SNPMarkupToolPen) {
+        _penPoints = [NSMutableArray arrayWithObject:[self unitPoint:p]];
+        return;
+    }
+    for (SNPMarkupOutline *mark in _outlines.reverseObjectEnumerator) {
+        if (![mark isKindOfClass:SNPMarkupPath.class] || mark.shape == SNPMarkupShapePen) continue;
+        SNPMarkupPath *line = (SNPMarkupPath *)mark;
+        CGPoint a = SNPPathPoint(line.points.firstObject, _imageRect);
+        CGPoint b = SNPPathPoint(line.points.lastObject, _imageRect);
+        CGFloat da = SNPPointDistance(p,a), db = SNPPointDistance(p,b);
+        if (MIN(da, db) <= 9) {
+            _lineDrag = da < db ? SNPLineDragStart : SNPLineDragEnd;
+        } else {
+            CGFloat dx = b.x-a.x, dy = b.y-a.y;
+            CGFloat t = ((p.x-a.x)*dx + (p.y-a.y)*dy) / MAX(1, dx*dx+dy*dy);
+            if (t < 0 || t > 1 || SNPPointDistance(p, CGPointMake(a.x+t*dx, a.y+t*dy)) > 6) continue;
+            _lineDrag = SNPLineDragBody;
+        }
+        _selectedLine = line;
+        _lineType = line.shape;
+        _strokeWidth = line.strokeWidth;
+        _strokeColorRGB = line.rgb;
+        [self.controller markupStateDidChange];
+        break;
+    }
+    self.needsDisplay = YES;
+}
+
+- (SNPMarkupPath *)pathDraft {
+    if (!_dragging || CGRectIsEmpty(_imageRect)) return nil;
+    if (_activeTool == SNPMarkupToolPen) {
+        if (_penPoints.count < 2) return nil;
+        return [[SNPMarkupPath alloc] initWithPoints:_penPoints width:_strokeWidth rgb:_strokeColorRGB shape:SNPMarkupShapePen];
+    }
+    if (_activeTool != SNPMarkupToolLine || SNPPointDistance(_dragAnchor,_dragCurrent) < SNPMarkupMinDragPoints) return nil;
+    CGPoint a = _dragAnchor, b = _dragCurrent;
+    CGFloat dx = b.x-a.x, dy = b.y-a.y;
+    if (_selectedLine) {
+        a = SNPPathPoint(_selectedLine.points.firstObject, _imageRect);
+        b = SNPPathPoint(_selectedLine.points.lastObject, _imageRect);
+        if (_lineDrag == SNPLineDragBody) {
+            dx = MAX(CGRectGetMinX(_imageRect)-MIN(a.x,b.x), MIN(dx, CGRectGetMaxX(_imageRect)-MAX(a.x,b.x)));
+            dy = MAX(CGRectGetMinY(_imageRect)-MIN(a.y,b.y), MIN(dy, CGRectGetMaxY(_imageRect)-MAX(a.y,b.y)));
+            a.x += dx; a.y += dy;
+        } else if (_lineDrag == SNPLineDragStart) {
+            CGPoint tmp = a; a = b; b = tmp;
+        }
+        b = [self clampPointToImage:CGPointMake(b.x+dx, b.y+dy)];
+    }
+    if (_draftConstrained && _lineDrag != SNPLineDragBody) {
+        CGFloat angle = round(atan2(b.y-a.y,b.x-a.x)/M_PI_4)*M_PI_4;
+        CGFloat length = SNPPointDistance(a,b);
+        dx = cos(angle)*length; dy = sin(angle)*length;
+        CGPoint limit = [self clampPointToImage:CGPointMake(a.x+dx,a.y+dy)];
+        CGFloat ratio = MIN(fabs(dx)<0.001 ? 1 : (limit.x-a.x)/dx, fabs(dy)<0.001 ? 1 : (limit.y-a.y)/dy);
+        b = CGPointMake(a.x+dx*ratio,a.y+dy*ratio);
+    }
+    if (SNPPointDistance(a,b) < SNPMarkupMinDragPoints) return nil;
+    if (_lineDrag == SNPLineDragStart) { CGPoint tmp = a; a = b; b = tmp; }
+    return [[SNPMarkupPath alloc] initWithPoints:@[[self unitPoint:a], [self unitPoint:b]]
+                                         width:_strokeWidth rgb:_strokeColorRGB shape:_lineType];
+}
+
+- (void)samplePen {
+    if (SNPPointDistance(SNPPathPoint(_penPoints.lastObject,_imageRect),_dragCurrent) >= 0.75)
+        [_penPoints addObject:[self unitPoint:_dragCurrent]];
+}
+
 - (CGRect)currentDraftViewRect {
     return SNPMarkupComputeDraftViewRect(_dragAnchor, _dragCurrent, _imageRect, _draftShape, _draftConstrained);
 }
@@ -5805,6 +6094,14 @@ static NSCursor *SNPRegionDragCursor(SNPMarkupResizeEdges edges, BOOL dragging) 
 }
 
 - (NSArray<SNPMarkupOutline *> *)outlinesForConfirmation {
+    if (_activeTool == SNPMarkupToolLine || _activeTool == SNPMarkupToolPen) {
+        SNPMarkupPath *draft = [self pathDraft];
+        if (!draft) return [_outlines copy];
+        if (!_selectedLine) return [_outlines arrayByAddingObject:draft];
+        NSMutableArray *result = [_outlines mutableCopy];
+        result[[_outlines indexOfObjectIdenticalTo:_selectedLine]] = draft;
+        return result;
+    }
     SNPMarkupOutline *draft = (_dragging && _hasDraft && _activeTool != SNPMarkupToolRedact) ? [self draftOutline] : nil;
     return draft ? [_outlines arrayByAddingObject:draft] : [_outlines copy];
 }
@@ -5904,11 +6201,18 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
     CGContextClipToRect(context, _imageRect);
 
     // 1. Regular outlines first.
+    SNPMarkupPath *path = [self pathDraft];
     for (SNPMarkupOutline *outline in _outlines) {
+        if ([outline isKindOfClass:SNPMarkupPath.class]) {
+            SNPMarkupPath *item = (outline == _selectedLine && path) ? path : (SNPMarkupPath *)outline;
+            [item drawInContext:context imageRect:_imageRect scale:1];
+            continue;
+        }
         SNPMarkupDrawOutline(context, [self viewRectFromNormalized:outline.bounds],
                              outline.strokeWidth, outline.rgb, outline.shape);
     }
-    if (_dragging && _hasDraft && _activeTool != SNPMarkupToolRedact && _activeTool != SNPMarkupToolText) {
+    if (path && !_selectedLine) [path drawInContext:context imageRect:_imageRect scale:1];
+    if (_dragging && _hasDraft && (_activeTool == SNPMarkupToolRectangle || _activeTool == SNPMarkupToolCircle)) {
         SNPMarkupDrawOutline(context, [self currentDraftViewRect], _strokeWidth, _strokeColorRGB, _draftShape);
     }
 
@@ -5960,7 +6264,25 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
 
     CGContextRestoreGState(context);
 
-    // Thin indigo focus/selection outline for text (no resize handles).
+    // Endpoint handles are editor chrome only. Hit testing keeps both targets equally large.
+    if (_selectedLine) {
+        SNPMarkupPath *line = path ?: _selectedLine;
+        CGContextSaveGState(context);
+        for (NSUInteger i = 0; i < 2; i++) {
+            CGPoint p = SNPPathPoint(line.points[i], _imageRect);
+            BOOL tip = line.shape == SNPMarkupShapeDoubleArrow || (i == 1 && line.shape == SNPMarkupShapeArrow);
+            CGFloat radius = tip ? 3 : 4.1;
+            CGRect dot = CGRectMake(p.x-radius,p.y-radius,2*radius,2*radius);
+            CGContextSetRGBFillColor(context, 0.318, 0.271, 0.804, 0.16);
+            CGContextFillEllipseInRect(context, CGRectInset(dot, -radius*0.8, -radius*0.8));
+            CGContextSetGrayFillColor(context,1,1);
+            CGContextFillEllipseInRect(context,dot);
+            CGContextSetRGBStrokeColor(context,0.318,0.271,0.804,1);
+            CGContextSetLineWidth(context,tip ? 1.5 : 1.8);
+            CGContextStrokeEllipseInRect(context,dot);
+        }
+        CGContextRestoreGState(context);
+    }
     CGRect textOutlineTarget = CGRectZero;
     if (_editingTextID != 0 && _textEditor && !_textEditor.hidden) {
         textOutlineTarget = [self convertRect:[_textEditor focusOutlineRect] fromView:_textEditor];
@@ -6157,6 +6479,7 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
     _draftConstrained = (event.modifierFlags & NSEventModifierFlagShift) != 0;
     _dragAnchor = [self clampPointToImage:point];
     _dragCurrent = _dragAnchor;
+    if (_activeTool == SNPMarkupToolLine || _activeTool == SNPMarkupToolPen) [self beginPathAt:_dragAnchor];
     [self.controller syncSizeBadgeVisibility];
 }
 
@@ -6260,13 +6583,14 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
     CGPoint point = [self convertPoint:event.locationInWindow fromView:nil];
     _dragCurrent = [self clampPointToImage:point];
     _draftConstrained = (event.modifierFlags & NSEventModifierFlagShift) != 0;
+    if (_activeTool == SNPMarkupToolPen) [self samplePen];
     CGRect draft = [self currentDraftViewRect];
     _hasDraft = CGRectGetWidth(draft) > 0.0 || CGRectGetHeight(draft) > 0.0;
     self.needsDisplay = YES;
 }
 
 - (void)flagsChanged:(NSEvent *)event {
-    if (_dragging && _draftShape == SNPMarkupShapeEllipse) {
+    if (_dragging && (_draftShape == SNPMarkupShapeEllipse || _activeTool == SNPMarkupToolLine)) {
         BOOL constrained = (event.modifierFlags & NSEventModifierFlagShift) != 0;
         if (_draftConstrained != constrained) {
             _draftConstrained = constrained;
@@ -6380,6 +6704,19 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
     CGPoint point = [self convertPoint:event.locationInWindow fromView:nil];
     _dragCurrent = [self clampPointToImage:point];
     _draftConstrained = (event.modifierFlags & NSEventModifierFlagShift) != 0;
+    if (_activeTool == SNPMarkupToolLine || _activeTool == SNPMarkupToolPen) {
+        if (_activeTool == SNPMarkupToolPen) [self samplePen];
+        SNPMarkupPath *path = [self pathDraft];
+        if (path) {
+            [self pushUndoSnapshotWithIsAutoBatch:NO autoBatchRects:nil];
+            if (_selectedLine) _outlines[[_outlines indexOfObjectIdenticalTo:_selectedLine]] = path;
+            else [_outlines addObject:path];
+            _selectedLine = _activeTool == SNPMarkupToolLine ? path : nil;
+        }
+        [self cancelActiveDrag];
+        [self.controller markupStateDidChange];
+        return;
+    }
     SNPMarkupOutline *outline = [self draftOutline];
     if (outline) {
         [self pushUndoSnapshotWithIsAutoBatch:NO autoBatchRects:nil];
@@ -6728,6 +7065,10 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
     _toolbarView.onHoverChange = ^(SNPMarkupIconButton *button, BOOL hovering) {
         [weakSelf trackTooltipForButton:button hovering:hovering];
     };
+    _toolbarView.lineButton.target = self;
+    _toolbarView.lineButton.action = @selector(toggleLineTool:);
+    _toolbarView.penButton.target = self;
+    _toolbarView.penButton.action = @selector(togglePenTool:);
     _toolbarView.rectangleButton.target = self;
     _toolbarView.rectangleButton.action = @selector(toggleRectangleTool:);
     _toolbarView.circleButton.target = self;
@@ -6759,6 +7100,16 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
     _styleStripView.onRightClick = ^{
         __strong typeof(weakSelf) strongSelf = weakSelf;
         [strongSelf cancel];
+    };
+    _styleStripView.onHoverChange = ^(SNPMarkupIconButton *button, BOOL hovering) {
+        [weakSelf trackTooltipForButton:button hovering:hovering];
+    };
+    _styleStripView.onSelectLineType = ^(SNPMarkupShape type) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf || strongSelf->_finished || strongSelf->_canvasView.activeTool != SNPMarkupToolLine) return;
+        strongSelf->_canvasView.lineType = type;
+        [NSUserDefaults.standardUserDefaults setInteger:type forKey:SNPLineTypeKey];
+        [strongSelf markupStateDidChange];
     };
     _styleStripView.onSelectStrokeWidth = ^(CGFloat width) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
@@ -7178,6 +7529,8 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
 }
 
 - (SNPMarkupIconButton *)activeToolButton {
+    if (_canvasView.activeTool == SNPMarkupToolLine) return _toolbarView.lineButton;
+    if (_canvasView.activeTool == SNPMarkupToolPen) return _toolbarView.penButton;
     if (_canvasView.activeTool == SNPMarkupToolCircle) return _toolbarView.circleButton;
     if (_canvasView.activeTool == SNPMarkupToolRectangle) return _toolbarView.rectangleButton;
     if (_canvasView.activeTool == SNPMarkupToolRedact) return _toolbarView.redactButton;
@@ -7188,7 +7541,7 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
 - (SNPMarkupFloatingSurfaceView *)activeSecondaryStrip {
     if (_canvasView.activeTool == SNPMarkupToolRedact) return _redactionStripView;
     if (_textStyleStripView && !_textStyleStripView.hidden) return _textStyleStripView;
-    if (_canvasView.activeTool == SNPMarkupToolRectangle || _canvasView.activeTool == SNPMarkupToolCircle) {
+    if (SNPMarkupStyleKey(_canvasView.activeTool) != nil) {
         return _styleStripView;
     }
     return nil;
@@ -7206,6 +7559,14 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
     }
     [loop addObject:_toolbarView.circleButton];
     if (styleVisible && _canvasView.activeTool == SNPMarkupToolCircle) {
+        [loop addObjectsFromArray:[_styleStripView focusableControls]];
+    }
+    [loop addObject:_toolbarView.lineButton];
+    if (styleVisible && _canvasView.activeTool == SNPMarkupToolLine) {
+        [loop addObjectsFromArray:[_styleStripView focusableControls]];
+    }
+    [loop addObject:_toolbarView.penButton];
+    if (styleVisible && _canvasView.activeTool == SNPMarkupToolPen) {
         [loop addObjectsFromArray:[_styleStripView focusableControls]];
     }
     [loop addObject:_toolbarView.redactButton];
@@ -7767,7 +8128,7 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
     if (previousTool == nextTool) return;
 
     [self closeTextPopups];
-    BOOL nextIsShape = (nextTool == SNPMarkupToolRectangle || nextTool == SNPMarkupToolCircle);
+    BOOL nextIsShape = SNPMarkupStyleKey(nextTool) != nil;
     BOOL nextIsRedact = (nextTool == SNPMarkupToolRedact);
     BOOL nextIsText = (nextTool == SNPMarkupToolText);
     SNPMarkupFloatingSurfaceView *previousStrip = [self activeSecondaryStrip];
@@ -7786,6 +8147,7 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
     [self refreshPendingPayload];
     [_toolbarView updateForActiveTool:nextTool
                             hasMarkup:_canvasView.hasCommittedMarkup];
+    if (previousTool == SNPMarkupToolLine && [_tooltipButton isDescendantOf:_styleStripView]) [self hideTooltip];
     [_styleStripView updateForActiveTool:nextTool];
 
     [_styleStripView.layer removeAnimationForKey:SNPMarkupStyleStripOpeningKey];
@@ -7807,6 +8169,10 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
 
     if (nextIsShape) {
         // Changing tools clears the canvas's restyle target before we load the saved style.
+        if (nextTool == SNPMarkupToolLine) {
+            _canvasView.lineType = SNPSavedLineType();
+            [self syncLineStyle];
+        }
         SNPMarkupStyle style = SNPMarkupSavedStyle(nextTool);
         _canvasView.strokeWidth = style.strokeWidth;
         _canvasView.strokeColorRGB = style.rgb;
@@ -7828,6 +8194,8 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
     } else if (focusInStrip) {
         NSView *fallbackButton = _toolbarView.rectangleButton;
         if (previousTool == SNPMarkupToolCircle) fallbackButton = _toolbarView.circleButton;
+        else if (previousTool == SNPMarkupToolLine) fallbackButton = _toolbarView.lineButton;
+        else if (previousTool == SNPMarkupToolPen) fallbackButton = _toolbarView.penButton;
         else if (previousTool == SNPMarkupToolRedact) fallbackButton = _toolbarView.redactButton;
         else if (previousTool == SNPMarkupToolText) fallbackButton = _toolbarView.textButton;
         [_selectionPanel makeFirstResponder:fallbackButton];
@@ -7840,6 +8208,20 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
     [_selectionPanel invalidateCursorRectsForView:_styleStripView];
     [_selectionPanel invalidateCursorRectsForView:_redactionStripView];
     [_selectionPanel invalidateCursorRectsForView:_textStyleStripView];
+}
+
+- (void)syncLineStyle {
+    _styleStripView.selectedLineType = _canvasView.lineType;
+    _styleStripView.selectedStrokeWidth = _canvasView.strokeWidth;
+    _styleStripView.selectedColorRGB = _canvasView.strokeColorRGB;
+}
+
+- (void)toggleLineTool:(id)sender {
+    [self setActiveTool:_canvasView.activeTool == SNPMarkupToolLine ? SNPMarkupToolNone : SNPMarkupToolLine];
+}
+
+- (void)togglePenTool:(id)sender {
+    [self setActiveTool:_canvasView.activeTool == SNPMarkupToolPen ? SNPMarkupToolNone : SNPMarkupToolPen];
 }
 
 - (void)toggleRectangleTool:(id)sender {
@@ -7972,6 +8354,7 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
 - (void)markupStateDidChange {
     if (_finished) return;
     [_selectionPanel invalidateCursorRectsForView:_canvasView];
+    if (_canvasView.activeTool == SNPMarkupToolLine) [self syncLineStyle];
     [self refreshPendingPayload];
     [_toolbarView updateForActiveTool:_canvasView.activeTool hasMarkup:_canvasView.hasCommittedMarkup];
     [self refreshRedactionStrip];
@@ -7983,6 +8366,9 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
 
 - (BOOL)handleKeyEvent:(NSEvent *)event {
     if (_finished || !event) return NO;
+    if ((event.keyCode == kVK_Delete || event.keyCode == kVK_ForwardDelete) &&
+        !(event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption)) &&
+        [_canvasView deleteLine]) return YES;
     BOOL fontPickerOpen = (_fontPickerView && !_fontPickerView.hidden);
     BOOL fontSearchMarked = fontPickerOpen && [_fontPickerView hasSearchMarkedText];
     BOOL sizePopupOpen = (_fontSizePopupView && !_fontSizePopupView.hidden);
@@ -9376,6 +9762,68 @@ static int SNPTestTextPresentationGeometry(char *errBuf, size_t errBufSize) {
     return 0;
 }
 
+static int SNPTestPathMarkup(char *errBuf, size_t errBufSize) {
+    SNPMarkupCanvasView *canvas = [[SNPMarkupCanvasView alloc] initWithFrame:NSMakeRect(0,0,300,200)];
+    canvas.imageRect = CGRectMake(10,10,200,100);
+    canvas.activeTool = SNPMarkupToolLine;
+    canvas.lineType = SNPMarkupShapeArrow;
+    void (^drag)(NSPoint, NSPoint) = ^(NSPoint start, NSPoint end) {
+        [canvas mouseDown:SNPTestRegionMouse(NSEventTypeLeftMouseDown, canvas, start)];
+        [canvas mouseDragged:SNPTestRegionMouse(NSEventTypeLeftMouseDragged, canvas, end)];
+        [canvas mouseUp:SNPTestRegionMouse(NSEventTypeLeftMouseUp, canvas, end)];
+    };
+    drag(NSMakePoint(190,40), NSMakePoint(30,40));
+    SNPMarkupPath *first = (id)canvas.outlinesForConfirmation.lastObject;
+    if (first.shape != SNPMarkupShapeArrow || first.points.firstObject.pointValue.x != 0.9 ||
+        first.points.lastObject.pointValue.x != 0.1)
+        return SNPTestFail(errBuf, errBufSize, "horizontal arrow lost direction");
+    // Hit the smaller tip from outside its visible circle.
+    drag(NSMakePoint(30,47), NSMakePoint(30,87));
+    SNPMarkupPath *edited = (id)canvas.outlinesForConfirmation.lastObject;
+    if (canvas.outlinesForConfirmation.count != 1 || edited.points.lastObject.pointValue.y != 0.7)
+        return SNPTestFail(errBuf, errBufSize, "tip drag must preserve grab offset");
+    [canvas undoLastMarkup];
+    if (canvas.outlinesForConfirmation.lastObject != first)
+        return SNPTestFail(errBuf, errBufSize, "endpoint undo did not restore original path");
+    drag(NSMakePoint(110,40), NSMakePoint(110,60));
+    canvas.lineType = SNPMarkupShapeDoubleArrow;
+    SNPMarkupPath *moved = (id)canvas.outlinesForConfirmation.lastObject;
+    if (moved.shape != SNPMarkupShapeDoubleArrow || moved.points.firstObject.pointValue.y != 0.5 ||
+        moved.points.lastObject.pointValue.y != 0.5 || ![canvas deleteLine] || canvas.hasVisibleMarkup)
+        return SNPTestFail(errBuf, errBufSize, "move, restyle or delete arrow failed");
+    [canvas undoLastMarkup];
+    canvas.activeTool = SNPMarkupToolPen;
+    [canvas mouseDown:SNPTestRegionMouse(NSEventTypeLeftMouseDown,canvas,NSMakePoint(20,20))];
+    [canvas mouseDragged:SNPTestRegionMouse(NSEventTypeLeftMouseDragged,canvas,NSMakePoint(50,70))];
+    [canvas mouseUp:SNPTestRegionMouse(NSEventTypeLeftMouseUp,canvas,NSMakePoint(90,20))];
+    SNPMarkupPath *pen = (id)canvas.outlinesForConfirmation.lastObject;
+    if (pen.shape != SNPMarkupShapePen || pen.points.count != 3)
+        return SNPTestFail(errBuf, errBufSize, "freehand stroke lost samples");
+    [canvas undoLastMarkup];
+    if (canvas.outlinesForConfirmation.count != 1 || canvas.outlinesForConfirmation.lastObject != moved)
+        return SNPTestFail(errBuf, errBufSize, "undo must remove exactly one freehand stroke");
+    SNPMarkupStyleStripView *strip = [[SNPMarkupStyleStripView alloc] initWithFrame:NSZeroRect];
+    [strip updateForActiveTool:SNPMarkupToolLine];
+    for (NSInteger i = 0; i < 3; i++) {
+        SNPMarkupIconButton *choice = strip.lineButtons[i];
+        [choice sendAction:choice.action to:choice.target];
+        for (SNPMarkupIconButton *button in strip.lineButtons) {
+            BOOL selected = button == choice;
+            if (button.accentSelected != selected || (button.state == NSControlStateValueOn) != selected ||
+                button.buttonRole != SNPMarkupButtonRoleToggleAccent || ![strip.focusableControls containsObject:button])
+                return SNPTestFail(errBuf, errBufSize, "line type must use exclusive accent selection");
+        }
+        NSImage *icon = choice.image;
+        if (!icon) return SNPTestFail(errBuf, errBufSize, "missing line icon");
+        CGRect ink = SNPToolbarInkBounds(SNPToolbarBitmap(icon, 2));
+        if (ink.size.width != 26 || ink.size.height != 26)
+            return SNPTestFail(errBuf, errBufSize, "line style icons must measure 13 pt at 2x");
+    }
+    [strip updateForActiveTool:SNPMarkupToolPen];
+    if ([strip.focusableControls containsObject:strip.lineButtons.firstObject]) return SNPTestFail(errBuf, errBufSize, "line styles visible for pen");
+    return 0;
+}
+
 int SNPTestTextMarkupInteractions(char *errBuf, size_t errBufSize) {
     @autoreleasepool {
         NSString *const recentKey = @"SnipTickRecentTextFontFamilies";
@@ -9384,6 +9832,8 @@ int SNPTestTextMarkupInteractions(char *errBuf, size_t errBufSize) {
         [NSUserDefaults.standardUserDefaults removeObjectForKey:SNPMarkupTextStyleKey];
         [NSUserDefaults.standardUserDefaults removeObjectForKey:recentKey];
         @try {
+            int pathRC = SNPTestPathMarkup(errBuf, errBufSize);
+            if (pathRC != 0) return pathRC;
             int geoRC = SNPTestTextPresentationGeometry(errBuf, errBufSize);
             if (geoRC != 0) return geoRC;
             // 1. Key routing during CJK IME composition (inline text & font picker search).
@@ -9468,21 +9918,25 @@ int SNPTestTextMarkupInteractions(char *errBuf, size_t errBufSize) {
             }
             if (!stack) return SNPTestFail(errBuf, errBufSize, "toolbar stack missing");
             NSArray<NSView *> *arranged = stack.arrangedSubviews;
-            if (arranged.count != 13) return SNPTestFail(errBuf, errBufSize, "unexpected toolbar button count");
+            if (arranged.count != 15) return SNPTestFail(errBuf, errBufSize, "unexpected toolbar button count");
             if (arranged[0] != toolbar.rectangleButton ||
                 arranged[1] != toolbar.circleButton ||
-                arranged[2] != toolbar.redactButton ||
-                arranged[3] != toolbar.textButton ||
-                arranged[4] != toolbar.undoButton ||
-                arranged[6] != toolbar.pinButton ||
-                arranged[7] != toolbar.recognizeTextButton ||
-                arranged[8] != toolbar.translateButton ||
-                arranged[9] != toolbar.scrollButton ||
-                arranged[11] != toolbar.cancelButton ||
-                arranged[12] != toolbar.confirmButton) {
+                arranged[2] != toolbar.lineButton ||
+                arranged[3] != toolbar.penButton ||
+                arranged[4] != toolbar.redactButton ||
+                arranged[5] != toolbar.textButton ||
+                arranged[6] != toolbar.undoButton ||
+                arranged[8] != toolbar.pinButton ||
+                arranged[9] != toolbar.recognizeTextButton ||
+                arranged[10] != toolbar.translateButton ||
+                arranged[11] != toolbar.scrollButton ||
+                arranged[13] != toolbar.cancelButton ||
+                arranged[14] != toolbar.confirmButton) {
                 return SNPTestFail(errBuf, errBufSize, "toolbar icon order mismatch");
             }
 
+            if (toolbar.lineButton.image != SNPMarkupToolbarImage(@"arrow.up.right"))
+                return SNPTestFail(errBuf, errBufSize, "line tool must always show the single arrow");
             if (!toolbar.scrollButton.image ||
                 toolbar.scrollButton.accentSelected || !toolbar.scrollButton.hint.length)
                 return SNPTestFail(errBuf, errBufSize, "scroll entry must be a neutral icon with a tooltip");
@@ -9501,6 +9955,7 @@ int SNPTestTextMarkupInteractions(char *errBuf, size_t errBufSize) {
                 NSInteger height = 14;
                 if (view == toolbar.rectangleButton || view == toolbar.confirmButton || view == scrollBar.confirmButton) height = 13;
                 if (view == toolbar.circleButton) height = 15;
+                if (view == toolbar.lineButton) height = 13;
                 if (view == toolbar.redactButton || view == toolbar.cancelButton || view == scrollBar.cancelButton) height = 12;
                 for (NSInteger scale = 1; scale <= 2; scale++) {
                     // Odd point heights straddle pixel boundaries when centered at 1x.
@@ -9520,7 +9975,7 @@ int SNPTestTextMarkupInteractions(char *errBuf, size_t errBufSize) {
             CGPoint scrollOrigin = SNPMarkupComputeToolbarOrigin(testScreen, testScreen, testRegion, scrollBar.frame.size);
             if (!CGPointEqualToPoint(outerOrigin, scrollOrigin))
                 return SNPTestFail(errBuf, errBufSize, "toolbar origin shifted on entering scroll capture");
-            NSView *outerActionDivider = arranged[10];
+            NSView *outerActionDivider = arranged[12];
             for (NSArray<NSView *> *pair in @[@[toolbar.scrollButton, scrollBar.previewButton],
                                               @[outerActionDivider, scrollBar.dividerView],
                                               @[toolbar.cancelButton, scrollBar.cancelButton],

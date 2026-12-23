@@ -50,6 +50,10 @@ bool SNPTestSelectionSizeBadge(void);
 typedef NS_ENUM(NSInteger, SNPMarkupShape) {
     SNPMarkupShapeRectangle = 0,
     SNPMarkupShapeEllipse = 1,
+    SNPMarkupShapeLine,
+    SNPMarkupShapeArrow,
+    SNPMarkupShapeDoubleArrow,
+    SNPMarkupShapePen,
 };
 
 @interface SNPMarkupOutline : NSObject
@@ -61,6 +65,13 @@ typedef NS_ENUM(NSInteger, SNPMarkupShape) {
                     strokeWidth:(CGFloat)strokeWidth
                             rgb:(uint32_t)rgb
                           shape:(SNPMarkupShape)shape;
+@end
+
+// Ordered, normalized points retain direction even for horizontal and vertical lines.
+@interface SNPMarkupPath : SNPMarkupOutline
+@property (nonatomic, readonly, copy) NSArray<NSValue *> *points;
+- (instancetype)initWithPoints:(NSArray<NSValue *> *)points width:(CGFloat)width rgb:(uint32_t)rgb shape:(SNPMarkupShape)shape;
+- (void)drawInContext:(CGContextRef)context imageRect:(CGRect)rect scale:(CGFloat)scale;
 @end
 
 @interface SNPMarkupTextAnnotation : NSObject <NSCopying>
