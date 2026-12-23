@@ -28,12 +28,17 @@ case "${1-dev}" in
         sign_options=(--timestamp --options runtime)
         ;;
     *)
-        echo "Usage: $0 [dev|prod]" >&2
+        echo "Usage: $0 [dev | prod {arm64|amd64}]" >&2
         exit 2
         ;;
 esac
-if [[ $# -gt 1 ]]; then
-    echo "Usage: $0 [dev|prod]" >&2
+if [[ "${1-dev}" == prod ]]; then
+    if [[ $# != 2 || ( "$2" != arm64 && "$2" != amd64 ) ]]; then
+        echo "Usage: $0 prod {arm64|amd64}" >&2
+        exit 2
+    fi
+elif [[ $# -gt 1 ]]; then
+    echo "Usage: $0 [dev | prod {arm64|amd64}]" >&2
     exit 2
 fi
 
@@ -52,6 +57,9 @@ if [[ "${1-dev}" != dev || "$sign_identity" != - ]]; then
 fi
 
 output_dir=dist/Builds.noindex
+if [[ "${1-dev}" == prod ]]; then
+    output_dir="$output_dir/$2"
+fi
 mkdir -p "$output_dir"
 staging=$(mktemp -d "$output_dir/.build.XXXXXX")
 trap 'rm -rf "$staging"' EXIT
@@ -86,11 +94,13 @@ build_binary() {
 
 executable="$app/Contents/MacOS/SnipTick"
 if [[ "${1-dev}" == prod ]]; then
-    build_binary arm64 "$staging/arm64"
-    build_binary amd64 "$staging/amd64"
-    xcrun lipo -create "$staging/arm64" "$staging/amd64" -output "$executable"
-    xcrun lipo "$executable" -verify_arch arm64
-    xcrun lipo "$executable" -verify_arch x86_64
+    build_binary "$2" "$executable"
+    expected=$2
+    if [[ "$expected" == amd64 ]]; then expected=x86_64; fi
+    if [[ "$(xcrun lipo -archs "$executable")" != "$expected" ]]; then
+        echo "Unexpected architecture for $2" >&2
+        exit 1
+    fi
 else
     build_binary "$(go env GOARCH)" "$executable"
 fi

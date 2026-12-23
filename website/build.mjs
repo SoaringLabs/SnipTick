@@ -7,10 +7,19 @@ import { locales } from './copy.mjs';
 const site = 'https://sniptick.soaring-labs.com';
 const organization = 'https://github.com/SoaringLabs';
 const repository = organization + '/SnipTick';
-const version = '0.6.0';
+// Keep production on the published release until both new DMGs are public.
+const version = process.env.SNIPTICK_RELEASE_VERSION || '0.6.0';
+if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('Invalid SnipTick release version');
 const updatedTime = '2026-12-20T00:00:00Z';
 const updatedDate = updatedTime.slice(0, 10);
 const releaseUrl = repository + '/releases/latest';
+function downloadLinks(lang) {
+  if (version === '0.6.0') return '';
+  const base = repository + '/releases/download/v' + version + '/SnipTick-v' + version + '-macos-';
+  const apple = lang === 'zh-CN' ? 'Apple 芯片' : lang === 'zh-TW' ? 'Apple 晶片' : 'Apple silicon';
+  return `<span class="download-options"><a class="text-link" data-arch="arm" href="${base}arm64.dmg">${apple}</a> · <a class="text-link" data-arch="x86" href="${base}amd64.dmg">Intel</a></span>`;
+}
+
 const homebrewCommand = 'brew install --cask soaringlabs/tap/sniptick';
 const file = (path) => new URL(path, import.meta.url);
 const read = (path) => readFile(file(path), 'utf8');
@@ -173,11 +182,12 @@ async function buildVersionedAsset(path) {
 
 const analyticsScript = postHogScript(process.env);
 await mkdir(file('dist/'), { recursive: true });
-const [stylesheetPath, demoPath, pinsPath, headerPath] = await Promise.all([
+const [stylesheetPath, demoPath, pinsPath, headerPath, downloadPath] = await Promise.all([
   buildVersionedAsset('styles.css'),
   buildVersionedAsset('demo.js'),
   buildVersionedAsset('pins.js'),
   buildVersionedAsset('header.js'),
+  buildVersionedAsset('download.js'),
   ...['assets', 'homebrew.js', 'analytics.js'].map((path) => (
     cp(file(path), file(`dist/${path}`), { recursive: true })
   )),
@@ -194,7 +204,7 @@ for (const { template, isHome, pages } of routeGroups) {
     const { locale, path, copy } = page;
     const canonical = site + path;
     const privacyLang = privacyCopy[locale.lang] ? locale.lang : 'en';
-    const contentMarkup = {};
+    const contentMarkup = { downloadLinks: downloadLinks(locale.lang) };
     if (isPolicy) contentMarkup.policySections = renderPolicySections(copy.sections);
     if (template === guide) contentMarkup.scrollInstructions = renderScrollInstructions(locale);
     const values = {
@@ -240,6 +250,7 @@ for (const { template, isHome, pages } of routeGroups) {
       content: render(template, values, contentMarkup),
       privacyCurrent: isPolicy ? ' aria-current="page"' : '',
       guideCurrent: isHome || isPolicy ? '' : ' aria-current="page"',
+      downloadScript: !isPolicy && contentMarkup.downloadLinks ? `<script src="${downloadPath}" defer></script>` : '',
       analyticsScript: isPolicy ? '' : analyticsScript,
       pageScripts: isHome
         ? `<script id="demo-copy" type="application/json">${scriptJson({

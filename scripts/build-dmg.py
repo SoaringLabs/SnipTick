@@ -51,15 +51,15 @@ def verify_image(image: Path, mount: Path) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Package a Developer ID-signed SnipTick.app in a Finder installer.",
-        epilog="Run ./scripts/build.sh prod first to build the default input bundle.",
+        epilog="Run ./scripts/build.sh prod arm64 or prod amd64 first.",
     )
     parser.add_argument(
-        "app", nargs="?", type=Path, default=ROOT / "dist/Builds.noindex" / APP_NAME,
+        "app", type=Path,
         help="path to a signed production app bundle",
     )
     app = parser.parse_args().app.resolve()
     if not app.is_dir():
-        parser.error(f"App bundle not found at {app}. Run ./scripts/build.sh prod first.")
+        parser.error(f"App bundle not found at {app}.")
     verify_app(app)
 
     info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
@@ -70,7 +70,9 @@ def main() -> None:
     architectures = subprocess.check_output(
         ["/usr/bin/lipo", "-archs", executable], text=True,
     ).split()
-    architecture = architectures[0] if len(architectures) == 1 else "universal"
+    if architectures not in (["arm64"], ["x86_64"]):
+        parser.error(f"Expected a single release architecture, got {architectures}")
+    architecture = "amd64" if architectures == ["x86_64"] else "arm64"
 
     output = ROOT / "dist" / f"SnipTick-v{version}-macos-{architecture}.dmg"
     output.parent.mkdir(exist_ok=True)

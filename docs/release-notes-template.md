@@ -1,4 +1,4 @@
-[**Download for Mac · 下载 Mac 版**]({{DMG_URL}}) · macOS {{MINIMUM_MACOS}}+ · {{ARCHITECTURES}}
+[**Apple silicon · Apple 芯片**]({{ARM64_DMG_URL}}) · [**Intel**]({{AMD64_DMG_URL}}) · macOS {{MINIMUM_MACOS}}+
 
 <!-- sniptick-release-notes:en -->
 

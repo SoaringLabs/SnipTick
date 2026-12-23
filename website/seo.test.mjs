@@ -31,7 +31,7 @@ const routes = ['', 'guide/'].flatMap((suffix) => languages.map(([lang, hreflang
 
 const runBuild = (cwd, env = {}) => promisify(execFile)(process.execPath, ['build.mjs'], {
   cwd,
-  env: { ...process.env, POSTHOG_PROJECT_TOKEN: '', POSTHOG_HOST: '', VERCEL_ENV: '', ...env },
+  env: { ...process.env, SNIPTICK_RELEASE_VERSION: '', POSTHOG_PROJECT_TOKEN: '', POSTHOG_HOST: '', VERCEL_ENV: '', ...env },
 });
 
 async function copyWebsite() {
@@ -1271,4 +1271,35 @@ test('pins demo manages multiple pins, distinct slots, visibility toggle, and te
   assert.ok(activeElement?.classList.contains('grip'));
   desk.handlers.pointerdown({ target: desk });
   assert.equal(activeElement, null);
+});
+
+test('split release offers both DMGs on every download page, with optional macOS hints', async () => {
+  const dir = await copyWebsite();
+  try {
+    await runBuild(dir, { SNIPTICK_RELEASE_VERSION: '0.6.1' });
+    const base = release.replace('/latest', '/download/v0.6.1/SnipTick-v0.6.1-macos-');
+    for (const route of routes) {
+      const html = await readFile(join(dir, 'dist', route.path, 'index.html'), 'utf8');
+      const count = route.path === route.home ? 2 : route.path === route.guide ? 1 : 0;
+      for (const arch of ['arm64', 'amd64']) {
+        assert.equal(html.split(base + arch + '.dmg').length - 1, count, route.path);
+      }
+      assert.equal(html.includes('/download.'), Boolean(count));
+    }
+    const script = await readFile(join(dir, 'dist/download.js'), 'utf8');
+    for (const [architecture, target] of [['arm', 'arm64'], ['x86', 'amd64'], ['', null], [undefined, null]]) {
+      const link = { href: release, textContent: 'Download', querySelector: () => null };
+      const document = {
+        querySelector: (selector) => selector === `a[data-arch="${architecture}"]` ? { href: base + target + '.dmg' } : null,
+        querySelectorAll: () => [link],
+      };
+      const userAgentData = architecture === undefined ? undefined : {
+        platform: 'macOS', getHighEntropyValues: async () => ({ architecture }),
+      };
+      await runInNewContext(script, { document, navigator: { userAgentData } });
+      assert.equal(link.href, target ? base + target + '.dmg' : release);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
