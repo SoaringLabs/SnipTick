@@ -53,12 +53,13 @@ VNRecognizeTextRequest *SNPCreateBilingualTextRecognitionRequest(void) {
 
 // Use the original observation's UTF-16 indices for Vision, then pass UTF-8
 // offsets to Go. Only encode suspect spans, never the surrounding screenshot.
-static char *CopyEnglishSegments(NSArray<VNRecognizedTextObservation *> *observations, NSData *data) {
-    static NSRegularExpression *span, *suspect, *cjk;
+static char *CopyEnglishSegments(NSArray<VNRecognizedTextObservation *> *observations, NSData *data, NSURL *file, BOOL translation) {
+    static NSRegularExpression *span, *suspect, *cjk, *option;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         span = [NSRegularExpression regularExpressionWithPattern:@"[A-Za-z0-9][ -~]*[A-Za-z0-9]" options:0 error:nil];
-        suspect = [NSRegularExpression regularExpressionWithPattern:@"[A-Z]{2,}l|[a-z0-9]--[A-Za-z]" options:0 error:nil];
+        suspect = [NSRegularExpression regularExpressionWithPattern:@"[A-Z]{2,}l" options:0 error:nil];
+        option = [NSRegularExpression regularExpressionWithPattern:@"^[a-z][a-z0-9]*([ -][a-z][a-z0-9]*)+--[a-zA-Z][a-zA-Z0-9-]*$" options:0 error:nil];
         cjk = [NSRegularExpression regularExpressionWithPattern:@"[\\p{Han}\\p{Hiragana}\\p{Katakana}\\p{Hangul}]" options:0 error:nil];
     });
     CGImageRef image = NULL;
@@ -72,14 +73,18 @@ static char *CopyEnglishSegments(NSArray<VNRecognizedTextObservation *> *observa
         NSRange range = [raw rangeOfString:line];
         NSUInteger start = offset;
         offset += [line lengthOfBytesUsingEncoding:NSUTF8StringEncoding] + 1;
-        if (![suspect firstMatchInString:raw options:0 range:range] ||
-            ![cjk firstMatchInString:raw options:0 range:range]) continue;
+        BOOL mixed = translation && [suspect firstMatchInString:raw options:0 range:range] &&
+                     [cjk firstMatchInString:raw options:0 range:range];
+        if (![line containsString:@"--"] && !mixed) continue;
         for (NSTextCheckingResult *match in [span matchesInString:raw options:0 range:range]) {
-            if (match.range.length > 160 || ![suspect firstMatchInString:raw options:0 range:match.range]) continue;
+            if (match.range.length > 160) continue;
+            BOOL command = [option firstMatchInString:raw options:0 range:match.range] != nil;
+            if (!command && !(mixed && [suspect firstMatchInString:raw options:0 range:match.range])) continue;
             VNRectangleObservation *box = [candidate boundingBoxForRange:match.range error:nil];
             if (!box) continue;
             if (!image) {
-                CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
+                CGImageSourceRef source = file ? CGImageSourceCreateWithURL((__bridge CFURLRef)file, NULL)
+                                               : CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
                 if (!source) return NULL;
                 image = CGImageSourceCreateImageAtIndex(source, 0, NULL);
                 CFRelease(source);
@@ -88,7 +93,8 @@ static char *CopyEnglishSegments(NSArray<VNRecognizedTextObservation *> *observa
             size_t width = CGImageGetWidth(image), height = CGImageGetHeight(image);
             CGRect rect = VNImageRectForNormalizedRect(box.boundingBox, width, height);
             rect.origin.y = height - CGRectGetMaxY(rect);
-            rect = CGRectIntersection(CGRectInset(rect, -4, -4), CGRectMake(0, 0, width, height));
+            // Horizontal padding can introduce a neighboring CJK stroke as a bullet.
+            rect = CGRectIntersection(CGRectInset(rect, command ? 0 : -4, -4), CGRectMake(0, 0, width, height));
             if (CGRectIsEmpty(rect) || rect.size.width * rect.size.height > 1000000) continue;
             CGImageRef crop = CGImageCreateWithImageInRect(image, rect);
             if (!crop) continue;
@@ -111,7 +117,7 @@ static char *CopyEnglishSegments(NSArray<VNRecognizedTextObservation *> *observa
     return json ? strndup(json.bytes, json.length) : NULL;
 }
 
-static NSString *RecognizeScreenshotText(VNImageRequestHandler *handler, int mode, float *confidence, NSData *data, char **segments) {
+static NSString *RecognizeScreenshotText(VNImageRequestHandler *handler, int mode, float *confidence, NSData *data, NSURL *file, char **segments) {
     VNRecognizeTextRequest *request = ScreenshotTextRequest(mode);
 
     NSError *error = nil;
@@ -133,7 +139,9 @@ static NSString *RecognizeScreenshotText(VNImageRequestHandler *handler, int mod
         length += line.length;
     }
     if (confidence) *confidence = length ? score / length : 0;
-    if (segments && confidence && *confidence >= 0.7f) *segments = CopyEnglishSegments(request.results, data);
+    if (segments && length && score / length >= 0.7) {
+        *segments = CopyEnglishSegments(request.results, data, file, confidence != NULL);
+    }
     return [lines componentsJoinedByString:@"\n"];
 }
 
@@ -149,21 +157,17 @@ NSString *SNPRecognizeScreenshotImage(CGImageRef image) {
     return result;
 }
 
-char *SNPCopyRecognizedScreenshotText(const void *bytes, size_t size) {
-    return SNPCopyTranslationOCR(bytes, size, SNPTextBilingual, NULL, NULL);
-}
-
 char *SNPCopyTranslationOCR(const void *bytes, size_t size, int mode, float *confidence, char **segments) {
     if (!bytes || size == 0) return NULL;
     @autoreleasepool {
         NSData *png = [NSData dataWithBytesNoCopy:(void *)bytes length:size freeWhenDone:NO];
         VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithData:png options:@{}];
-        NSString *text = RecognizeScreenshotText(handler, mode, confidence, png, segments);
+        NSString *text = RecognizeScreenshotText(handler, mode, confidence, png, nil, segments);
         return text ? strdup(text.UTF8String) : NULL;
     }
 }
 
-char *SNPCopyRecognizedRecentScreenshotText(const char *path) {
+char *SNPCopyRecognizedRecentScreenshotText(const char *path, char **segments) {
     @autoreleasepool {
         NSURL *file = [NSURL fileURLWithFileSystemRepresentation:path isDirectory:NO relativeToURL:nil];
         dispatch_semaphore_t done = dispatch_semaphore_create(0);
@@ -172,7 +176,7 @@ char *SNPCopyRecognizedRecentScreenshotText(const char *path) {
             QOS_CLASS_UTILITY, 0, ^{
                 @autoreleasepool {
                     VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithURL:file options:@{}];
-                    NSString *text = RecognizeScreenshotText(handler, SNPTextBilingual, NULL, nil, NULL);
+                    NSString *text = RecognizeScreenshotText(handler, SNPTextBilingual, NULL, nil, file, segments);
                     if (text) result = strdup(text.UTF8String);
                 }
                 dispatch_semaphore_signal(done);

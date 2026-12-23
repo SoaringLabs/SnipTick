@@ -415,3 +415,48 @@ func TestMixedScreenshotOCR(t *testing.T) {
 		}
 	}
 }
+
+func TestOptionSpacingOCR(t *testing.T) {
+	if os.Getenv("SNIPTICK_SCENES") != "local" {
+		t.Skip("set SNIPTICK_SCENES=local")
+	}
+	for _, font := range []string{"", "Helvetica", "Menlo"} {
+		source := "请执行 git reset --hard\n运行 my-app --no-cache\n実行 git reset --hard\nExécutez my-app --no-cache\nfoo--bar\nmy-app--no-cache\nhttps://foo--bar.io\nfile--name.txt\n无需空格"
+		cmd := exec.Command("swift", "testdata/translation/render.swift", source)
+		cmd.Env = append(os.Environ(), "SNIPTICK_FIXTURE_FONT="+font)
+		data, err := cmd.Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(t.TempDir(), "sample.png")
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		ctx := context.Background()
+		raw := localOCR.request(ctx, ocrBilingual, data)
+		t.Logf("%q raw=%q", font, raw.Text)
+		// Compare against Vision's actual glyphs, which vary by font and OS.
+		lines := strings.Split(raw.Text, "\n")
+		if !raw.OK || len(lines) != 9 {
+			t.Fatalf("unexpected layout: %q", raw.Text)
+		}
+		// Only the missing spaces may change, even when Vision misreads a glyph.
+		for i, command := range []string{"git reset", "my-app", "git reset", "my-app"} {
+			lines[i] = strings.Replace(lines[i], command+"--", command+" --", 1)
+			if !strings.Contains(lines[i], command+" --") {
+				t.Fatalf("unrecognized command: %q", lines[i])
+			}
+		}
+		want := strings.Join(lines, "\n")
+		for _, kind := range []byte{ocrText, ocrFile, ocrTranslation} {
+			input := data
+			if kind == ocrFile {
+				input = []byte(path)
+			}
+			got := localOCR.request(ctx, kind, input)
+			if !got.OK || got.Text != want {
+				t.Errorf("%q kind %d got %q, want %q", font, kind, got.Text, want)
+			}
+		}
+	}
+}
