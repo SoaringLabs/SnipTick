@@ -3497,6 +3497,15 @@ static BOOL DrawMarkupOutline(CGContextRef context, CGColorSpaceRef sRGB, CGSize
                               CGFloat pixelsPerPoint, SNPMarkupOutline *outline) {
     if (!isfinite(outline.strokeWidth) || outline.strokeWidth <= 0) return NO;
 
+    if ([outline isKindOfClass:SNPMarkupPath.class]) {
+        CGContextSaveGState(context);
+        CGContextTranslateCTM(context, 0, imageSize.height);
+        CGContextScaleCTM(context, 1, -1);
+        [(SNPMarkupPath *)outline drawInContext:context imageRect:(CGRect){CGPointZero, imageSize} scale:pixelsPerPoint];
+        CGContextRestoreGState(context);
+        return YES;
+    }
+
     // The editor uses top-left coordinates; Quartz draws from the lower-left.
     CGRect bounds = outline.bounds;
     CGFloat x = floor(CGRectGetMinX(bounds) * imageSize.width);
@@ -3653,6 +3662,13 @@ void *SNPCopyComposedPNGWithText(const void *bytes, size_t len,
         NSMutableArray<SNPMarkupOutline *> *marks = [NSMutableArray arrayWithCapacity:outlineCount];
         for (size_t i = 0; i < outlineCount; i++) {
             SNPMarkupTestOutline mark = outlines[i];
+            if (mark.shape >= SNPMarkupShapeLine && mark.shape <= SNPMarkupShapePen) {
+                NSArray *points = @[[NSValue valueWithPoint:NSMakePoint(mark.left, mark.top)],
+                                    [NSValue valueWithPoint:NSMakePoint(mark.right, mark.bottom)]];
+                [marks addObject:[[SNPMarkupPath alloc] initWithPoints:points width:mark.strokeFraction
+                                                              rgb:mark.rgb shape:mark.shape]];
+                continue;
+            }
             [marks addObject:[[SNPMarkupOutline alloc]
                 initWithBounds:CGRectMake(mark.left, mark.top, mark.right-mark.left, mark.bottom-mark.top)
                    strokeWidth:mark.strokeFraction

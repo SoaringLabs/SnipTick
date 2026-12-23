@@ -672,3 +672,29 @@ func TestNativeTextMarkupInteractionsKeyRoutingAndChronologicalUndo(t *testing.T
 		t.Fatalf("native text markup interaction checks failed: %s", msg)
 	}
 }
+
+func TestPathMarkupExportsAtRetinaScaleWithoutHandles(t *testing.T) {
+	source := testCopyPNG(0, 400, 200)
+	original, err := png.Decode(bytes.NewReader(source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, shape := range []markupShape{markupShapeLine, markupShapeArrow, markupShapeDoubleArrow, markupShapePen} {
+		// Draw right to left above the midline, with 2 image pixels per point.
+		mark := markupTestOutline{markupRectangle{0.9, 0.25, 0.1, 0.25}, 2, testMarkupRed, shape}
+		data := testComposedPNGWithText(source, 100, []markupTestOutline{mark}, nil, nil)
+		result, err := png.Decode(bytes.NewReader(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, pt := range []image.Point{{200, 50}, {40, 44}, {360, 44}, {200, 150}, {62, 56}, {338, 56}} {
+			want := color.NRGBAModel.Convert(original.At(pt.X, pt.Y))
+			if pt.X == 200 && pt.Y == 50 || pt.X == 62 && (shape == markupShapeArrow || shape == markupShapeDoubleArrow) || pt.X == 338 && shape == markupShapeDoubleArrow {
+				want = color.NRGBA{0xeb, 0x37, 0x41, 255}
+			}
+			if got := color.NRGBAModel.Convert(result.At(pt.X, pt.Y)); got != want {
+				t.Errorf("shape %d at %v: got %v, want %v", shape, pt, got, want)
+			}
+		}
+	}
+}

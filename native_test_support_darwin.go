@@ -182,6 +182,10 @@ type markupShape int
 const (
 	markupShapeRectangle markupShape = iota
 	markupShapeEllipse
+	markupShapeLine
+	markupShapeArrow
+	markupShapeDoubleArrow
+	markupShapePen
 )
 
 func (r markupRectangle) empty() bool {
@@ -344,7 +348,7 @@ func testComposedPNGWithText(source []byte, imageShortSide float64, outlines []m
 		marks := make([]C.SNPMarkupTestOutline, len(outlines))
 		for i, outline := range outlines {
 			bounds := outline.bounds
-			if bounds.empty() {
+			if outline.shape < markupShapeLine && bounds.empty() {
 				return nil
 			}
 			marks[i] = C.SNPMarkupTestOutline{

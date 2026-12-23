@@ -457,3 +457,8 @@
 "Record Translation Shortcut" = "录制翻译快捷键";
 "Shortcut already in use." = "快捷键已被占用";
 "Shortcut unavailable. Choose another combination for translation." = "快捷键不可用，请为翻译选择其他组合键。";
+"Line or Arrow" = "直线或箭头";
+"Freehand Pen" = "画笔";
+"Straight Line" = "直线";
+"Single Arrow" = "单向箭头";
+"Double Arrow" = "双向箭头";
