@@ -4825,6 +4825,9 @@ static NSCursor *SNPRegionDragCursor(SNPMarkupResizeEdges edges, BOOL dragging) 
 @end
 
 @interface SNPMarkupDimView : NSView
+#ifdef SNP_ENABLE_TEST_SUPPORT
+@property (nonatomic, strong) NSNumber *testPressedButtons;
+#endif
 @property (nonatomic, weak) SNPMarkupController *controller;
 - (instancetype)initWithFrame:(NSRect)frame frozenImage:(id)image;
 @end
@@ -7059,14 +7062,20 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
     [self addCursorRect:self.bounds cursor:NSCursor.arrowCursor];
 }
 
+- (void)resetCursorUnlessDragging {
+    NSUInteger buttons = NSEvent.pressedMouseButtons;
+#ifdef SNP_ENABLE_TEST_SUPPORT
+    if (_testPressedButtons) buttons = _testPressedButtons.unsignedIntegerValue;
+#endif
+    if (buttons == 0) [NSCursor.arrowCursor set];
+}
+
 - (void)mouseEntered:(NSEvent *)event {
-    (void)event;
-    if (NSEvent.pressedMouseButtons == 0) [NSCursor.arrowCursor set];
+    [self resetCursorUnlessDragging];
 }
 
 - (void)cursorUpdate:(NSEvent *)event {
-    (void)event;
-    if (NSEvent.pressedMouseButtons == 0) [NSCursor.arrowCursor set];
+    [self resetCursorUnlessDragging];
 }
 
 - (void)mouseDown:(NSEvent *)event {
@@ -10736,6 +10745,13 @@ static int SNPTestMarkupReviewRegressions(char *errBuf, size_t errBufSize) {
                                                    location:NSMakePoint(50, 50)
                                               modifierFlags:0 timestamp:0 windowNumber:secondaryPanel.windowNumber
                                                     context:nil eventNumber:0 trackingNumber:0 userData:NULL];
+        // Synthetic tracking events do not change the physical mouse button state.
+        dimView.testPressedButtons = @1;
+        [dimView mouseEntered:enterDim];
+        if (NSCursor.currentCursor != NSCursor.openHandCursor) {
+            return SNPTestFail(errBuf, errBufSize, "secondary screen changed the cursor during a drag");
+        }
+        dimView.testPressedButtons = @0;
         [dimView mouseEntered:enterDim];
         if (NSCursor.currentCursor != NSCursor.arrowCursor) {
             return SNPTestFail(errBuf, errBufSize, "entering secondary screen dim view did not reset cursor to arrow");
