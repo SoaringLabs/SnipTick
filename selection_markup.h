@@ -131,7 +131,6 @@ CGRect SNPMarkupComputeFontPickerFrame(CGRect screenBounds,
 typedef NS_ENUM(NSInteger, SNPMarkupAction) {
     SNPMarkupActionCancel,
     SNPMarkupActionCopyImage,
-    SNPMarkupActionPinImage,
     SNPMarkupActionRecognizeText,
     SNPMarkupActionTranslateText,
     SNPMarkupActionScroll,
@@ -169,6 +168,9 @@ CGPoint SNPMarkupComputeToolbarOrigin(CGRect screenBounds, CGRect visibleFlipped
 @end
 
 #ifdef SNP_ENABLE_TEST_SUPPORT
+CGImageRef SNPTestCopyMarkupPNGRoundTrip(CGImageRef original, NSArray<SNPMarkupOutline *> *outlines,
+                                        CGFloat imageShortSide) CF_RETURNS_RETAINED;
+
 @interface SNPScrollToolbar (SNPTestSupport)
 @property (nonatomic, readonly) NSTextField *statusLabel;
 @property (nonatomic, readonly) NSImageView *indicatorView;

@@ -3644,6 +3644,20 @@ static CGImageRef CopyImageWithMarkupAndRedactions(CGImageRef original,
 }
 
 #ifdef SNP_ENABLE_TEST_SUPPORT
+CGImageRef SNPTestCopyMarkupPNGRoundTrip(CGImageRef original, NSArray<SNPMarkupOutline *> *outlines,
+                                        CGFloat imageShortSide) {
+    CGImageRef composed = CopyImageWithMarkupAndRedactions(original, outlines, nil, nil, imageShortSide);
+    if (!composed) return NULL;
+    NSData *png = PNGData(composed);
+    CGImageRelease(composed);
+    if (!png.length) return NULL;
+    CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)png, NULL);
+    if (!source) return NULL;
+    CGImageRef decoded = CGImageSourceCreateImageAtIndex(source, 0, NULL);
+    CFRelease(source);
+    return decoded;
+}
+
 void *SNPCopyComposedPNGWithText(const void *bytes, size_t len,
                                  double imageShortSide,
                                  const SNPMarkupTestOutline *outlines, size_t outlineCount,
@@ -4321,8 +4335,7 @@ static SNPMarkupCapture *BeginMarkupCapture(NSScreen *screen, CGRect selectionFr
                              CGRectGetHeight(displayRegion))
                 : selectionFrame;
             TranslateSelectionImage(NSProcessInfo.processInfo.systemUptime, image, capture.displayID, anchorRect, outlines, redactions, textAnnotations, imageShortSide);
-        } else if ((action == SNPMarkupActionCopyImage || action == SNPMarkupActionPinImage) && image) {
-            if (action == SNPMarkupActionPinImage) SNPRequestPin();
+        } else if (action == SNPMarkupActionCopyImage && image) {
             EncodeCapture(image, outlines, redactions, textAnnotations, imageShortSide, capture.displayID);
         } else if (capture.error) {
             [keptWindow cancel];

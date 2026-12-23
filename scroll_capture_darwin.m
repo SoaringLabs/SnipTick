@@ -768,7 +768,7 @@ int SNPTestScrollPresentation(void) {
     [bar setFrameSize:bar.fittingSize];
     [bar showStatus:@"Stitching" height:@"1,234" warning:NO];
     [bar layoutSubtreeIfNeeded];
-    if (NSWidth(bar.frame) != 452 || NSHeight(bar.frame) != 38) return 11;
+    if (NSWidth(bar.frame) != 419 || NSHeight(bar.frame) != 38) return 11;
     // Interactive toolbar view must remain transparent (no backdrop/border/shadow in the tight panel).
     if (bar.layer.shadowOpacity != 0 || bar.layer.borderWidth != 0 || bar.layer.backgroundColor != NULL) return 13;
     for (NSView *sub in bar.subviews) {

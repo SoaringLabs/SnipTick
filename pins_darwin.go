@@ -39,7 +39,6 @@ func (a *snipTick) playPinSound(pinned bool) {
 type pinManager struct {
 	windows              []*pinWindow
 	visibility, closeAll *mygo.MenuItem
-	direct               bool
 	shortcutError        string
 	shortcutRegistered   bool
 }
@@ -195,9 +194,6 @@ func (a *snipTick) setPinShortcut(s shortcut) {
 //export SNPTogglePins
 func SNPTogglePins() { app.togglePins() }
 
-//export SNPRequestPin
-func SNPRequestPin() { app.pins.direct = true }
-
 func (a *snipTick) pinFor(item *previewItem) *pinWindow {
 	for _, p := range a.pins.windows {
 		if p.item == item {
@@ -214,13 +210,6 @@ func (a *snipTick) recentPin(id string) *pinWindow {
 		}
 	}
 	return nil
-}
-
-func (a *snipTick) pinCapture(png, pixels []byte, tw, th, w, h int, display uint, clipboard clipboardResult, shared *captureOCR) {
-	item := a.previews.newItem(png, pixels, tw, th, w, h, clipboard, shared, time.Now())
-	item.recentID = a.recentID(shared)
-	a.previews.syncWindow(a)
-	a.attachPin(item, display)
 }
 
 func (a *snipTick) recentID(ocr *captureOCR) string {
