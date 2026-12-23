@@ -46,10 +46,6 @@ brew install --cask soaringlabs/tap/sniptick
 - **[贴图](https://sniptick.soaring-labs.com/zh-CN/guide/#pins)**。在悬浮预览或「最近截图」里点击图钉。拖动顶部横条移动贴图，拖动四角缩放，也可以从菜单栏隐藏全部贴图。
 - **[最近截图](https://sniptick.soaring-labs.com/zh-CN/guide/#recents)**。输入图中文字找回当天的截图，可逐条删除或确认后清空全部。记录在每天零点自动清理，贴图会保留到手动关闭或退出应用。
 
-<p align="center">
-  <img src="docs/images/readme-translation-zh.png" width="600" alt="截图翻译示例，英文原文和中文译文的对应段落同时高亮">
-</p>
-
 ## 隐私与数据处理
 
 截图、标注、文字识别和历史搜索均在 Mac 本机完成，无需注册 SnipTick 账号。
