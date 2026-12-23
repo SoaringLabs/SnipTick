@@ -8,61 +8,69 @@
 
 **Fast, lightweight screenshots for Mac.**
 
-Press <kbd>⌥⇧4</kbd> to freeze the screen and capture a region or window. Annotate with shapes or text, redact sensitive details, revisit today’s captures, pin a preview, or extract text. Press Return to copy the full-resolution image.
+Press <kbd>⌥⇧4</kbd> to freeze the screen. Capture a window, scroll through a long page, or draw an arrow and paste the result. Translate text you can’t select and pin screenshots side by side.
 
-[**Download for Mac**](https://github.com/SoaringLabs/SnipTick/releases/latest) · [Website](https://sniptick.soaring-labs.com/) · [Quick start](#quick-start) · [Changelog](CHANGELOG.en.md)
+[**Download for Mac**](https://github.com/SoaringLabs/SnipTick/releases/latest) · [Website](https://sniptick.soaring-labs.com/) · [User guide](https://sniptick.soaring-labs.com/guide/) · [Changelog](CHANGELOG.en.md)
 
 <sub>macOS 13.0+ · Apple silicon and Intel · [MIT License](LICENSE)</sub>
 
 </div>
 
 <p align="center">
-  <img src="docs/images/readme-cover-en.png" width="780" alt="SnipTick capturing a region on macOS with a dimmed overlay, pixel dimension badge, crosshair, and floating markup and copy toolbar">
+  <img src="docs/images/readme-cover-en.png" width="780" alt="A selected arrow points to the roofline in an architectural poster, with the SnipTick capture toolbar below">
 </p>
 
 ## Quick start
 
-1. **Install.** Download the DMG for your Mac (Apple silicon or Intel) from [GitHub Releases](https://github.com/SoaringLabs/SnipTick/releases/latest), open it, and drag `SnipTick.app` into Applications. Use the DMG on macOS 13 Ventura. On macOS 14 Sonoma or later, you can also install with [Homebrew](https://github.com/SoaringLabs/homebrew-tap).
+1. **Install.** Open Apple menu → About This Mac. In [Releases](https://github.com/SoaringLabs/SnipTick/releases/latest), choose the DMG labeled **Apple-Silicon** for an Apple M-series chip or **Intel** for an Intel processor. Drag SnipTick to Applications. The Update ZIPs are for the in-app updater.
+2. **Capture.** Open SnipTick and press `⌥⇧4`. Grant Screen Recording access when prompted and reopen the app if macOS asks. Drag to select a region or click a highlighted window.
+3. **Paste.** Press Return to copy a full-resolution PNG, then `⌘V` to paste. To save a file, choose PNG, JPEG, TIFF or WebP from the [floating preview](https://sniptick.soaring-labs.com/guide/#save).
 
-   ```sh
-   brew install --cask soaringlabs/tap/sniptick
-   ```
+On macOS 14 or later, you can also install with [Homebrew](https://github.com/SoaringLabs/homebrew-tap). On macOS 13, use the DMG.
 
-   Open SnipTick from Applications and grant Screen Recording access when prompted on your first capture.
-2. **Select.** Press `⌥⇧4`, then drag over a region or click a highlighted window. You can also choose **Screenshot** from the menu bar.
-3. **Paste.** Press `Return` or click the checkmark to copy the full-resolution PNG. Use `⌘V` to paste it into a chat, document, or issue.
+```sh
+brew install --cask soaringlabs/tap/sniptick
+```
 
-## Markup, redaction, previews, recent captures, and OCR
+## Capture and annotate
 
-- **Mark up with shapes and text.** Draw rectangles or ellipses, or add inline text directly inside the selection with searchable local fonts and adjustable size and color. Each tool remembers its last style.
-- **Hide sensitive details.** Choose **Redact** in the capture toolbar, select a mosaic or solid mask, and drag over the details you want to hide. On-device text recognition can suggest areas to cover. Review the masks, then press Return to copy the result. [How AI-assisted redaction handles your selection](https://sniptick.soaring-labs.com/guide/#redact)
-- **Work from the preview.** The preview appears on the display you captured. Copy the image again, save a full-resolution PNG, or drag the thumbnail into an app that accepts images. Hover to pause the timer or click the thumbnail to zoom in.
-- **Pin screenshots for comparison.** Pin from the selection toolbar, preview card, or Recent Captures. Hover and drag the top handle to move a pin. Drag the image itself to export it. Resize with a corner, scroll wheel, or pinch. Double-click to switch between actual pixels and the default size. Hold <kbd>⌥</kbd> while moving to disable snapping.
-- **Drag images as files.** Screenshot settings enable **Allow Dragging Images as Files** by default for previews, pins, Recent Captures, and large image views. When a zoomed image can pan, hold <kbd>⌘</kbd> to drag it as a file. Turn the setting off to move a pin by dragging anywhere on the image or swipe a preview thumbnail to dismiss it.
-- **Manage pins.** Hide, show, or close all pins from the menu bar. Screenshot settings let you assign a visibility shortcut and choose whether to hide pins during capture. Pins survive midnight history cleanup and close when you quit.
-- **Reopen today’s captures.** Open **Recent Captures** from the menu bar to inspect, copy, save, or delete screenshots taken earlier today. History stays on your Mac and clears automatically at local midnight.
-- **Copy text from an image.** Choose **Recognize Text** in the capture toolbar to review and edit the result beside the screenshot. Choose **Copy Text** in the preview menu to copy it directly. Recognition for English and Simplified Chinese runs on your Mac. [Read the screenshot OCR guide](https://sniptick.soaring-labs.com/guide/#ocr)
+- **[Scrolling screenshots](https://sniptick.soaring-labs.com/guide/#scroll).** Select a region and choose Scrolling Screenshot before adding marks. Scroll down inside the frame, check the stitched preview and click Finish.
+- **[Editable markup](https://sniptick.soaring-labs.com/guide/#capture).** Draw a line, a single or double-headed arrow, a rectangle or an ellipse. Sketch with the pen or add text in a local font. Select a mark to move, resize or restyle it. Drag an arrow’s endpoint to change its direction.
+- **[Redaction](https://sniptick.soaring-labs.com/guide/#redact).** Cover sensitive details with solid blocks or mosaic. Check suggested masks and drag over anything missed before sharing.
+- **Color picker.** Before selecting a region, point at a pixel. Press Tab to cycle through HEX, RGB and HSL, then press the key shown in the magnifier to copy the value.
 
-<details>
-<summary>See the preview card and text recognition window</summary>
+## Read and compare
 
-<p align="center">
-  <img src="docs/images/webhook-preview.png" width="360" alt="SnipTick preview card with an annotated example and pin, copy, and save controls">
-</p>
+- **[Screenshot translation](https://sniptick.soaring-labs.com/guide/#translate).** Connect and verify an AI provider in Settings. Select a region and press `⌘T` to translate it. Choose a target language, compare paragraphs, copy the translation or pin the window.
+- **[Local OCR](https://sniptick.soaring-labs.com/guide/#ocr).** Choose Recognize Text to review and edit the result beside the image. For a quick copy, choose Copy Text from the preview’s More menu.
+- **[Pins](https://sniptick.soaring-labs.com/guide/#pins).** Click the pin in the floating preview or Recent Captures. Drag the top bar to move a pin, resize it from a corner or hide all pins from the menu bar.
+- **[Recent Captures](https://sniptick.soaring-labs.com/guide/#recents).** Search today’s screenshots by words in the image. Delete one capture or confirm Clear All. History clears at local midnight. Pins stay until closed or until you quit.
 
 <p align="center">
-  <img src="docs/images/webhook-text.png" width="640" alt="SnipTick showing the original capture beside editable English and Simplified Chinese recognition results">
+  <img src="docs/images/readme-translation-en.png" width="600" alt="Screenshot translation example with matching Chinese and English paragraphs highlighted">
 </p>
 
-</details>
+## Privacy
 
-## Tips
+Capture, annotation, OCR and history search run on your Mac without a SnipTick account.
 
-- SnipTick freezes the screen when capture starts, so open menus and dynamic content stay in place while you select. Hold `Space` while dragging to move the selection.
-- Press `⌘Z` to undo the last mark. Press `Esc` or right-click to cancel the capture.
-- Open the preview card’s More menu to open the image in macOS Preview or show the system share menu.
-- In Settings, you can change the capture shortcut (key combination or double-tap modifier), default save folder, interface language, and appearance (System, Light, or Dark), switch verified AI models manually, toggle capture sound and launch at login, and check for updates.
-- If macOS asks you to reopen SnipTick after granting permission, quit it from the menu bar and open it again.
+- **Translation** sends locally recognized text to your AI provider. If recognition fails, SnipTick may send the selected image. Turn on **Send Text Only** to stop translation instead.
+- **AI Redaction** is on by default and requires a verified connection. When active, choosing Redact sends the selected image to your provider before masking. Turn it off in Settings for local detection only.
+
+[Privacy policy](https://sniptick.soaring-labs.com/privacy/)
+
+## Shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| `⌥⇧4` | Start a capture (customizable in Settings) |
+| Hold `Space` while dragging | Move the selection |
+| `⌘Z` | Undo a markup edit |
+| `⌘T` | Translate the selection |
+| `Return` | Copy the screenshot |
+| `Esc` | Cancel the capture |
+
+To start a translation directly, assign a separate [translation shortcut](https://sniptick.soaring-labs.com/guide/#shortcut) in Settings.
 
 ## Build from source
 
@@ -82,7 +90,7 @@ The script builds from your checkout, verifies the signature, and restarts `~/Ap
 - The script uses the sole valid Apple Development signing identity in your keychain. Override it with `SNIPTICK_SIGN_IDENTITY` or a local `.sniptick-signing-identity` file.
 - Without a development certificate, run `SNIPTICK_SIGN_IDENTITY=- ./scripts/build.sh` to make an ad hoc build. macOS may ask for Screen Recording permission again after a rebuild.
 - Run `./scripts/build.sh prod arm64` or `./scripts/build.sh prod amd64` to build `SnipTick.app` signed with Developer ID Application. Override the release identity with `SNIPTICK_RELEASE_SIGN_IDENTITY`.
-- After the production build, run `uv run --script scripts/build-dmg.py dist/Builds.noindex/<arch>/SnipTick.app` to create and verify a drag-to-install DMG in `dist/`. Sign and notarize the DMG before distributing it.
+- After the production build, run `uv run --script scripts/build-dmg.py dist/Builds.noindex/<arch>/SnipTick.app` to create and verify a drag-to-install DMG in `dist/`. For distribution, follow the [release procedure](docs/releasing.md) to notarize the app and DMG and prepare the updater ZIP.
 
 </details>
 
