@@ -46,10 +46,6 @@ brew install --cask soaringlabs/tap/sniptick
 - **[Pins](https://sniptick.soaring-labs.com/guide/#pins).** Click the pin in the floating preview or Recent Captures. Drag the top bar to move a pin, resize it from a corner or hide all pins from the menu bar.
 - **[Recent Captures](https://sniptick.soaring-labs.com/guide/#recents).** Search today’s screenshots by words in the image. Delete one capture or confirm Clear All. History clears at local midnight. Pins stay until closed or until you quit.
 
-<p align="center">
-  <img src="docs/images/readme-translation-en.png" width="600" alt="Screenshot translation example with matching Chinese and English paragraphs highlighted">
-</p>
-
 ## Privacy
 
 Capture, annotation, OCR and history search run on your Mac without a SnipTick account.
