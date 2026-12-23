@@ -4,7 +4,7 @@
 
 For the GitHub release description, use the [release body template](docs/release-notes-template.md) and take the English notes from the matching version below.
 
-## v0.6.1 (Build 12) · Unreleased
+## v0.6.1 (Build 12) · 2026-12-24
 
 Adjust arrows and other annotations without redrawing them.
 
