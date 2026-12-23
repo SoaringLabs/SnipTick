@@ -291,7 +291,6 @@ func (a *snipTick) beginCapture(fromShortcut bool, mode C.SNPSelectionMode) {
 		a.prepareRedactionAI()
 	}
 	a.capturing = true
-	a.pins.direct = false
 	a.capturePins(true)
 	a.captureTranslation(true)
 	a.recent.stopOCRTimer()
@@ -422,7 +421,6 @@ func (a *snipTick) stopRecording() {
 }
 
 func (a *snipTick) result(png, thumbPixels []byte, thumbW, thumbH, width, height int, display uint, clipboard clipboardResult, message string) {
-	direct := a.pins.direct
 	a.finishCapture()
 	a.captureTranslation(false)
 	if message != "" {
@@ -433,14 +431,10 @@ func (a *snipTick) result(png, thumbPixels []byte, thumbW, thumbH, width, height
 		return
 	}
 
-	if a.prefs.CaptureSound && !direct {
+	if a.prefs.CaptureSound {
 		C.SNPPlayCaptureSound()
 	}
 	shared := a.recordRecentCapture(png, thumbPixels, thumbW, thumbH, width, height)
-	if direct && len(png) > 0 {
-		a.pinCapture(png, thumbPixels, thumbW, thumbH, width, height, display, clipboard, shared)
-		return
-	}
 	a.previews.add(a, png, thumbPixels, thumbW, thumbH, width, height, display, clipboard, shared)
 }
 
