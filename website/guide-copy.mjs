@@ -6,7 +6,6 @@ export const guideCopy = {
     pinsExample: 'Keep a map and a schedule next to your notes while you plan a visit.',
     pinsAlt: 'An exhibition poster and a hall map pinned on either side of a note window',
     pinsCaption: 'Web demo: pin screenshots beside your notes so references stay visible while you write.',
-    pinsStart: 'Click the pin in the selection toolbar, floating preview or Recent Screenshots. Pin a second image to compare them side by side.',
     pinsManage: 'Open SnipTick in the menu bar to hide, show or close all pins. In Screenshot settings, you can assign a shortcut to toggle visibility.',
     heading: 'How to take screenshots on Mac with SnipTick',
     intro: 'Set up SnipTick, capture a region or window, and paste the screenshot wherever you need it. SnipTick is free and open source for Macs with Apple silicon or an Intel processor running macOS 13.0 or later.',
@@ -23,7 +22,7 @@ export const guideCopy = {
     captureWindow: 'Window: Move over the window until it highlights, then click to select it.',
     captureMenu: 'Frozen screen & open menus: SnipTick freezes the screen the moment capture starts, so open menus, tooltips, and changing content stay in place while you select.',
     captureMarkup: 'Before confirming, use the rectangle, ellipse, or text tool in the toolbar to call out a detail. With text annotations, you can type directly in the selection, search local fonts, and adjust size and color. Press Command–Z to undo the last mark, or Esc to cancel.',
-    captureAlt: 'SnipTick’s capture overlay on macOS with an annotated selection and its floating markup toolbar',
+    captureAlt: 'Illustration of a selected arrow and the floating SnipTick capture toolbar',
     scrollHeading: 'How to take a scrolling screenshot on Mac',
     scrollSteps: [
       'Press ⌥⇧4 and drag over the content you want to capture. For a chat, leave the fixed header and message box outside the selection.',
@@ -60,7 +59,6 @@ export const guideCopy = {
     pinsExample: '安排看展行程时，把展览时间和场馆地图贴在笔记旁，写计划时就不用来回切换窗口。',
     pinsAlt: '展览海报和场馆地图分别置顶在看展计划笔记两侧',
     pinsCaption: '网页演示：把两张截图置顶在笔记两侧，边看边写无需切换窗口。',
-    pinsStart: '在选区工具栏、悬浮预览或「最近截图」中点击图钉。再固定一张截图，就能把两张图并排对照。',
     pinsManage: '从菜单栏打开 SnipTick，可以隐藏、显示或关闭全部贴图。也可以在「截图」设置中为显示和隐藏贴图指定快捷键。',
     heading: '如何用 SnipTick 在 Mac 上截图',
     intro: '设置好 SnipTick，就能随手截取区域或窗口，再把截图粘贴到需要的地方。SnipTick 免费开源，支持运行 macOS 13.0 或更新版本的 Apple 芯片和 Intel Mac。',
@@ -77,7 +75,7 @@ export const guideCopy = {
     captureWindow: '窗口截图：将鼠标移到窗口上，等高亮后单击选取。',
     captureMenu: '定格画面与展开菜单：按下截图快捷键瞬间就会冻结屏幕画面，已展开的菜单、提示浮层和动态内容都会留在原处等你框选。',
     captureMarkup: '确认前可用工具栏里的矩形、椭圆或文字工具标出重点；使用文字标注时可直接输入和编辑内容，搜索本机字体并调整字号与颜色。按 ⌘Z 撤销上一笔，按 Esc 取消截图。',
-    captureAlt: 'SnipTick 的 Mac 截图选区、矩形和椭圆标注，以及选区下方的浮动工具栏',
+    captureAlt: 'SnipTick 的 Mac 截图选区、带有可拖动端点的箭头标注，以及选区下方的浮动工具栏',
     scrollHeading: '如何在 Mac 上滚动截长图',
     scrollSteps: [
       '按 ⌥⇧4，框选要截取的内容。截聊天记录时，避开固定的顶部标题和底部输入框。',

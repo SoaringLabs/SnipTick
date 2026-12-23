@@ -6,7 +6,7 @@
     msg = $('pinmsg'),
     windows = new Map(),
     clamp = (x, max) => Math.max(0, Math.min(x, max));
-  const pinIcon = $('pin-selection').firstElementChild;
+  const pinIcon = $('pin-btn').firstElementChild;
   let z = 1;
   let lastWidth = desk.clientWidth;
   function refreshLayout() {
@@ -124,71 +124,6 @@
       setMsg(copy.copyFailed, true);
     }
   }
-  // Snapshot only the local demo artwork. Use the CSS layout boxes so the
-  // crop follows both window selection and the stacked mobile illustration.
-  function selectionImage() {
-    const bounds = capBox.getBoundingClientRect();
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute('viewBox', `0 0 ${Math.round(bounds.width)} ${Math.round(bounds.height)}`);
-    function draw(tag, attributes, content) {
-      const node = document.createElementNS(svg.namespaceURI, tag);
-      for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
-      if (content) node.textContent = content;
-      svg.append(node);
-      return node;
-    }
-    function box(element) {
-      const rect = element.getBoundingClientRect();
-      return { x: rect.left - bounds.left, y: rect.top - bounds.top, width: rect.width, height: rect.height };
-    }
-    draw('rect', { width: '100%', height: '100%', fill: '#e6e6e6' });
-    const layers = [...capStage.querySelectorAll('.cap-window')];
-    if (capStage.dataset.back === 'true') layers.reverse();
-    for (const layer of layers) {
-      if (!layer.offsetWidth) continue;
-      draw('rect', { ...box(layer), fill: 'white', rx: 10 });
-      draw('rect', { ...box(layer.querySelector('.win-bar')), fill: '#fafaf8' });
-      const art = layer.querySelector('.arch-art');
-      if (art) {
-        const scene = draw('svg', {
-          ...box(art),
-          viewBox: '0 0 380 300',
-          preserveAspectRatio: 'xMidYMid slice',
-        });
-        scene.append(art.querySelector('use').cloneNode(true));
-      }
-      const walker = document.createTreeWalker(layer, NodeFilter.SHOW_TEXT);
-      const range = document.createRange();
-      // Each range rectangle is a single line fragment of the sample text.
-      while (walker.nextNode()) {
-        const node = walker.currentNode;
-        if (!node.textContent.trim()) continue;
-        const style = getComputedStyle(node.parentElement);
-        let line;
-        for (let i = 0; i < node.length; i++) {
-          range.setStart(node, i);
-          range.setEnd(node, i + 1);
-          const rect = range.getBoundingClientRect();
-          if (!rect.height) continue;
-          const y = Math.round(rect.top - bounds.top);
-          if (line?.y !== y) {
-            const text = draw('text', {
-              x: rect.left - bounds.left,
-              y: y + parseFloat(style.fontSize),
-              fill: style.color,
-              'font-size': style.fontSize,
-              'font-family': 'system-ui',
-              'font-weight': style.fontWeight,
-            });
-            line = { y, text };
-          }
-          line.text.textContent += node.data[i];
-        }
-      }
-    }
-    return svg;
-  }
-
   function add(k) {
     pins.hidden = false;
     refreshLayout();
@@ -220,9 +155,7 @@
     el.querySelector('.pinbar button').textContent = copy.previewCopy;
     el.querySelector('.pinbar button:last-child').textContent = copy.save;
     const pic = el.querySelector('.pinpic');
-    if (k === 'selection') {
-      pic.append(selectionImage());
-    } else if (k === 'graph') {
+    if (k === 'graph') {
       const svg = $('preview-sample').cloneNode(true);
       svg.removeAttribute('id');
       svg.removeAttribute('class');
@@ -286,8 +219,8 @@
     sync();
     return el;
   }
-  function show(k, copyImage = false) {
-    if (!copyImage && windows.has(k) && !pins.hidden) {
+  function show(k) {
+    if (windows.has(k) && !pins.hidden) {
       drop(k);
       return;
     }
@@ -295,16 +228,11 @@
     sync();
     el.querySelector('.grip').focus({ preventScroll: true });
     setMsg(tips);
-    if (copyImage) output(el, false);
     desk.scrollIntoView({
       block: 'center',
       behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'instant' : 'smooth',
     });
   }
-  $('pin-selection').onclick = () => {
-    drop('selection');
-    show('selection', true);
-  };
   $('pin-btn').dataset.source = 'graph';
   for (const button of document.querySelectorAll('[data-source]')) {
     button.addEventListener('click', () => show(button.dataset.source));
