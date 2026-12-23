@@ -5,6 +5,7 @@
           <div class="hero-kicker mono">[[kicker]] · v[[version]]</div>
           <h1 id="headline">[[headlineTop]]<br>[[headlineBottom]]</h1>
           <p class="hero-copy">[[heroBeforeKey]]<kbd class="kbd">⌥⇧4</kbd>[[heroAfterKey]]</p>
+          <a id="try-translation" class="text-link try-translation" href="#translate">[[translate]] ↓</a>
         </div>
 
         <aside class="hero-rail">
@@ -178,6 +179,12 @@
                     <button type="button" class="snp-btn" data-jump="markup" data-markup-tool="ellipse" title="[[ellipse]]" aria-label="[[ellipse]]">
                       <svg width="16" height="16" viewBox="0 0 18 18" fill="none"><circle cx="9" cy="9" r="6" stroke="currentColor" stroke-width="1.5"/></svg>
                     </button>
+                    <button type="button" class="snp-btn" data-jump="markup" data-markup-tool="arrow" title="[[arrow]]" aria-label="[[arrow]]">
+                      <svg width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 15L15 3M6 3H15V12"/></svg>
+                    </button>
+                    <button type="button" class="snp-btn" data-jump="markup" data-markup-tool="pen" title="[[pen]]" aria-label="[[pen]]">
+                      <svg width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 13Q8 0 9 5T9 12T16 7"/></svg>
+                    </button>
                     <button type="button" class="snp-btn" data-jump="redact" title="[[redactionTool]]" aria-label="[[redactionTool]]">
                       <svg width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 2l14 14M3.7 5.9A11 11 0 0 0 1.5 9s2.7 4.7 7.5 4.7a7 7 0 0 0 3-.6M6.7 4.7A7.6 7.6 0 0 1 9 4.3c4.8 0 7.5 4.7 7.5 4.7a11 11 0 0 1-2.2 2.9M7 8a2.3 2.3 0 0 0 3 3M8.6 6.7a2.3 2.3 0 0 1 2.7 2.7"/></svg>
                     </button>
@@ -188,9 +195,11 @@
                       <svg width="16" height="16" viewBox="0 0 18 18" fill="none"><path d="M6.2 7.2H11.1C13.03 7.2 14.6 8.77 14.6 10.7C14.6 12.63 13.03 14.2 11.1 14.2H7.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M8.1 4.8L5.6 7.2L8.1 9.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
                     </span>
                     <span class="snp-sep" aria-hidden="true"></span>
-                    <button type="button" class="snp-btn" id="pin-selection" aria-label="[[pinCopy]]" title="[[pinCopy]]"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M9.8 2.4L13.6 6.2L12.1 7.7L10.7 7.1L7.8 10L8.4 11.8L7.2 13L4.9 10.7L2.2 13.4L2.6 13.8L5.3 11.1L3 8.8L4.2 7.6L6 8.2L8.9 5.3L8.3 3.9L9.8 2.4Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/></svg></button>
                     <button type="button" class="snp-btn" data-jump="ocr" title="[[ocrName]]" aria-label="[[ocrName]]">
                       <svg width="16" height="16" viewBox="0 0 18 18" fill="none"><path d="M3.2 6.2V4.7C3.2 3.87 3.87 3.2 4.7 3.2H6.2M11.8 3.2H13.3C14.13 3.2 14.8 3.87 14.8 4.7V6.2M14.8 11.8V13.3C14.8 14.13 14.13 14.8 13.3 14.8H11.8M6.2 14.8H4.7C3.87 14.8 3.2 14.13 3.2 13.3V11.8" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"/><path d="M6.1 7.2H11.9M6.1 9.4H11.9M6.1 11.6H9.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+                    </button>
+                    <button type="button" class="snp-btn" data-jump="translate" title="[[translate]]" aria-label="[[translate]]">
+                      <svg width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M1 4H11M6 2V4M9 4Q8 11 2 13M4 7L8 11M9 16L13 7L17 16M11 13H15"/></svg>
                     </button>
                     <button type="button" class="snp-btn" id="cap-scroll" title="[[scrollLabel]]" aria-label="[[scrollLabel]]">
                       <svg width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -239,6 +248,9 @@
           <button type="button" class="wb-tab" data-step="ocr" id="ocr-tab" aria-controls="ocr-panel" aria-pressed="false">
             <span class="mono">03</span><strong>[[ocrName]]</strong><small>[[spec04Body]]</small>
           </button>
+          <button type="button" class="wb-tab" data-step="translate" id="translate" aria-controls="translate-panel" aria-pressed="false">
+            <span class="mono">04</span><strong>[[translate]]</strong><small>[[translationIntro]]</small>
+          </button>
         </div>
         <div class="tool-stage">
           <div class="wb-stage">
@@ -262,6 +274,13 @@
                       <circle cx="418" cy="34" r="4.5" fill="#111111"/>
                       <text x="428" y="38" font-size="12.5" font-family="SF Mono, ui-monospace, monospace" fill="#111111" font-weight="600">[[markupSpikeLabel]]</text>
                       <rect id="markup-rect" x="392" y="14" width="198" height="42" rx="4" ry="4" fill="none" stroke="#EB3741" stroke-width="2.6"/>
+                      <g id="drawing" stroke-linecap="round" stroke-linejoin="round" fill="none">
+                        <path data-ink="arrow" stroke="#EB3741" stroke-width="2.6"/>
+                        <path data-ink="pen" stroke="#5145CD" stroke-width="2.6"/>
+                        <g id="handles" fill="white" stroke="#5145cd" stroke-width="1.8">
+                          <circle r="6" data-handle="start"/><circle r="6" data-handle="end"/>
+                        </g>
+                      </g>
                       <text x="10" y="164" font-size="10.5" font-family="SF Mono, ui-monospace, monospace" fill="#a1a1aa">14:20</text>
                       <text x="290" y="164" font-size="10.5" font-family="SF Mono, ui-monospace, monospace" fill="#a1a1aa">14:28</text>
                       <text x="556" y="164" font-size="10.5" font-family="SF Mono, ui-monospace, monospace" fill="#a1a1aa">14:35</text>
@@ -281,6 +300,15 @@
                     <button type="button" class="snp-btn" id="markup-ellipse" title="[[ellipse]]" aria-pressed="false" aria-label="[[ellipse]]">
                       <svg width="16" height="16" viewBox="0 0 18 18" fill="none"><circle cx="9" cy="9" r="6" stroke="currentColor" stroke-width="1.5"/></svg>
                     </button>
+                    <button type="button" class="snp-btn" data-tool="arrow" aria-pressed="false" title="[[arrow]]" aria-label="[[arrow]]">
+                      <svg width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 15L15 3M6 3H15V12"/></svg>
+                    </button>
+                    <button type="button" class="snp-btn" data-tool="line" aria-pressed="false" title="[[line]]" aria-label="[[line]]">
+                      <svg width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 15L15 3"/></svg>
+                    </button>
+                    <button type="button" class="snp-btn" data-tool="pen" aria-pressed="false" title="[[pen]]" aria-label="[[pen]]">
+                      <svg width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 13Q8 0 9 5T9 12T16 7"/></svg>
+                    </button>
                     <button type="button" class="snp-btn" data-jump="redact" title="[[redactionTool]]" aria-label="[[redactionTool]]">
                       <svg width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 2l14 14M3.7 5.9A11 11 0 0 0 1.5 9s2.7 4.7 7.5 4.7a7 7 0 0 0 3-.6M6.7 4.7A7.6 7.6 0 0 1 9 4.3c4.8 0 7.5 4.7 7.5 4.7a11 11 0 0 1-2.2 2.9M7 8a2.3 2.3 0 0 0 3 3M8.6 6.7a2.3 2.3 0 0 1 2.7 2.7"/></svg>
                     </button>
@@ -293,6 +321,9 @@
                     <span class="snp-sep" aria-hidden="true"></span>
                     <button type="button" class="snp-btn" data-jump="ocr" aria-label="[[ocrName]]">
                       <svg width="16" height="16" viewBox="0 0 18 18" fill="none"><path d="M3.2 6.2V4.7C3.2 3.87 3.87 3.2 4.7 3.2H6.2M11.8 3.2H13.3C14.13 3.2 14.8 3.87 14.8 4.7V6.2M14.8 11.8V13.3C14.8 14.13 14.13 14.8 13.3 14.8H11.8M6.2 14.8H4.7C3.87 14.8 3.2 14.13 3.2 13.3V11.8" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"/><path d="M6.1 7.2H11.9M6.1 9.4H11.9M6.1 11.6H9.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+                    </button>
+                    <button type="button" class="snp-btn" data-jump="translate" title="[[translate]]" aria-label="[[translate]]">
+                      <svg width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M1 4H11M6 2V4M9 4Q8 11 2 13M4 7L8 11M9 16L13 7L17 16M11 13H15"/></svg>
                     </button>
                     <button type="button" class="snp-btn snp-btn-confirm" data-jump="preview" aria-label="[[previewName]]">
                       <svg width="15" height="15" viewBox="0 0 18 18" fill="none"><path d="M3.8 9.4L7.3 12.9L14.3 5.4" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -373,6 +404,26 @@
                 </div>
               </div>
             </div>
+            <div class="wb-panel" data-panel="translate" id="translate-panel" role="region" aria-labelledby="translate" hidden>
+              <div class="translation-window">
+                <div class="language-pair"><span>[[source]]</span> → <select id="target-language" aria-label="[[translate]]"><option value="[[lang]]">[[language]]</option></select></div>
+                <div class="translation-body">
+                  <div id="original" lang="[[sourceLanguage]]">
+                    <button type="button" data-pair="1">[[sourceFirst]]</button>
+                    <button type="button" data-pair="2">[[sourceSecond]]</button>
+                  </div>
+                  <div id="translated">
+                    <button type="button" data-pair="1">[[first]]</button>
+                    <button type="button" data-pair="2">[[second]]</button>
+                  </div>
+                </div>
+                <div class="translation-actions">
+                  <span class="mono">[[translate]]</span>
+                  <button type="button" id="compare" aria-pressed="true" aria-controls="original">[[compare]]</button>
+                  <button type="button" id="copy-translation" aria-live="polite">[[previewCopyBtn]]</button>
+                </div>
+              </div>
+            </div>
             <div class="wb-panel" data-panel="ocr" id="ocr-panel" role="region" aria-labelledby="ocr-tab" hidden>
               <div class="ocr-window">
                 <div class="ocr-bar">
@@ -404,6 +455,7 @@
             <p class="wb-status" id="edit-status" role="status">[[markupTextHint]]</p>
             <a class="text-link" data-guide="markup" href="[[guidePath]]#capture">[[markupGuide]] →</a>
             <a class="text-link" data-guide="redact" href="[[guidePath]]#redact" hidden>[[specRedactGuide]] →</a>
+            <a class="text-link" data-guide="translate" href="[[guidePath]]#translate" hidden>[[translate]] →</a>
             <a class="text-link" data-guide="ocr" href="[[guidePath]]#ocr" hidden>[[specOcrGuide]] →</a>
           </div>
         </div>
@@ -414,7 +466,7 @@
           <div>
             <div class="chapter-kicker mono">03　[[afterTitle]]</div>
             <h2 id="pin-title">[[pinsTitle]]</h2>
-            <p class="chapter-desc">[[pinsIntro]]</p>
+            <p class="chapter-desc">[[pinFrom]]</p>
           </div>
           <div class="pin-actions">
             <button type="button" id="togglepins">[[hidePins]]</button>
@@ -501,14 +553,17 @@
                   </button>
                   <span class="close-ring" aria-hidden="true">×</span>
                   <svg viewBox="0 0 240 78" width="240" height="78" class="float-svg" id="preview-sample" aria-hidden="true">
-                    <path d="M6 62 L60 58 L112 56 L154 18 L194 52 L234 54" fill="none" stroke="#5145CD" stroke-width="2"/>
-                    <rect x="138" y="8" width="90" height="24" rx="2" fill="none" stroke="#EB3741" stroke-width="2"/>
+                    <g transform="scale(.4 .45)" fill="none" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M10 132 L92 126 L176 128 L260 118 L340 122 L418 34 L498 112 L590 116" stroke="#5145CD" stroke-width="3"/>
+                      <rect stroke="#EB3741"/>
+                      <path data-ink="arrow"/><path data-ink="pen"/>
+                    </g>
                   </svg>
                 </div>
                 <div class="float-foot">
                   <span class="float-meta mono">1418 × 724 · 109 KB</span>
                   <div class="seg-group">
-                    <button type="button" class="seg-btn" id="preview-copy-btn">[[previewCopyBtn]]</button>
+                    <button type="button" class="seg-btn" id="preview-copy-btn">[[homebrewCopy]]</button>
                     <button type="button" id="save-sample" class="seg-btn">[[previewSaveBtn]]</button>
 
                   </div>
@@ -546,7 +601,7 @@
                     <div class="recent-meta mono">1418 × 724 · 109 KB</div>
                   </div>
                   <div class="recent-actions">
-                    <button type="button" class="recent-btn recent-copy-btn" data-recent-sample="recent-sample-1">[[previewCopyBtn]]</button>
+                    <button type="button" class="recent-btn recent-copy-btn" data-recent-sample="recent-sample-1">[[homebrewCopy]]</button>
                     <button type="button" class="recent-btn" data-source="graph" aria-label="[[pinPreviewLabel]]"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M9.8 2.4L13.6 6.2L12.1 7.7L10.7 7.1L7.8 10L8.4 11.8L7.2 13L4.9 10.7L2.2 13.4L2.6 13.8L5.3 11.1L3 8.8L4.2 7.6L6 8.2L8.9 5.3L8.3 3.9L9.8 2.4Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/></svg></button>
                   </div>
                 </li>
@@ -564,7 +619,7 @@
                     <div class="recent-meta mono">920 × 456 · 84 KB</div>
                   </div>
                   <div class="recent-actions">
-                    <button type="button" class="recent-btn recent-copy-btn" data-recent-sample="recent-sample-2">[[previewCopyBtn]]</button>
+                    <button type="button" class="recent-btn recent-copy-btn" data-recent-sample="recent-sample-2">[[homebrewCopy]]</button>
                     <button type="button" class="recent-btn" data-source="hall" aria-label="[[pinPreviewLabel]]"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M9.8 2.4L13.6 6.2L12.1 7.7L10.7 7.1L7.8 10L8.4 11.8L7.2 13L4.9 10.7L2.2 13.4L2.6 13.8L5.3 11.1L3 8.8L4.2 7.6L6 8.2L8.9 5.3L8.3 3.9L9.8 2.4Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/></svg></button>
                   </div>
                 </li>
@@ -581,7 +636,7 @@
                     <div class="recent-meta mono">1280 × 720 · 162 KB</div>
                   </div>
                   <div class="recent-actions">
-                    <button type="button" class="recent-btn recent-copy-btn" data-recent-sample="recent-sample-3">[[previewCopyBtn]]</button>
+                    <button type="button" class="recent-btn recent-copy-btn" data-recent-sample="recent-sample-3">[[homebrewCopy]]</button>
                     <button type="button" class="recent-btn" data-source="art" aria-label="[[pinPreviewLabel]]"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M9.8 2.4L13.6 6.2L12.1 7.7L10.7 7.1L7.8 10L8.4 11.8L7.2 13L4.9 10.7L2.2 13.4L2.6 13.8L5.3 11.1L3 8.8L4.2 7.6L6 8.2L8.9 5.3L8.3 3.9L9.8 2.4Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/></svg></button>
                   </div>
                 </li>

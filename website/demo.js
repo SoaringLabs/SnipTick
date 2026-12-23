@@ -192,15 +192,15 @@ function updateSelectionBox() {
 }
 
 function setMarkupTool(next) {
-  markupTool = next === 'text' ? 'text' : 'shape';
+  markupTool = next === 'ellipse' ? 'shape' : next;
+  if (next === 'arrow' || next === 'line') ink.arrow = next === 'arrow';
   const ellipseTool = document.getElementById('markup-ellipse');
   ellipseTool.setAttribute?.('aria-pressed', String(next === 'ellipse'));
   ellipseTool.classList?.toggle('snp-btn-active', next === 'ellipse');
   if (markupTool === 'shape') {
     const ellipse = next === 'ellipse';
     markupRect.setAttribute('rx', ellipse ? '99' : '4');
-    markupRect.setAttribute('ry', ellipse ? '21' : '4');
-    syncAnnotation();
+    markupRect.setAttribute('ry', ellipse ? String(Number(markupRect.getAttribute('height')) / 2) : '4');
   }
   if (markupDemo) markupDemo.dataset.markupTool = markupTool;
   if (markupToolText) {
@@ -212,7 +212,8 @@ function setMarkupTool(next) {
     markupToolShape.classList?.toggle('snp-btn-active', next === 'shape');
   }
   if (markupTextStrip) markupTextStrip.hidden = markupTool !== 'text';
-  if (markupShapeStrip) markupShapeStrip.hidden = markupTool !== 'shape';
+  if (markupShapeStrip) markupShapeStrip.hidden = markupTool === 'text';
+  drawInk();
   if (activeStep === 'markup') {
     editStatus.textContent = markupTool === 'text' ? copy.markupTextHint : copy.markupHint;
   }
@@ -232,7 +233,7 @@ function setStep(next) {
       for (const target of maskTargets) setMask(target, true, hiddenMask);
     }
   } else {
-    editStatus.textContent = copy.ocrHint;
+    editStatus.textContent = next === 'translate' ? copy.compareHint : copy.ocrHint;
   }
 }
 
@@ -297,7 +298,10 @@ for (const jumper of document.querySelectorAll('[data-jump]')) {
   jumper.addEventListener('click', (event) => {
     event.stopPropagation();
     const next = jumper.dataset.jump;
-    if (jumper.dataset.markupTool) setMarkupTool(jumper.dataset.markupTool);
+    if (jumper.dataset.markupTool) {
+      rememberMarkup();
+      setMarkupTool(jumper.dataset.markupTool);
+    }
     if (next !== 'preview') {
       setStep(next);
       tabs.find(tab => tab.dataset.step === next)?.focus({ preventScroll: true });
@@ -395,15 +399,145 @@ capReset.addEventListener('click', (event) => {
   setCaptureMode(captureMode);
 });
 
+// The demo edits one shape, one line and one freehand sample in SVG coordinates.
+const drawing = document.getElementById('drawing');
+const chart = drawing.ownerSVGElement;
+const tools = [...document.querySelectorAll('#markup-demo [data-tool]')];
+const line = drawing.querySelector?.('[data-ink="arrow"]');
+const pen = drawing.querySelector?.('[data-ink="pen"]');
+const handles = document.getElementById('handles');
+let ink = {
+  arrow: true,
+  ends: [[285, 94], [378, 39]],
+  stroke: [[64, 100], [86, 92], [97, 100], [125, 94], [158, 97]],
+};
+
+function selectedStroke() {
+  if (markupTool === 'pen') return pen;
+  return markupTool === 'arrow' || markupTool === 'line' ? line : markupRect;
+}
+
+function strokeBounds(points) {
+  let left = 600, top = 172, right = 0, bottom = 0;
+  for (const [x,y] of points) {
+    left = Math.min(left,x);
+    top = Math.min(top,y);
+    right = Math.max(right,x);
+    bottom = Math.max(bottom,y);
+  }
+  return [[left,top],[right,bottom]];
+}
+
+function drawInk() {
+  if (!chart) return;
+  const [[x, y], [u, v]] = ink.ends;
+  const angle = Math.atan2(v - y, u - x);
+  const wing = a => [u - 15 * Math.cos(a), v - 15 * Math.sin(a)];
+  const tip = ink.arrow ? ' M' + wing(angle - .5) + ' L' + [u,v] + ' L' + wing(angle + .5) : '';
+  line.setAttribute('d', 'M' + [x,y] + ' L' + [u,v] + tip);
+  pen.setAttribute('d', 'M' + ink.stroke.join(' L'));
+  const box = ['x','y','width','height'].map(key => Number(markupRect.getAttribute(key)));
+  const [left, top, width, height] = box;
+  let ends = ink.ends;
+  if (markupTool === 'shape') ends = [[left, top], [left + width, top + height]];
+  if (markupTool === 'pen') ends = strokeBounds(ink.stroke);
+  handles.style.display = markupTool === 'text' ? 'none' : '';
+  [...handles.children].forEach((node, index) => {
+    node.setAttribute('cx', ends[index][0]);
+    node.setAttribute('cy', ends[index][1]);
+  });
+  for (const button of tools) {
+    const active = button.dataset.tool === markupTool && !(markupTool === 'shape' && markupRect.getAttribute('rx') === '99');
+    button.setAttribute('aria-pressed', String(active));
+    button.classList.toggle('snp-btn-active', active);
+  }
+  const current = selectedStroke();
+  for (const button of swatchBtns) button.setAttribute('aria-pressed', String(button.dataset.color === current.getAttribute('stroke')));
+  for (const button of widthBtns) button.setAttribute('aria-pressed', String(button.dataset.width === current.getAttribute('stroke-width')));
+  syncAnnotation();
+}
+
+function initDrawing() {
+  for (const button of tools.filter(b => ['pen','line','arrow'].includes(b.dataset.tool))) {
+    button.addEventListener('click', () => setMarkupTool(button.dataset.tool));
+  }
+  markupText.addEventListener('focusin', () => setMarkupTool('text'));
+  const point = event => {
+    const p = new DOMPoint(event.clientX, event.clientY).matrixTransform(chart.getScreenCTM().inverse());
+    return [clamp(Math.round(p.x), 6, 594), clamp(Math.round(p.y), 6, 166)];
+  };
+  let gesture;
+  chart.addEventListener('pointerdown', event => {
+    if (gesture || event.button !== 0) return;
+    const node = event.target;
+    const handle = node.dataset.handle;
+    if (node === markupRect) setMarkupTool(node.getAttribute('rx') === '99' ? 'ellipse' : 'shape');
+    else if (node === line) setMarkupTool(ink.arrow ? 'arrow' : 'line');
+    else if (node === pen) setMarkupTool('pen');
+    else if (!handle && markupTool !== 'pen') return;
+    const origin = point(event);
+    const bounds = ['x','y','width','height'].map(k => Number(markupRect.getAttribute(k)));
+    gesture = { id: event.pointerId, origin, handle, bounds, prev: ink, free: markupTool === 'pen' && !handle && node !== pen };
+    chart.setPointerCapture(event.pointerId);
+    event.preventDefault();
+  });
+  chart.addEventListener('pointermove', event => {
+    if (gesture?.id !== event.pointerId) return;
+    const {origin, handle, bounds, prev, free} = gesture;
+    const [x,y] = point(event);
+    const dx = x - origin[0], dy = y - origin[1];
+    if (!gesture.moved) {
+      if (Math.abs(dx) + Math.abs(dy) < 2) return;
+      rememberMarkup();
+      ink = structuredClone(prev);
+      gesture.moved = true;
+      if (free) ink.stroke = [origin];
+    }
+    if (free) {
+      ink.stroke.push([x,y]);
+    } else if (markupTool === 'shape') {
+      const [l,t,w,h] = bounds;
+      const a = handle === 'start' ? [Math.min(x,l+w-12),Math.min(y,t+h-12)] : [l,t];
+      const b = handle === 'end' ? [Math.max(x,l+12),Math.max(y,t+12)] : [l+w,t+h];
+      markupRect.setAttribute('x', handle ? a[0] : clamp(l+dx,6,594-w));
+      markupRect.setAttribute('y', handle ? a[1] : clamp(t+dy,6,166-h));
+      markupRect.setAttribute('width', b[0]-a[0]);
+      markupRect.setAttribute('height', b[1]-a[1]);
+      if (markupRect.getAttribute('rx') === '99') markupRect.setAttribute('ry', (b[1]-a[1])/2);
+    } else if (handle && markupTool === 'pen') {
+      const [[l,t],[r,b]] = strokeBounds(prev.stroke);
+      const [ox,oy] = handle === 'start' ? [r,b] : [l,t];
+      const sx = (x-ox) / ((handle === 'start' ? l-r : r-l) || 1);
+      const sy = (y-oy) / ((handle === 'start' ? t-b : b-t) || 1);
+      ink.stroke = prev.stroke.map(([a,c]) => [ox+(a-ox)*sx, oy+(c-oy)*sy]);
+    } else if (handle) {
+      ink.ends[handle === 'start' ? 0 : 1] = [x,y];
+    } else {
+      const key = markupTool === 'pen' ? 'stroke' : 'ends';
+      const pts = prev[key];
+      const [[l,t],[r,b]] = strokeBounds(pts);
+      const tx = clamp(dx, 6-l, 594-r);
+      const ty = clamp(dy, 6-t, 166-b);
+      ink[key] = pts.map(([a,b]) => [a+tx,b+ty]);
+    }
+    drawInk();
+  });
+  chart.addEventListener('lostpointercapture', event => {
+    if (gesture?.id === event.pointerId) gesture = null;
+  });
+  setMarkupTool('arrow');
+}
+
 // Keep the same annotation in the live preview and in subsequent pins.
 function syncAnnotation() {
   const shape = document.getElementById('preview-sample').querySelector?.('rect');
   if (!shape) return;
-  const ellipse = markupRect.getAttribute('rx') === '99';
-  shape.setAttribute('rx', ellipse ? '45' : '2');
-  shape.setAttribute('ry', ellipse ? '12' : '2');
-  shape.setAttribute('x', 138 + (Number(markupRect.getAttribute('x')) - 392) * .35);
-  shape.setAttribute('y', 8 + (Number(markupRect.getAttribute('y')) - 14) * .4);
+  for (const key of ['x','y','width','height','rx','ry']) shape.setAttribute(key, markupRect.getAttribute(key));
+  const preview = document.getElementById('preview-sample');
+  for (const stroke of [line, pen]) {
+    const path = preview.querySelector('[data-ink="' + stroke.dataset.ink + '"]');
+    for (const key of ['d','stroke','stroke-width']) path.setAttribute(key, stroke.getAttribute(key));
+  }
   shape.setAttribute('stroke', markupRect.getAttribute('stroke'));
   shape.setAttribute('stroke-width', markupRect.getAttribute('stroke-width'));
 }
@@ -414,25 +548,32 @@ function syncAnnotation() {
 const undoButton = document.getElementById('markup-undo');
 const undoStack = [];
 function rememberMarkup() {
-  const attributes = ['x', 'y', 'rx', 'ry', 'stroke', 'stroke-width'];
+  const attributes = ['x', 'y', 'width', 'height', 'rx', 'ry', 'stroke', 'stroke-width'];
   const shape = attributes.map(name => markupRect.getAttribute(name));
-  const pressed = [...swatchBtns, ...widthBtns, ...textSizeBtns, ...textSwatchBtns].filter(
+  const pressed = [...textSizeBtns, ...textSwatchBtns].filter(
     button => button.getAttribute('aria-pressed') === 'true',
   );
-  const tool = markupTool === 'text' ? 'text' : shape[2] === '99' ? 'ellipse' : 'shape';
+  const tool = markupTool === 'shape' && shape[4] === '99' ? 'ellipse' : markupTool;
+  const savedInk = structuredClone(ink);
+  const styles = [line, pen].map(node => [node.getAttribute('stroke'), node.getAttribute('stroke-width')]);
   const font = textFontIndex;
   const style = markupText.style.cssText;
   undoStack.push(() => {
+    ink = savedInk;
+    [line, pen].forEach((node,i) => {
+      node.setAttribute('stroke', styles[i][0]);
+      node.setAttribute('stroke-width', styles[i][1]);
+    });
     setMarkupTool(tool);
     attributes.forEach((name, i) => markupRect.setAttribute(name, shape[i]));
-    for (const button of [...swatchBtns, ...widthBtns, ...textSizeBtns, ...textSwatchBtns]) {
+    for (const button of [...textSizeBtns, ...textSwatchBtns]) {
       button.setAttribute('aria-pressed', String(pressed.includes(button)));
     }
     textFontIndex = font;
     markupFontBtn.textContent = textFonts[font].label + ' ▾';
     markupText.dataset.font = textFonts[font].id;
     markupText.style.cssText = style;
-    syncAnnotation();
+    drawInk();
   });
   if (undoStack.length > 20) undoStack.shift();
   undoButton.disabled = false;
@@ -449,17 +590,8 @@ markupDemo.addEventListener('keydown', event => {
   }
 });
 markupDemo.addEventListener('click', event => {
-  const canvas = event.target.closest('.markup-svg');
-  if (canvas && markupTool === 'shape') {
-    rememberMarkup();
-    const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(canvas.getScreenCTM().inverse());
-    markupRect.setAttribute('x', clamp(point.x - 99, 2, 400));
-    markupRect.setAttribute('y', clamp(point.y - 21, 2, 124));
-    syncAnnotation();
-  } else {
-    const button = event.target.closest('[data-tool], #markup-ellipse, .snp-style-strip button');
-    if (button && button.getAttribute('aria-pressed') !== 'true') rememberMarkup();
-  }
+  const button = event.target.closest('[data-tool], #markup-ellipse, .snp-style-strip button');
+  if (button && button.getAttribute('aria-pressed') !== 'true') rememberMarkup();
 }, true);
 markupToolShape?.addEventListener('click', () => setMarkupTool('shape'));
 markupToolText?.addEventListener('click', () => setMarkupTool('text'));
@@ -491,14 +623,14 @@ for (const sw of textSwatchBtns) {
 for (const sw of swatchBtns) {
   sw.addEventListener('click', () => {
     for (const b of swatchBtns) b.setAttribute('aria-pressed', String(b === sw));
-    markupRect.setAttribute('stroke', sw.dataset.color);
+    selectedStroke().setAttribute('stroke', sw.dataset.color);
     syncAnnotation();
   });
 }
 for (const wb of widthBtns) {
   wb.addEventListener('click', () => {
     for (const b of widthBtns) b.setAttribute('aria-pressed', String(b === wb));
-    markupRect.setAttribute('stroke-width', wb.dataset.width);
+    selectedStroke().setAttribute('stroke-width', wb.dataset.width);
     syncAnnotation();
   });
 }
@@ -636,5 +768,55 @@ for (const btn of recentCopyBtns) {
 
 // Initialize
 setMarkupTool('text');
+const compare = document.getElementById('compare');
+const original = document.getElementById('original');
+const pairs = [...document.querySelectorAll('[data-pair]')];
+function highlightPair(key) {
+  for (const row of pairs) row.classList.toggle('paired', row.dataset.pair === key);
+}
+for (const row of pairs) {
+  for (const type of ['pointerenter', 'focus', 'click']) {
+    row.addEventListener(type, () => highlightPair(row.dataset.pair));
+  }
+  row.addEventListener('pointerleave', event => {
+    if (event.pointerType === 'mouse') highlightPair(null);
+  });
+  row.addEventListener('blur', () => highlightPair(null));
+}
+compare.addEventListener('click', () => {
+  original.hidden = !original.hidden;
+  compare.setAttribute('aria-pressed', String(!original.hidden));
+  highlightPair(null);
+});
+// All examples are bundled. Switching languages never contacts an AI service.
+const targetLanguage = document.getElementById('target-language');
+const translated = document.getElementById('translated');
+let sample = copy;
+if (targetLanguage.options) {
+  for (const {lang, language} of copy.targets) {
+    if (lang !== targetLanguage.value) targetLanguage.add(new Option(language, lang));
+  }
+}
+targetLanguage.addEventListener('change', () => {
+  sample = copy.targets.find(item => item.lang === targetLanguage.value);
+  translated.lang = sample.lang;
+  translated.children[0].textContent = sample.first;
+  translated.children[1].textContent = sample.second;
+  highlightPair(null);
+});
+bindCopy(document.getElementById('copy-translation'), copy.previewCopy,
+  () => navigator.clipboard.writeText([sample.first, sample.second].join('\n\n')));
+
+if (chart) initDrawing();
 setStep('markup');
+function openTranslation() {
+  setStep('translate');
+  document.getElementById('tools').scrollIntoView({ block: 'start' });
+}
+document.getElementById('try-translation')?.addEventListener('click', event => {
+  event.preventDefault();
+  openTranslation();
+  document.getElementById('translate').focus({ preventScroll: true });
+});
+if (typeof location !== 'undefined' && location.hash === '#translate') openTranslation();
 updateSelectionBox();

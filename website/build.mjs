@@ -1,3 +1,4 @@
+import { toolsCopy } from './tools-copy.mjs';
 import { createHash } from 'node:crypto';
 import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { homeCopy } from './home-copy.mjs';
@@ -10,7 +11,7 @@ const repository = organization + '/SnipTick';
 // Keep production on the published release until both new DMGs are public.
 const version = process.env.SNIPTICK_RELEASE_VERSION || '0.6.0';
 if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('Invalid SnipTick release version');
-const updatedTime = '2026-12-20T00:00:00Z';
+const updatedTime = '2026-12-23T00:00:00Z';
 const updatedDate = updatedTime.slice(0, 10);
 const releaseUrl = repository + '/releases/latest';
 function downloadLinks(lang) {
@@ -147,6 +148,7 @@ function structuredData({ locale, copy }, canonical, isHome) {
           locale.spec02Title,
           locale.specRedactTitle,
           locale.spec04Title,
+          toolsCopy[locale.lang].translate,
           homeCopy[locale.lang].pinsTitle,
           locale.specRecentsTitle,
         ],
@@ -155,7 +157,7 @@ function structuredData({ locale, copy }, canonical, isHome) {
         applicationCategory: 'UtilitiesApplication',
         operatingSystem: 'macOS 13.0 or later',
         processorRequirements: 'Apple silicon or Intel',
-        screenshot: site + '/assets/guide-capture.webp',
+        screenshot: site + '/assets/guide-capture.png',
         sameAs: repository,
         brand: { '@type': 'Brand', name: 'SnipTick', url: site + '/' },
         author: { '@id': publisherId },
@@ -203,6 +205,8 @@ for (const { template, isHome, pages } of routeGroups) {
   for (const page of pages) {
     const { locale, path, copy } = page;
     const canonical = site + path;
+    const sourceLanguage = locale.lang === 'en' ? 'zh-CN' : 'en';
+    const sample = toolsCopy[sourceLanguage];
     const privacyLang = privacyCopy[locale.lang] ? locale.lang : 'en';
     const contentMarkup = { downloadLinks: downloadLinks(locale.lang) };
     if (isPolicy) contentMarkup.policySections = renderPolicySections(copy.sections);
@@ -212,6 +216,11 @@ for (const { template, isHome, pages } of routeGroups) {
       ...locale,
       ...copy,
       ...homeCopy[locale.lang],
+      ...toolsCopy[locale.lang],
+      sourceLanguage,
+      source: sample.language,
+      sourceFirst: sample.first,
+      sourceSecond: sample.second,
       captureName: locale.tabCapture.replace(/^01\s*/, ''),
       editName: locale.tabMarkup.replace(/^02\s*/, ''),
       previewName: locale.tabPreview.replace(/^04\s*/, ''),
@@ -256,6 +265,13 @@ for (const { template, isHome, pages } of routeGroups) {
         ? `<script id="demo-copy" type="application/json">${scriptJson({
           ...locale.demo,
           ...homeCopy[locale.lang],
+          markupHint: toolsCopy[locale.lang].editHelp,
+          compareHint: toolsCopy[locale.lang].compareHint,
+          first: toolsCopy[locale.lang].first,
+          second: toolsCopy[locale.lang].second,
+          targets: Object.entries(toolsCopy)
+            .filter(([lang]) => lang !== sourceLanguage)
+            .map(([lang, { language, first, second }]) => ({ lang, language, first, second })),
           pin: locale.pinPreviewLabel,
           save: locale.previewSaveBtn,
           copied: locale.homebrewCopied,
