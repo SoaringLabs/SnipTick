@@ -4,6 +4,8 @@
 
 For every stable macOS release, follow the [release procedure](docs/releasing.md) to generate `update.json`, include it in the release, and verify the public copy after publication.
 
+Use the [release asset labels](docs/releasing.md#release-asset-labels) for every DMG and updater ZIP. Verify the labels on the draft and the published release. Preserve the original architecture filenames and URLs, and leave `update.json` unlabeled.
+
 Start every app release or release-note edit from [the release body template](docs/release-notes-template.md). Use the corresponding entries in [CHANGELOG.en.md](CHANGELOG.en.md) and [CHANGELOG.md](CHANGELOG.md) for the version's changes.
 
 1. Fill every placeholder. Verify the DMG download URL, minimum macOS version, supported architectures, and installation instructions against the release assets.

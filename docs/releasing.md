@@ -49,16 +49,42 @@ To also exercise replacement and relaunch, export `SNIPTICK_UNIVERSAL_ZIP` point
 
 Running both targets on one Mac requires Apple silicon with Rosetta. The test checks the local manifest, download, digest, extraction, notarized identity, version and architecture. For the transition, also verify v0.6.0 Universal in isolated installations on Apple silicon and Intel through replacement and relaunch. Include Rosetta on Apple silicon. Its running process selects amd64, and users can install the arm64 DMG manually to switch back to native execution.
 
+## Release asset labels
+
+For every stable release, use GitHub display labels to identify the Mac and distinguish manual installers from automatic updates. The tag includes the leading `v` (for example, `v0.6.1`).
+
+| Uploaded filename | GitHub display label |
+| --- | --- |
+| `SnipTick-<tag>-macos-arm64.dmg` | `SnipTick-<tag>-Apple-Silicon.dmg` |
+| `SnipTick-<tag>-macos-amd64.dmg` | `SnipTick-<tag>-Intel.dmg` |
+| `SnipTick-<tag>-macos-arm64.zip` | `SnipTick-<tag>-Update-Apple-Silicon.zip` |
+| `SnipTick-<tag>-macos-amd64.zip` | `SnipTick-<tag>-Update-Intel.zip` |
+| `update.json` | Leave empty |
+
+GitHub CLI accepts `path#label` when creating a release or uploading an asset. Keep the original filenames in the manifest, release links, website and Homebrew cask. Existing clients match ZIP names exactly. To correct a display label, edit only the asset's `label` field and preserve its `name`, URL and contents.
+
 ## Publish and verify
 
 Before publication ensure the [tap sync](https://github.com/SoaringLabs/homebrew-tap/actions/workflows/sync-sniptick.yml) supports both architectures. Use the pushed tag and a release title describing the key changes.
 
 ```bash
-gh release create "$tag" "$base-arm64.dmg" "$base-amd64.dmg" "$base-arm64.zip" "$base-amd64.zip" "$release_dir/update.json" \
+base="$release_dir/SnipTick-$tag-macos"
+gh release create "$tag" \
+  "$base-arm64.dmg#SnipTick-$tag-Apple-Silicon.dmg" \
+  "$base-amd64.dmg#SnipTick-$tag-Intel.dmg" \
+  "$base-arm64.zip#SnipTick-$tag-Update-Apple-Silicon.zip" \
+  "$base-amd64.zip#SnipTick-$tag-Update-Intel.zip" \
+  "$release_dir/update.json" \
   --verify-tag --draft --title "$release_title" --notes-file "$notes"
 ```
 
-Review the draft and five attachments. After publishing as latest stable, read back the public body against the filled template and compare both downloaded DMG hashes to the local files. The verifier checks the same latest manifest the app uses, then both tagged ZIP sizes and SHA-256 values.
+Run this check on the draft and again after publishing. Compare all five names and labels with the table above. Resolve any mismatch before proceeding.
+
+```bash
+gh release view "$tag" --json assets --jq '.assets[] | [.name, (.label // "")] | @tsv'
+```
+
+After publishing as latest stable, confirm the four labels in the public Assets list, read back the public body against the filled template and compare both downloaded DMG hashes to the local files. The verifier checks the same latest manifest the app uses, then both tagged ZIP sizes and SHA-256 values.
 
 ```bash
 python3 scripts/update-manifest.py verify "$release_dir/update.json" &&
