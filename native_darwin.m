@@ -7,6 +7,8 @@
 #import <zlib.h>
 #include <dlfcn.h>
 #include <limits.h>
+#include <mach/mach.h>
+#include <mach/mach_vm.h>
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
@@ -2879,8 +2881,81 @@ static size_t SNPRoundUpPage(size_t n) {
 static void SNPUnmapDataProvider(void *info, const void *data, size_t size) {
     (void)size;
     if (data && info) {
-        munmap((void *)data, (size_t)info);
+        uintptr_t base = (uintptr_t)data & ~(SNPPageSize() - 1);
+        munmap((void *)base, (size_t)info);
     }
+}
+
+typedef struct {
+    void *rawMap;
+    size_t mappedLen;
+    void *pixels;
+    size_t bytesPerRow;
+    size_t byteCount;
+    BOOL cowPopulated;
+} SNPMappedBitmap;
+
+static void SNPFreeMappedBitmap(SNPMappedBitmap *bmp) {
+    if (!bmp) return;
+    if (bmp->rawMap && bmp->mappedLen > 0) {
+        munmap(bmp->rawMap, bmp->mappedLen);
+    }
+    memset(bmp, 0, sizeof(*bmp));
+}
+
+static BOOL SNPComputePackedBitmapLayout(size_t width, size_t height, size_t bytesPerPixel,
+                                         size_t *outBpr, size_t *outByteCount) {
+    if (width == 0 || height == 0 || bytesPerPixel == 0) return NO;
+    if (width > (SIZE_MAX - 15) / bytesPerPixel) return NO;
+    size_t bpr = (width * bytesPerPixel + 15) & ~(size_t)15;
+    if (bpr == 0 || height > SIZE_MAX / bpr) return NO;
+    if (outBpr) *outBpr = bpr;
+    if (outByteCount) *outByteCount = bpr * height;
+    return YES;
+}
+
+static BOOL SNPAllocMappedBitmap(size_t bytesPerRow, size_t byteCount, size_t pageOffset, SNPMappedBitmap *out) {
+    if (!out) return NO;
+    memset(out, 0, sizeof(*out));
+    size_t ps = SNPPageSize();
+    if (byteCount == 0 || pageOffset >= ps || byteCount > SIZE_MAX - pageOffset) return NO;
+    size_t mappedLen = SNPRoundUpPage(pageOffset + byteCount);
+    if (mappedLen == 0) return NO;
+    void *mapped = mmap(NULL, mappedLen, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (mapped == MAP_FAILED) return NO;
+    out->rawMap = mapped;
+    out->mappedLen = mappedLen;
+    out->pixels = (uint8_t *)mapped + pageOffset;
+    out->bytesPerRow = bytesPerRow;
+    out->byteCount = byteCount;
+    return YES;
+}
+
+static CGImageRef SNPCreateImageFromMappedBitmap(SNPMappedBitmap *bmp,
+                                                 size_t width, size_t height,
+                                                 size_t bpc, size_t bpp,
+                                                 CGColorSpaceRef space,
+                                                 CGBitmapInfo bitmapInfo,
+                                                 bool shouldInterpolate,
+                                                 CGColorRenderingIntent intent) {
+    if (!bmp || !bmp->rawMap || !bmp->pixels || bmp->mappedLen == 0 || bmp->byteCount == 0) {
+        SNPFreeMappedBitmap(bmp);
+        return NULL;
+    }
+    void *pixels = bmp->pixels;
+    size_t bpr = bmp->bytesPerRow;
+    size_t byteCount = bmp->byteCount;
+    size_t mappedLen = bmp->mappedLen;
+    CGDataProviderRef provider = CGDataProviderCreateWithData((void *)mappedLen, pixels, byteCount, SNPUnmapDataProvider);
+    if (!provider) {
+        SNPFreeMappedBitmap(bmp);
+        return NULL;
+    }
+    memset(bmp, 0, sizeof(*bmp));
+    CGImageRef image = CGImageCreate(width, height, bpc, bpp, bpr, space, bitmapInfo,
+                                     provider, NULL, shouldInterpolate, intent);
+    CGDataProviderRelease(provider);
+    return image;
 }
 
 static inline void WriteBE32(uint8_t *dst, uint32_t value) {
@@ -3522,11 +3597,13 @@ static BOOL DrawMarkupOutline(CGContextRef context, CGColorSpaceRef sRGB, CGSize
     };
     CGColorRef ink = CGColorCreate(sRGB, components);
     if (!ink) return NO;
+    CGContextSaveGState(context);
     CGContextSetFillColorWithColor(context, ink);
     CGColorRelease(ink);
 
     if (outline.shape == SNPMarkupShapeEllipse) {
         CGRect outer = CGRectMake(x, y, w, h);
+        CGContextBeginPath(context);
         CGContextAddEllipseInRect(context, outer);
         CGRect inner = CGRectInset(outer, stroke, stroke);
         if (!CGRectIsEmpty(inner)) CGContextAddEllipseInRect(context, inner);
@@ -3538,23 +3615,76 @@ static BOOL DrawMarkupOutline(CGContextRef context, CGColorSpaceRef sRGB, CGSize
         };
         CGContextFillRects(context, border, sizeof(border) / sizeof(border[0]));
     }
+    CGContextRestoreGState(context);
     return YES;
 }
 
-static CGImageRef CopyImageWithMarkupAndRedactions(CGImageRef original,
-                                                   NSArray<SNPMarkupOutline *> *outlines,
-                                                   NSArray<SNPRedactionMark *> *redactions,
-                                                   NSArray<SNPMarkupTextAnnotation *> *textAnnotations,
-                                                   CGFloat imageShortSide) {
-    if ((outlines.count > 0 || textAnnotations.count > 0) && (!isfinite(imageShortSide) || imageShortSide <= 0)) return NULL;
-    size_t width = CGImageGetWidth(original);
-    size_t height = CGImageGetHeight(original);
-    if (width == 0 || height == 0) return NULL;
-    CGColorSpaceRef sRGB = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    if (!sRGB) return NULL;
-    CGColorSpaceRef space = CGImageGetColorSpace(original);
-    if (!space || CGColorSpaceGetModel(space) != kCGColorSpaceModelRGB) space = sRGB;
+typedef struct {
+    CGColorSpaceRef space;
+    BOOL sameColorSpace;
+    size_t depth;
+    size_t bytesPerPixel;
+    CGBitmapInfo bitmapInfo;
+} SNPCompositeBitmapFormat;
+
+static BOOL SNPSourceMatchesBitmapContextFormat(CGImageRef original, size_t depth, size_t bytesPerPixel,
+                                                CGBitmapInfo *outInfo) {
+    if (CGImageIsMask(original) || CGImageGetDecode(original) != NULL) return NO;
+    if (CGImageGetBitsPerComponent(original) != depth ||
+        CGImageGetBitsPerPixel(original) != bytesPerPixel * 8) {
+        return NO;
+    }
+    CGBitmapInfo info = CGImageGetBitmapInfo(original);
+    if (info & kCGBitmapFloatComponents) return NO;
+    CGBitmapInfo order = info & kCGBitmapByteOrderMask;
+    CGImageAlphaInfo alpha = info & kCGBitmapAlphaInfoMask;
+    if (depth == 8) {
+        if (order == kCGBitmapByteOrder32Little) {
+            if (alpha == kCGImageAlphaNoneSkipFirst || alpha == kCGImageAlphaPremultipliedFirst) {
+                if (outInfo) *outInfo = info;
+                return YES;
+            }
+            return NO;
+        }
+        if (order == kCGBitmapByteOrder32Big || order == kCGBitmapByteOrderDefault) {
+            if (alpha == kCGImageAlphaNoneSkipLast || alpha == kCGImageAlphaPremultipliedLast ||
+                alpha == kCGImageAlphaNoneSkipFirst || alpha == kCGImageAlphaPremultipliedFirst) {
+                if (outInfo) *outInfo = info;
+                return YES;
+            }
+        }
+        return NO;
+    }
+    if (depth == 16) {
+        if (order == kCGBitmapByteOrder16Host &&
+            (alpha == kCGImageAlphaPremultipliedLast || alpha == kCGImageAlphaNoneSkipLast)) {
+            if (outInfo) *outInfo = info;
+            return YES;
+        }
+    }
+    return NO;
+}
+
+static SNPCompositeBitmapFormat SNPResolveCompositeBitmapFormat(CGImageRef original, CGColorSpaceRef sRGB) {
+    CGColorSpaceRef origSpace = CGImageGetColorSpace(original);
+    BOOL sameColorSpace = (origSpace != NULL &&
+                           CGColorSpaceGetModel(origSpace) == kCGColorSpaceModelRGB &&
+                           CGColorSpaceSupportsOutput(origSpace));
+    CGColorSpaceRef space = sameColorSpace ? origSpace : sRGB;
     size_t depth = CGImageGetBitsPerComponent(original) > 8 ? 16 : 8;
+    size_t bytesPerPixel = (depth == 16) ? 8 : 4;
+
+    CGBitmapInfo matchedInfo = 0;
+    if (SNPSourceMatchesBitmapContextFormat(original, depth, bytesPerPixel, &matchedInfo)) {
+        return (SNPCompositeBitmapFormat){
+            .space = space,
+            .sameColorSpace = sameColorSpace,
+            .depth = depth,
+            .bytesPerPixel = bytesPerPixel,
+            .bitmapInfo = matchedInfo,
+        };
+    }
+
     // Outlines and redactions are fully opaque; preserve opacity on 8-bit opaque sources
     // so FastPNGData keeps 3-channel RGB encoding instead of bloating to 4-channel RGBA.
     CGImageAlphaInfo origAlpha = CGImageGetAlphaInfo(original);
@@ -3564,83 +3694,244 @@ static CGImageRef CopyImageWithMarkupAndRedactions(CGImageRef original,
          origAlpha == kCGImageAlphaNoneSkipLast);
     CGBitmapInfo bitmapInfo = isOpaque8
         ? (CGBitmapInfo)(kCGImageAlphaNoneSkipFirst | kCGBitmapByteOrder32Little)
-        : (CGBitmapInfo)(kCGImageAlphaPremultipliedLast | (depth == 16 ? kCGBitmapByteOrder16Host : kCGBitmapByteOrder32Big));
+        : (depth == 16
+           ? (CGBitmapInfo)(kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder16Host)
+           : (CGBitmapInfo)(kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little));
+    return (SNPCompositeBitmapFormat){
+        .space = space,
+        .sameColorSpace = sameColorSpace,
+        .depth = depth,
+        .bytesPerPixel = bytesPerPixel,
+        .bitmapInfo = bitmapInfo,
+    };
+}
 
-    size_t bytesPerPixel = (depth == 16) ? 8 : 4;
-    size_t bpr = 0;
-    size_t byteCount = 0;
-    if (width <= (SIZE_MAX - 15) / bytesPerPixel) {
-        bpr = (width * bytesPerPixel + 15) & ~(size_t)15;
-        if (bpr > 0 && height <= SIZE_MAX / bpr) {
-            byteCount = bpr * height;
+// Populate a private mmap'd bitmap from `original` using page-aligned copy-on-write
+// (mach_vm_copy) so untouched pages are shared with `original` instead of duplicating
+// the full raster during markup compositing.
+static BOOL SNPTryAllocMappedBitmapCOW(CGImageRef original,
+                                       size_t width, size_t height,
+                                       SNPCompositeBitmapFormat fmt,
+                                       size_t packedBpr,
+                                       SNPMappedBitmap *out) {
+    if (!out || !fmt.sameColorSpace) return NO;
+    if (CGImageIsMask(original) || CGImageGetDecode(original) != NULL) return NO;
+    if (CGImageGetBitsPerComponent(original) != fmt.depth ||
+        CGImageGetBitsPerPixel(original) != fmt.bytesPerPixel * 8 ||
+        CGImageGetBitmapInfo(original) != fmt.bitmapInfo) {
+        return NO;
+    }
+
+    size_t rowMinBytes = width * fmt.bytesPerPixel;
+    size_t srcBpr = CGImageGetBytesPerRow(original);
+    // Allow standard alignment padding (e.g. 64-byte IOSurface strides) while rejecting
+    // wide-stride sub-image crops that would over-allocate compared to packed rows.
+    if (srcBpr < rowMinBytes || (srcBpr % 16) != 0 || srcBpr > packedBpr + 64) return NO;
+    if (height > SIZE_MAX / srcBpr) return NO;
+    size_t dstByteCount = srcBpr * height;
+    if (dstByteCount < SNP_PNG_MMAP_THRESHOLD) return NO;
+
+    CGDataProviderRef provider = CGImageGetDataProvider(original);
+    if (!provider) return NO;
+    CFDataRef srcData = CGDataProviderCopyData(provider);
+    if (!srcData) return NO;
+
+    CFIndex rawLen = CFDataGetLength(srcData);
+    size_t minRequired = (height - 1) * srcBpr + rowMinBytes;
+    if (rawLen < 0 || (size_t)rawLen < minRequired) {
+        CFRelease(srcData);
+        return NO;
+    }
+
+    const uint8_t *srcPtr = CFDataGetBytePtr(srcData);
+    if (!srcPtr) {
+        CFRelease(srcData);
+        return NO;
+    }
+
+    size_t ps = SNPPageSize();
+    size_t pageOff = (uintptr_t)srcPtr & (ps - 1);
+    if ((pageOff % 16) != 0) {
+        CFRelease(srcData);
+        return NO;
+    }
+
+    size_t copyLen = MIN((size_t)rawLen, dstByteCount);
+    size_t head = (pageOff > 0) ? MIN(copyLen, ps - pageOff) : 0;
+    size_t mid = (copyLen > head) ? ((copyLen - head) & ~(ps - 1)) : 0;
+    size_t tail = copyLen - head - mid;
+    if (mid < ps) {
+        CFRelease(srcData);
+        return NO;
+    }
+
+    SNPMappedBitmap bmp = {0};
+    if (!SNPAllocMappedBitmap(srcBpr, dstByteCount, pageOff, &bmp)) {
+        CFRelease(srcData);
+        return NO;
+    }
+
+    uint8_t *dstPtr = (uint8_t *)bmp.pixels;
+    kern_return_t kr = mach_vm_copy(mach_task_self(),
+                                    (mach_vm_address_t)(srcPtr + head),
+                                    (mach_vm_size_t)mid,
+                                    (mach_vm_address_t)(dstPtr + head));
+    if (kr != KERN_SUCCESS) {
+        SNPFreeMappedBitmap(&bmp);
+        CFRelease(srcData);
+        return NO;
+    }
+    if (head > 0) memcpy(dstPtr, srcPtr, head);
+    if (tail > 0) memcpy(dstPtr + head + mid, srcPtr + head + mid, tail);
+    CFRelease(srcData);
+
+    bmp.cowPopulated = YES;
+    *out = bmp;
+    return YES;
+}
+
+static BOOL SNPValidateMarkupInputs(CGSize imageSize,
+                                    NSArray<SNPMarkupOutline *> *outlines,
+                                    NSArray<SNPRedactionMark *> *redactions,
+                                    NSArray<SNPMarkupTextAnnotation *> *textAnnotations,
+                                    CGFloat imageShortSide) {
+    if (!(imageSize.width > 0.0) || !(imageSize.height > 0.0)) return NO;
+    if ((outlines.count > 0 || textAnnotations.count > 0) &&
+        (!isfinite(imageShortSide) || imageShortSide <= 0.0)) {
+        return NO;
+    }
+    for (SNPMarkupOutline *outline in outlines) {
+        if (!isfinite(outline.strokeWidth) || outline.strokeWidth <= 0.0) return NO;
+    }
+    for (SNPMarkupTextAnnotation *ann in textAnnotations) {
+        if (ann.text.length == 0) return NO;
+        if (!isfinite(ann.origin.x) || !isfinite(ann.origin.y) ||
+            ann.origin.x < 0.0 || ann.origin.x > 1.0 ||
+            ann.origin.y < 0.0 || ann.origin.y > 1.0) {
+            return NO;
+        }
+        if (!isfinite(ann.fontSize) || ann.fontSize <= 0.0) return NO;
+    }
+    for (SNPRedactionMark *mark in redactions) {
+        CGRect r = mark.bounds;
+        if (!isfinite(r.origin.x) || !isfinite(r.origin.y) ||
+            !isfinite(r.size.width) || !isfinite(r.size.height) ||
+            r.origin.x < 0.0 || r.origin.y < 0.0 ||
+            r.size.width <= 0.0 || r.size.height <= 0.0 ||
+            CGRectGetMaxX(r) > 1.000001 || CGRectGetMaxY(r) > 1.000001) {
+            return NO;
+        }
+    }
+    return YES;
+}
+
+static CGImageRef CopyImageWithMarkupAndRedactionsImpl(CGImageRef original,
+                                                       NSArray<SNPMarkupOutline *> *outlines,
+                                                       NSArray<SNPRedactionMark *> *redactions,
+                                                       NSArray<SNPMarkupTextAnnotation *> *textAnnotations,
+                                                       CGFloat imageShortSide,
+                                                       BOOL forceDrawBase,
+                                                       BOOL *outUsedCOW) {
+    if (outUsedCOW) *outUsedCOW = NO;
+    if (!original) return NULL;
+    size_t width = CGImageGetWidth(original);
+    size_t height = CGImageGetHeight(original);
+    CGSize imageSize = CGSizeMake((CGFloat)width, (CGFloat)height);
+    if (!SNPValidateMarkupInputs(imageSize, outlines, redactions, textAnnotations, imageShortSide)) {
+        return NULL;
+    }
+
+    CGColorSpaceRef sRGB = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    if (!sRGB) return NULL;
+
+    SNPCompositeBitmapFormat fmt = SNPResolveCompositeBitmapFormat(original, sRGB);
+    size_t packedBpr = 0;
+    size_t packedByteCount = 0;
+    BOOL hasPackedLayout = SNPComputePackedBitmapLayout(width, height, fmt.bytesPerPixel, &packedBpr, &packedByteCount);
+
+    SNPMappedBitmap bmp = {0};
+    if (hasPackedLayout && packedByteCount >= SNP_PNG_MMAP_THRESHOLD) {
+        if (!forceDrawBase) {
+            SNPTryAllocMappedBitmapCOW(original, width, height, fmt, packedBpr, &bmp);
+        }
+        if (!bmp.rawMap) {
+            SNPAllocMappedBitmap(packedBpr, packedByteCount, 0, &bmp);
         }
     }
 
-    void *mappedBuf = NULL;
-    size_t mappedLen = 0;
-    if (byteCount >= SNP_PNG_MMAP_THRESHOLD) {
-        mappedLen = SNPRoundUpPage(byteCount);
-        if (mappedLen > 0) {
-            void *mapped = mmap(NULL, mappedLen, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
-            if (mapped != MAP_FAILED) mappedBuf = mapped;
-        }
-    }
-
-    CGContextRef context = CGBitmapContextCreate(mappedBuf, width, height, depth, mappedBuf ? bpr : 0, space, bitmapInfo);
+    CGContextRef context = CGBitmapContextCreate(bmp.pixels, width, height, fmt.depth,
+                                                 bmp.rawMap ? bmp.bytesPerRow : 0,
+                                                 fmt.space, fmt.bitmapInfo);
+    // A provider can expose a layout that this OS cannot use for drawing.
+    // Retry with the original compositor's canonical format and redraw the base.
     if (!context) {
-        if (mappedBuf) munmap(mappedBuf, mappedLen);
+        SNPFreeMappedBitmap(&bmp);
+        BOOL opaque = fmt.depth == 8 && (CGImageGetAlphaInfo(original) == kCGImageAlphaNone ||
+                                       CGImageGetAlphaInfo(original) == kCGImageAlphaNoneSkipFirst ||
+                                       CGImageGetAlphaInfo(original) == kCGImageAlphaNoneSkipLast);
+        fmt.bitmapInfo = opaque ? (kCGImageAlphaNoneSkipFirst | kCGBitmapByteOrder32Little)
+                                : (kCGImageAlphaPremultipliedLast |
+                                   (fmt.depth == 16 ? kCGBitmapByteOrder16Host : kCGBitmapByteOrder32Big));
+        context = CGBitmapContextCreate(NULL, width, height, fmt.depth, 0, fmt.space, fmt.bitmapInfo);
+    }
+    if (!context) {
+        SNPFreeMappedBitmap(&bmp);
         CGColorSpaceRelease(sRGB);
         return NULL;
     }
 
-    CGContextSetBlendMode(context, kCGBlendModeCopy);
-    CGContextDrawImage(context, CGRectMake(0, 0, width, height), original);
-    CGContextSetBlendMode(context, kCGBlendModeNormal);
+    if (!bmp.cowPopulated) {
+        CGContextSetBlendMode(context, kCGBlendModeCopy);
+        CGContextDrawImage(context, CGRectMake(0, 0, (CGFloat)width, (CGFloat)height), original);
+        CGContextSetBlendMode(context, kCGBlendModeNormal);
+    } else if (outUsedCOW) {
+        *outUsedCOW = YES;
+    }
 
-    CGSize imageSize = CGSizeMake(width, height);
-    CGFloat pixelsPerPoint = (outlines.count > 0 || textAnnotations.count > 0) ? (MIN(width, height) / imageShortSide) : 1.0;
-    if (outlines.count > 0) {
-        for (SNPMarkupOutline *outline in outlines) {
-            if (!DrawMarkupOutline(context, sRGB, imageSize, pixelsPerPoint, outline)) {
-                CGContextRelease(context);
-                if (mappedBuf) munmap(mappedBuf, mappedLen);
-                CGColorSpaceRelease(sRGB);
-                return NULL;
-            }
+    BOOL ok = YES;
+    CGFloat pixelsPerPoint = (outlines.count > 0 || textAnnotations.count > 0)
+        ? (MIN((CGFloat)width, (CGFloat)height) / imageShortSide)
+        : 1.0;
+
+    for (SNPMarkupOutline *outline in outlines) {
+        if (!DrawMarkupOutline(context, sRGB, imageSize, pixelsPerPoint, outline)) {
+            ok = NO;
+            break;
         }
     }
-
-    if (textAnnotations.count > 0 && !SNPDrawMarkupTextAnnotations(context, sRGB, imageSize, pixelsPerPoint, textAnnotations)) {
-        CGContextRelease(context);
-        if (mappedBuf) munmap(mappedBuf, mappedLen);
-        CGColorSpaceRelease(sRGB);
-        return NULL;
+    if (ok && textAnnotations.count > 0) {
+        ok = SNPDrawMarkupTextAnnotations(context, sRGB, imageSize, pixelsPerPoint, textAnnotations);
     }
-
-    if (redactions.count > 0 && !SNPDrawRedactionMarks(context, original, sRGB, imageSize, redactions)) {
-        CGContextRelease(context);
-        if (mappedBuf) munmap(mappedBuf, mappedLen);
-        CGColorSpaceRelease(sRGB);
-        return NULL;
+    if (ok && redactions.count > 0) {
+        ok = SNPDrawRedactionMarks(context, original, sRGB, imageSize, redactions);
     }
 
     CGImageRef marked = NULL;
-    if (mappedBuf) {
-        CGContextRelease(context);
-        CGDataProviderRef provider = CGDataProviderCreateWithData((void *)mappedLen, mappedBuf, byteCount, SNPUnmapDataProvider);
-        if (provider) {
-            marked = CGImageCreate(width, height, depth, bytesPerPixel * 8, bpr, space, bitmapInfo,
-                                   provider, NULL, false, kCGRenderingIntentDefault);
-            CGDataProviderRelease(provider);
+    if (ok) {
+        if (bmp.rawMap) {
+            CGContextRelease(context);
+            context = NULL;
+            marked = SNPCreateImageFromMappedBitmap(&bmp, width, height, fmt.depth,
+                                                    fmt.bytesPerPixel * 8, fmt.space, fmt.bitmapInfo,
+                                                    false, kCGRenderingIntentDefault);
         } else {
-            munmap(mappedBuf, mappedLen);
+            marked = CGBitmapContextCreateImage(context);
         }
-    } else {
-        marked = CGBitmapContextCreateImage(context);
-        CGContextRelease(context);
     }
+
+    if (context) CGContextRelease(context);
+    SNPFreeMappedBitmap(&bmp);
     CGColorSpaceRelease(sRGB);
     return marked;
+}
+
+static CGImageRef CopyImageWithMarkupAndRedactions(CGImageRef original,
+                                                   NSArray<SNPMarkupOutline *> *outlines,
+                                                   NSArray<SNPRedactionMark *> *redactions,
+                                                   NSArray<SNPMarkupTextAnnotation *> *textAnnotations,
+                                                   CGFloat imageShortSide) {
+    return CopyImageWithMarkupAndRedactionsImpl(original, outlines, redactions, textAnnotations,
+                                                imageShortSide, NO, NULL);
 }
 
 #ifdef SNP_ENABLE_TEST_SUPPORT
@@ -3733,6 +4024,8 @@ void *SNPCopyComposedPNG(const void *bytes, size_t len,
 void *SNPCopyMarkedPNG(const void *bytes, size_t len, const SNPMarkupTestOutline *outlines, size_t count, int *outLen) {
     return SNPCopyComposedPNG(bytes, len, outlines, count, NULL, 0, outLen);
 }
+
+#include "capture_markup_test_support.h"
 
 void *SNPCopyTestCloudPNGFromPNG(const void *bytes, size_t len, size_t *outLen) {
     if (outLen) *outLen = 0;
@@ -4799,54 +5092,40 @@ CGImageRef SNPCopyDetachedRegionImage(CGImageRef source, CGRect pixels) {
 
     size_t bpr = 0;
     size_t byteCount = 0;
-    if (width <= (SIZE_MAX - 15) / bytesPerPixel) {
-        bpr = (width * bytesPerPixel + 15) & ~(size_t)15;
-        if (bpr > 0 && height <= SIZE_MAX / bpr) {
-            byteCount = bpr * height;
-        }
+    if (!SNPComputePackedBitmapLayout(width, height, bytesPerPixel, &bpr, &byteCount)) {
+        return cropped;
     }
-    if (byteCount == 0) return cropped;
 
-    void *mappedBuf = NULL;
-    size_t mappedLen = 0;
+    SNPMappedBitmap bmp = {0};
     if (byteCount >= SNP_PNG_MMAP_THRESHOLD) {
-        mappedLen = SNPRoundUpPage(byteCount);
-        if (mappedLen > 0) {
-            void *mapped = mmap(NULL, mappedLen, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
-            if (mapped != MAP_FAILED) mappedBuf = mapped;
-        }
+        SNPAllocMappedBitmap(bpr, byteCount, 0, &bmp);
     }
 
     size_t bpc = CGImageGetBitsPerComponent(cropped);
     size_t bpp = CGImageGetBitsPerPixel(cropped);
     CGColorSpaceRef space = CGImageGetColorSpace(cropped);
     CGBitmapInfo bitmapInfo = CGImageGetBitmapInfo(cropped);
-    CGContextRef context = CGBitmapContextCreate(mappedBuf, width, height, bpc, mappedBuf ? bpr : 0, space, bitmapInfo);
+    CGContextRef context = CGBitmapContextCreate(bmp.pixels, width, height, bpc, bmp.rawMap ? bmp.bytesPerRow : 0, space, bitmapInfo);
     if (!context) {
-        if (mappedBuf) munmap(mappedBuf, mappedLen);
+        SNPFreeMappedBitmap(&bmp);
         return cropped;
     }
 
     CGContextSetBlendMode(context, kCGBlendModeCopy);
     CGContextSetInterpolationQuality(context, kCGInterpolationNone);
-    CGContextDrawImage(context, CGRectMake(0, 0, width, height), cropped);
+    CGContextDrawImage(context, CGRectMake(0, 0, (CGFloat)width, (CGFloat)height), cropped);
 
     CGImageRef detached = NULL;
-    if (mappedBuf) {
+    if (bmp.rawMap) {
         CGContextRelease(context);
-        CGDataProviderRef provider = CGDataProviderCreateWithData((void *)mappedLen, mappedBuf, byteCount, SNPUnmapDataProvider);
-        if (provider) {
-            detached = CGImageCreate(width, height, bpc, bpp, bpr, space, bitmapInfo,
-                                     provider, NULL, CGImageGetShouldInterpolate(cropped),
-                                     CGImageGetRenderingIntent(cropped));
-            CGDataProviderRelease(provider);
-        } else {
-            munmap(mappedBuf, mappedLen);
-        }
+        detached = SNPCreateImageFromMappedBitmap(&bmp, width, height, bpc, bpp, space, bitmapInfo,
+                                                  CGImageGetShouldInterpolate(cropped),
+                                                  CGImageGetRenderingIntent(cropped));
     } else {
         detached = CGBitmapContextCreateImage(context);
         CGContextRelease(context);
     }
+    SNPFreeMappedBitmap(&bmp);
     if (!detached) return cropped;
     CGImageRelease(cropped);
     return detached;

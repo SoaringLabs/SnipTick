@@ -318,7 +318,9 @@ func (t *translationController) prepareTranslationCard(png []byte, displayID uin
 	t.manualHeight = 0
 	t.bottomAnchored = false
 	t.resizeDrag = nil
-	t.png = bytes.Clone(png)
+	// Callers pass read-only screenshot bytes (copied from C, loaded from disk,
+	// or owned immutably by previewItem). Share them instead of cloning.
+	t.png = png
 	t.target = t.owner.prefs.TranslationTarget.normalized()
 	t.displayID = displayID
 	t.anchor = anchor
@@ -467,27 +469,190 @@ func (a *snipTick) translateRecentCapture(item *recentCaptureItem) {
 	})
 }
 
+var errTranslationJPEGNotSmaller = errors.New("encoded jpeg is not smaller than png")
+
+type limitedBytesWriter struct {
+	buf   []byte
+	limit int
+}
+
+func (w *limitedBytesWriter) grow(need int) {
+	if cap(w.buf)-len(w.buf) >= need {
+		return
+	}
+	nextCap := max(cap(w.buf)*2, len(w.buf)+need)
+	if nextCap > w.limit {
+		nextCap = w.limit
+	}
+	next := make([]byte, len(w.buf), nextCap)
+	copy(next, w.buf)
+	w.buf = next
+}
+
+func (w *limitedBytesWriter) Write(p []byte) (int, error) {
+	if len(w.buf)+len(p) > w.limit {
+		return 0, errTranslationJPEGNotSmaller
+	}
+	w.grow(len(p))
+	w.buf = append(w.buf, p...)
+	return len(p), nil
+}
+
+func (w *limitedBytesWriter) WriteByte(c byte) error {
+	if len(w.buf) >= w.limit {
+		return errTranslationJPEGNotSmaller
+	}
+	w.grow(1)
+	w.buf = append(w.buf, c)
+	return nil
+}
+
+func (*limitedBytesWriter) Flush() error { return nil }
+
+func flattenNRGBAOverWhite(img *image.NRGBA) {
+	dx, dy := img.Rect.Dx(), img.Rect.Dy()
+	rowLen := dx * 4
+	for y := 0; y < dy; y++ {
+		row := img.Pix[y*img.Stride : y*img.Stride+rowLen]
+		for i := 0; i < len(row); i += 4 {
+			a := row[i+3]
+			if a == 255 {
+				continue
+			}
+			if a == 0 {
+				row[i], row[i+1], row[i+2], row[i+3] = 255, 255, 255, 255
+				continue
+			}
+			const m = 0xffff
+			sa := uint32(a) * 0x101
+			bg := 255 * ((m - sa) * 0x101) / m
+			row[i] = uint8((bg + uint32(row[i])*sa/0xff) >> 8)
+			row[i+1] = uint8((bg + uint32(row[i+1])*sa/0xff) >> 8)
+			row[i+2] = uint8((bg + uint32(row[i+2])*sa/0xff) >> 8)
+			row[i+3] = 255
+		}
+	}
+}
+
+func flattenRGBAOverWhite(img *image.RGBA) {
+	dx, dy := img.Rect.Dx(), img.Rect.Dy()
+	rowLen := dx * 4
+	for y := 0; y < dy; y++ {
+		row := img.Pix[y*img.Stride : y*img.Stride+rowLen]
+		for i := 0; i < len(row); i += 4 {
+			a := row[i+3]
+			if a == 255 {
+				continue
+			}
+			if a == 0 {
+				row[i], row[i+1], row[i+2], row[i+3] = 255, 255, 255, 255
+				continue
+			}
+			const m = 0xffff
+			sa := uint32(a) * 0x101
+			bg := 255 * ((m - sa) * 0x101) / m
+			row[i] = uint8((bg + uint32(row[i])*0x101) >> 8)
+			row[i+1] = uint8((bg + uint32(row[i+1])*0x101) >> 8)
+			row[i+2] = uint8((bg + uint32(row[i+2])*0x101) >> 8)
+			row[i+3] = 255
+		}
+	}
+}
+
+func flattenPaletteOverWhite(palette color.Palette) {
+	for i, c := range palette {
+		r, g, b, a := c.RGBA()
+		if a == 0xffff {
+			continue
+		}
+		if a == 0 {
+			palette[i] = color.RGBA{R: 255, G: 255, B: 255, A: 255}
+			continue
+		}
+		inv := 0xffff - a
+		palette[i] = color.RGBA{
+			R: uint8((inv + r) >> 8),
+			G: uint8((inv + g) >> 8),
+			B: uint8((inv + b) >> 8),
+			A: 255,
+		}
+	}
+}
+
+// Reuse the first half of the decoded 16-bit pixel buffer. Forward iteration
+// reads each source pixel before writing its narrower, opaque JPEG input.
+// Passing a 16-bit image straight to jpeg.Encode boxes every pixel via At.
+func packTranslationRGBA64(src image.RGBA64Image, pix []byte) *image.RGBA {
+	b := src.Bounds()
+	dst := &image.RGBA{Pix: pix[:4*b.Dx()*b.Dy()], Stride: 4 * b.Dx(), Rect: b}
+	off := 0
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			c := src.RGBA64At(x, y)
+			white := 0xffff - c.A
+			pix[off], pix[off+1], pix[off+2], pix[off+3] = byte((white+c.R)>>8), byte((white+c.G)>>8), byte((white+c.B)>>8), 255
+			off += 4
+		}
+	}
+	return dst
+}
+
+// flattenTranslationImage composites any transparent pixels onto white in place
+// so JPEG encoding avoids allocating an extra RGBA canvas.
+func flattenTranslationImage(src image.Image) image.Image {
+	switch img := src.(type) {
+	case *image.NRGBA:
+		flattenNRGBAOverWhite(img)
+		// Every pixel now has A == 255, matching premultiplied RGBA layout and
+		// taking jpeg.Encode's direct RGBA fast path.
+		return &image.RGBA{Pix: img.Pix, Stride: img.Stride, Rect: img.Rect}
+	case *image.RGBA:
+		flattenRGBAOverWhite(img)
+		return img
+	case *image.Paletted:
+		flattenPaletteOverWhite(img.Palette)
+		return img
+	case *image.Gray, *image.Gray16:
+		return img
+	case *image.RGBA64:
+		return packTranslationRGBA64(img, img.Pix)
+	case *image.NRGBA64:
+		return packTranslationRGBA64(img, img.Pix)
+	default:
+		if opaque, ok := src.(interface{ Opaque() bool }); ok && opaque.Opaque() {
+			return src
+		}
+		b := src.Bounds()
+		canvas := image.NewRGBA(b)
+		draw.Draw(canvas, b, &image.Uniform{C: color.White}, image.Point{}, draw.Src)
+		draw.Draw(canvas, b, src, b.Min, draw.Over)
+		return canvas
+	}
+}
+
 func prepareTranslationImage(pngData []byte) []byte {
-	if len(pngData) == 0 {
+	if len(pngData) <= 1 {
 		return pngData
 	}
-	cfg, err := png.DecodeConfig(bytes.NewReader(pngData))
-	if err != nil || max(cfg.Width, cfg.Height) > 1600 {
+	r := bytes.NewReader(pngData)
+	cfg, err := png.DecodeConfig(r)
+	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 || max(cfg.Width, cfg.Height) > 1600 {
 		return pngData
 	}
-	src, err := png.Decode(bytes.NewReader(pngData))
+	r.Reset(pngData)
+	src, err := png.Decode(r)
 	if err != nil || src.Bounds().Empty() {
 		return pngData
 	}
-	b := src.Bounds()
-	canvas := image.NewRGBA(b)
-	draw.Draw(canvas, b, &image.Uniform{C: color.White}, image.Point{}, draw.Src)
-	draw.Draw(canvas, b, src, b.Min, draw.Over)
-	var out bytes.Buffer
-	if err := jpeg.Encode(&out, canvas, &jpeg.Options{Quality: 82}); err != nil || out.Len() >= len(pngData) {
+	limit := len(pngData) - 1
+	out := limitedBytesWriter{
+		buf:   make([]byte, 0, min(limit, 64<<10)),
+		limit: limit,
+	}
+	if err := jpeg.Encode(&out, flattenTranslationImage(src), &jpeg.Options{Quality: 82}); err != nil {
 		return pngData
 	}
-	return out.Bytes()
+	return out.buf
 }
 
 // A target change or retry invalidates the output, not the screenshot's source.

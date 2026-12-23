@@ -11,7 +11,10 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/color"
+	"image/draw"
 	"image/jpeg"
+	"image/png"
 	"io"
 	"math"
 	"net/http"
@@ -1813,5 +1816,312 @@ func TestTranslationTextOnlyRequests(t *testing.T) {
 	card.result = aiTranslation{}
 	if _, err := card.translationRequest("zh-Hans").sendTranslation(ctx, api, model, png); err != nil || calls.Load() != 4 {
 		t.Fatalf("default fallback: %v", err)
+	}
+}
+
+func referenceFlattenOverWhite(src image.Image) *image.RGBA {
+	b := src.Bounds()
+	canvas := image.NewRGBA(b)
+	draw.Draw(canvas, b, &image.Uniform{C: color.White}, image.Point{}, draw.Src)
+	draw.Draw(canvas, b, src, b.Min, draw.Over)
+	return canvas
+}
+
+func TestFlattenTranslationImageMatchesWhiteCanvas(t *testing.T) {
+	const w, h = 24, 18
+	makeNRGBA := func(withAlpha bool) *image.NRGBA {
+		m := image.NewNRGBA(image.Rect(0, 0, w, h))
+		alphas := []uint8{0, 1, 64, 127, 128, 192, 254, 255}
+		for y := 0; y < h; y++ {
+			for x := 0; x < w; x++ {
+				a := uint8(255)
+				if withAlpha {
+					a = alphas[(x+y)%len(alphas)]
+				}
+				m.SetNRGBA(x, y, color.NRGBA{
+					R: uint8((x * 11) & 0xff),
+					G: uint8((y * 13) & 0xff),
+					B: uint8(((x + y) * 7) & 0xff),
+					A: a,
+				})
+			}
+		}
+		return m
+	}
+	makeRGBA := func(withAlpha bool) *image.RGBA {
+		m := image.NewRGBA(image.Rect(0, 0, w, h))
+		for y := 0; y < h; y++ {
+			for x := 0; x < w; x++ {
+				a := uint8(255)
+				if withAlpha {
+					a = uint8(((x*31 + y*17) % 5) * 63)
+				}
+				r := uint8(uint32((x*11)&0xff) * uint32(a) / 255)
+				g := uint8(uint32((y*13)&0xff) * uint32(a) / 255)
+				b := uint8(uint32(((x+y)*7)&0xff) * uint32(a) / 255)
+				m.SetRGBA(x, y, color.RGBA{R: r, G: g, B: b, A: a})
+			}
+		}
+		return m
+	}
+	makePaletted := func() *image.Paletted {
+		pal := color.Palette{
+			color.NRGBA{R: 0, G: 0, B: 0, A: 0},
+			color.NRGBA{R: 20, G: 100, B: 220, A: 128},
+			color.NRGBA{R: 240, G: 50, B: 10, A: 200},
+			color.RGBA{R: 40, G: 60, B: 80, A: 255},
+		}
+		m := image.NewPaletted(image.Rect(0, 0, w, h), pal)
+		for y := 0; y < h; y++ {
+			for x := 0; x < w; x++ {
+				m.SetColorIndex(x, y, uint8((x+y)%len(pal)))
+			}
+		}
+		return m
+	}
+	makeNRGBA64 := func() *image.NRGBA64 {
+		m := image.NewNRGBA64(image.Rect(0, 0, w, h))
+		alphas := []uint16{0, 0x00ff, 0x4000, 0x8000, 0xc000, 0xffff}
+		for y := 0; y < h; y++ {
+			for x := 0; x < w; x++ {
+				m.SetNRGBA64(x, y, color.NRGBA64{
+					R: uint16((x * 2500) & 0xffff),
+					G: uint16((y * 3500) & 0xffff),
+					B: uint16(((x + y) * 1700) & 0xffff),
+					A: alphas[(x+y)%len(alphas)],
+				})
+			}
+		}
+		return m
+	}
+	makeRGBA64 := func() *image.RGBA64 {
+		m := image.NewRGBA64(image.Rect(0, 0, w, h))
+		for y := 0; y < h; y++ {
+			for x := 0; x < w; x++ {
+				a := uint16(0xffff)
+				if (x+y)%3 == 0 {
+					a = 0
+				} else if (x+y)%3 == 1 {
+					a = 0x8000
+				}
+				m.SetRGBA64(x, y, color.RGBA64{
+					R: uint16(uint32(x*2000) * uint32(a) / 0xffff),
+					G: uint16(uint32(y*3000) * uint32(a) / 0xffff),
+					B: uint16(uint32((x+y)*1500) * uint32(a) / 0xffff),
+					A: a,
+				})
+			}
+		}
+		return m
+	}
+	makeGray := func() *image.Gray {
+		m := image.NewGray(image.Rect(0, 0, w, h))
+		for y := 0; y < h; y++ {
+			for x := 0; x < w; x++ {
+				m.SetGray(x, y, color.Gray{Y: uint8((x*9 + y*13) & 0xff)})
+			}
+		}
+		return m
+	}
+	makeGray16 := func() *image.Gray16 {
+		m := image.NewGray16(image.Rect(0, 0, w, h))
+		for y := 0; y < h; y++ {
+			for x := 0; x < w; x++ {
+				m.SetGray16(x, y, color.Gray16{Y: uint16((x*1000 + y*2000) & 0xffff)})
+			}
+		}
+		return m
+	}
+
+	cases := []struct {
+		name  string
+		build func() image.Image
+	}{
+		{"opaque_nrgba", func() image.Image { return makeNRGBA(false) }},
+		{"transparent_nrgba", func() image.Image { return makeNRGBA(true) }},
+		{"opaque_rgba", func() image.Image { return makeRGBA(false) }},
+		{"transparent_rgba", func() image.Image { return makeRGBA(true) }},
+		{"transparent_paletted", func() image.Image { return makePaletted() }},
+		{"transparent_nrgba64", func() image.Image { return makeNRGBA64() }},
+		{"transparent_rgba64", func() image.Image { return makeRGBA64() }},
+		{"gray", func() image.Image { return makeGray() }},
+		{"gray16", func() image.Image { return makeGray16() }},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			want := referenceFlattenOverWhite(tc.build())
+			got := flattenTranslationImage(tc.build())
+			if got.Bounds() != want.Bounds() {
+				t.Fatalf("bounds = %v; want %v", got.Bounds(), want.Bounds())
+			}
+			b := want.Bounds()
+			for y := b.Min.Y; y < b.Max.Y; y++ {
+				for x := b.Min.X; x < b.Max.X; x++ {
+					gr, gg, gb, ga := got.At(x, y).RGBA()
+					wr, wg, wb, wa := want.At(x, y).RGBA()
+					if uint8(gr>>8) != uint8(wr>>8) || uint8(gg>>8) != uint8(wg>>8) || uint8(gb>>8) != uint8(wb>>8) || uint8(ga>>8) != uint8(wa>>8) {
+						t.Fatalf("pixel (%d,%d) got RGBA8=(%d,%d,%d,%d), want (%d,%d,%d,%d)",
+							x, y, gr>>8, gg>>8, gb>>8, ga>>8, wr>>8, wg>>8, wb>>8, wa>>8)
+					}
+				}
+			}
+		})
+	}
+}
+
+func encodeTestPNG(t *testing.T, img image.Image) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestPrepareTranslationImageBehaviorAndTransparentBackground(t *testing.T) {
+	t.Run("compressible_opaque_nrgba_converts_to_jpeg", func(t *testing.T) {
+		const w, h = 640, 400
+		img := image.NewNRGBA(image.Rect(0, 0, w, h))
+		for y := 0; y < h; y++ {
+			for x := 0; x < w; x++ {
+				// Smooth photo-like gradient + gentle noise compresses far better in JPEG than PNG.
+				n := uint8(((x*37 + y*73) ^ (x * y)) & 0x0f)
+				img.SetNRGBA(x, y, color.NRGBA{
+					R: uint8(min(255, x*255/w+int(n))),
+					G: uint8(min(255, y*255/h+int(n/2))),
+					B: uint8(min(255, ((x+y)*255)/(w+h)+int(n))),
+					A: 255,
+				})
+			}
+		}
+		pngBytes := encodeTestPNG(t, img)
+		origCopy := bytes.Clone(pngBytes)
+		out := prepareTranslationImage(pngBytes)
+		if !bytes.Equal(pngBytes, origCopy) {
+			t.Fatal("prepareTranslationImage mutated caller input")
+		}
+		if aiImageMIME(out) != "image/jpeg" {
+			t.Fatalf("MIME = %q; want image/jpeg (png=%d B)", aiImageMIME(out), len(pngBytes))
+		}
+		if len(out) >= len(pngBytes) {
+			t.Fatalf("JPEG (%d B) not smaller than PNG (%d B)", len(out), len(pngBytes))
+		}
+		cfg, err := jpeg.DecodeConfig(bytes.NewReader(out))
+		if err != nil || cfg.Width != w || cfg.Height != h {
+			t.Fatalf("decoded JPEG size = %dx%d err=%v; want %dx%d", cfg.Width, cfg.Height, err, w, h)
+		}
+	})
+
+	t.Run("transparent_background_flattens_to_white", func(t *testing.T) {
+		const w, h = 640, 400
+		img := image.NewNRGBA(image.Rect(0, 0, w, h))
+		for y := 0; y < h; y++ {
+			for x := 0; x < w; x++ {
+				switch {
+				case x < 160:
+					// Fully transparent with black RGB channels: must become white, not black.
+					img.SetNRGBA(x, y, color.NRGBA{R: 0, G: 0, B: 0, A: 0})
+				case x < 320:
+					// 50% black over white -> mid gray (~128).
+					img.SetNRGBA(x, y, color.NRGBA{R: 0, G: 0, B: 0, A: 128})
+				default:
+					// High-entropy opaque patch so PNG is larger than quality-82 JPEG.
+					img.SetNRGBA(x, y, color.NRGBA{
+						R: uint8((x*7 + y*13 + (x^y)*5) & 0xff),
+						G: uint8((x*11 + y*3 + ((x * y) >> 2)) & 0xff),
+						B: uint8((x*17 + y*9 + (x ^ (y * 3))) & 0xff),
+						A: 255,
+					})
+				}
+			}
+		}
+		pngBytes := encodeTestPNG(t, img)
+		out := prepareTranslationImage(pngBytes)
+		if aiImageMIME(out) != "image/jpeg" {
+			t.Fatalf("MIME = %q; want image/jpeg (png=%d)", aiImageMIME(out), len(pngBytes))
+		}
+		decoded, err := jpeg.Decode(bytes.NewReader(out))
+		if err != nil {
+			t.Fatalf("decode JPEG: %v", err)
+		}
+		if decoded.Bounds().Dx() != w || decoded.Bounds().Dy() != h {
+			t.Fatalf("bounds = %v; want %dx%d", decoded.Bounds(), w, h)
+		}
+		// Transparent region must be flattened onto white.
+		r, g, b, _ := decoded.At(40, h/2).RGBA()
+		if r>>8 < 245 || g>>8 < 245 || b>>8 < 245 {
+			t.Fatalf("transparent background pixel = (%d,%d,%d); want white (~255,255,255)", r>>8, g>>8, b>>8)
+		}
+		// Semi-transparent 50% black over white must be ~127.
+		mr, mg, mb, _ := decoded.At(240, h/2).RGBA()
+		for _, ch := range []uint32{mr >> 8, mg >> 8, mb >> 8} {
+			if ch < 115 || ch > 140 {
+				t.Fatalf("semi-transparent pixel = (%d,%d,%d); want ~127", mr>>8, mg>>8, mb>>8)
+			}
+		}
+	})
+
+	t.Run("compact_flat_png_keeps_original_png", func(t *testing.T) {
+		// Crisp high-contrast 2px checkerboard/UI grid compresses tiny in PNG but expands in JPEG.
+		img := image.NewNRGBA(image.Rect(0, 0, 800, 500))
+		for y := 0; y < 500; y++ {
+			for x := 0; x < 800; x++ {
+				v := uint8(245)
+				if x%8 == 0 || y%8 == 0 {
+					v = 20
+				}
+				img.SetNRGBA(x, y, color.NRGBA{R: v, G: v, B: v, A: 255})
+			}
+		}
+		pngBytes := encodeTestPNG(t, img)
+		out := prepareTranslationImage(pngBytes)
+		if !bytes.Equal(out, pngBytes) || &out[0] != &pngBytes[0] {
+			t.Fatalf("expected compact PNG (%d B) to be kept unchanged, got %d B", len(pngBytes), len(out))
+		}
+	})
+
+	t.Run("oversized_over_1600px_keeps_original_png", func(t *testing.T) {
+		for _, dims := range [][2]int{{1601, 200}, {200, 1601}} {
+			img := image.NewNRGBA(image.Rect(0, 0, dims[0], dims[1]))
+			for y := 0; y < dims[1]; y++ {
+				for x := 0; x < dims[0]; x++ {
+					img.SetNRGBA(x, y, color.NRGBA{R: uint8(x * 7), G: uint8(y * 13), B: uint8(x ^ y), A: 255})
+				}
+			}
+			pngBytes := encodeTestPNG(t, img)
+			out := prepareTranslationImage(pngBytes)
+			if !bytes.Equal(out, pngBytes) || &out[0] != &pngBytes[0] {
+				t.Fatalf("%dx%d PNG should not be converted to JPEG", dims[0], dims[1])
+			}
+		}
+	})
+
+	t.Run("non_png_and_empty_inputs_pass_through", func(t *testing.T) {
+		if out := prepareTranslationImage(nil); out != nil {
+			t.Fatalf("nil input returned %v", out)
+		}
+		one := []byte{0x89}
+		if out := prepareTranslationImage(one); !bytes.Equal(out, one) {
+			t.Fatalf("1-byte input changed")
+		}
+		var jpg bytes.Buffer
+		if err := jpeg.Encode(&jpg, image.NewGray(image.Rect(0, 0, 16, 16)), nil); err != nil {
+			t.Fatal(err)
+		}
+		rawJPG := jpg.Bytes()
+		if out := prepareTranslationImage(rawJPG); &out[0] != &rawJPG[0] {
+			t.Fatalf("JPEG input should pass through unchanged")
+		}
+	})
+}
+
+func TestPrepareTranslationCardSharesReadOnlyPNG(t *testing.T) {
+	a := snipTick{prefs: defaultPreferences()}
+	card := a.transientTranslation()
+	pngBytes := []byte("\x89PNG\r\n\x1a\nsynthetic-capture-bytes")
+	card.prepareTranslationCard(pngBytes, 1, translationRect{})
+	if len(card.png) != len(pngBytes) || &card.png[0] != &pngBytes[0] {
+		t.Fatal("prepareTranslationCard unnecessarily cloned read-only PNG slice")
 	}
 }

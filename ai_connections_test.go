@@ -1,13 +1,16 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -298,5 +301,330 @@ func TestTranslationNonStreamingFallback(t *testing.T) {
 				t.Fatalf("fallback failed %v", err)
 			}
 		})
+	}
+}
+
+func referenceVisionBody(
+	conn aiConnection,
+	m aiModel,
+	png []byte,
+	prompt string,
+	responsesTokens, otherTokens int,
+	schemaName string,
+	schema map[string]any,
+) map[string]any {
+	img := base64.StdEncoding.EncodeToString(png)
+	mime := aiImageMIME(png)
+	imageURL := "data:" + mime + ";base64," + img
+	body := map[string]any{"model": m.ID}
+	switch conn.Protocol {
+	case aiResponses:
+		body["store"] = false
+		body["max_output_tokens"] = responsesTokens
+		body["input"] = []any{map[string]any{"role": "user", "content": []any{
+			map[string]any{"type": "input_text", "text": prompt},
+			map[string]any{"type": "input_image", "image_url": imageURL},
+		}}}
+		if schemaName != "" && schema != nil {
+			body["text"] = map[string]any{"format": map[string]any{"type": "json_schema", "name": schemaName, "strict": true, "schema": schema}}
+		}
+		if strings.HasPrefix(m.ID, "gpt-6") {
+			body["reasoning"] = map[string]string{"effort": "none"}
+		}
+	case aiGemini:
+		delete(body, "model")
+		body["contents"] = []any{map[string]any{"parts": []any{
+			map[string]any{"text": prompt},
+			map[string]any{"inline_data": map[string]string{"mime_type": mime, "data": img}},
+		}}}
+		body["generationConfig"] = map[string]any{"responseMimeType": "application/json", "maxOutputTokens": otherTokens}
+	case aiMessages:
+		body["max_tokens"] = otherTokens
+		body["messages"] = []any{map[string]any{"role": "user", "content": []any{
+			map[string]any{"type": "image", "source": map[string]string{"type": "base64", "media_type": mime, "data": img}},
+			map[string]any{"type": "text", "text": prompt},
+		}}}
+	default:
+		if m.ID == aiEndpointDefault {
+			delete(body, "model")
+		}
+		body["max_tokens"] = otherTokens
+		body["messages"] = []any{map[string]any{"role": "user", "content": []any{
+			map[string]any{"type": "text", "text": prompt},
+			map[string]any{"type": "image_url", "image_url": map[string]string{"url": imageURL}},
+		}}}
+		if conn.Endpoint == "https://api.deepseek.com" {
+			body["response_format"] = map[string]string{"type": "json_object"}
+			body["thinking"] = map[string]string{"type": "disabled"}
+		}
+	}
+	return body
+}
+
+func TestVisionPromptProtocolPayloadsAndContentLength(t *testing.T) {
+	pngSample := append([]byte("\x89PNG\r\n\x1a\n"), []byte("png-body-0123456789")...)
+	jpegSample := append([]byte{0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 'J', 'F', 'I', 'F', 0x00}, []byte("jpeg-body-abc")...)
+	specialPrompt := "Line 1 \"quoted\" \\ <tag> & '中文'\nLine 2"
+
+	cases := []struct {
+		name            string
+		conn            aiConnection
+		model           aiModel
+		img             []byte
+		prompt          string
+		responsesTokens int
+		otherTokens     int
+		schemaName      string
+		schema          map[string]any
+		wantPath        string
+		reply           string
+		httpRoundTrip   bool
+	}{
+		{
+			name:            "responses_schema_png",
+			conn:            aiConnection{Protocol: aiResponses},
+			model:           aiModel{ID: "gpt-4.1-mini"},
+			img:             pngSample,
+			prompt:          specialPrompt,
+			responsesTokens: 750,
+			otherTokens:     850,
+			schemaName:      "privacy_regions",
+			schema:          aiSchema,
+			wantPath:        "/responses",
+			reply:           `{"status":"completed","output":[{"content":[{"text":"ok"}]}]}`,
+			httpRoundTrip:   true,
+		},
+		{
+			name:            "responses_gpt6_jpeg_no_schema",
+			conn:            aiConnection{Protocol: aiResponses},
+			model:           aiModel{ID: "gpt-6-mini"},
+			img:             jpegSample,
+			prompt:          specialPrompt,
+			responsesTokens: 1024,
+			otherTokens:     2048,
+			wantPath:        "/responses",
+			reply:           `{"status":"completed","output":[{"content":[{"text":"ok"}]}]}`,
+			httpRoundTrip:   true,
+		},
+		{
+			name:            "gemini_png",
+			conn:            aiConnection{Protocol: aiGemini},
+			model:           aiModel{ID: "gemini-2.5-flash"},
+			img:             pngSample,
+			prompt:          specialPrompt,
+			responsesTokens: 750,
+			otherTokens:     4096,
+			wantPath:        "/models/gemini-2.5-flash:generateContent",
+			reply:           `{"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"ok"}]}}]}`,
+			httpRoundTrip:   true,
+		},
+		{
+			name:            "messages_jpeg",
+			conn:            aiConnection{Protocol: aiMessages},
+			model:           aiModel{ID: "claude-sonnet-4"},
+			img:             jpegSample,
+			prompt:          specialPrompt,
+			responsesTokens: 750,
+			otherTokens:     4096,
+			wantPath:        "/messages",
+			reply:           `{"stop_reason":"end_turn","content":[{"text":"ok"}]}`,
+			httpRoundTrip:   true,
+		},
+		{
+			name:            "chat_completions_default_model",
+			conn:            aiConnection{Protocol: aiCompletions},
+			model:           aiModel{ID: aiEndpointDefault},
+			img:             pngSample,
+			prompt:          specialPrompt,
+			responsesTokens: 750,
+			otherTokens:     850,
+			wantPath:        "/chat/completions",
+			reply:           `{"choices":[{"finish_reason":"stop","message":{"content":"ok"}}]}`,
+			httpRoundTrip:   true,
+		},
+		{
+			name:            "chat_completions_deepseek_payload",
+			conn:            aiConnection{Protocol: aiCompletions, Endpoint: "https://api.deepseek.com"},
+			model:           aiModel{ID: "deepseek-chat"},
+			img:             jpegSample,
+			prompt:          specialPrompt,
+			responsesTokens: 750,
+			otherTokens:     850,
+			wantPath:        "/chat/completions",
+			httpRoundTrip:   false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			wantRefBytes, err := json.Marshal(referenceVisionBody(tc.conn, tc.model, tc.img, tc.prompt, tc.responsesTokens, tc.otherTokens, tc.schemaName, tc.schema))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var wantObj any
+			if err := json.Unmarshal(wantRefBytes, &wantObj); err != nil {
+				t.Fatal(err)
+			}
+
+			verifyJSON := func(gotBytes []byte) {
+				t.Helper()
+				var gotObj any
+				if err := json.Unmarshal(gotBytes, &gotObj); err != nil {
+					t.Fatalf("invalid streamed JSON: %v\n%s", err, string(gotBytes))
+				}
+				if !reflect.DeepEqual(gotObj, wantObj) {
+					t.Fatalf("streamed JSON mismatch:\ngot:  %#v\nwant: %#v", gotObj, wantObj)
+				}
+			}
+
+			if !tc.httpRoundTrip {
+				api := aiAPI{connection: tc.conn}
+				gotPath, payload, err := api.buildVisionPayload(tc.model, tc.img, tc.prompt, tc.responsesTokens, tc.otherTokens, tc.schemaName, tc.schema)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if gotPath != tc.wantPath {
+					t.Fatalf("path = %q; want %q", gotPath, tc.wantPath)
+				}
+				raw, err := io.ReadAll(payload.newReader())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if int64(len(raw)) != payload.contentLength() {
+					t.Fatalf("len=%d != contentLength=%d", len(raw), payload.contentLength())
+				}
+				verifyJSON(raw)
+				return
+			}
+
+			var gotBody []byte
+			var gotCL int64
+			var gotTE []string
+			var gotPath string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				gotPath = r.URL.Path
+				gotCL = r.ContentLength
+				gotTE = slices.Clone(r.TransferEncoding)
+				var err error
+				gotBody, err = io.ReadAll(r.Body)
+				if err != nil {
+					t.Errorf("read body: %v", err)
+					w.WriteHeader(500)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				fmt.Fprint(w, tc.reply)
+			}))
+			defer srv.Close()
+
+			conn := tc.conn
+			conn.Endpoint = srv.URL
+			api := aiAPI{connection: conn, key: "offline-key", client: aiHTTPClient}
+			out, _, err := api.visionPrompt(context.Background(), tc.model, tc.img, tc.prompt, tc.responsesTokens, tc.otherTokens, tc.schemaName, tc.schema)
+			if err != nil {
+				t.Fatalf("visionPrompt error: %v", err)
+			}
+			if out != "ok" {
+				t.Fatalf("out = %q; want ok", out)
+			}
+			if gotPath != tc.wantPath {
+				t.Fatalf("path = %q; want %q", gotPath, tc.wantPath)
+			}
+			if gotCL != int64(len(gotBody)) || len(gotTE) != 0 {
+				t.Fatalf("expected fixed Content-Length=%d without chunking, got ContentLength=%d TransferEncoding=%v", len(gotBody), gotCL, gotTE)
+			}
+			verifyJSON(gotBody)
+		})
+	}
+}
+
+type replayCheckingTransport struct {
+	reply    string
+	first    []byte
+	replayed []byte
+	gotCL    int64
+}
+
+func (rt *replayCheckingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	rt.gotCL = req.ContentLength
+	var err error
+	rt.first, err = io.ReadAll(req.Body)
+	_ = req.Body.Close()
+	if err != nil {
+		return nil, err
+	}
+	if req.GetBody == nil {
+		return nil, errors.New("missing req.GetBody")
+	}
+	replayBody, err := req.GetBody()
+	if err != nil {
+		return nil, err
+	}
+	rt.replayed, err = io.ReadAll(replayBody)
+	_ = replayBody.Close()
+	if err != nil {
+		return nil, err
+	}
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(rt.reply)),
+		Request:    req,
+	}, nil
+}
+
+func TestVisionPayloadReaderSmallReadsAndGetBodyReplay(t *testing.T) {
+	for _, imgLen := range []int{0, 1, 2, 3, 4, 5, 6, 7, 37, 257} {
+		img := make([]byte, imgLen)
+		for i := range img {
+			img[i] = byte((i*29 + 7) & 0xff)
+		}
+		payload := &visionPayload{
+			prefix: []byte(`{"data":"`),
+			image:  img,
+			suffix: []byte(`"}`),
+		}
+		want := `{"data":"` + base64.StdEncoding.EncodeToString(img) + `"}`
+		if payload.contentLength() != int64(len(want)) {
+			t.Fatalf("len=%d: contentLength=%d, want %d", imgLen, payload.contentLength(), len(want))
+		}
+		for _, chunkSize := range []int{1, 2, 3, 4, 5, 7, 13, 64, 4096} {
+			r := payload.newReader()
+			if n, err := r.Read(nil); n != 0 || err != nil {
+				t.Fatalf("len=%d chunk=%d zero read: n=%d err=%v", imgLen, chunkSize, n, err)
+			}
+			var out bytes.Buffer
+			buf := make([]byte, chunkSize)
+			for {
+				n, err := r.Read(buf)
+				if n > 0 {
+					out.Write(buf[:n])
+				}
+				if err == io.EOF {
+					break
+				}
+				if err != nil {
+					t.Fatalf("len=%d chunk=%d read err: %v", imgLen, chunkSize, err)
+				}
+			}
+			if out.String() != want {
+				t.Fatalf("len=%d chunk=%d output mismatch: got %q want %q", imgLen, chunkSize, out.String(), want)
+			}
+			_ = r.Close()
+		}
+	}
+
+	rt := &replayCheckingTransport{reply: `{"choices":[{"finish_reason":"stop","message":{"content":"ok"}}]}`}
+	api := aiAPI{
+		connection: aiConnection{Endpoint: "http://127.0.0.1:18080/v1", Protocol: aiCompletions},
+		key:        "offline",
+		client:     &http.Client{Transport: rt},
+	}
+	img := append([]byte("\x89PNG\r\n\x1a\n"), []byte("replay-payload-bytes")...)
+	if _, _, err := api.visionPrompt(context.Background(), aiModel{ID: "test"}, img, "prompt", 100, 100, "", nil); err != nil {
+		t.Fatalf("visionPrompt failed: %v", err)
+	}
+	if rt.gotCL != int64(len(rt.first)) || !bytes.Equal(rt.first, rt.replayed) {
+		t.Fatalf("GetBody replay mismatch: cl=%d first=%d replayed=%d", rt.gotCL, len(rt.first), len(rt.replayed))
 	}
 }

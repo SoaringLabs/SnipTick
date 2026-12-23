@@ -21,6 +21,7 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -213,8 +214,20 @@ func elapsedSince(start, at time.Time) string {
 }
 
 func (a aiAPI) request(ctx context.Context, method, path string, body any, dst any) error {
-	var payload io.Reader
-	if body != nil {
+	var (
+		payload       io.Reader
+		contentLength int64
+		getBody       func() (io.ReadCloser, error)
+		streamed      bool
+	)
+	switch b := body.(type) {
+	case nil:
+	case *visionPayload:
+		payload = b.newReader()
+		contentLength = b.contentLength()
+		getBody = func() (io.ReadCloser, error) { return b.newReader(), nil }
+		streamed = true
+	default:
 		data, err := json.Marshal(body)
 		if err != nil {
 			return errAIOutput
@@ -228,6 +241,10 @@ func (a aiAPI) request(ctx context.Context, method, path string, body any, dst a
 	req, err := http.NewRequestWithContext(ctx, method, endpoint+path, payload)
 	if err != nil {
 		return errAIEndpoint
+	}
+	if streamed {
+		req.ContentLength = contentLength
+		req.GetBody = getBody
 	}
 	req.Header.Set("Content-Type", "application/json")
 	switch a.connection.Protocol {
@@ -342,6 +359,183 @@ func aiPrice(raw json.RawMessage) float64 {
 	return 0
 }
 
+type base64BytesReader struct {
+	src []byte
+	pos int
+	rem [4]byte
+	off int
+	end int
+}
+
+func (r *base64BytesReader) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		if r.off >= r.end && r.pos >= len(r.src) {
+			return 0, io.EOF
+		}
+		return 0, nil
+	}
+	if r.off < r.end {
+		n := copy(p, r.rem[r.off:r.end])
+		r.off += n
+		return n, nil
+	}
+	if r.pos >= len(r.src) {
+		return 0, io.EOF
+	}
+	if len(p) >= 4 {
+		maxEncoded := len(p) &^ 3
+		maxRaw := (maxEncoded / 4) * 3
+		nRaw := min(len(r.src)-r.pos, maxRaw)
+		base64.StdEncoding.Encode(p, r.src[r.pos:r.pos+nRaw])
+		r.pos += nRaw
+		return base64.StdEncoding.EncodedLen(nRaw), nil
+	}
+	nRaw := min(len(r.src)-r.pos, 3)
+	base64.StdEncoding.Encode(r.rem[:], r.src[r.pos:r.pos+nRaw])
+	r.pos += nRaw
+	r.end = base64.StdEncoding.EncodedLen(nRaw)
+	r.off = copy(p, r.rem[:r.end])
+	return r.off, nil
+}
+
+// visionPayload streams JSON around a base64-encoded image without materializing
+// intermediate base64 strings, data URLs, or full marshaled JSON copies.
+type visionPayload struct {
+	prefix []byte
+	image  []byte
+	suffix []byte
+}
+
+func (p *visionPayload) contentLength() int64 {
+	return int64(len(p.prefix)) + int64(base64.StdEncoding.EncodedLen(len(p.image))) + int64(len(p.suffix))
+}
+
+func (p *visionPayload) newReader() io.ReadCloser {
+	return io.NopCloser(io.MultiReader(
+		bytes.NewReader(p.prefix),
+		&base64BytesReader{src: p.image},
+		bytes.NewReader(p.suffix),
+	))
+}
+
+func appendJSONValue(dst []byte, v any) ([]byte, error) {
+	encoded, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	return append(dst, encoded...), nil
+}
+
+func (a aiAPI) buildVisionPayload(
+	m aiModel,
+	img []byte,
+	prompt string,
+	responsesTokens, otherTokens int,
+	schemaName string,
+	schema map[string]any,
+) (string, *visionPayload, error) {
+	mime := aiImageMIME(img)
+	buf := make([]byte, 0, 512+len(prompt))
+	var (
+		path  string
+		split int
+		err   error
+	)
+	switch a.connection.Protocol {
+	case aiResponses:
+		path = "/responses"
+		buf = append(buf, `{"model":`...)
+		if buf, err = appendJSONValue(buf, m.ID); err != nil {
+			return "", nil, err
+		}
+		buf = append(buf, `,"store":false,"max_output_tokens":`...)
+		buf = strconv.AppendInt(buf, int64(responsesTokens), 10)
+		if schemaName != "" && schema != nil {
+			buf = append(buf, `,"text":{"format":{"type":"json_schema","name":`...)
+			if buf, err = appendJSONValue(buf, schemaName); err != nil {
+				return "", nil, err
+			}
+			buf = append(buf, `,"strict":true,"schema":`...)
+			if buf, err = appendJSONValue(buf, schema); err != nil {
+				return "", nil, err
+			}
+			buf = append(buf, `}}`...)
+		}
+		if strings.HasPrefix(m.ID, "gpt-6") {
+			buf = append(buf, `,"reasoning":{"effort":"none"}`...)
+		}
+		buf = append(buf, `,"input":[{"role":"user","content":[{"type":"input_text","text":`...)
+		if buf, err = appendJSONValue(buf, prompt); err != nil {
+			return "", nil, err
+		}
+		buf = append(buf, `},{"type":"input_image","image_url":"data:`...)
+		buf = append(buf, mime...)
+		buf = append(buf, `;base64,`...)
+		split = len(buf)
+		buf = append(buf, `"}]}]}`...)
+	case aiGemini:
+		path = "/models/" + url.PathEscape(m.ID) + ":generateContent"
+		buf = append(buf, `{"contents":[{"parts":[{"text":`...)
+		if buf, err = appendJSONValue(buf, prompt); err != nil {
+			return "", nil, err
+		}
+		buf = append(buf, `},{"inline_data":{"mime_type":"`...)
+		buf = append(buf, mime...)
+		buf = append(buf, `","data":"`...)
+		split = len(buf)
+		// Gemini accepts a restricted JSON Schema subset.
+		buf = append(buf, `"}}]}],"generationConfig":{"responseMimeType":"application/json","maxOutputTokens":`...)
+		buf = strconv.AppendInt(buf, int64(otherTokens), 10)
+		buf = append(buf, `}}`...)
+	case aiMessages:
+		path = "/messages"
+		buf = append(buf, `{"model":`...)
+		if buf, err = appendJSONValue(buf, m.ID); err != nil {
+			return "", nil, err
+		}
+		buf = append(buf, `,"max_tokens":`...)
+		buf = strconv.AppendInt(buf, int64(otherTokens), 10)
+		buf = append(buf, `,"messages":[{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"`...)
+		buf = append(buf, mime...)
+		buf = append(buf, `","data":"`...)
+		split = len(buf)
+		buf = append(buf, `"}},{"type":"text","text":`...)
+		if buf, err = appendJSONValue(buf, prompt); err != nil {
+			return "", nil, err
+		}
+		buf = append(buf, `}]}]}`...)
+	default:
+		path = "/chat/completions"
+		buf = append(buf, '{')
+		if m.ID != aiEndpointDefault {
+			buf = append(buf, `"model":`...)
+			if buf, err = appendJSONValue(buf, m.ID); err != nil {
+				return "", nil, err
+			}
+			buf = append(buf, ',')
+		}
+		buf = append(buf, `"max_tokens":`...)
+		buf = strconv.AppendInt(buf, int64(otherTokens), 10)
+		if a.connection.Endpoint == "https://api.deepseek.com" {
+			buf = append(buf, `,"response_format":{"type":"json_object"},"thinking":{"type":"disabled"}`...)
+		}
+		buf = append(buf, `,"messages":[{"role":"user","content":[{"type":"text","text":`...)
+		if buf, err = appendJSONValue(buf, prompt); err != nil {
+			return "", nil, err
+		}
+		buf = append(buf, `},{"type":"image_url","image_url":{"url":"data:`...)
+		buf = append(buf, mime...)
+		buf = append(buf, `;base64,`...)
+		split = len(buf)
+		buf = append(buf, `"}}]}]}`...)
+	}
+	return path, &visionPayload{
+		prefix: buf[:split:split],
+		image:  img,
+		suffix: buf[split:],
+	}, nil
+}
+
 func (a aiAPI) visionPrompt(
 	ctx context.Context,
 	m aiModel,
@@ -351,56 +545,11 @@ func (a aiAPI) visionPrompt(
 	schemaName string,
 	schema map[string]any,
 ) (string, aiUsage, error) {
-	img := base64.StdEncoding.EncodeToString(png)
-	mime := aiImageMIME(png)
-	imageURL := "data:" + mime + ";base64," + img
-	body := map[string]any{"model": m.ID}
-	var path string
-	switch a.connection.Protocol {
-	case aiResponses:
-		path = "/responses"
-		body["store"] = false
-		body["max_output_tokens"] = responsesTokens
-		body["input"] = []any{map[string]any{"role": "user", "content": []any{
-			map[string]any{"type": "input_text", "text": prompt}, map[string]any{"type": "input_image", "image_url": imageURL},
-		}}}
-		if schemaName != "" && schema != nil {
-			body["text"] = map[string]any{"format": map[string]any{"type": "json_schema", "name": schemaName, "strict": true, "schema": schema}}
-		}
-		if strings.HasPrefix(m.ID, "gpt-6") {
-			body["reasoning"] = map[string]string{"effort": "none"}
-		}
-	case aiGemini:
-		path = "/models/" + url.PathEscape(m.ID) + ":generateContent"
-		delete(body, "model")
-		body["contents"] = []any{map[string]any{"parts": []any{
-			map[string]any{"text": prompt}, map[string]any{"inline_data": map[string]string{"mime_type": mime, "data": img}},
-		}}}
-		// Gemini accepts a restricted JSON Schema subset.
-		body["generationConfig"] = map[string]any{"responseMimeType": "application/json", "maxOutputTokens": otherTokens}
-	case aiMessages:
-		path = "/messages"
-		body["max_tokens"] = otherTokens
-		body["messages"] = []any{map[string]any{"role": "user", "content": []any{
-			map[string]any{"type": "image", "source": map[string]string{"type": "base64", "media_type": mime, "data": img}},
-			map[string]any{"type": "text", "text": prompt},
-		}}}
-	default:
-		path = "/chat/completions"
-		if m.ID == aiEndpointDefault {
-			delete(body, "model")
-		}
-		body["max_tokens"] = otherTokens
-		body["messages"] = []any{map[string]any{"role": "user", "content": []any{
-			map[string]any{"type": "text", "text": prompt}, map[string]any{"type": "image_url", "image_url": map[string]string{"url": imageURL}},
-		}}}
-		if a.connection.Endpoint == "https://api.deepseek.com" {
-			body["response_format"] = map[string]string{"type": "json_object"}
-			body["thinking"] = map[string]string{"type": "disabled"}
-		}
+	path, payload, err := a.buildVisionPayload(m, png, prompt, responsesTokens, otherTokens, schemaName, schema)
+	if err != nil {
+		return "", aiUsage{}, errAIOutput
 	}
-
-	return a.completePrompt(ctx, path, body)
+	return a.completePrompt(ctx, path, payload)
 }
 
 func aiImageMIME(data []byte) string {
@@ -410,7 +559,7 @@ func aiImageMIME(data []byte) string {
 	return "image/png"
 }
 
-func (a aiAPI) completePrompt(ctx context.Context, path string, body map[string]any) (string, aiUsage, error) {
+func (a aiAPI) completePrompt(ctx context.Context, path string, body any) (string, aiUsage, error) {
 	type textPart struct {
 		Text    string `json:"text"`
 		Thought bool   `json:"thought"`

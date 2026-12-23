@@ -698,3 +698,9 @@ func TestPathMarkupExportsAtRetinaScaleWithoutHandles(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeMarkupCompositionCOWParityAndSafety(t *testing.T) {
+	if failure := testMarkupCompositionCOW(); failure != "" {
+		t.Fatal(failure)
+	}
+}

@@ -91,7 +91,7 @@ def main() -> None:
                 check=True,
             )
         build_dmg(str(image), "SnipTick", settings={
-            "format": "UDZO",
+            "format": "ULMO",
             "files": [(str(app), APP_NAME)],
             "symlinks": {"Applications": "/Applications"},
             "background": str(background),
