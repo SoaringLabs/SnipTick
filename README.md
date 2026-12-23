@@ -22,7 +22,7 @@ Press <kbd>⌥⇧4</kbd> to freeze the screen and capture a region or window. An
 
 ## Quick start
 
-1. **Install.** Download the Universal DMG from [GitHub Releases](https://github.com/SoaringLabs/SnipTick/releases/latest), open it, and drag `SnipTick.app` into Applications. Use the DMG on macOS 13 Ventura. On macOS 14 Sonoma or later, you can also install with [Homebrew](https://github.com/SoaringLabs/homebrew-tap).
+1. **Install.** Download the DMG for your Mac (Apple silicon or Intel) from [GitHub Releases](https://github.com/SoaringLabs/SnipTick/releases/latest), open it, and drag `SnipTick.app` into Applications. Use the DMG on macOS 13 Ventura. On macOS 14 Sonoma or later, you can also install with [Homebrew](https://github.com/SoaringLabs/homebrew-tap).
 
    ```sh
    brew install --cask soaringlabs/tap/sniptick
@@ -81,8 +81,8 @@ The script builds from your checkout, verifies the signature, and restarts `~/Ap
 - Run `./scripts/build.sh` to build the app bundle in `dist/Builds.noindex`.
 - The script uses the sole valid Apple Development signing identity in your keychain. Override it with `SNIPTICK_SIGN_IDENTITY` or a local `.sniptick-signing-identity` file.
 - Without a development certificate, run `SNIPTICK_SIGN_IDENTITY=- ./scripts/build.sh` to make an ad hoc build. macOS may ask for Screen Recording permission again after a rebuild.
-- Run `./scripts/build.sh prod` to build `SnipTick.app` signed with Developer ID Application. Override the release identity with `SNIPTICK_RELEASE_SIGN_IDENTITY`.
-- After the production build, run `uv run --script scripts/build-dmg.py` to create and verify a drag-to-install DMG in `dist/`. Sign and notarize the DMG before distributing it.
+- Run `./scripts/build.sh prod arm64` or `./scripts/build.sh prod amd64` to build `SnipTick.app` signed with Developer ID Application. Override the release identity with `SNIPTICK_RELEASE_SIGN_IDENTITY`.
+- After the production build, run `uv run --script scripts/build-dmg.py dist/Builds.noindex/<arch>/SnipTick.app` to create and verify a drag-to-install DMG in `dist/`. Sign and notarize the DMG before distributing it.
 
 </details>
 

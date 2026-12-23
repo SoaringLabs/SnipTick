@@ -4,6 +4,14 @@
 
 For the GitHub release description, use the [release body template](docs/release-notes-template.md) and take the English notes from the matching version below.
 
+## v0.6.1 (Build 12) · Unreleased
+
+Smaller downloads for both Apple silicon and Intel Macs.
+
+### Improved
+
+- SnipTick now downloads only the code for your Mac’s architecture. Existing users can update from the app.
+
 ## v0.6.0 (Build 11) · 2026-12-22
 
 Translate text in images and other places where you can’t select the words directly.

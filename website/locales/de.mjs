@@ -148,7 +148,7 @@ export default {
     intro: "Richte SnipTick ein, erfasse einen Bereich oder ein Fenster und füge das Bild dort ein, wo du es brauchst. SnipTick ist kostenlos und quelloffen für Macs mit Apple-Chip oder Intel-Prozessor und macOS 13.0 oder neuer.",
     contentsLabel: "Auf dieser Seite",
     installHeading: "Installieren und Berechtigung erteilen",
-    installDownload: ". Lade die Universal-DMG-Datei von GitHub Releases herunter und öffne sie.",
+    installDownload: ". Lade die passende DMG-Datei für deinen Mac von GitHub Releases herunter und öffne sie.",
     installOpen: "Verschiebe SnipTick.app nach „Programme“ und öffne die App. Das SnipTick-Symbol erscheint in der Menüleiste.",
     installPermission: "Starte die erste Aufnahme und erlaube die Bildschirmaufnahme, sobald macOS danach fragt.",
     permissionHelp: "Ist die Aufnahme gesperrt, aktiviere SnipTick in den Systemeinstellungen unter „Datenschutz & Sicherheit → Bildschirmaufnahme“ (auf neueren macOS-Versionen „Bildschirm- & Systemaudioaufnahme“). Beende und öffne SnipTick erneut, wenn macOS dich dazu auffordert.",

@@ -1965,3 +1965,11 @@ main:not(.guide) h2 {
 .ocr-src-lines button + button { margin-top: 4px; }
 .redaction-target[aria-pressed="false"] { border-style: dashed; }
 .redaction-target:hover { border-color: var(--accent); }
+
+.download-options {
+  display: block;
+  margin-block: 10px;
+  font-size: 14px;
+  text-align: center;
+}
+.guide .download-options { display: inline; }

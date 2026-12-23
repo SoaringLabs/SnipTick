@@ -12,8 +12,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func TestSelectUpdateAsset(t *testing.T) {
@@ -187,4 +193,124 @@ func TestSwapUpdateBundlesIsReversible(t *testing.T) {
 			t.Fatalf("installed contents %q, error %v, want %s", marker, err, expected)
 		}
 	}
+}
+
+// Run for each target against final, notarized artifacts before publishing.
+// Serve only the local candidates and never replace the installed application.
+func TestSplitReleaseCandidate(t *testing.T) {
+	dir := os.Getenv("SNIPTICK_CANDIDATE_DIR")
+	if dir == "" {
+		t.Skip("set SNIPTICK_CANDIDATE_DIR to verify signed release artifacts")
+	}
+	server := httptest.NewServer(http.FileServer(http.Dir(dir)))
+	defer server.Close()
+	ctx := t.Context()
+	release, err := findUpdate(ctx, "0.6.0", server.URL+"/update.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	asset, ok := release.macOSAsset(runtime.GOARCH)
+	if !ok || asset.Name != "SnipTick-"+release.Tag+"-macos-"+runtime.GOARCH+".zip" {
+		t.Fatalf("wrong asset for %s: %s", runtime.GOARCH, asset.Name)
+	}
+	work := t.TempDir()
+	archive := filepath.Join(work, "update.zip")
+	if err := downloadUpdate(ctx, server.URL+"/"+asset.Name, asset, archive, func(float64) {}); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateUpdateArchive(archive); err != nil {
+		t.Fatal(err)
+	}
+	if err := runUpdateTool(ctx, "/usr/bin/ditto", "-x", "-k", archive, work); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyUpdateBundle(ctx, filepath.Join(work, "SnipTick.app"), release.Tag); err != nil {
+		t.Fatal(err)
+	}
+	if old := os.Getenv("SNIPTICK_UNIVERSAL_ZIP"); old != "" {
+		testUniversalReplacement(t, old, work, release.Tag)
+	}
+}
+
+// Exercise the original signed helper on an isolated copy. Only opt in on a
+// desktop session where launching a second SnipTick instance is appropriate.
+func testUniversalReplacement(t *testing.T, old, work, tag string) {
+	t.Helper()
+	ctx := t.Context()
+	// The helper resolves its executable through /var -> /private/var before
+	// requiring the staging directory to be a sibling of the running bundle.
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := validateUpdateArchive(old); err != nil {
+		t.Fatal(err)
+	}
+	if err := runUpdateTool(ctx, "/usr/bin/ditto", "-x", "-k", old, root); err != nil {
+		t.Fatal(err)
+	}
+	app := filepath.Join(root, "SnipTick.app")
+	exe := filepath.Join(app, "Contents", "MacOS", "SnipTick")
+	if err := verifyUpdateBundle(ctx, app, "v0.6.0"); err != nil {
+		t.Fatal(err)
+	}
+	for _, cpu := range []macho.Cpu{macho.CpuArm64, macho.CpuAmd64} {
+		if err := verifyUpdateArchitecture(exe, cpu); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stage, err := os.MkdirTemp(root, updateStagePrefix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(work, "SnipTick.app"), filepath.Join(stage, "SnipTick.app")); err != nil {
+		t.Fatal(err)
+	}
+	cpu := map[string]string{"arm64": "arm64", "amd64": "x86_64"}[runtime.GOARCH]
+	parent := exec.CommandContext(ctx, "/bin/sleep", "1")
+	if err := parent.Start(); err != nil {
+		t.Fatal(err)
+	}
+	go parent.Wait()
+	cmd := exec.CommandContext(ctx, "/usr/bin/arch", "-"+cpu, exe,
+		"--install-staged-update", strconv.Itoa(parent.Process.Pid), stage, tag)
+	cmd.Env = append(os.Environ(), "HOME="+t.TempDir(), "TMPDIR="+t.TempDir())
+	// The reopened app may inherit the helper's output descriptors.
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	// Match the exact temporary executable, never another installed copy.
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); {
+		time.Sleep(250 * time.Millisecond)
+		out, err := exec.CommandContext(ctx, "/bin/ps", "-axww", "-o", "pid=,args=").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range strings.Split(string(out), "\n") {
+			pid, args, ok := strings.Cut(strings.TrimSpace(line), " ")
+			if !ok || strings.TrimSpace(args) != exe {
+				continue
+			}
+			id, err := strconv.Atoi(pid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			process, err := os.FindProcess(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer process.Signal(syscall.SIGTERM)
+			if err := verifyUpdateBundle(ctx, app, tag); err != nil {
+				t.Fatal(err)
+			}
+			arch, err := exec.CommandContext(ctx, "/usr/bin/lipo", "-archs", exe).Output()
+			if err != nil || strings.TrimSpace(string(arch)) != cpu {
+				t.Fatalf("unexpected installed architectures %q: %v", arch, err)
+			}
+			t.Logf("v0.6.0 Universal replaced and relaunched as %s %s (PID %d)", tag, cpu, id)
+			return
+		}
+	}
+	t.Fatal("updated application did not relaunch")
 }

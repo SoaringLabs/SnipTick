@@ -22,7 +22,7 @@
 
 ## 快速上手
 
-1. **安装。** 从 [GitHub Releases](https://github.com/SoaringLabs/SnipTick/releases/latest) 下载并打开通用版 DMG，把 `SnipTick.app` 拖进「应用程序」。macOS 13 Ventura 请使用 DMG，macOS 14 Sonoma 或更新版本也可以通过 [Homebrew](https://github.com/SoaringLabs/homebrew-tap) 安装。
+1. **安装。** 从 [GitHub Releases](https://github.com/SoaringLabs/SnipTick/releases/latest) 下载并打开对应的 Apple 芯片版或 Intel 版 DMG，把 `SnipTick.app` 拖进「应用程序」。macOS 13 Ventura 请使用 DMG，macOS 14 Sonoma 或更新版本也可以通过 [Homebrew](https://github.com/SoaringLabs/homebrew-tap) 安装。
 
    ```sh
    brew install --cask soaringlabs/tap/sniptick
@@ -81,8 +81,8 @@ go test ./...
 - 运行 `./scripts/build.sh` 仅生成构建产物，输出到 `dist/Builds.noindex`。
 - 脚本会选用钥匙串中唯一有效的 Apple Development 签名身份。也可以用 `SNIPTICK_SIGN_IDENTITY` 或本地 `.sniptick-signing-identity` 文件指定。
 - 缺少开发证书时，可运行 `SNIPTICK_SIGN_IDENTITY=- ./scripts/build.sh` 做临时签名构建。重建后可能需要重新授予屏幕录制权限。
-- 运行 `./scripts/build.sh prod` 生成用 Developer ID Application 签名的 `SnipTick.app`。可通过 `SNIPTICK_RELEASE_SIGN_IDENTITY` 指定发行签名身份。
-- 构建发行版后，运行 `uv run --script scripts/build-dmg.py`，在 `dist/` 生成并验证可拖拽安装的 DMG。对外分发前需对 DMG 签名并公证。
+- 运行 `./scripts/build.sh prod arm64` 或 `./scripts/build.sh prod amd64` 生成用 Developer ID Application 签名的 `SnipTick.app`。可通过 `SNIPTICK_RELEASE_SIGN_IDENTITY` 指定发行签名身份。
+- 构建发行版后，运行 `uv run --script scripts/build-dmg.py dist/Builds.noindex/<arch>/SnipTick.app`，在 `dist/` 生成并验证可拖拽安装的 DMG。对外分发前需对 DMG 签名并公证。
 
 </details>
 
