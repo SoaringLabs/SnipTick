@@ -2,8 +2,9 @@ import AppKit
 
 // One argument per column. Keep visual row positions independent of reading order.
 let columns = CommandLine.arguments.dropFirst().map { $0.components(separatedBy: "\n") }
+let font = ProcessInfo.processInfo.environment["SNIPTICK_FIXTURE_FONT"].flatMap { NSFont(name: $0, size: 34) }
 let attributes: [NSAttributedString.Key: Any] = [
-    .font: NSFont.systemFont(ofSize: 34), .foregroundColor: NSColor.black
+    .font: font ?? NSFont.systemFont(ofSize: 34), .foregroundColor: NSColor.black
 ]
 let widths = columns.map { lines in
     ceil(lines.map { ($0 as NSString).size(withAttributes: attributes).width }.max()!)

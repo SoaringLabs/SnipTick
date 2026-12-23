@@ -112,6 +112,13 @@ func (q *ocrQueue) request(ctx context.Context, kind byte, data []byte) ocrResul
 	}
 	select {
 	case result := <-job.reply:
+		if (kind == ocrText || kind == ocrFile) && len(result.Segments) > 0 {
+			retry, cancel := context.WithTimeout(ctx, 2*time.Second)
+			defer cancel()
+			return refineEnglish(result, func(png []byte) ocrResult {
+				return multilingualOCR.request(retry, ocrLatin, png)
+			})
+		}
 		return result
 	case <-ctx.Done():
 		return ocrResult{}
@@ -248,7 +255,7 @@ func runOCRWorker() {
 func performOCR(kind byte, data []byte) ocrResult {
 	var text *C.char
 	switch kind {
-	case ocrBilingual, ocrAutomatic, ocrLatin, ocrEnglish:
+	case ocrBilingual, ocrAutomatic, ocrLatin, ocrEnglish, ocrText, ocrFile:
 		mode := C.int(C.SNPTextBilingual)
 		if kind == ocrAutomatic {
 			mode = C.SNPTextAutomatic
@@ -263,7 +270,17 @@ func performOCR(kind byte, data []byte) ocrResult {
 			output = &segments
 		}
 		var confidence C.float
-		text = C.SNPCopyTranslationOCR(unsafe.Pointer(unsafe.SliceData(data)), C.size_t(len(data)), mode, &confidence, output)
+		if kind == ocrFile {
+			path := C.CString(string(data))
+			defer C.free(unsafe.Pointer(path))
+			text = C.SNPCopyRecognizedRecentScreenshotText(path, &segments)
+		} else {
+			score := &confidence
+			if kind == ocrText {
+				score, output = nil, &segments
+			}
+			text = C.SNPCopyTranslationOCR(unsafe.Pointer(unsafe.SliceData(data)), C.size_t(len(data)), mode, score, output)
+		}
 		if text == nil {
 			return ocrResult{}
 		}
@@ -279,18 +296,9 @@ func performOCR(kind byte, data []byte) ocrResult {
 	case ocrRedact:
 		regions, err := localRedactionFromPNG(data)
 		return ocrResult{OK: err == nil, Regions: regions}
-	case ocrFile:
-		path := C.CString(string(data))
-		defer C.free(unsafe.Pointer(path))
-		text = C.SNPCopyRecognizedRecentScreenshotText(path)
-	case ocrText:
-		text = C.SNPCopyRecognizedScreenshotText(unsafe.Pointer(unsafe.SliceData(data)), C.size_t(len(data)))
-	}
-	if text == nil {
+	default:
 		return ocrResult{}
 	}
-	defer C.free(unsafe.Pointer(text))
-	return ocrResult{OK: true, Text: C.GoString(text)}
 }
 
 func recognizeScreenshotText(png []byte) (string, bool) {
@@ -341,6 +349,11 @@ func translationOCR(base ocrResult, retry func(byte) ocrResult) ocrResult {
 	}
 	// Separate Latin recognition avoids full-width punctuation in code.
 	latin := retry(ocrLatin)
+	// A whole-image retry must not split URLs, filenames or literal double
+	// hyphens. Allow only an isolated space insertion in a command.
+	if strings.Contains(base.Text, "--") && !confirmedOptionSpace(base.Text, latin.Text) {
+		return base
+	}
 	if latin.OK && latin.Confidence >= base.Confidence && translationTextCandidate(latin.Text) &&
 		strings.Count(latin.Text, "\n") >= strings.Count(base.Text, "\n") {
 		return latin
@@ -349,7 +362,24 @@ func translationOCR(base ocrResult, retry func(byte) ocrResult) ocrResult {
 }
 
 var ambiguousAcronym = regexp.MustCompile(`\b[A-Z]{2,}l\b`)
-var joinedOption = regexp.MustCompile(`^[a-z][a-z0-9-]*( [a-z][a-z0-9-]*)+--[a-zA-Z][a-zA-Z0-9-]*$`)
+
+const optionPattern = `[a-z][a-z0-9]*([ -][a-z][a-z0-9]*)+--[a-zA-Z][a-zA-Z0-9-]*`
+
+var joinedOption = regexp.MustCompile("^" + optionPattern + "$")
+var inlineOption = regexp.MustCompile(`(?:^| )(` + optionPattern + `)(?:[.,!?]?(?: |$))`)
+
+func confirmedOptionSpace(original, candidate string) bool {
+	if len(candidate) != len(original)+1 {
+		return false
+	}
+	for _, m := range inlineOption.FindAllStringSubmatchIndex(original, -1) {
+		i := m[2] + strings.Index(original[m[2]:m[3]], "--")
+		if candidate[i] == ' ' && candidate[:i] == original[:i] && candidate[i+1:] == original[i:] {
+			return true
+		}
+	}
+	return false
+}
 
 // Accept only a single, corroborated glyph or spacing correction. No
 // punctuation or other text from outside the crop may enter the transcript.
