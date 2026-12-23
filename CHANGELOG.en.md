@@ -6,11 +6,19 @@ For the GitHub release description, use the [release body template](docs/release
 
 ## v0.6.1 (Build 12) · Unreleased
 
-Smaller downloads for both Apple silicon and Intel Macs.
+Adjust arrows and other annotations without redrawing them.
+
+### New
+
+- **Arrows, lines and a freehand pen.** Point to a detail with a single or double-headed arrow, draw a straight line, or sketch directly on the screenshot.
+- **Editable annotations.** Select a mark to move, resize or restyle it. Drag an arrow’s endpoint to change its direction, or press ⌘Z to undo an edit.
 
 ### Improved
 
-- SnipTick now downloads only the code for your Mac’s architecture. Existing users can update from the app.
+- The selection toolbar is simpler. To pin a screenshot, use the floating preview or Recent Screenshots.
+- OCR better preserves spaces before command-line options, so copied commands need fewer corrections.
+- SnipTick uses less memory when handling screenshots and preparing images for AI services.
+- Apple silicon and Intel Macs now get smaller, separate installers and updates. Existing users can update in the app.
 
 ## v0.6.0 (Build 11) · 2026-12-22
 
