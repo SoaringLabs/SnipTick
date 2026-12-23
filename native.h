@@ -140,6 +140,7 @@ bool SNPTestFontPickerPlacement(double screenW, double screenH,
                                 double *outX, double *outY, double *outW, double *outH);
 int SNPTestTextMarkupInteractions(char *errBuf, size_t errBufSize);
 int SNPTestMarkupRegionMove(char *errBuf, size_t errBufSize);
+int SNPTestMarkupCompositionCOW(char *errBuf, size_t errBufSize);
 bool SNPTestSizeBadgeFrame(double screenW, double screenH,
                            double visibleX, double visibleY, double visibleW, double visibleH,
                            double selectionX, double selectionY, double selectionW, double selectionH,

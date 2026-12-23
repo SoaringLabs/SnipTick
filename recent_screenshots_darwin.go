@@ -144,9 +144,8 @@ type recentCapturesController struct {
 	ocrTimerID uint64
 	ocrRunning bool
 
-	writeOnce sync.Once
-	writeCh   chan recentPersistJob
-	writeWG   sync.WaitGroup
+	writer  recentWriteQueue
+	writeWG sync.WaitGroup
 
 	thumbSem chan struct{}
 	thumbLRU []string
@@ -230,7 +229,6 @@ func (a *snipTick) initRecentCapturesWithStore(store *recentCaptureStore) {
 	if r.thumbSem == nil {
 		r.thumbSem = make(chan struct{}, recentThumbConcurrency)
 	}
-	r.ensureWriter(a)
 
 	now := a.currentLocalTime()
 	r.activeDate = localDateKey(now)
@@ -238,15 +236,38 @@ func (a *snipTick) initRecentCapturesWithStore(store *recentCaptureStore) {
 	a.scheduleRecentMidnightTimer(now)
 }
 
-func (r *recentCapturesController) ensureWriter(a *snipTick) {
-	r.writeOnce.Do(func() {
-		r.writeCh = make(chan recentPersistJob, 32)
-		go func() {
-			for job := range r.writeCh {
-				a.persistRecentCaptureJob(job)
+// A burst may outpace disk writes. Keep one FIFO worker, never wait for disk
+// on the UI thread, and release completed jobs even while the queue is busy.
+type recentWriteQueue struct {
+	mu      sync.Mutex
+	jobs    []recentPersistJob
+	running bool
+}
+
+func (q *recentWriteQueue) enqueue(job recentPersistJob, persist func(recentPersistJob)) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.jobs = append(q.jobs, job)
+	if q.running {
+		return
+	}
+	q.running = true
+	go func() {
+		for {
+			q.mu.Lock()
+			if len(q.jobs) == 0 {
+				q.jobs = nil
+				q.running = false
+				q.mu.Unlock()
+				return
 			}
-		}()
-	})
+			next := q.jobs[0]
+			q.jobs[0] = recentPersistJob{}
+			q.jobs = q.jobs[1:]
+			q.mu.Unlock()
+			persist(next)
+		}
+	}()
 }
 
 func (a *snipTick) persistRecentCaptureJob(job recentPersistJob) {
@@ -271,30 +292,31 @@ func (a *snipTick) persistRecentCaptureJob(job recentPersistJob) {
 	job.write.record = record
 	close(job.write.done)
 	// Quit waits for disk writes on the main thread. UI feedback must not block that flush.
+	item, id := job.item, job.id
 	go mygo.RunOnMain(func() {
 		if a.quitting {
 			return
 		}
-		job.item.write = nil
+		item.write = nil
 		if err != nil {
 			if err != errRecentCaptureExpired {
-				log.Printf("recent captures: save %s: %v", job.id, err)
-				job.item.persistErr = err
+				log.Printf("recent captures: save %s: %v", id, err)
+				item.persistErr = err
 			}
 			// Keep in-session memory bounded if disk write failed permanently.
 			if err == errRecentCaptureExpired {
-				job.item.pendingPNG = nil
+				item.pendingPNG = nil
 			}
 			a.invalidateSettingsIfReady()
 			return
 		}
 		// A reload may already have published OCR for this saved record.
-		if job.item.record.OCRText != nil {
-			record.OCRText = job.item.record.OCRText
+		if item.record.OCRText != nil {
+			record.OCRText = item.record.OCRText
 		}
-		job.item.record = record
-		job.item.pendingPNG = nil
-		job.item.persistErr = nil
+		item.record = record
+		item.pendingPNG = nil
+		item.persistErr = nil
 		a.scheduleRecentOCR()
 		a.invalidateSettingsIfReady()
 	})
@@ -408,9 +430,14 @@ func (a *snipTick) reconcileRecentCaptures(now time.Time) bool {
 	dateChanged := r.activeDate != "" && r.activeDate != today
 
 	// Also detect timezone changes that move any in-memory item off today's local date.
+	year, month, day := now.Date()
+	isToday := func(local time.Time) bool {
+		y, m, d := local.Date()
+		return y == year && m == month && d == day
+	}
 	inMemoryStale := false
 	for _, item := range r.items {
-		if localDateKey(item.record.CapturedAt.In(loc)) != today {
+		if !isToday(item.record.CapturedAt.In(loc)) {
 			inMemoryStale = true
 			break
 		}
@@ -442,12 +469,13 @@ func (a *snipTick) reconcileRecentCaptures(now time.Time) bool {
 	kept := r.items[:0]
 	for _, item := range r.items {
 		localAt := item.record.CapturedAt.In(loc)
-		if localDateKey(localAt) == today {
+		if isToday(localAt) {
 			item.record.CapturedAt = localAt
 			item.record.LocalDate = today
 			kept = append(kept, item)
 		}
 	}
+	clear(r.items[len(kept):])
 	if len(kept) == 0 {
 		r.items = nil
 		r.selectedID = ""
@@ -538,6 +566,8 @@ func (a *snipTick) shutdownRecentCaptures() {
 	}
 }
 
+// SNPSelectionFinished already copied both buffers into Go memory. Preview,
+// history and the background writer share them read-only for their lifetimes.
 func (a *snipTick) recordRecentCapture(png, thumbPixels []byte, thumbW, thumbH, width, height int) *captureOCR {
 	if len(png) == 0 || width <= 0 || height <= 0 {
 		return nil
@@ -559,13 +589,7 @@ func (a *snipTick) recordRecentCapture(png, thumbPixels []byte, thumbW, thumbH, 
 
 	wasOnLatest := strings.TrimSpace(r.searchQuery) == "" && r.indexByID(r.selectedID) <= 0
 
-	var bmp *ui.Bitmap
-	if thumbW > 0 && thumbH > 0 && len(thumbPixels) == thumbW*thumbH*4 {
-		thumbCopy := slices.Clone(thumbPixels)
-		bmp = bitmapFromPremultipliedRGBA(thumbCopy, thumbW, thumbH)
-	}
-
-	pngCopy := slices.Clone(png)
+	bmp := bitmapFromPremultipliedRGBA(thumbPixels, thumbW, thumbH)
 	item := &recentCaptureItem{
 		record: recentCaptureRecord{
 			ID:         id,
@@ -573,9 +597,9 @@ func (a *snipTick) recordRecentCapture(png, thumbPixels []byte, thumbW, thumbH, 
 			LocalDate:  today,
 			Width:      width,
 			Height:     height,
-			PNGSize:    len(pngCopy),
+			PNGSize:    len(png),
 		},
-		pendingPNG: pngCopy,
+		pendingPNG: png,
 		ocr:        &captureOCR{},
 		bitmap:     bmp,
 	}
@@ -591,31 +615,21 @@ func (a *snipTick) recordRecentCapture(png, thumbPixels []byte, thumbW, thumbH, 
 	}
 
 	if r.store != nil {
-		r.ensureWriter(a)
-		var thumbJobPixels []byte
-		if len(thumbPixels) > 0 {
-			thumbJobPixels = slices.Clone(thumbPixels)
-		}
 		r.writeWG.Add(1)
 		item.write = &recentCaptureWrite{done: make(chan struct{})}
 		job := recentPersistJob{
 			item:        item,
 			write:       item.write,
 			id:          id,
-			png:         pngCopy,
-			thumbPixels: thumbJobPixels,
+			png:         png,
+			thumbPixels: thumbPixels,
 			thumbW:      thumbW,
 			thumbH:      thumbH,
 			width:       width,
 			height:      height,
 			capturedAt:  now,
 		}
-		select {
-		case r.writeCh <- job:
-		default:
-			// Never block normal capture if the persistence queue is momentarily full.
-			go a.persistRecentCaptureJob(job)
-		}
+		r.writer.enqueue(job, a.persistRecentCaptureJob)
 	}
 
 	if r.viewingID != "" {
@@ -780,9 +794,6 @@ func (r *recentCapturesController) touchThumbLRU(id string) {
 		r.thumbLRU = r.thumbLRU[1:]
 		if evictID == r.selectedID {
 			r.thumbLRU = append(r.thumbLRU, evictID)
-			if len(r.thumbLRU) <= recentThumbCacheLimit+1 {
-				break
-			}
 			continue
 		}
 		if idx := r.indexByID(evictID); idx >= 0 {
@@ -802,19 +813,24 @@ func (a *snipTick) ensureRecentThumbnail(item *recentCaptureItem) {
 	if r.thumbSem == nil {
 		r.thumbSem = make(chan struct{}, recentThumbConcurrency)
 	}
+	sem := r.thumbSem
+	select {
+	case sem <- struct{}{}:
+	default:
+		// Completion invalidates the view. Retry only tiles still near the viewport.
+		return
+	}
 	item.thumbLoading = true
 	store := r.store
 	rec := item.record
-	sem := r.thumbSem
 	go func() {
-		sem <- struct{}{}
 		rgba, err := store.LoadThumbnailRGBA(rec)
-		<-sem
 		var bmp *ui.Bitmap
 		if err == nil && rgba != nil {
 			bmp = ui.NewBitmap(rgba)
 		}
 		mygo.RunOnMain(func() {
+			<-sem
 			item.thumbLoading = false
 			if a.quitting {
 				return
@@ -1844,9 +1860,6 @@ func (a *snipTick) recentGridViewport(c *ui.Context, p dsPalette, items []*recen
 
 func (a *snipTick) recentGridTile(c *ui.Context, p dsPalette, item *recentCaptureItem, index, total int, selected bool, tileW, thumbStageH float32, cols int) {
 	r := &a.recent
-	if item.bitmap == nil && !item.thumbLoading && !item.thumbFailed {
-		a.ensureRecentThumbnail(item)
-	}
 
 	timeText := item.record.CapturedAt.Format("15:04")
 	isLatest := item == r.items[0]
@@ -1860,6 +1873,13 @@ func (a *snipTick) recentGridTile(c *ui.Context, p dsPalette, item *recentCaptur
 		Column().FillWidth().Radius(9).Clip().
 		Background(p.surfaceCard).Cursor(ui.CursorPointer)
 
+	if card.InViewMargin(thumbStageH+recentTileFootHeight+12, 0) {
+		if item.bitmap == nil {
+			a.ensureRecentThumbnail(item)
+		} else {
+			r.touchThumbLRU(item.record.ID)
+		}
+	}
 	if !a.prefs.DisableImageFileDrag && !item.deleting && item.bitmap != nil {
 		a.enableImageDrag(card, func() *previewItem { return a.recentDragItem(item) })
 	}

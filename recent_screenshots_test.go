@@ -1471,3 +1471,115 @@ func TestRecentClearKeepsNewCapturesAndFailedItems(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestRecentCaptureSharesImmutableBuffers(t *testing.T) {
+	now := time.Now()
+	a, _ := testRecentAppWithClock(t, &now)
+	// Hold the write in the queue so we can inspect it before persistence.
+	a.recent.writer.running = true
+	data := testCopyPNG(0, 90, 60)
+	thumb := []byte{10, 20, 30, 255}
+	shared := a.recordRecentCapture(data, thumb, 1, 1, 90, 60)
+	preview := a.previews.newItem(data, thumb, 1, 1, 90, 60, clipboardSkipped, shared, now)
+	if len(a.recent.writer.jobs) == 1 {
+		job := a.recent.writer.jobs[0]
+		defer a.recent.writeWG.Done()
+		if &job.png[0] != &preview.png[0] || &job.item.pendingPNG[0] != &preview.png[0] || &job.thumbPixels[0] != &thumb[0] {
+			t.Fatal("preview, history and writer should share the Go-owned capture buffers")
+		}
+		job.item.pendingPNG = nil
+		if !bytes.Equal(job.png, data) || !bytes.Equal(preview.png, data) {
+			t.Fatal("dropping history reference invalidated queued or preview data")
+		}
+	} else {
+		t.Fatal("capture not queued")
+	}
+}
+
+func TestRecentReconcileSameDateAfterZoneChange(t *testing.T) {
+	// The date of "now" stays the same, but the earlier capture moves to yesterday.
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	var a snipTick
+	defer a.stopRecentMidnightTimer()
+	a.recent.activeDate = localDateKey(now)
+	items := []*recentCaptureItem{
+		{record: recentCaptureRecord{ID: "keep", CapturedAt: now}},
+		{record: recentCaptureRecord{ID: "expire", CapturedAt: now.Add(-11 * time.Hour)}},
+	}
+	a.recent.items = items
+	loc := time.FixedZone("UTC-5", -5*3600)
+	if !a.reconcileRecentCaptures(now.In(loc)) || len(a.recent.items) != 1 || a.recent.items[0].record.ID != "keep" || a.recent.items[0].record.CapturedAt.Location() != loc {
+		t.Fatal("expected only the capture still belonging to the local day")
+	}
+	if items[1] != nil {
+		t.Fatal("expired capture still retained in backing array")
+	}
+}
+
+func TestRecentWriteBurstStaysSerial(t *testing.T) {
+	var q recentWriteQueue
+	const count = 128
+	release := make(chan struct{})
+	started := make(chan int, count)
+	persist := func(job recentPersistJob) { started <- job.width; <-release }
+	for i := range count {
+		q.enqueue(recentPersistJob{width: i}, persist)
+	}
+	first := <-started
+	q.mu.Lock()
+	queued := len(q.jobs)
+	q.mu.Unlock()
+	close(release)
+	if first != 0 || queued != count-1 {
+		t.Fatalf("first=%d queued=%d", first, queued)
+	}
+	for i := 1; i < count; i++ {
+		select {
+		case got := <-started:
+			if got != i {
+				t.Fatalf("write %d ran at %d", got, i)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("writer stalled")
+		}
+	}
+}
+
+func TestRecentThumbnailBackpressureAndSelection(t *testing.T) {
+	now := time.Now()
+	a, _ := testRecentAppWithClock(t, &now)
+	r := &a.recent
+	r.thumbSem = make(chan struct{}, 1)
+	r.thumbSem <- struct{}{}
+	item := &recentCaptureItem{record: recentCaptureRecord{ThumbPath: "unread"}}
+	a.ensureRecentThumbnail(item)
+	if item.thumbLoading || item.thumbFailed {
+		t.Fatal("saturated loader must defer work until the next frame")
+	}
+	r.selectedID = "0"
+	for i := 0; i <= recentThumbCacheLimit; i++ {
+		r.touchThumbLRU(fmt.Sprint(i))
+	}
+	if len(r.thumbLRU) != recentThumbCacheLimit || !slices.Contains(r.thumbLRU, "0") || slices.Contains(r.thumbLRU, "1") {
+		t.Fatal("cache must keep selection and evict the oldest other entry")
+	}
+}
+
+func TestRecentGridTouchesOnlyNearbyThumbnails(t *testing.T) {
+	now := time.Date(2026, 12, 9, 18, 0, 0, 0, time.UTC)
+	a, _ := testRecentAppWithClock(t, &now)
+	r := &a.recent
+	r.items = testMakeRecentItems(t, now, 100)
+	r.selectedID = r.items[0].record.ID
+	view := ui.NewTesterWith(a.settingsView, 940, settingsWindowHeight(), ui.TesterOptions{Now: now, Preferences: ui.Preferences{ReduceMotion: true}})
+	view.Frame()
+	first, last := r.items[0].record.ID, r.items[len(r.items)-1].record.ID
+	if !slices.Contains(r.thumbLRU, first) || slices.Contains(r.thumbLRU, last) || len(r.thumbLRU) >= recentThumbCacheLimit {
+		t.Fatalf("unexpected initial thumbnail set: %v", r.thumbLRU)
+	}
+	r.gridScroll.Y = r.gridScroll.MaxY
+	view.Frame()
+	if !slices.Contains(r.thumbLRU, last) {
+		t.Fatalf("bottom of list missing after scroll: %v", r.thumbLRU)
+	}
+}
