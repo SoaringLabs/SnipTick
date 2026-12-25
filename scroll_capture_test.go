@@ -223,3 +223,29 @@ func TestScrollStitchAnimatedCardEdges(t *testing.T) {
 		t.Fatalf("animated card edges interrupted capture, result=%d", result)
 	}
 }
+
+func TestScrollStitchFalseReverseMatchAndRecovery(t *testing.T) {
+	const row = scrollWidth * 4
+	doc := scrollDocument(800)
+	start := doc[80*row : 320*row]
+	jump := bytes.Clone(doc[480*row : 720*row])
+	// A repeated card suggests a 32 px reverse scroll on an unrelated page.
+	copy(jump[96*row:144*row], start[64*row:112*row])
+	frames := append(bytes.Clone(start), jump...)
+	got, _, result := testScrollStitch(frames, scrollWidth, scrollHeight, row)
+	if result != 2 || !bytes.Equal(got, start) {
+		t.Errorf("false reverse match should signal lost alignment, result=%d", result)
+	}
+
+	frames = append(frames, start...)
+	frames = append(frames, doc[48*row:288*row]...)
+	got, _, result = testScrollStitch(frames, scrollWidth, scrollHeight, row)
+	if result != 1 || !bytes.Equal(got, start) {
+		t.Errorf("genuine reverse scroll should stay idle, result=%d", result)
+	}
+	frames = append(frames, doc[120*row:360*row]...)
+	got, _, result = testScrollStitch(frames, scrollWidth, scrollHeight, row)
+	if result != 0 || !bytes.Equal(got, doc[80*row:360*row]) {
+		t.Errorf("capture did not resume from last good frame, result=%d", result)
+	}
+}
