@@ -9,6 +9,7 @@ package main
 import "C"
 
 import (
+	"math"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -470,6 +471,54 @@ func dsProviderIcon(c *ui.Context, id string, boxSize, iconSize float32) ui.Elem
 		Background(p.surfaceRecessed).Border(1, p.hairline).Children(func() {
 		ui.Image(c, logo).Size(iconSize, iconSize).Fit(ui.Contain).TextColor(p.textPrimary).AccessHidden(true)
 	})
+}
+
+type dsSegment[T comparable] struct {
+	value T
+	label string
+}
+
+// dsSegmented presents mutually exclusive values as one keyboard tab stop.
+// Use stable, distinct values so translated labels never determine identity.
+func dsSegmented[T comparable](c *ui.Context, selected *T, label string, options []dsSegment[T]) bool {
+	p := snipTickPalette(c)
+	changed := false
+	var offset, targetX, targetWidth float32
+	track := ui.RadioGroup(c, func() {
+		for _, option := range options {
+			textWidth, _ := c.MeasureText(0, ui.Span{Text: option.label, Size: dsTypeControl, Weight: 500})
+			width := max(float32(44), float32(math.Ceil(float64(textWidth)))+20)
+			item := ui.RadioBase(c.Key(option.value), selected, option.value).Label(option.label).
+				Center().Width(width).Radius(dsRadiusXS).Cursor(ui.CursorPointer)
+			if item.Changed() {
+				changed = true
+			}
+			fg := p.textSecondary
+			switch {
+			case *selected == option.value:
+				targetX, targetWidth = offset, width
+				fg = p.textPrimary
+			case item.Pressed():
+				item.Background(p.surfaceControlPressed)
+				fg = p.textPrimary
+			case item.Hovered():
+				item.Background(p.surfaceMeta)
+				fg = p.textPrimary
+			}
+			item.Children(func() {
+				ui.Text(c, option.label).FontSize(dsTypeControl).FontWeight(500).TextColor(fg).SingleLine().AccessHidden(true)
+			})
+			offset += width
+		}
+	}).Row().Label(label).Height(dsControlHeight).Shrink(0).AlignItems(ui.Stretch).
+		Padding(2).Gap(0).Radius(dsRadiusSM).Background(p.surfaceControl).Border(1, p.borderControl)
+	if targetWidth > 0 {
+		if c.Direction() == ui.RightToLeft {
+			targetX = offset - targetX - targetWidth
+		}
+		dsSegmentHighlight(c, track, targetX, targetWidth, p)
+	}
+	return changed
 }
 
 func dsSelectTrigger(trigger ui.Element, p dsPalette, open bool) ui.Element {

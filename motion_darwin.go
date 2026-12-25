@@ -104,3 +104,26 @@ func dsToolbarExit(row ui.Element, elapsed time.Duration) {
 	scale := 1 - (1-C.SNPToolbarExitScale)*progress
 	row.Scale(scale, scale).Translate(0, C.SNPToolbarExitTravel*progress)
 }
+
+// Keep the highlight on the track so changes of selection and theme don't
+// replace the animating element. The labels and hit areas stay stationary.
+func dsSegmentHighlight(c *ui.Context, track ui.Element, x, width float32, palette dsPalette) {
+	slide := ui.Animation{Duration: dsDurTabSlide, Ease: dsTabSpring}
+	left := track.AnimateTo("selection-x", x, slide)
+	span := track.AnimateTo("selection-width", width, slide)
+	// Inactive windows may not receive display ticks. Paint the target
+	// immediately while keeping the animation channels in sync.
+	if c.WindowActive() {
+		x, width = left, span
+	}
+	highContrast := c.Preferences().HighContrast
+	track.Draw(func(p *ui.Painter, r ui.Rect) {
+		const inset = 3
+		x0 := max(float32(0), min(x, r.W-2*inset-width))
+		thumb := ui.Rect{X: r.X + inset + x0, Y: r.Y + inset, W: width, H: r.H - 2*inset}
+		p.Fill(thumb, palette.accentSoft, dsRadiusXS)
+		if highContrast {
+			p.Stroke(thumb, palette.accent, dsRadiusXS, 1)
+		}
+	})
+}

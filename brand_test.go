@@ -256,7 +256,7 @@ func TestSettingsPermissionAndShortcutFeedback(t *testing.T) {
 	}
 }
 
-func TestGeneralAppearanceCardsChooseAndSave(t *testing.T) {
+func TestGeneralAppearanceSegmentsChooseAndSave(t *testing.T) {
 	a := snipTick{
 		prefs:        defaultPreferences(),
 		prefsPath:    filepath.Join(t.TempDir(), "preferences.json"),
@@ -269,13 +269,12 @@ func TestGeneralAppearanceCardsChooseAndSave(t *testing.T) {
 	})
 	group, found := view.AccessByRole(ui.RoleRadioGroup, localized("Appearance Mode"))
 	language, languageFound := view.Find(localized("Language"))
-	if !found || !languageFound || group.Bounds.Y+group.Bounds.H >= language.Y {
-		t.Fatalf("expected appearance cards above system settings: group=%+v language=%+v", group.Bounds, language)
-	}
-	paneCenterX := float32(settingsSidebarWidth+settingsWindowWidth) / 2
-	groupCenterX := group.Bounds.X + group.Bounds.W/2
-	if math.Abs(float64(groupCenterX-paneCenterX)) > 1 || math.Abs(float64(group.Bounds.W-appearancePreviewRowWidth)) > 1 {
-		t.Fatalf("expected a centered appearance group %dpt wide: %+v", appearancePreviewRowWidth, group.Bounds)
+	appearance, hasAppearance := view.Find(localized("Appearance"))
+	if !found || !languageFound || !hasAppearance || group.Bounds.H > dsControlHeight ||
+		group.Bounds.X <= appearance.X+appearance.W ||
+		math.Abs(float64(group.Bounds.Y+group.Bounds.H/2-appearance.Y-appearance.H/2)) > 1 ||
+		math.Abs(float64(appearance.X-language.X)) > 1 || language.Y <= appearance.Y {
+		t.Fatalf("expected inline appearance control above language: group=%+v appearance=%+v language=%+v", group.Bounds, appearance, language)
 	}
 	options := [...]struct {
 		label string
@@ -288,8 +287,8 @@ func TestGeneralAppearanceCardsChooseAndSave(t *testing.T) {
 	previousX := float32(0)
 	for _, option := range options {
 		radio, found := view.AccessByRole(ui.RoleRadio, localized(option.label))
-		if !found || math.Abs(float64(radio.Bounds.W-184)) > 1 || radio.Bounds.X <= previousX || radio.Checked != (option.mode == appearanceSystem) {
-			t.Fatalf("unexpected appearance card %q: %+v", option.label, radio)
+		if !found || radio.Bounds.W <= 0 || radio.Bounds.Y < group.Bounds.Y || radio.Bounds.Y+radio.Bounds.H > group.Bounds.Y+group.Bounds.H || radio.Bounds.X <= previousX || radio.Checked != (option.mode == appearanceSystem) {
+			t.Fatalf("unexpected appearance segment %q: %+v", option.label, radio)
 		}
 		previousX = radio.Bounds.X
 	}
@@ -303,18 +302,18 @@ func TestGeneralAppearanceCardsChooseAndSave(t *testing.T) {
 			t.Fatalf("appearance %q not selected and saved: active=%q saved=%q err=%v", option.label, a.prefs.Appearance, saved.Appearance, err)
 		}
 	}
-	appearanceHeading, hasAppearance := view.Find(localized("Appearance"))
+	systemHeading, hasSystem := view.Find(localized("System"))
 	updateButton, hasUpdate := view.AccessByRole(ui.RoleButton, localized("Check for Updates"))
 	if err := view.Click(localized("Screenshot")); err != nil {
 		t.Fatal(err)
 	}
 	redactionHeading, hasRedaction := view.Find(localized("Redaction"))
 	folderButton, hasFolder := view.AccessByRole(ui.RoleButton, localized("Choose Folder…"))
-	if !hasAppearance || !hasRedaction || !hasUpdate || !hasFolder ||
-		math.Abs(float64(appearanceHeading.X-redactionHeading.X)) > 1 ||
+	if !hasSystem || !hasRedaction || !hasUpdate || !hasFolder ||
+		math.Abs(float64(systemHeading.X-redactionHeading.X)) > 1 ||
 		math.Abs(float64((updateButton.Bounds.X+updateButton.Bounds.W)-(folderButton.Bounds.X+folderButton.Bounds.W))) > 1 {
 		t.Fatalf("General groups must align with Screenshot groups: headings=%+v / %+v, trailing controls=%+v / %+v",
-			appearanceHeading, redactionHeading, updateButton.Bounds, folderButton.Bounds)
+			systemHeading, redactionHeading, updateButton.Bounds, folderButton.Bounds)
 	}
 }
 
