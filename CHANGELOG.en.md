@@ -4,6 +4,17 @@
 
 For the GitHub release description, use the [release body template](docs/release-notes-template.md) and take the English notes from the matching version below.
 
+## v0.6.2 (Build 13) · 2026-12-26
+
+Scrolling capture now warns you more reliably when the page jumps.
+
+### Improved
+
+- Fixed a missed alignment warning when scrolling quickly past repeated content, such as a list of similar cards.
+- Made the double-headed arrow easier to recognize in the markup toolbar.
+- Smoothed the transition between appearance options in Settings.
+- Refreshed the in-app update window to make release notes easier to read.
+
 ## v0.6.1 (Build 12) · 2026-12-24
 
 Adjust arrows and other annotations without redrawing them.
