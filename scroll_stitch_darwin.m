@@ -101,6 +101,24 @@ static bool FindSeam(const RowSignature *last, const RowSignature *next,
     return true;
 }
 
+// Repeated cards can vote for a reverse scroll even after a forward jump
+// with no overlap. Check the moving detail, excluding blank bands and the
+// edges where sticky bars can obscure an otherwise valid reverse match.
+static bool MatchesReverseScroll(const RowSignature *last, const RowSignature *next,
+                                 int h, int distance) {
+    int overlap = h - distance;
+    int matches = 0, misses = 0;
+    for (int y = overlap / 8; y < overlap - overlap / 8; y++) {
+        for (int b = 0; b < BandCount; b++) {
+            uint32_t value = last[y].band[b];
+            if (!value || value == next[y].band[b]) continue;
+            if (value == next[y + distance].band[b]) matches++;
+            else misses++;
+        }
+    }
+    return matches >= MAX(5, overlap / 32) && matches > misses;
+}
+
 static int ScrollOffset(const RowSignature *last, const RowSignature *next, int h, int *seam) {
     int changes = 0, changedBands = 0;
     unsigned moving = 0;
@@ -173,7 +191,6 @@ static int ScrollOffset(const RowSignature *last, const RowSignature *next, int 
     if (changes < 2*h/3 && __builtin_popcount(stable) >= 2 &&
         __builtin_popcount(stable) * 2 >= __builtin_popcount(moving)) return 0;
     if (best < MAX(5, changes/32) || second * 2 >= best) return -1;
-    if (offset < 0) return 0;
     if (offset > 2*h/3) return -1;
 
     // A panning video can cover either or both stationary landmark windows.
@@ -187,7 +204,7 @@ static int ScrollOffset(const RowSignature *last, const RowSignature *next, int 
             if (!(next[y].detailMask & (1u << b))) continue;
             uint32_t hash = next[y].band[b];
             if (hash != last[y].band[b]) continue;
-            if (y + offset < h && hash == last[y + offset].band[b]) continue;
+            if (y + offset >= 0 && y + offset < h && hash == last[y + offset].band[b]) continue;
             if (++fixedRows >= MAX(4, h/32)) {
                 fixed++;
                 break;
@@ -195,6 +212,7 @@ static int ScrollOffset(const RowSignature *last, const RowSignature *next, int 
         }
     }
     if (fixed >= 2 && fixed * 2 > __builtin_popcount(moving)) return 0;
+    if (offset < 0) return MatchesReverseScroll(last, next, h, -offset) ? 0 : -1;
     return FindSeam(last, next, h - offset, offset, seam) ? offset : -1;
 }
 
