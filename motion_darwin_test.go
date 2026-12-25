@@ -67,3 +67,48 @@ func TestMotionSwitchReversalAndReducedMotion(t *testing.T) {
 		t.Fatal("reduced motion must snap to on")
 	}
 }
+
+func TestSegmentHighlightSlideAndReversal(t *testing.T) {
+	selected := 0
+	v := ui.NewTester(func(c *ui.Context) {
+		applySnipTickTheme(c)
+		ui.Column(c).Fill().AlignItems(ui.End).Children(func() {
+			dsSegmented(c, &selected, "Appearance", []dsSegment[int]{{0, "Follow System"}, {1, "Light"}, {2, "Dark"}})
+		})
+	}, 320, 48)
+	// Sample the highlight above the glyphs, independent of label color.
+	pixels := func() []byte {
+		img := v.Image()
+		return bytes.Clone(img.Pix[img.PixOffset(0, 6):img.PixOffset(0, 7)])
+	}
+	start := pixels()
+	selected = 2
+	v.Frame()
+	v.Advance(70 * time.Millisecond)
+	v.Frame()
+	mid := pixels()
+	selected = 0
+	v.Frame()
+	if bytes.Equal(start, mid) || !bytes.Equal(mid, pixels()) {
+		t.Fatal("highlight did not glide or jumped when interrupted")
+	}
+	v.Advance(dsDurTabSlide)
+	if !bytes.Equal(start, pixels()) {
+		t.Fatal("highlight failed to return to the first segment")
+	}
+	v.SetPreferences(ui.Preferences{ReduceMotion: true})
+	selected = 2
+	v.Frame()
+	end := pixels()
+	v.Advance(dsDurTabSlide)
+	if bytes.Equal(end, start) || bytes.Equal(end, mid) || !bytes.Equal(end, pixels()) {
+		t.Fatal("reduced motion should snap to the final segment")
+	}
+	v.SetPreferences(ui.Preferences{})
+	v.SetWindowActive(false)
+	selected = 0
+	v.Frame()
+	if !bytes.Equal(start, pixels()) {
+		t.Fatal("inactive window must paint the selected segment without waiting for display ticks")
+	}
+}

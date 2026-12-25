@@ -636,3 +636,46 @@ func TestSettingsControlWidths(t *testing.T) {
 		}
 	}
 }
+
+func TestDSSegmentedKeyboardAndLayout(t *testing.T) {
+	for _, reduced := range []bool{false, true} {
+		selected := 10
+		changes := 0
+		view := ui.NewTesterWith(func(c *ui.Context) {
+			applySnipTickTheme(c)
+			ui.Column(c).Fill().Padding(16).AlignItems(ui.End).Children(func() {
+				if dsSegmented(c, &selected, "View", []dsSegment[int]{
+					{10, "Follow System"}, {20, "浅色"}, {30, "Dark"},
+				}) {
+					changes++
+				}
+			})
+		}, 360, 100, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: reduced}})
+		group, ok := view.AccessByRole(ui.RoleRadioGroup, "View")
+		if !ok || group.Bounds.H != dsControlHeight || group.Bounds.X+group.Bounds.W != 344 {
+			t.Fatalf("unexpected segmented control: %+v", group.Bounds)
+		}
+		view.Key(0, ui.KeyTab)
+		view.Key(0, ui.KeyRight)
+		if selected != 20 || changes != 1 {
+			t.Fatalf("right arrow: selected=%d changes=%d", selected, changes)
+		}
+		if after, ok := view.AccessByRole(ui.RoleRadioGroup, "View"); !ok || after.Bounds != group.Bounds {
+			t.Fatalf("selection changed control bounds: %+v -> %+v", group.Bounds, after.Bounds)
+		}
+		view.Key(0, ui.KeyLeft)
+		view.Advance(dsDurMicro)
+		first, ok := view.AccessByRole(ui.RoleRadio, "Follow System")
+		if !ok || !first.Checked || selected != 10 || changes != 2 {
+			t.Fatalf("left arrow: selected=%d changes=%d radio=%+v", selected, changes, first)
+		}
+		view.Key(0, ui.KeyEnd)
+		if selected != 30 {
+			t.Fatalf("End selected %d", selected)
+		}
+		view.Key(0, ui.KeyHome)
+		if selected != 10 {
+			t.Fatalf("Home selected %d", selected)
+		}
+	}
+}

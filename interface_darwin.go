@@ -395,11 +395,14 @@ func (a *snipTick) screenshotSaveFolderSettingsRow(c *ui.Context) {
 }
 
 func (a *snipTick) generalSettingsView(c *ui.Context) {
-	settingsGroup(c, localized("Appearance"), func() { a.appearanceSettingsView(c) })
 	if !a.permission {
 		a.capturePermissionNotice(c)
 	}
 	settingsGroup(c, localized("System"), func() {
+		settingsRow(c, localized("Appearance"), kubai.Accent("#7565E8").Palette, func(string) {
+			a.appearanceControl(c)
+		})
+		ui.Divider(c).Background(settingsHairline(c))
 		a.languageSettingsRow(c)
 		ui.Divider(c).Background(settingsHairline(c))
 		if isDevelopmentBuild() {
