@@ -77,7 +77,7 @@ func (a *snipTick) showUpdateCheckResult(manual bool) {
 
 func (a *snipTick) presentUpdate(release releaseManifest, notes string) {
 	a.updateText = fmt.Sprintf(localized("New version available: %s"), release.Tag)
-	a.updateRelease, a.updateNotes = release, notes
+	a.updateRelease, a.updateNotes = release, parseUpdateContent(notes)
 	a.updateLinkError = false
 	a.showUpdateWindow()
 }
@@ -96,10 +96,11 @@ func updateCheckMessage(err error) string {
 }
 
 func (a *snipTick) showUpdateWindow() {
+	a.updateStarted = time.Time{}
 	if a.updateWindow == nil {
 		a.updateWindow = mygo.NewWindow(mygo.WindowOptions{
-			Title: localized("SnipTick Update"), Width: 510, Height: 410,
-			MinWidth: 400, MinHeight: 310, UseContentSize: true,
+			Title: localized("SnipTick Update"), Width: 588, Height: a.updateNotes.windowHeight(), TitleBarStyle: mygo.TitleBarHidden,
+			MinWidth: 460, MinHeight: 365, UseContentSize: true,
 			Hidden: true, DisableMinimize: true, DisableFullScreen: true,
 			Content: ui.View(a.updateView),
 		})
@@ -125,48 +126,44 @@ func (a *snipTick) updateView(c *ui.Context) {
 	c.OnShortcut(0, ui.KeyEscape, dismiss)
 	c.OnShortcut(ui.Cmd, ui.KeyW, dismiss)
 
-	ui.Column(c).Fill().Padding(22, 24).Gap(14).Children(func() {
-		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-			if logo := appLogoBitmap(); logo != nil {
-				ui.Image(c, logo).Size(42, 42).Fit(ui.Contain).Label(localized("SnipTick Logo"))
-			}
-			ui.Text(c, fmt.Sprintf(localized("New version available: %s"), a.updateRelease.Tag)).
-				Grow(1).FontSize(21).Bold().Wrap()
+	palette := snipTickPalette(c)
+	footer := palette.bgChrome
+	if !palette.dark {
+		footer = ui.Hex("#f5f5f8")
+	}
+	ui.Column(c).Fill().Background(palette.surfaceCard).Children(func() {
+		a.updateHeader(c)
+		ui.Scroll(c).Grow(1).MinHeight(0).Children(func() {
+			a.updateNotes.view(c, palette)
 		})
 		ui.Divider(c)
-		ui.Scroll(c).Grow(1).Padding(0, 8, 0, 0).Children(func() {
-			if a.updateNotes == "" {
-				ui.Text(c, localized("Release notes are available on GitHub.")).TextColor(theme.TextMuted).Wrap()
-			} else {
-				markdown.View(c, a.updateNotes, nil)
+		ui.Column(c).Shrink(0).Padding(15, 26).Gap(8).Background(footer).Children(func() {
+			if a.updateInstallError {
+				ui.Text(c, localized("Couldn’t install the update. SnipTick is still on the previous version.")).TextColor(theme.Danger).Wrap()
 			}
-		})
-		ui.Divider(c)
-		if a.updateInstallError {
-			ui.Text(c, localized("Couldn’t install the update. SnipTick is still on the previous version.")).TextColor(theme.Danger).Wrap()
-		}
-		if a.updateLinkError {
-			ui.Text(c, localized("Couldn’t open the release page. Try again.")).TextColor(theme.Danger).Wrap()
-		}
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			asset, canInstall := a.updateRelease.macOSAsset(runtime.GOARCH)
-			preview := isDevelopmentBuild()
-			openRelease := func() {
-				a.updateLinkError = mygo.Shell.OpenExternal(githubReleasePage+a.updateRelease.Tag) != nil
-				a.updateWindow.Invalidate()
+			if a.updateLinkError {
+				ui.Text(c, localized("Couldn’t open the release page. Try again.")).TextColor(theme.Danger).Wrap()
 			}
-			if preview || canInstall {
-				ui.Link(c, localized("Release page ↗"), "").FontSize(12).
-					TextColor(theme.TextMuted).Label(localized("View GitHub Release")).
-					Disabled(preview || a.installingUpdate).OnClick(openRelease)
-			}
-			ui.Spacer(c).Grow(1)
-			ui.Button(c, localized("Later")).Disabled(a.installingUpdate).OnClick(dismiss)
-			if preview || canInstall {
-				a.updateButton(c, theme, asset)
-			} else {
-				ui.PrimaryButton(c, localized("View GitHub Release")).OnClick(openRelease)
-			}
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				asset, canInstall := a.updateRelease.macOSAsset(runtime.GOARCH)
+				preview := isDevelopmentBuild()
+				openRelease := func() {
+					a.updateLinkError = mygo.Shell.OpenExternal(githubReleasePage+a.updateRelease.Tag) != nil
+					a.updateWindow.Invalidate()
+				}
+				if preview || canInstall {
+					ui.Link(c, localized("Release page ↗"), "").FontSize(12).
+						TextColor(theme.TextMuted).Label(localized("View GitHub Release")).
+						Disabled(preview || a.installingUpdate).OnClick(openRelease)
+				}
+				ui.Spacer(c).Grow(1)
+				ui.Button(c, localized("Later")).Disabled(a.installingUpdate).OnClick(dismiss)
+				if preview || canInstall {
+					a.updateButton(c, theme, asset)
+				} else {
+					ui.PrimaryButton(c, localized("View GitHub Release")).OnClick(openRelease)
+				}
+			})
 		})
 	})
 }
@@ -222,4 +219,97 @@ func (a *snipTick) installRelease(asset releaseAsset) {
 			a.showUpdateWindow()
 		})
 	}()
+}
+
+// Approximate CJK glyphs as two Latin characters for initial window sizing.
+func estimatedUpdateLines(text string, columns int) int {
+	units := 0
+	for _, r := range text {
+		units++
+		if r > 127 {
+			units++
+		}
+	}
+	return max(1, (units+columns-1)/columns)
+}
+
+func (notes updateContent) windowHeight() int {
+	if notes.markdown != "" {
+		return 480
+	}
+	// Estimate wrapping at the initial width. Scrolling handles longer notes and resizing.
+	h := updateHeaderHeight + 61
+	if notes.intro != "" {
+		h += 18 + 21*estimatedUpdateLines(notes.intro, 78)
+	}
+	for _, group := range notes.sections {
+		h += 36
+		for _, item := range group.items {
+			h += 8 + 22*estimatedUpdateLines(item.detail, 66)
+			if item.title != "" {
+				h += 26
+			}
+		}
+	}
+	return min(620, max(365, h))
+}
+
+func (notes updateContent) view(c *ui.Context, p dsPalette) {
+	ui.Column(c).FillWidth().Padding(0, 26).Children(func() {
+		if notes.intro != "" {
+			ui.Text(c, notes.intro).MarginTop(18).FontSize(13.5).LineHeight(1.55).Wrap().TextColor(p.textSecondary)
+		}
+		if len(notes.sections) == 0 {
+			ui.Column(c).Padding(22, 0).Children(func() {
+				if notes.markdown != "" {
+					markdown.View(c, notes.markdown, nil)
+				} else {
+					ui.Text(c, localized("Release notes are available on GitHub.")).TextColor(p.textSecondary).Wrap()
+				}
+			})
+		}
+		column := float32(60)
+		for _, section := range notes.sections {
+			width, _ := c.MeasureText(0, ui.Span{Text: section.name, Size: 12, Weight: 600})
+			column = min(98, max(column, width+21))
+		}
+		for i, section := range notes.sections {
+			if i > 0 {
+				ui.Divider(c)
+			}
+			ui.Row(c).AlignItems(ui.Start).Padding(21, 0).Gap(15).Children(func() {
+				fg, bg := p.textSecondary, p.surfaceMeta
+				switch section.name {
+				case "New", "新增":
+					fg, bg = p.accent, p.accentSoft
+				case "Fixed", "修复":
+					fg, bg = p.success, p.successSoft
+				}
+				ui.Column(c).Width(column).Shrink(0).AlignItems(ui.Start).Children(func() {
+					ui.Text(c, section.name).FontSize(12).FontWeight(600).TextColor(fg).Background(bg).Radius(14).Padding(5, 9).Wrap()
+				})
+				ui.Column(c).Grow(1).MinWidth(0).Gap(9).Children(func() {
+					for j, item := range section.items {
+						entry := ui.Column(c).Gap(4)
+						if j > 0 && item.title != "" {
+							entry.MarginTop(8)
+						}
+						entry.Children(func() {
+							if item.title != "" {
+								ui.Text(c, item.title).FontSize(15).Bold().Wrap().TextColor(p.textPrimary)
+							}
+							if item.detail != "" {
+								ui.Row(c).AlignItems(ui.Start).Gap(10).Children(func() {
+									if item.title == "" {
+										ui.Box(c).Size(4, 4).Shrink(0).Radius(2).MarginTop(9).Background(p.textTertiary)
+									}
+									ui.Text(c, item.detail).Grow(1).MinWidth(0).FontSize(13.5).LineHeight(1.55).Wrap().TextColor(p.textSecondary)
+								})
+							}
+						})
+					}
+				})
+			})
+		}
+	})
 }

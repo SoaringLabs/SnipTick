@@ -117,3 +117,25 @@ func TestReleaseNotesDoesNotUseOtherLanguageOrVersion(t *testing.T) {
 		t.Errorf("got notes in another language or version: %q", got)
 	}
 }
+
+func TestUpdateContent(t *testing.T) {
+	body, err := os.ReadFile("testdata/update-preview.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, locale := range []string{"zh-Hans", "en"} {
+		notes := releaseNotes(releaseManifest{Tag: "v0.4.0", Body: string(body)}, locale)
+		parsed := parseUpdateContent(notes)
+		if parsed.intro == "" || len(parsed.sections) != 2 || len(parsed.sections[0].items) != 2 || parsed.sections[0].items[0].title == "" || parsed.sections[1].items[0].title != "" {
+			t.Fatalf("unexpected %s structure: %+v", locale, parsed)
+		}
+	}
+	if notes := parseUpdateContent("### 修复\n- 测试\n### 其他\n- 更多"); len(notes.sections) != 2 || notes.sections[1].name != "其他" {
+		t.Fatal("missing custom section")
+	}
+	for _, raw := range []string{"legacy notes", "### New\n- [Open](https://example.com)", "### New\n- **Incomplete", "### New\n- foo\n  continued"} {
+		if parseUpdateContent(raw).markdown != raw {
+			t.Errorf("lost Markdown: %s", raw)
+		}
+	}
+}

@@ -84,3 +84,66 @@ func releaseNotesSection(doc *parser.Document, matches func(heading string) bool
 	}
 	return ""
 }
+
+// Only split the plain release template. Preserve rich or historical notes
+// verbatim for the Markdown renderer instead of losing links or nested lists.
+type updateContent struct {
+	intro, markdown string
+	sections        []updateSection
+}
+type updateSection struct {
+	name  string
+	items []updateItem
+}
+type updateItem struct{ title, detail string }
+
+func parseUpdateContent(notes string) updateContent {
+	fallback := updateContent{markdown: notes}
+	var out updateContent
+	var group *updateSection
+	for _, line := range strings.Split(notes, "\n") {
+		if strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t") {
+			return fallback
+		}
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if name, ok := strings.CutPrefix(line, "### "); ok {
+			if (group != nil && len(group.items) == 0) || len([]rune(name)) > 18 || strings.ContainsAny(name, "*[]<`_") {
+				return fallback
+			}
+			out.sections = append(out.sections, updateSection{name: strings.TrimSpace(name)})
+			group = &out.sections[len(out.sections)-1]
+			continue
+		}
+		if group == nil {
+			if out.intro != "" || strings.HasPrefix(line, "- ") || strings.ContainsAny(line, "#*[]<`_") {
+				return fallback
+			}
+			out.intro = line
+			continue
+		}
+		detail, ok := strings.CutPrefix(line, "- ")
+		if !ok {
+			return fallback
+		}
+		var title string
+		if bold, ok := strings.CutPrefix(detail, "**"); ok {
+			title, detail, ok = strings.Cut(bold, "**")
+			if !ok {
+				return fallback
+			}
+			title = strings.TrimSuffix(strings.TrimSuffix(title, "。"), ".")
+			detail = strings.TrimSpace(detail)
+		}
+		if strings.ContainsAny(title+detail, "*[]<`_") || title+detail == "" {
+			return fallback
+		}
+		group.items = append(group.items, updateItem{title, detail})
+	}
+	if group == nil || len(group.items) == 0 {
+		return fallback
+	}
+	return out
+}
