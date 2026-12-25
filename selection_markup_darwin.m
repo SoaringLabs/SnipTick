@@ -772,12 +772,6 @@ static SNPMarkupShape SNPSavedLineType(void) {
     return type >= SNPMarkupShapeLine && type <= SNPMarkupShapeDoubleArrow ? type : SNPMarkupShapeArrow;
 }
 
-static NSString *SNPLineSymbol(SNPMarkupShape type) {
-    if (type == SNPMarkupShapeLine) return @"line.diagonal";
-    if (type == SNPMarkupShapeDoubleArrow) return @"arrow.up.right.and.arrow.down.left";
-    return @"arrow.up.right";
-}
-
 typedef NS_ENUM(NSInteger, SNPMarkupTool) {
     SNPMarkupToolNone = 0,
     SNPMarkupToolRectangle,
@@ -2389,6 +2383,35 @@ static NSImage *SNPMarkupSymbolImage(NSString *symbolName, CGFloat height) {
     return image;
 }
 
+static NSImage *SNPLineStyleImage(SNPMarkupShape type) {
+    if (type != SNPMarkupShapeDoubleArrow) {
+        return SNPMarkupSymbolImage(type == SNPMarkupShapeLine ? @"line.diagonal" : @"arrow.up.right", 13);
+    }
+
+    // Keep the shaft continuous so the two outward tips read as one annotation.
+    NSImage *image = [NSImage imageWithSize:NSMakeSize(24, 24) flipped:NO drawingHandler:^BOOL(NSRect rect) {
+        NSBezierPath *path = [NSBezierPath bezierPath];
+        path.lineWidth = 1.5;
+        path.lineCapStyle = NSLineCapStyleRound;
+        path.lineJoinStyle = NSLineJoinStyleRound;
+        // Include the half-stroke on each side in the 13 pt ink bounds.
+        const CGFloat lo = 6.25, hi = 17.75, wing = 5;
+        [path moveToPoint:NSMakePoint(lo, lo)];
+        [path lineToPoint:NSMakePoint(hi, hi)];
+        [path moveToPoint:NSMakePoint(lo, lo + wing)];
+        [path lineToPoint:NSMakePoint(lo, lo)];
+        [path lineToPoint:NSMakePoint(lo + wing, lo)];
+        [path moveToPoint:NSMakePoint(hi - wing, hi)];
+        [path lineToPoint:NSMakePoint(hi, hi)];
+        [path lineToPoint:NSMakePoint(hi, hi - wing)];
+        [NSColor.blackColor setStroke];
+        [path stroke];
+        return YES;
+    }];
+    image.template = YES;
+    return image;
+}
+
 static NSImage *SNPMarkupToolbarImage(NSString *symbolName) {
     return SNPMarkupSymbolImage(symbolName, SNPToolbarSymbolHeight(symbolName));
 }
@@ -2473,7 +2496,7 @@ static NSStackView *SNPInstallToolbar(NSView *surface, NSArray<NSView *> *views,
     _circleButton = [self makeButtonWithSymbol:@"circle" type:NSButtonTypePushOnPushOff role:SNPMarkupButtonRoleToggleAccent];
     _circleButton.accessibilityLabel = SNPMarkupLocalized(@"Circle");
 
-    _lineButton = [self makeButtonWithSymbol:SNPLineSymbol(SNPMarkupShapeArrow) type:NSButtonTypePushOnPushOff role:SNPMarkupButtonRoleToggleAccent];
+    _lineButton = [self makeButtonWithSymbol:@"arrow.up.right" type:NSButtonTypePushOnPushOff role:SNPMarkupButtonRoleToggleAccent];
     _lineButton.accessibilityLabel = SNPMarkupLocalized(@"Line or Arrow");
     _lineButton.hint = _lineButton.accessibilityLabel;
     _penButton = [self makeButtonWithSymbol:@"scribble" type:NSButtonTypePushOnPushOff role:SNPMarkupButtonRoleToggleAccent];
@@ -2961,7 +2984,7 @@ static NSStackView *SNPInstallToolbar(NSView *surface, NSArray<NSView *> *views,
     NSMutableArray *lines = [NSMutableArray array];
     for (NSUInteger i = 0; i < labels.count; i++) {
         SNPMarkupShape type = SNPMarkupShapeLine + i;
-        SNPMarkupIconButton *button = [self makeStripIconButtonWithImage:SNPMarkupSymbolImage(SNPLineSymbol(type), 13)
+        SNPMarkupIconButton *button = [self makeStripIconButtonWithImage:SNPLineStyleImage(type)
                                                              buttonType:NSButtonTypePushOnPushOff
                                                                    role:SNPMarkupButtonRoleToggleAccent
                                                                  action:@selector(handleLineButton:)];

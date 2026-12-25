@@ -1357,9 +1357,22 @@ static int SNPTestPathMarkup(char *errBuf, size_t errBufSize) {
         }
         NSImage *icon = choice.image;
         if (!icon) return SNPTestFail(errBuf, errBufSize, "missing line icon");
-        CGRect ink = SNPToolbarInkBounds(SNPToolbarBitmap(icon, 2));
+        NSBitmapImageRep *bitmap = SNPToolbarBitmap(icon, 2);
+        CGRect ink = SNPToolbarInkBounds(bitmap);
         if (ink.size.width != 26 || ink.size.height != 26)
             return SNPTestFail(errBuf, errBufSize, "line style icons must measure 13 pt at 2x");
+        if (choice.tag == SNPMarkupShapeDoubleArrow) {
+            // At 2x, sample the shaft and both wings at each outer corner.
+            for (NSValue *sample in @[[NSValue valueWithPoint:NSMakePoint(23, 24)],
+                                      [NSValue valueWithPoint:NSMakePoint(12, 28)],
+                                      [NSValue valueWithPoint:NSMakePoint(19, 35)],
+                                      [NSValue valueWithPoint:NSMakePoint(35, 19)],
+                                      [NSValue valueWithPoint:NSMakePoint(28, 12)]]) {
+                NSPoint pt = sample.pointValue;
+                if ([bitmap colorAtX:pt.x y:pt.y].alphaComponent < 0.5)
+                    return SNPTestFail(errBuf, errBufSize, "double arrow must point outward on a continuous shaft");
+            }
+        }
     }
     [strip updateForActiveTool:SNPMarkupToolPen];
     if ([strip.focusableControls containsObject:strip.lineButtons.firstObject]) return SNPTestFail(errBuf, errBufSize, "line styles visible for pen");
