@@ -2858,7 +2858,11 @@ static int WritePNGDataToClipboard(NSData *png) {
     NSPasteboardItem *item = [[NSPasteboardItem alloc] init];
     if (![item setData:png forType:NSPasteboardTypePNG]) return 0;
     NSPasteboard *board = NSPasteboard.generalPasteboard;
-    [board clearContents];
+    if (SNPDeviceSyncCanSend((void *)png.bytes, png.length, true)) {
+        [board prepareForNewContentsWithOptions:NSPasteboardContentsCurrentHostOnly];
+    } else {
+        [board clearContents];
+    }
     return [board writeObjects:@[item]] ? 1 : 0;
 }
 

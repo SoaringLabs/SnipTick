@@ -160,6 +160,8 @@ type preferences struct {
 	TranslationShowOriginal bool              `json:"translation_show_original,omitempty"`
 	TranslationTextOnly     bool              `json:"translation_text_only,omitempty"`
 	TranslationTarget       translationTarget `json:"translation_target,omitempty"`
+	DeviceSyncEnabled       bool              `json:"device_sync_enabled,omitempty"`
+	PairedDevices           []pairedDevice    `json:"paired_devices,omitempty"`
 }
 
 func (p preferences) selectedShortcut() shortcut {
@@ -237,6 +239,7 @@ func loadPreferences(path string) (preferences, error) {
 	}
 	prefs.PreviewPosition = prefs.PreviewPosition.normalized()
 	prefs.TranslationTarget = prefs.TranslationTarget.normalized()
+	prefs.PairedDevices = sanitizePairedDevices(prefs.PairedDevices)
 	return prefs, nil
 }
 

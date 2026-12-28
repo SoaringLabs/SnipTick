@@ -653,6 +653,19 @@ func dsContextMenuItem(menu *ui.Menu, label string, icon *ui.SVG, iconColor ui.C
 }
 
 func dsContextMenu(c *ui.Context, target ui.Element, build func(*ui.Menu)) {
+	dsStyledMenu(c, func(opts ui.PopoverMenuOptions) { target.PopoverMenu(build, opts) })
+}
+
+func dsMenuButton(c *ui.Context, target ui.Element, build func(*ui.Menu)) {
+	dsStyledMenu(c, func(opts ui.PopoverMenuOptions) {
+		target.PopoverMenuButton(build, ui.PopoverMenuButtonOptions{
+			At: ui.AnchorBottomEnd, Self: ui.AnchorTopEnd,
+			Panel: opts.Panel, Item: opts.Item,
+		})
+	})
+}
+
+func dsStyledMenu(c *ui.Context, attach func(ui.PopoverMenuOptions)) {
 	p := snipTickPalette(c)
 	theme := c.Theme()
 	menuTheme := *theme
@@ -660,7 +673,7 @@ func dsContextMenu(c *ui.Context, target ui.Element, build func(*ui.Menu)) {
 	menuTheme.AccentText = p.textPrimary
 	menuTheme.FontSize = dsTypeControl
 	c.SetTheme(&menuTheme)
-	target.PopoverMenu(build, ui.PopoverMenuOptions{
+	attach(ui.PopoverMenuOptions{
 		Panel: func(panel ui.Element) {
 			panel.MinWidth(dsSelectMinWidth)
 			dsPopoverSurface(panel, p)

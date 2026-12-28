@@ -77,6 +77,7 @@ void *SNPCopyLocalRedactionRectsFromPNG(const void *bytes, size_t len, size_t *o
 void *SNPCopyOCRPNG(uintptr_t imagePtr, size_t *length);
 long SNPScreenshotClipboardChangeCount(void);
 SNPClipboardResult SNPWriteRecognizedScreenshotText(const char *text, long expectedChangeCount);
+SNPClipboardResult SNPWriteTranslationText(const char *text, long expectedChangeCount);
 void SNPOpenScreenshotInPreview(const char *path);
 void SNPShareScreenshot(const char *path, uintptr_t handle, double x, double y, double width, double height);
 void SNPPlayCaptureSound(void);

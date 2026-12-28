@@ -21,6 +21,7 @@ const (
 
 func (a *snipTick) finishCapture() {
 	a.capturing = false
+	a.setDeviceSyncCapturing(false)
 	a.capturePins(false)
 	a.recent.ocrReadyAt = time.Now().Add(recentOCRIdleDelay)
 	a.scheduleRecentOCR()

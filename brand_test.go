@@ -361,11 +361,11 @@ func TestSettingsSidebarSelectionHighlight(t *testing.T) {
 				Preferences: ui.Preferences{ReduceMotion: reduceMotion},
 			})
 			from, fromFound := view.AccessByRole(ui.RoleTab, localized("Recents"))
-			to, toFound := view.AccessByRole(ui.RoleTab, localized("AI"))
+			to, toFound := view.AccessByRole(ui.RoleTab, localized("Device Sync"))
 			if !fromFound || !toFound {
 				t.Fatal("missing sidebar tabs")
 			}
-			x := int(from.Bounds.X + from.Bounds.W - 24)
+			x := int(from.Bounds.X + 3)
 			startY := int(from.Bounds.Y + from.Bounds.H/2)
 			endY := int(to.Bounds.Y + to.Bounds.H/2)
 			initial := view.Image()
@@ -373,7 +373,7 @@ func TestSettingsSidebarSelectionHighlight(t *testing.T) {
 			if fill == initial.RGBAAt(x, endY) {
 				t.Fatal("initial tab has no visible selection highlight")
 			}
-			if err := view.Click(localized("AI")); err != nil {
+			if err := view.Click(localized("Device Sync")); err != nil {
 				t.Fatal(err)
 			}
 			if reduceMotion {
@@ -417,8 +417,16 @@ func TestAISettingsSidebarAndConnectionForm(t *testing.T) {
 		t.Fatal("expected the AI sidebar item to be selected")
 	}
 	view.Key(0, ui.KeyDown)
+	if a.settingsPage != settingsDevices {
+		t.Fatal("down arrow should move to Device Sync")
+	}
+	view.Key(0, ui.KeyDown)
 	if a.settingsPage != settingsRecent {
 		t.Fatal("down arrow should wrap to Recent Captures")
+	}
+	view.Key(0, ui.KeyUp)
+	if a.settingsPage != settingsDevices {
+		t.Fatal("up arrow should wrap back to Device Sync")
 	}
 	view.Key(0, ui.KeyUp)
 	if a.settingsPage != settingsAI {

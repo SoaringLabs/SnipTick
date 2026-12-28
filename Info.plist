@@ -35,5 +35,11 @@
     <true/>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>SnipTick uses your local network to discover and directly sync clipboard items with other Macs you pair with.</string>
+    <key>NSBonjourServices</key>
+    <array>
+        <string>_sniptick._tcp</string>
+    </array>
 </dict>
 </plist>

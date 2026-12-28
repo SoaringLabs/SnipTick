@@ -191,13 +191,27 @@ long SNPScreenshotClipboardChangeCount(void) {
     return NSPasteboard.generalPasteboard.changeCount;
 }
 
-SNPClipboardResult SNPWriteRecognizedScreenshotText(const char *text, long expectedChangeCount) {
+static SNPClipboardResult SNPWriteScreenshotText(const char *text, long expectedChangeCount, BOOL syncOCR) {
     NSPasteboard *board = NSPasteboard.generalPasteboard;
     if (board.changeCount != expectedChangeCount) return SNPClipboardSkipped;
     NSPasteboardItem *item = [[NSPasteboardItem alloc] init];
     if (![item setString:@(text) forType:NSPasteboardTypeString]) return SNPClipboardFailed;
-    [board clearContents];
-    return [board writeObjects:@[item]] ? SNPClipboardCopied : SNPClipboardFailed;
+    if (syncOCR && SNPDeviceSyncCanSend((void *)text, strlen(text), false)) {
+        [board prepareForNewContentsWithOptions:NSPasteboardContentsCurrentHostOnly];
+    } else {
+        [board clearContents];
+    }
+    if (![board writeObjects:@[item]]) return SNPClipboardFailed;
+    if (syncOCR) SNPRecognizedTextCopiedToClipboard((char *)text);
+    return SNPClipboardCopied;
+}
+
+SNPClipboardResult SNPWriteRecognizedScreenshotText(const char *text, long expectedChangeCount) {
+    return SNPWriteScreenshotText(text, expectedChangeCount, YES);
+}
+
+SNPClipboardResult SNPWriteTranslationText(const char *text, long expectedChangeCount) {
+    return SNPWriteScreenshotText(text, expectedChangeCount, NO);
 }
 
 void SNPOpenScreenshotInPreview(const char *path) {

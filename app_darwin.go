@@ -66,6 +66,7 @@ type snipTick struct {
 	translation                   *translationController // Only the reusable, unpinned card.
 	translationPins               map[*translationController]struct{}
 	codexTranslations             map[chan struct{}]struct{}
+	deviceSync                    *deviceSyncController
 
 	loginItemStatus  int
 	loginItemEnabled bool
@@ -112,6 +113,7 @@ func (a *snipTick) ready() {
 	go pruneScreenshotActionCache()
 	a.initRecentCaptures()
 	go localOCR.warm()
+	a.initDeviceSync()
 	a.version = mygo.App.Version()
 	a.permission = C.SNPHasCaptureAccess() != 0
 	if isDevelopmentBuild() {
@@ -217,6 +219,7 @@ func (a *snipTick) ready() {
 		a.shutdownTranslation()
 		a.shutdownPins()
 		a.shutdownRecentCaptures()
+		a.shutdownDeviceSync()
 	})
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) { a.tray.Destroy() })
 
@@ -292,6 +295,7 @@ func (a *snipTick) beginCapture(fromShortcut bool, mode C.SNPSelectionMode) {
 		a.prepareRedactionAI()
 	}
 	a.capturing = true
+	a.setDeviceSyncCapturing(true)
 	a.capturePins(true)
 	a.captureTranslation(true)
 	a.recent.stopOCRTimer()
@@ -435,6 +439,9 @@ func (a *snipTick) result(png, thumbPixels []byte, thumbW, thumbH, width, height
 	if a.prefs.CaptureSound {
 		C.SNPPlayCaptureSound()
 	}
+	if clipboard == clipboardCopied && len(png) > 0 {
+		a.notifySyncedScreenshot(png)
+	}
 	shared := a.recordRecentCapture(png, thumbPixels, thumbW, thumbH, width, height)
 	a.previews.add(a, png, thumbPixels, thumbW, thumbH, width, height, display, clipboard, shared)
 }
@@ -448,7 +455,27 @@ const (
 )
 
 func writeClipboard(png []byte) clipboardResult {
-	return C.SNPWriteClipboard(unsafe.Pointer(unsafe.SliceData(png)), C.int(len(png)))
+	res := C.SNPWriteClipboard(unsafe.Pointer(unsafe.SliceData(png)), C.int(len(png)))
+	if res == clipboardCopied && len(png) > 0 {
+		app.notifySyncedRecopy(png)
+	}
+	return res
+}
+
+//export SNPRecognizedTextCopiedToClipboard
+func SNPRecognizedTextCopiedToClipboard(text *C.char) {
+	if text == nil {
+		return
+	}
+	app.notifySyncedOCRText(C.GoString(text))
+}
+
+//export SNPColorCopiedToClipboard
+func SNPColorCopiedToClipboard(text *C.char) {
+	if text == nil {
+		return
+	}
+	app.notifySyncedColor(C.GoString(text))
 }
 
 //export SNPShortcutPressed
@@ -559,6 +586,7 @@ func SNPSelectionCompletedForTranslation(png unsafe.Pointer, pngSize C.int, disp
 //export SNPSystemCalendarOrWakeChanged
 func SNPSystemCalendarOrWakeChanged() {
 	app.handleRecentSystemCalendarOrWake()
+	app.handleDeviceSyncWake()
 }
 
 //export SNPSelectionFinished
