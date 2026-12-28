@@ -124,6 +124,7 @@ CGRect SNPMarkupComputeFontPickerFrame(CGRect screenBounds,
                                        CGSize popupSize);
 
 @interface SNPMarkupTextEditorView : NSTextView
+@property (nonatomic) NSPoint contentOriginOffset;
 @property (nonatomic, copy) void (^onTextDidChange)(void);
 @property (nonatomic, copy) void (^onCommitRequest)(void);
 @property (nonatomic, copy) void (^onCancelRequest)(void);

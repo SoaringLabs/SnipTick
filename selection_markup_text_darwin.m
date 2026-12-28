@@ -525,6 +525,7 @@ CGRect SNPMarkupComputeFontPickerFrame(CGRect screenBounds,
     NSString *_fontFamily;
     CGFloat _fontSize;
     uint32_t _rgb;
+    NSPoint _contentOriginOffset;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -600,6 +601,17 @@ CGRect SNPMarkupComputeFontPickerFrame(CGRect screenBounds,
         [self.textStorage endEditing];
     }
     self.needsDisplay = YES;
+}
+
+- (void)setContentOriginOffset:(NSPoint)contentOriginOffset {
+    if (NSEqualPoints(_contentOriginOffset, contentOriginOffset)) return;
+    _contentOriginOffset = contentOriginOffset;
+    [self invalidateTextContainerOrigin];
+    self.needsDisplay = YES;
+}
+
+- (NSPoint)textContainerOrigin {
+    return _contentOriginOffset;
 }
 
 - (NSRect)focusOutlineRect {
