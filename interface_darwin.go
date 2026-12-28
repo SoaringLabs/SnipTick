@@ -147,7 +147,7 @@ func (a *snipTick) settingsBody(c *ui.Context) {
 				tab := ui.ButtonBase(c.Key(section.page)).Role(ui.RoleTab).Label(label).AccessSelected(selected).
 					FillWidth().MinHeight(30).Padding(4, 6).Gap(4).Radius(dsRadiusSM).
 					Justify(ui.Start).AlignItems(ui.Center).
-					Transition(dsColorTransition(dsDurFast)).
+					Background(ui.Transparent).
 					OnClick(func() { a.selectSettingsPage(section.page) }).
 					OnShortcut(0, ui.KeyUp, func() {
 						a.settingsPageFocus = true
@@ -161,16 +161,13 @@ func (a *snipTick) settingsBody(c *ui.Context) {
 					tab.Focus()
 					a.settingsPageFocus = false
 				}
-				fg, bg, weight := p.textPrimary, ui.Transparent, 500
-				switch {
-				case selected:
+				fg, weight := p.textPrimary, 500
+				if selected {
 					fg, weight = p.accent, 600
 					// Keep the traveling background behind the other tabs' contents.
 					tab.ZIndex(-1)
-				case tab.Hovered():
-					bg = p.surfaceMeta
 				}
-				tab.Background(bg).Children(func() {
+				tab.Children(func() {
 					if selected {
 						highlight := ui.Box(c.Key("selection-background")).Absolute().Top(0).Right(0).Bottom(0).Left(0).
 							ZIndex(-1).Radius(dsRadiusSM).Background(p.accentSoft).IgnoreInput(true).AccessHidden(true)

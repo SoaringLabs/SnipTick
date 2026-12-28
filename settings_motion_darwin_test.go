@@ -55,12 +55,18 @@ func TestCameraInSidebar(t *testing.T) {
 		}
 		return pixels
 	}
+	// Sample the trailing padding, away from the animated icon and label.
+	x := settingsSidebarWidth - 14
+	background := v.Image().RGBAAt(x, y)
 	idle := sample()
 	if len(idle) == 0 {
 		t.Fatal("missing camera color", tab)
 	}
 	v.Move(50, float32(y))
 	v.Advance(150 * time.Millisecond)
+	if got := v.Image().RGBAAt(x, y); got != background {
+		t.Errorf("hover changed tab background from %v to %v", background, got)
+	}
 	mid := sample()
 	if bytes.Equal(idle, mid) {
 		t.Fatal("camera did not move")
