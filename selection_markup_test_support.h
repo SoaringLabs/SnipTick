@@ -290,27 +290,56 @@ int SNPTestMarkupRegionMove(char *errBuf, size_t errBufSize) {
 
         [canvas snpTestAppendOutline:[[SNPMarkupOutline alloc] initWithBounds:CGRectMake(0, 0, 0.5, 0.5)
             strokeWidth:2 rgb:0x5145CD shape:SNPMarkupShapeRectangle]];
-        if ([controller canAdjustRegion] || ![handles snpTestAllRegionHintsHidden]) {
-            return SNPTestFail(errBuf, errBufSize, "outline did not lock the region and hide resize handles");
-        }
-        [canvas mouseDown:SNPTestRegionMouse(NSEventTypeLeftMouseDown, canvas, NSMakePoint(59, 45))];
-        [canvas mouseUp:SNPTestRegionMouse(NSEventTypeLeftMouseUp, canvas, NSMakePoint(100, 45))];
-        if (!CGRectEqualToRect(canvas.imageRect, CGRectMake(20, 30, 40, 30))) {
-            return SNPTestFail(errBuf, errBufSize, "a marked region resized from its edge");
-        }
-        [canvas undoLastMarkup];
-        if (!SNPTestBackdropAllCornersVisible(handles, YES) || !SNPTestBackdropMidHandlesVisible(handles, NO, NO)) {
-            return SNPTestFail(errBuf, errBufSize, "undoing outline did not restore resize handles");
-        }
+        canvas.redactionStyle = SNPRedactionStyleMosaic;
         NSArray *results = @[[NSValue valueWithRect:CGRectMake(0.2, 0.2, 0.4, 0.4)]];
         SNPReceiveRedactionResultsOnMain(scanID, SNPRedactionScanSourceLocal, results, NO);
-        if ([controller canAdjustRegion] || ![handles snpTestAllRegionHintsHidden]) {
-            return SNPTestFail(errBuf, errBufSize, "single click invalidated active redaction, or the mask failed to lock the region and hide handles");
+        if (![controller canAdjustRegion] || !SNPTestBackdropAllCornersVisible(handles, YES) ||
+            [canvas redactionsForConfirmation].count != 1) {
+            return SNPTestFail(errBuf, errBufSize, "marks must keep the region adjustable");
+        }
+        void (^drag)(NSPoint, NSPoint) = ^(NSPoint from, NSPoint to) {
+            [canvas mouseDown:SNPTestRegionMouse(NSEventTypeLeftMouseDown, canvas, from)];
+            [canvas mouseDragged:SNPTestRegionMouse(NSEventTypeLeftMouseDragged, canvas, to)];
+            [canvas mouseUp:SNPTestRegionMouse(NSEventTypeLeftMouseUp, canvas, to)];
+        };
+        drag(NSMakePoint(59, 45), NSMakePoint(99, 45));
+        SNPMarkupOutline *box = canvas.outlinesForConfirmation.firstObject;
+        SNPRedactionMark *mask = canvas.redactionsForConfirmation.firstObject;
+        if (!CGRectEqualToRect(canvas.imageRect, CGRectMake(20, 30, 80, 30)) ||
+            !box || fabs(box.bounds.size.width - 0.25) > 1e-7 ||
+            !mask || fabs(mask.bounds.origin.x - 0.1) > 1e-7) {
+            return SNPTestFail(errBuf, errBufSize, "right resize scaled the box or mask");
+        }
+        drag(NSMakePoint(75, 45), NSMakePoint(91, 55));
+        mask = canvas.redactionsForConfirmation.firstObject;
+        if (!CGRectEqualToRect(canvas.imageRect, CGRectMake(36, 40, 80, 30)) ||
+            !mask || fabs(mask.bounds.origin.x) > 1e-7 || fabs(mask.bounds.size.width * 80 - 8) > 1e-7 ||
+            fabs(mask.bounds.origin.y) > 1e-7 || fabs(mask.bounds.size.height * 30 - 8) > 1e-7) {
+            return SNPTestFail(errBuf, errBufSize, "moved crop must clip the original mask on both axes");
+        }
+        drag(NSMakePoint(85, 55), NSMakePoint(92.5, 55));
+        if (canvas.redactionsForConfirmation.firstObject.style != SNPRedactionStyleSolid) {
+            return SNPTestFail(errBuf, errBufSize, "one-pixel mosaic remnant must be opaque");
+        }
+        drag(NSMakePoint(92.5, 55), NSMakePoint(125, 55));
+        if (canvas.redactionsForConfirmation.count) {
+            return SNPTestFail(errBuf, errBufSize, "fully clipped mask leaked into export");
+        }
+        drag(NSMakePoint(76, 40), NSMakePoint(20, 30));
+        mask = canvas.redactionsForConfirmation.firstObject;
+        if (!mask || mask.style != SNPRedactionStyleMosaic || fabs(mask.bounds.origin.x * 136 - 8) > 1e-7 ||
+            fabs(mask.bounds.size.width * 136 - 16) > 1e-7) {
+            return SNPTestFail(errBuf, errBufSize, "expanding failed to restore the full mask");
         }
         [canvas undoLastMarkup];
-        if (![controller canAdjustRegion] || !SNPTestBackdropAllCornersVisible(handles, YES) ||
-            !SNPTestBackdropMidHandlesVisible(handles, NO, NO)) {
-            return SNPTestFail(errBuf, errBufSize, "undoing all marks did not unlock the region and restore resize handles");
+        box = canvas.outlinesForConfirmation.firstObject;
+        if (canvas.redactionsForConfirmation.count || !box || fabs(box.bounds.size.width * 136 - 20) > 1e-7) {
+            return SNPTestFail(errBuf, errBufSize, "undo did not preserve the anchored box in the new crop");
+        }
+        [canvas undoLastMarkup];
+        drag(NSMakePoint(156, 70), NSMakePoint(60, 60));
+        if (canvas.hasVisibleMarkup || !CGRectEqualToRect(canvas.imageRect, CGRectMake(20, 30, 40, 30))) {
+            return SNPTestFail(errBuf, errBufSize, "could not restore the unmarked crop");
         }
 
         CGRect original = canvas.imageRect;
@@ -1709,6 +1738,7 @@ static int SNPTestMarkupReviewRegressions(char *errBuf, size_t errBufSize) {
         CGPoint origText = canvas.textAnnotationsForConfirmation.firstObject.origin;
 
         canvas.activeTool = SNPMarkupToolRedact;
+        canvas.redactionStyle = SNPRedactionStyleSolid;
         drag(NSMakePoint(130, 50), NSMakePoint(190, 95));
         CGRect origRedact = canvas.redactionsForConfirmation.firstObject.bounds;
 
@@ -1741,6 +1771,48 @@ static int SNPTestMarkupReviewRegressions(char *errBuf, size_t errBufSize) {
             fabs(undoneRedact.origin.y - origRedact.origin.y) > 0.001) {
             return SNPTestFail(errBuf, errBufSize, "undo after cross-tool redaction drag did not restore bounds");
         }
+
+        // Crop through the text origin and the mask. Confirm both go through
+        // the same compositor and PNG round trip as an ordinary screenshot.
+        [canvas snpTestAppendOutline:[[SNPMarkupPath alloc] initWithPoints:@[
+            [NSValue valueWithPoint:CGPointMake(0.9, 0.35)],
+            [NSValue valueWithPoint:CGPointMake(0.1, 0.35)]
+        ] width:2 rgb:0xEB3741 shape:SNPMarkupShapeArrow]];
+        [canvas commitRegion:CGRectMake(40, 10, 120, 100)];
+        SNPMarkupTextAnnotation *label = canvas.textAnnotationsForConfirmation.firstObject;
+        SNPMarkupPath *line = (id)canvas.outlinesForConfirmation.lastObject;
+        if (!label || fabs(label.origin.x * 120 + 10) > 0.001 || fabs(label.layoutWidth - 180) > 0.001 ||
+            fabs(line.points.firstObject.pointValue.x * 120 - 150) > 0.001 ||
+            fabs(line.points.lastObject.pointValue.x * 120 + 10) > 0.001) {
+            return SNPTestFail(errBuf, errBufSize, "cropping moved text or clamped arrow endpoints");
+        }
+        [canvas snpTestSelectTextAtIndex:0];
+        [canvas snpTestBeginReEditSelectedText];
+        editor.string = @"Cross edited";
+        [canvas commitActiveTextEditing];
+        CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        CGContextRef bitmap = CGBitmapContextCreate(NULL, 240, 200, 8, 0, rgb, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+        CGColorSpaceRelease(rgb);
+        CGContextSetRGBFillColor(bitmap, 1, 1, 1, 1);
+        CGContextFillRect(bitmap, CGRectMake(0, 0, 240, 200));
+        CGImageRef base = CGBitmapContextCreateImage(bitmap);
+        CGContextRelease(bitmap);
+        CGImageRef png = SNPTestCopyMarkupPNGRoundTrip(base, canvas.outlinesForConfirmation,
+            canvas.redactionsForConfirmation, canvas.textAnnotationsForConfirmation, 100);
+        CGImageRelease(base);
+        if (!png) return SNPTestFail(errBuf, errBufSize, "cropped text and mask failed PNG export");
+        NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithCGImage:png];
+        CGImageRelease(png);
+        BOOL textInk = NO;
+        for (NSInteger y = 0; y < 60 && !textInk; y++) {
+            for (NSInteger x = 0; x < 100; x++) {
+                if ([rep colorAtX:x y:y].greenComponent < 0.8) { textInk = YES; break; }
+            }
+        }
+        if (!textInk || [rep colorAtX:238 y:120].redComponent > 0.3 || [rep colorAtX:170 y:120].redComponent < 0.95 ||
+            [rep colorAtX:140 y:70].greenComponent > 0.5) {
+            return SNPTestFail(errBuf, errBufSize, "PNG did not preserve clipped mask and arrow pixels");
+        }
     }
 
     // 7. Multi-screen cursor cleanup, toolbar/text-editor cursor preservation, and selected-outline + mirrored-pen export pixel verification.
@@ -1764,7 +1836,7 @@ static int SNPTestMarkupReviewRegressions(char *errBuf, size_t errBufSize) {
                                CGFloat imageShortSide, CGRect region) {
         (void)redactions; (void)texts; (void)region;
         confirmedAction = action;
-        if (image && outlines.count == 2) exported = SNPTestCopyMarkupPNGRoundTrip(image, outlines, imageShortSide);
+        if (image && outlines.count == 2) exported = SNPTestCopyMarkupPNGRoundTrip(image, outlines, redactions, texts, imageShortSide);
     })) {
         CGImageRelease(whiteCrop);
         CGColorSpaceRelease(space);

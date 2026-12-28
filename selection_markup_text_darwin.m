@@ -49,11 +49,13 @@ static CGFloat SNPMarkupClampTextFontSize(CGFloat size) {
 }
 
 - (id)copyWithZone:(NSZone *)zone {
-    return [[SNPMarkupTextAnnotation allocWithZone:zone] initWithText:_text
+    SNPMarkupTextAnnotation *copy = [[SNPMarkupTextAnnotation allocWithZone:zone] initWithText:_text
                                                                origin:_origin
                                                            fontFamily:_fontFamily
                                                              fontSize:_fontSize
                                                                   rgb:_rgb];
+    copy.layoutWidth = _layoutWidth;
+    return copy;
 }
 
 @end
@@ -362,11 +364,12 @@ void SNPMarkupDrawTextInFlippedContext(CGContextRef context,
     });
 }
 
-static BOOL SNPMarkupTextAnnotationIsValid(SNPMarkupTextAnnotation *annotation) {
+BOOL SNPMarkupTextAnnotationIsValid(SNPMarkupTextAnnotation *annotation) {
     if (!annotation || annotation.text.length == 0) return NO;
     if (!isfinite(annotation.origin.x) || !isfinite(annotation.origin.y)) return NO;
-    if (annotation.origin.x < 0.0 || annotation.origin.x > 1.0 ||
-        annotation.origin.y < 0.0 || annotation.origin.y > 1.0) {
+    if (!isfinite(annotation.layoutWidth) || annotation.layoutWidth < 0) return NO;
+    if (annotation.origin.x > 1 || annotation.origin.y > 1 ||
+        (!annotation.layoutWidth && (annotation.origin.x < 0 || annotation.origin.y < 0))) {
         return NO;
     }
     if (!isfinite(annotation.fontSize) || annotation.fontSize <= 0.0) return NO;
@@ -391,7 +394,7 @@ BOOL SNPDrawMarkupTextAnnotations(CGContextRef context,
 
         CGFloat originX = annotation.origin.x * displayW;
         CGFloat originY = annotation.origin.y * displayH;
-        CGFloat availW = MAX(1.0, displayW - originX);
+        CGFloat availW = annotation.layoutWidth ?: MAX(1.0, displayW - originX);
 
         SNPMarkupWithTextLayout(annotation.text,
                                 annotation.fontFamily,

@@ -3808,13 +3808,7 @@ static BOOL SNPValidateMarkupInputs(CGSize imageSize,
         if (!isfinite(outline.strokeWidth) || outline.strokeWidth <= 0.0) return NO;
     }
     for (SNPMarkupTextAnnotation *ann in textAnnotations) {
-        if (ann.text.length == 0) return NO;
-        if (!isfinite(ann.origin.x) || !isfinite(ann.origin.y) ||
-            ann.origin.x < 0.0 || ann.origin.x > 1.0 ||
-            ann.origin.y < 0.0 || ann.origin.y > 1.0) {
-            return NO;
-        }
-        if (!isfinite(ann.fontSize) || ann.fontSize <= 0.0) return NO;
+        if (!SNPMarkupTextAnnotationIsValid(ann)) return NO;
     }
     for (SNPRedactionMark *mark in redactions) {
         CGRect r = mark.bounds;
@@ -3940,8 +3934,9 @@ static CGImageRef CopyImageWithMarkupAndRedactions(CGImageRef original,
 
 #ifdef SNP_ENABLE_TEST_SUPPORT
 CGImageRef SNPTestCopyMarkupPNGRoundTrip(CGImageRef original, NSArray<SNPMarkupOutline *> *outlines,
+                                        NSArray<SNPRedactionMark *> *redactions, NSArray<SNPMarkupTextAnnotation *> *texts,
                                         CGFloat imageShortSide) {
-    CGImageRef composed = CopyImageWithMarkupAndRedactions(original, outlines, nil, nil, imageShortSide);
+    CGImageRef composed = CopyImageWithMarkupAndRedactions(original, outlines, redactions, texts, imageShortSide);
     if (!composed) return NULL;
     NSData *png = PNGData(composed);
     CGImageRelease(composed);
