@@ -266,17 +266,44 @@ int SNPTestMarkupRegionMove(char *errBuf, size_t errBufSize) {
             return SNPTestFail(errBuf, errBufSize, "mouseExited did not clear edge hover highlight");
         }
 
-        // Active tool hides all handles/highlights; exiting tool restores handles + hover.
-        [canvas mouseMoved:SNPTestRegionMouse(NSEventTypeMouseMoved, canvas, NSMakePoint(40, 29))];
-        [controller snpTestSetActiveTool:SNPMarkupToolRectangle];
-        if ([controller canAdjustRegion] || ![handles snpTestAllRegionHintsHidden]) {
-            return SNPTestFail(errBuf, errBufSize, "active tool did not hide resize handles and highlights");
+        void (^drag)(NSPoint, NSPoint) = ^(NSPoint from, NSPoint to) {
+            [canvas mouseDown:SNPTestRegionMouse(NSEventTypeLeftMouseDown, canvas, from)];
+            [canvas mouseDragged:SNPTestRegionMouse(NSEventTypeLeftMouseDragged, canvas, to)];
+            [canvas mouseUp:SNPTestRegionMouse(NSEventTypeLeftMouseUp, canvas, to)];
+        };
+        // Exercise every canvas tool without starting a live redaction scan.
+        SNPMarkupTool tools[] = {SNPMarkupToolRectangle, SNPMarkupToolCircle, SNPMarkupToolLine,
+                                 SNPMarkupToolPen, SNPMarkupToolRedact, SNPMarkupToolText};
+        for (NSUInteger i = 0; i < sizeof(tools) / sizeof(tools[0]); i++) {
+            canvas.activeTool = tools[i];
+            [canvas mouseMoved:SNPTestRegionMouse(NSEventTypeMouseMoved, canvas, NSMakePoint(40, 29))];
+            NSCursor *interior = tools[i] == SNPMarkupToolText ? NSCursor.IBeamCursor : NSCursor.crosshairCursor;
+            if (![controller canAdjustRegion] || !SNPTestBackdropAllCornersVisible(handles, YES) ||
+                !SNPTestBackdropShowsOnlyHighlights(handles, SNPMarkupResizeTop) ||
+                [canvas canvasCursorAtPoint:NSMakePoint(40, 45)] != interior) {
+                return SNPTestFail(errBuf, errBufSize, "active tool lost resize grips or interior tool cursor");
+            }
+            drag(NSMakePoint(60, 60), NSMakePoint(80, 75));
+            if (!CGRectEqualToRect(canvas.imageRect, CGRectMake(20, 30, 60, 45)) ||
+                canvas.activeTool != tools[i] || canvas.hasCommittedMarkup || canvas.isEditingText) {
+                return SNPTestFail(errBuf, errBufSize, "corner resize changed tool or created a mark");
+            }
+            drag(NSMakePoint(80, 75), NSMakePoint(60, 60));
         }
+        [canvas beginNewTextEditingAtViewPoint:NSMakePoint(30, 40)];
+        if (!canvas.isEditingText || ![controller canAdjustRegion]) {
+            return SNPTestFail(errBuf, errBufSize, "inline text editing hid the region grips");
+        }
+        drag(NSMakePoint(61, 45), NSMakePoint(81, 45));
+        if (canvas.isEditingText || canvas.activeTool != SNPMarkupToolText || canvas.imageRect.size.width != 60) {
+            return SNPTestFail(errBuf, errBufSize, "frame drag did not finish editing and retain text mode");
+        }
+        drag(NSMakePoint(81, 45), NSMakePoint(61, 45));
+        [canvas mouseMoved:SNPTestRegionMouse(NSEventTypeMouseMoved, canvas, NSMakePoint(40, 29))];
         [controller snpTestSetActiveTool:SNPMarkupToolNone];
-        if (![controller canAdjustRegion] || !SNPTestBackdropAllCornersVisible(handles, YES) ||
-            !SNPTestBackdropMidHandlesVisible(handles, NO, NO) ||
-            !SNPTestBackdropShowsOnlyHighlights(handles, SNPMarkupResizeTop)) {
-            return SNPTestFail(errBuf, errBufSize, "exiting tool did not restore resize handles and hover state");
+        if (!SNPTestBackdropShowsOnlyHighlights(handles, SNPMarkupResizeTop) ||
+            [canvas canvasCursorAtPoint:NSMakePoint(40, 45)] != NSCursor.openHandCursor) {
+            return SNPTestFail(errBuf, errBufSize, "exiting tool lost frame hover or blank-area move cursor");
         }
 
         uint64_t scanID = ++nextRedactionSessionID;
@@ -290,27 +317,79 @@ int SNPTestMarkupRegionMove(char *errBuf, size_t errBufSize) {
 
         [canvas snpTestAppendOutline:[[SNPMarkupOutline alloc] initWithBounds:CGRectMake(0, 0, 0.5, 0.5)
             strokeWidth:2 rgb:0x5145CD shape:SNPMarkupShapeRectangle]];
-        if ([controller canAdjustRegion] || ![handles snpTestAllRegionHintsHidden]) {
-            return SNPTestFail(errBuf, errBufSize, "outline did not lock the region and hide resize handles");
+        NSEvent *rightClick = SNPTestRegionMouse(NSEventTypeRightMouseDown, canvas, NSMakePoint(50, 50));
+        [other.contentView rightMouseDown:rightClick];
+        if (activeMarkupController != controller) {
+            return SNPTestFail(errBuf, errBufSize, "right-click on secondary display discarded markup");
         }
-        [canvas mouseDown:SNPTestRegionMouse(NSEventTypeLeftMouseDown, canvas, NSMakePoint(59, 45))];
-        [canvas mouseUp:SNPTestRegionMouse(NSEventTypeLeftMouseUp, canvas, NSMakePoint(100, 45))];
-        if (!CGRectEqualToRect(canvas.imageRect, CGRectMake(20, 30, 40, 30))) {
-            return SNPTestFail(errBuf, errBufSize, "a marked region resized from its edge");
-        }
-        [canvas undoLastMarkup];
-        if (!SNPTestBackdropAllCornersVisible(handles, YES) || !SNPTestBackdropMidHandlesVisible(handles, NO, NO)) {
-            return SNPTestFail(errBuf, errBufSize, "undoing outline did not restore resize handles");
-        }
+        canvas.redactionStyle = SNPRedactionStyleMosaic;
         NSArray *results = @[[NSValue valueWithRect:CGRectMake(0.2, 0.2, 0.4, 0.4)]];
         SNPReceiveRedactionResultsOnMain(scanID, SNPRedactionScanSourceLocal, results, NO);
-        if ([controller canAdjustRegion] || ![handles snpTestAllRegionHintsHidden]) {
-            return SNPTestFail(errBuf, errBufSize, "single click invalidated active redaction, or the mask failed to lock the region and hide handles");
+        if (![controller canAdjustRegion] || !SNPTestBackdropAllCornersVisible(handles, YES) ||
+            [canvas redactionsForConfirmation].count != 1) {
+            return SNPTestFail(errBuf, errBufSize, "marks must keep the region adjustable");
+        }
+        // The box pins the top-left; the mask extends farther right and down.
+        drag(NSMakePoint(20, 30), NSMakePoint(90, 90));
+        if (!CGRectEqualToRect(canvas.imageRect, CGRectMake(20, 30, 40, 30))) {
+            return SNPTestFail(errBuf, errBufSize, "top-left corner crossed a visible box");
+        }
+        drag(NSMakePoint(60, 60), NSMakePoint(0, 0));
+        if (!CGRectEqualToRect(canvas.imageRect, CGRectMake(20, 30, 24, 18))) {
+            return SNPTestFail(errBuf, errBufSize, "bottom-right corner cut into the mask or flipped sides");
+        }
+        drag(NSMakePoint(44, 48), NSMakePoint(60, 60));
+        drag(NSMakePoint(59, 45), NSMakePoint(99, 45));
+        SNPMarkupOutline *box = canvas.outlinesForConfirmation.firstObject;
+        SNPRedactionMark *mask = canvas.redactionsForConfirmation.firstObject;
+        if (!CGRectEqualToRect(canvas.imageRect, CGRectMake(20, 30, 80, 30)) ||
+            !box || fabs(box.bounds.size.width - 0.25) > 1e-7 ||
+            !mask || fabs(mask.bounds.origin.x - 0.1) > 1e-7) {
+            return SNPTestFail(errBuf, errBufSize, "right resize scaled the box or mask");
+        }
+        drag(NSMakePoint(75, 45), NSMakePoint(91, 55));
+        mask = canvas.redactionsForConfirmation.firstObject;
+        if (!CGRectEqualToRect(canvas.imageRect, CGRectMake(36, 40, 80, 30)) ||
+            !mask || fabs(mask.bounds.origin.x) > 1e-7 || fabs(mask.bounds.size.width * 80 - 8) > 1e-7 ||
+            fabs(mask.bounds.origin.y) > 1e-7 || fabs(mask.bounds.size.height * 30 - 8) > 1e-7) {
+            return SNPTestFail(errBuf, errBufSize, "moved crop must clip the original mask on both axes");
+        }
+        drag(NSMakePoint(36, 40), NSMakePoint(90, 60));
+        if (!CGRectEqualToRect(canvas.imageRect, CGRectMake(36, 40, 80, 30))) {
+            return SNPTestFail(errBuf, errBufSize, "partially visible marks must pin only their visible portion");
+        }
+        drag(NSMakePoint(85, 55), NSMakePoint(92.5, 55));
+        if (canvas.redactionsForConfirmation.firstObject.style != SNPRedactionStyleSolid) {
+            return SNPTestFail(errBuf, errBufSize, "one-pixel mosaic remnant must be opaque");
+        }
+        drag(NSMakePoint(123.5, 55), NSMakePoint(0, 55));
+        if (!CGRectEqualToRect(canvas.imageRect, CGRectMake(43.5, 40, 2, 30))) {
+            return SNPTestFail(errBuf, errBufSize, "minimum width moved the fixed edge off a one-pixel mask");
+        }
+        drag(NSMakePoint(45.5, 55), NSMakePoint(123.5, 55));
+        drag(NSMakePoint(92.5, 55), NSMakePoint(125, 55));
+        if (canvas.redactionsForConfirmation.count) {
+            return SNPTestFail(errBuf, errBufSize, "fully clipped mask leaked into export");
+        }
+        drag(NSMakePoint(76, 40), NSMakePoint(86, 45));
+        if (!CGRectEqualToRect(canvas.imageRect, CGRectMake(86, 45, 70, 25))) {
+            return SNPTestFail(errBuf, errBufSize, "offscreen marks restricted resizing");
+        }
+        drag(NSMakePoint(86, 45), NSMakePoint(20, 30));
+        mask = canvas.redactionsForConfirmation.firstObject;
+        if (!mask || mask.style != SNPRedactionStyleMosaic || fabs(mask.bounds.origin.x * 136 - 8) > 1e-7 ||
+            fabs(mask.bounds.size.width * 136 - 16) > 1e-7) {
+            return SNPTestFail(errBuf, errBufSize, "expanding failed to restore the full mask");
         }
         [canvas undoLastMarkup];
-        if (![controller canAdjustRegion] || !SNPTestBackdropAllCornersVisible(handles, YES) ||
-            !SNPTestBackdropMidHandlesVisible(handles, NO, NO)) {
-            return SNPTestFail(errBuf, errBufSize, "undoing all marks did not unlock the region and restore resize handles");
+        box = canvas.outlinesForConfirmation.firstObject;
+        if (canvas.redactionsForConfirmation.count || !box || fabs(box.bounds.size.width * 136 - 20) > 1e-7) {
+            return SNPTestFail(errBuf, errBufSize, "undo did not preserve the anchored box in the new crop");
+        }
+        [canvas undoLastMarkup];
+        drag(NSMakePoint(156, 70), NSMakePoint(60, 60));
+        if (canvas.hasVisibleMarkup || !CGRectEqualToRect(canvas.imageRect, CGRectMake(20, 30, 40, 30))) {
+            return SNPTestFail(errBuf, errBufSize, "could not restore the unmarked crop");
         }
 
         CGRect original = canvas.imageRect;
@@ -617,6 +696,32 @@ int SNPTestMarkupSizeBadge(char *errBuf, size_t errBufSize) {
         }
         [canvas mouseUp:SNPTestRegionMouse(NSEventTypeLeftMouseUp, canvas, NSMakePoint(140, 160))];
         SNPMarkupOutline *original = canvas.outlinesForConfirmation.lastObject;
+        // With a tool active, each axis stops independently at the drawn box.
+        [canvas mouseDown:SNPTestRegionMouse(NSEventTypeLeftMouseDown, canvas, NSMakePoint(60, 100))];
+        [canvas mouseDragged:SNPTestRegionMouse(NSEventTypeLeftMouseDragged, canvas, NSMakePoint(170, 110))];
+        if (!CGRectEqualToRect(canvas.imageRect, CGRectMake(80, 110, 105, 70))) {
+            return SNPTestFail(errBuf, errBufSize, "live resize must clamp just the constrained axis");
+        }
+        [canvas mouseUp:SNPTestRegionMouse(NSEventTypeLeftMouseUp, canvas, NSMakePoint(60, 100))];
+        // Resize with the rectangle tool still selected, then draw again inside.
+        [canvas mouseDown:SNPTestRegionMouse(NSEventTypeLeftMouseDown, canvas, NSMakePoint(185, 140))];
+        [canvas mouseUp:SNPTestRegionMouse(NSEventTypeLeftMouseUp, canvas, NSMakePoint(210, 140))];
+        if (canvas.activeTool != SNPMarkupToolRectangle || !toolbar.rectangleButton.accentSelected ||
+            toolbar.scrollButton.enabled || !CGRectEqualToRect(canvas.imageRect, CGRectMake(60, 100, 150, 80))) {
+            return SNPTestFail(errBuf, errBufSize, "right-edge resize did not retain rectangle mode");
+        }
+        [canvas mouseDown:SNPTestRegionMouse(NSEventTypeLeftMouseDown, canvas, NSMakePoint(156, 120))];
+        [canvas mouseDragged:SNPTestRegionMouse(NSEventTypeLeftMouseDragged, canvas, NSMakePoint(175, 150))];
+        [canvas mouseUp:SNPTestRegionMouse(NSEventTypeLeftMouseUp, canvas, NSMakePoint(175, 150))];
+        SNPMarkupOutline *second = canvas.outlinesForConfirmation.lastObject;
+        if (canvas.outlinesForConfirmation.count != 2 || second.strokeWidth != original.strokeWidth ||
+            second.rgb != original.rgb || second.shape != original.shape) {
+            return SNPTestFail(errBuf, errBufSize, "interior drag did not draw with the retained style");
+        }
+        [controller undoMarkupAction:nil];
+        [canvas mouseDown:SNPTestRegionMouse(NSEventTypeLeftMouseDown, canvas, NSMakePoint(210, 140))];
+        [canvas mouseUp:SNPTestRegionMouse(NSEventTypeLeftMouseUp, canvas, NSMakePoint(185, 140))];
+        original = canvas.outlinesForConfirmation.lastObject;
         [controller snpTestSetActiveTool:SNPMarkupToolPen];
         NSPoint border = NSMakePoint(110, 120);
         [canvas mouseDown:SNPTestRegionMouse(NSEventTypeLeftMouseDown, canvas, border)];
@@ -676,9 +781,40 @@ int SNPTestMarkupSizeBadge(char *errBuf, size_t errBufSize) {
             return SNPTestFail(errBuf, errBufSize, "inside-selection badge did not hide while drawing markup");
         }
         [canvas mouseDragged:SNPTestRegionMouse(NSEventTypeLeftMouseDragged, canvas, NSMakePoint(120, 120))];
+        NSEvent *rightClick = SNPTestRegionMouse(NSEventTypeRightMouseDown, canvas, NSMakePoint(120, 120));
+        [canvas rightMouseDown:rightClick];
+        if (activeMarkupController != controller) {
+            return SNPTestFail(errBuf, errBufSize, "right-click discarded an in-progress rectangle");
+        }
         [canvas mouseUp:SNPTestRegionMouse(NSEventTypeLeftMouseUp, canvas, NSMakePoint(120, 120))];
         if (badge.hidden) {
             return SNPTestFail(errBuf, errBufSize, "inside-selection badge did not reappear after drawing ended");
+        }
+        SNPMarkupToolbarView *toolbar = panel.contentView.subviews[3];
+        [canvas rightMouseDown:rightClick];
+        [toolbar.cancelButton rightMouseDown:rightClick];
+        [[controller activeSecondaryStrip] rightMouseDown:rightClick];
+        if (activeMarkupController != controller || canvas.outlinesForConfirmation.count != 1) {
+            return SNPTestFail(errBuf, errBufSize, "right-click on canvas or controls discarded a mark");
+        }
+        [canvas undoLastMarkup];
+        [controller snpTestSetActiveTool:SNPMarkupToolText];
+        [canvas beginNewTextEditingAtViewPoint:NSMakePoint(50, 50)];
+        for (NSView *view in canvas.subviews) {
+            if ([view isKindOfClass:SNPMarkupTextEditorView.class]) ((SNPMarkupTextEditorView *)view).string = @"draft";
+        }
+        [canvas rightMouseDown:rightClick];
+        if (activeMarkupController != controller || !canvas.isEditingText) {
+            return SNPTestFail(errBuf, errBufSize, "right-click discarded uncommitted text");
+        }
+        [canvas commitActiveTextEditing];
+        [canvas deleteSelectedText];
+        if (canvas.hasVisibleMarkup || !canvas.hasCommittedMarkup) {
+            return SNPTestFail(errBuf, errBufSize, "expected an empty canvas with undo history");
+        }
+        [canvas rightMouseDown:rightClick];
+        if (activeMarkupController) {
+            return SNPTestFail(errBuf, errBufSize, "right-click should dismiss after deleting the last mark");
         }
         return 0;
     } @finally {
@@ -1177,6 +1313,11 @@ static int SNPTestPathMarkup(char *errBuf, size_t errBufSize) {
     if (first.shape != SNPMarkupShapeArrow || first.points.firstObject.pointValue.x != 0.9 ||
         first.points.lastObject.pointValue.x != 0.1)
         return SNPTestFail(errBuf, errBufSize, "horizontal arrow lost direction");
+    CGRect arrowInk = [canvas visibleMarkupBounds];
+    CGFloat wing = (10 + 4 * first.strokeWidth) * 0.46;
+    if (fabs(CGRectGetMinY(arrowInk) - (40 - wing)) > 0.001 ||
+        fabs(CGRectGetMaxY(arrowInk) - (40 + wing)) > 0.001)
+        return SNPTestFail(errBuf, errBufSize, "resize bounds must include the full arrowhead");
     // The endpoint hit area extends beyond the visible square.
     drag(NSMakePoint(30,47), NSMakePoint(30,87));
     SNPMarkupPath *edited = (id)canvas.outlinesForConfirmation.lastObject;
@@ -1707,8 +1848,12 @@ static int SNPTestMarkupReviewRegressions(char *errBuf, size_t errBufSize) {
         editor.string = @"Cross";
         [canvas commitActiveTextEditing];
         CGPoint origText = canvas.textAnnotationsForConfirmation.firstObject.origin;
+        CGRect textBounds = [canvas visibleMarkupBounds];
+        if (fabs(textBounds.origin.x - 30) > 0.001 || textBounds.size.width < 10 || textBounds.size.height < 5)
+            return SNPTestFail(errBuf, errBufSize, "resize bounds must include the laid-out text");
 
         canvas.activeTool = SNPMarkupToolRedact;
+        canvas.redactionStyle = SNPRedactionStyleSolid;
         drag(NSMakePoint(130, 50), NSMakePoint(190, 95));
         CGRect origRedact = canvas.redactionsForConfirmation.firstObject.bounds;
 
@@ -1741,6 +1886,48 @@ static int SNPTestMarkupReviewRegressions(char *errBuf, size_t errBufSize) {
             fabs(undoneRedact.origin.y - origRedact.origin.y) > 0.001) {
             return SNPTestFail(errBuf, errBufSize, "undo after cross-tool redaction drag did not restore bounds");
         }
+
+        // Crop through the text origin and the mask. Confirm both go through
+        // the same compositor and PNG round trip as an ordinary screenshot.
+        [canvas snpTestAppendOutline:[[SNPMarkupPath alloc] initWithPoints:@[
+            [NSValue valueWithPoint:CGPointMake(0.9, 0.35)],
+            [NSValue valueWithPoint:CGPointMake(0.1, 0.35)]
+        ] width:2 rgb:0xEB3741 shape:SNPMarkupShapeArrow]];
+        [canvas commitRegion:CGRectMake(40, 10, 120, 100)];
+        SNPMarkupTextAnnotation *label = canvas.textAnnotationsForConfirmation.firstObject;
+        SNPMarkupPath *line = (id)canvas.outlinesForConfirmation.lastObject;
+        if (!label || fabs(label.origin.x * 120 + 10) > 0.001 || fabs(label.layoutWidth - 180) > 0.001 ||
+            fabs(line.points.firstObject.pointValue.x * 120 - 150) > 0.001 ||
+            fabs(line.points.lastObject.pointValue.x * 120 + 10) > 0.001) {
+            return SNPTestFail(errBuf, errBufSize, "cropping moved text or clamped arrow endpoints");
+        }
+        [canvas snpTestSelectTextAtIndex:0];
+        [canvas snpTestBeginReEditSelectedText];
+        editor.string = @"Cross edited";
+        [canvas commitActiveTextEditing];
+        CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        CGContextRef bitmap = CGBitmapContextCreate(NULL, 240, 200, 8, 0, rgb, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+        CGColorSpaceRelease(rgb);
+        CGContextSetRGBFillColor(bitmap, 1, 1, 1, 1);
+        CGContextFillRect(bitmap, CGRectMake(0, 0, 240, 200));
+        CGImageRef base = CGBitmapContextCreateImage(bitmap);
+        CGContextRelease(bitmap);
+        CGImageRef png = SNPTestCopyMarkupPNGRoundTrip(base, canvas.outlinesForConfirmation,
+            canvas.redactionsForConfirmation, canvas.textAnnotationsForConfirmation, 100);
+        CGImageRelease(base);
+        if (!png) return SNPTestFail(errBuf, errBufSize, "cropped text and mask failed PNG export");
+        NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithCGImage:png];
+        CGImageRelease(png);
+        BOOL textInk = NO;
+        for (NSInteger y = 0; y < 60 && !textInk; y++) {
+            for (NSInteger x = 0; x < 100; x++) {
+                if ([rep colorAtX:x y:y].greenComponent < 0.8) { textInk = YES; break; }
+            }
+        }
+        if (!textInk || [rep colorAtX:238 y:120].redComponent > 0.3 || [rep colorAtX:170 y:120].redComponent < 0.95 ||
+            [rep colorAtX:140 y:70].greenComponent > 0.5) {
+            return SNPTestFail(errBuf, errBufSize, "PNG did not preserve clipped mask and arrow pixels");
+        }
     }
 
     // 7. Multi-screen cursor cleanup, toolbar/text-editor cursor preservation, and selected-outline + mirrored-pen export pixel verification.
@@ -1764,7 +1951,7 @@ static int SNPTestMarkupReviewRegressions(char *errBuf, size_t errBufSize) {
                                CGFloat imageShortSide, CGRect region) {
         (void)redactions; (void)texts; (void)region;
         confirmedAction = action;
-        if (image && outlines.count == 2) exported = SNPTestCopyMarkupPNGRoundTrip(image, outlines, imageShortSide);
+        if (image && outlines.count == 2) exported = SNPTestCopyMarkupPNGRoundTrip(image, outlines, redactions, texts, imageShortSide);
     })) {
         CGImageRelease(whiteCrop);
         CGColorSpaceRelease(space);
@@ -1948,6 +2135,450 @@ static int SNPTestMarkupReviewRegressions(char *errBuf, size_t errBufSize) {
     return 0;
 }
 
+static BOOL SNPTestHasNonWhitePixelOutsideRect(NSBitmapImageRep *rep, CGRect insideRect) {
+    NSInteger w = rep.pixelsWide;
+    NSInteger h = rep.pixelsHigh;
+    const uint8_t *data = rep.bitmapData;
+    NSInteger bpr = rep.bytesPerRow;
+    int minX = (int)floor(CGRectGetMinX(insideRect));
+    int maxX = (int)ceil(CGRectGetMaxX(insideRect));
+    int minY = (int)floor(CGRectGetMinY(insideRect));
+    int maxY = (int)ceil(CGRectGetMaxY(insideRect));
+    for (NSInteger y = 0; y < h; y++) {
+        const uint8_t *row = data + y * bpr;
+        for (NSInteger x = 0; x < w; x++) {
+            if (x >= minX && x < maxX && y >= minY && y < maxY) continue;
+            const uint8_t *p = row + x * 4;
+            if (p[0] < 250 || p[1] < 250 || p[2] < 250) {
+                return YES;
+            }
+        }
+    }
+    return NO;
+}
+
+static int SNPTestCroppedMarkupReviewFixes(char *errBuf, size_t errBufSize) {
+    // 1. Issue 1: Orthogonal 2pt drags on partially clipped & oversized redactions, shapes, paths, and text
+    //    must preserve existing out-of-bounds offset without snapping the orthogonal axis.
+    {
+        SNPMarkupCanvasView *canvas = [[SNPMarkupCanvasView alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];
+        canvas.imageRect = CGRectMake(20, 30, 100, 100);
+        void (^drag)(NSPoint, NSPoint) = ^(NSPoint s, NSPoint e) {
+            [canvas mouseDown:SNPTestRegionMouse(NSEventTypeLeftMouseDown, canvas, s)];
+            [canvas mouseDragged:SNPTestRegionMouse(NSEventTypeLeftMouseDragged, canvas, e)];
+            [canvas mouseUp:SNPTestRegionMouse(NSEventTypeLeftMouseUp, canvas, e)];
+        };
+
+        // 1A. Partially clipped redaction: draw [0.1, 0.2, 0.5, 0.4] in (20,30,100,100) -> display [30..80, 50..90].
+        canvas.activeTool = SNPMarkupToolRedact;
+        canvas.redactionStyle = SNPRedactionStyleSolid;
+        drag(NSMakePoint(30, 50), NSMakePoint(80, 90));
+        // Pan selection right by +30pt -> (50, 30, 100, 100): redaction becomes [-0.2, 0.2, 0.5, 0.4].
+        [canvas commitRegion:CGRectMake(50, 30, 100, 100)];
+        // Vertical 2pt drag on visible portion (x=65, y=70 -> x=65, y=72).
+        drag(NSMakePoint(65, 70), NSMakePoint(65, 72));
+        SNPCanvasRedactionItem *red = canvas.selectedRedactionItem;
+        if (!red || fabs(red.bounds.origin.x - (-0.2)) > 1e-5 || fabs(red.bounds.origin.y - 0.22) > 1e-5 ||
+            fabs(red.bounds.size.width - 0.5) > 1e-5 || fabs(red.bounds.size.height - 0.4) > 1e-5) {
+            return SNPTestFail(errBuf, errBufSize, "vertical 2pt drag snapped clipped redaction X back to 0");
+        }
+        // Dragging further left must not increase left overflow.
+        drag(NSMakePoint(65, 72), NSMakePoint(55, 72));
+        if (fabs(red.bounds.origin.x - (-0.2)) > 1e-5) {
+            return SNPTestFail(errBuf, errBufSize, "dragging clipped redaction further left increased overflow");
+        }
+        // Dragging right slides smoothly back inward without losing size.
+        drag(NSMakePoint(65, 72), NSMakePoint(75, 72));
+        if (fabs(red.bounds.origin.x - (-0.1)) > 1e-5) {
+            return SNPTestFail(errBuf, errBufSize, "dragging clipped redaction inward did not move by exact delta");
+        }
+        [canvas undoLastMarkup]; // Back to [-0.2, 0.22, 0.5, 0.4].
+        // Expand selection left back to (20, 30, 130, 100) -> redaction must still cover display x=[30..80].
+        [canvas commitRegion:CGRectMake(20, 30, 130, 100)];
+        SNPRedactionMark *expandedMask = canvas.redactionsForConfirmation.firstObject;
+        if (!expandedMask || fabs(expandedMask.bounds.origin.x * 130.0 - 10.0) > 1e-4 ||
+            fabs(expandedMask.bounds.size.width * 130.0 - 50.0) > 1e-4) {
+            return SNPTestFail(errBuf, errBufSize, "expanding selection after vertical drag lost original redaction coverage");
+        }
+
+        // 1B. Oversized redaction (wider & taller than selection): [-0.3, -0.2, 1.6, 1.4].
+        [canvas commitRegion:CGRectMake(50, 50, 40, 40)];
+        red = canvas.selectedRedactionItem;
+        if (!red) return SNPTestFail(errBuf, errBufSize, "expected selected redaction after undo and commitRegion");
+        red.bounds = CGRectMake(-0.3, -0.2, 1.6, 1.4);
+        drag(NSMakePoint(70, 70), NSMakePoint(70, 74)); // +4pt Y = +0.10 norm
+        if (fabs(red.bounds.origin.x - (-0.3)) > 1e-5 || fabs(red.bounds.origin.y - (-0.1)) > 1e-5) {
+            return SNPTestFail(errBuf, errBufSize, "oversized redaction jumped on orthogonal drag");
+        }
+        drag(NSMakePoint(70, 70), NSMakePoint(150, 70)); // Far right -> left edge clamps at 0.0
+        if (fabs(red.bounds.origin.x - 0.0) > 1e-5 || fabs(CGRectGetMaxX(red.bounds) - 1.6) > 1e-5) {
+            return SNPTestFail(errBuf, errBufSize, "oversized redaction did not clamp left edge at 0 on right drag");
+        }
+        drag(NSMakePoint(70, 70), NSMakePoint(-50, 70)); // Far left -> right edge clamps at 1.0
+        if (fabs(red.bounds.origin.x - (-0.6)) > 1e-5 || fabs(CGRectGetMaxX(red.bounds) - 1.0) > 1e-5) {
+            return SNPTestFail(errBuf, errBufSize, "oversized redaction did not clamp right edge at 1 on left drag");
+        }
+    }
+
+    // 1C. Partially clipped & oversized Rectangle, Pen, Arrow, and Text orthogonal drag.
+    {
+        SNPMarkupCanvasView *canvas = [[SNPMarkupCanvasView alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];
+        canvas.imageRect = CGRectMake(50, 50, 100, 100);
+        void (^drag)(NSPoint, NSPoint) = ^(NSPoint s, NSPoint e) {
+            [canvas mouseDown:SNPTestRegionMouse(NSEventTypeLeftMouseDown, canvas, s)];
+            [canvas mouseDragged:SNPTestRegionMouse(NSEventTypeLeftMouseDragged, canvas, e)];
+            [canvas mouseUp:SNPTestRegionMouse(NSEventTypeLeftMouseUp, canvas, e)];
+        };
+
+        // Clipped rectangle [-0.3, 0.2, 0.7, 0.4] -> visible x=[50..90], y=[70..110].
+        [canvas snpTestAppendOutline:[[SNPMarkupOutline alloc] initWithBounds:CGRectMake(-0.3, 0.2, 0.7, 0.4)
+                                                                  strokeWidth:2 rgb:0xEB3741 shape:SNPMarkupShapeRectangle]];
+        drag(NSMakePoint(70, 70), NSMakePoint(70, 74)); // +4pt Y on top border
+        SNPMarkupOutline *rect = canvas.outlinesForConfirmation.lastObject;
+        if (fabs(rect.bounds.origin.x - (-0.3)) > 1e-5 || fabs(rect.bounds.origin.y - 0.24) > 1e-5) {
+            return SNPTestFail(errBuf, errBufSize, "clipped rectangle jumped horizontally during vertical drag");
+        }
+        // Oversized rectangle [-0.2, -0.1, 1.4, 1.2] -> top edge offscreen, grab interior? Use smaller Y [0.1, 0.6].
+        [canvas deleteSelectedOutline];
+        [canvas snpTestAppendOutline:[[SNPMarkupOutline alloc] initWithBounds:CGRectMake(-0.2, 0.1, 1.4, 0.5)
+                                                                  strokeWidth:2 rgb:0xEB3741 shape:SNPMarkupShapeRectangle]];
+        drag(NSMakePoint(100, 60), NSMakePoint(100, 64));
+        SNPMarkupOutline *wideRect = canvas.outlinesForConfirmation.lastObject;
+        if (fabs(wideRect.bounds.origin.x - (-0.2)) > 1e-5 || fabs(wideRect.bounds.origin.y - 0.14) > 1e-5) {
+            return SNPTestFail(errBuf, errBufSize, "oversized rectangle jumped horizontally during vertical drag");
+        }
+        drag(NSMakePoint(100, 64), NSMakePoint(200, 64));
+        wideRect = canvas.outlinesForConfirmation.lastObject;
+        if (fabs(wideRect.bounds.origin.x - 0.0) > 1e-5 || fabs(wideRect.bounds.size.width - 1.4) > 1e-5) {
+            return SNPTestFail(errBuf, errBufSize, "oversized rectangle failed to pan right to x=0");
+        }
+        [canvas deleteSelectedOutline];
+
+        // Clipped pen stroke: (-0.2, 0.3) -> (0.2, 0.5) -> (0.5, 0.3).
+        [canvas snpTestAppendOutline:[[SNPMarkupPath alloc] initWithPoints:@[
+            [NSValue valueWithPoint:CGPointMake(-0.2, 0.3)],
+            [NSValue valueWithPoint:CGPointMake(0.2, 0.5)],
+            [NSValue valueWithPoint:CGPointMake(0.5, 0.3)],
+        ] width:2 rgb:0xEB3741 shape:SNPMarkupShapePen]];
+        drag(NSMakePoint(100, 80), NSMakePoint(100, 84)); // +4pt Y
+        SNPMarkupPath *pen = (id)canvas.outlinesForConfirmation.lastObject;
+        if (fabs(pen.points[0].pointValue.x - (-0.2)) > 1e-5 || fabs(pen.points[2].pointValue.x - 0.5) > 1e-5 ||
+            fabs(pen.points[0].pointValue.y - 0.34) > 1e-5) {
+            return SNPTestFail(errBuf, errBufSize, "clipped pen stroke jumped horizontally during vertical drag");
+        }
+        [canvas deleteSelectedOutline];
+
+        // Clipped arrow: (-0.2, 0.5) -> (0.6, 0.5).
+        [canvas snpTestAppendOutline:[[SNPMarkupPath alloc] initWithPoints:@[
+            [NSValue valueWithPoint:CGPointMake(-0.2, 0.5)],
+            [NSValue valueWithPoint:CGPointMake(0.6, 0.5)],
+        ] width:2 rgb:0xEB3741 shape:SNPMarkupShapeArrow]];
+        drag(NSMakePoint(80, 100), NSMakePoint(80, 104)); // Body drag +4pt Y
+        SNPMarkupPath *arrow = (id)canvas.outlinesForConfirmation.lastObject;
+        if (fabs(arrow.points[0].pointValue.x - (-0.2)) > 1e-5 || fabs(arrow.points[1].pointValue.x - 0.6) > 1e-5 ||
+            fabs(arrow.points[0].pointValue.y - 0.54) > 1e-5) {
+            return SNPTestFail(errBuf, errBufSize, "clipped arrow jumped horizontally during vertical drag");
+        }
+        [canvas deleteSelectedOutline];
+
+        // Clipped text + oversized tall text.
+        canvas.activeTool = SNPMarkupToolText;
+        [canvas applyTextFontFamilyChoice:@""];
+        [canvas applyTextFontSizeChoice:20.0];
+        [canvas beginNewTextEditingAtViewPoint:CGPointMake(55, 60)];
+        SNPMarkupTextEditorView *editor = nil;
+        for (NSView *sub in canvas.subviews) {
+            if ([sub isKindOfClass:SNPMarkupTextEditorView.class]) { editor = (SNPMarkupTextEditorView *)sub; break; }
+        }
+        if (!editor) return SNPTestFail(errBuf, errBufSize, "missing text editor in cropped drag test");
+        editor.string = @"Wide Cropped Label";
+        [canvas commitActiveTextEditing];
+        // Pan selection right by +20pt so text origin becomes negative (-0.2).
+        [canvas commitRegion:CGRectMake(70, 50, 100, 100)];
+        CGPoint beforeDrag = canvas.textAnnotationsForConfirmation.firstObject.origin;
+        if (beforeDrag.x >= 0.0) {
+            return SNPTestFail(errBuf, errBufSize, "expected negative text origin after cropping right");
+        }
+        drag(NSMakePoint(85, 68), NSMakePoint(85, 72)); // +4pt Y
+        CGPoint afterDrag = canvas.textAnnotationsForConfirmation.firstObject.origin;
+        if (fabs(afterDrag.x - beforeDrag.x) > 1e-5 || fabs(afterDrag.y - (beforeDrag.y + 0.04)) > 1e-5) {
+            return SNPTestFail(errBuf, errBufSize, "clipped text jumped horizontally during vertical drag");
+        }
+        [canvas deleteSelectedText];
+
+        // Tall multi-line un-rebased text taller than selection: dragging horizontally must not jump Y,
+        // and dragging upward past y=0 must capture layoutWidth so export remains valid.
+        canvas.imageRect = CGRectMake(50, 50, 140, 50);
+        canvas.activeTool = SNPMarkupToolText;
+        [canvas applyTextFontSizeChoice:20.0];
+        [canvas beginNewTextEditingAtViewPoint:CGPointMake(60, 55)];
+        editor.string = @"Line 1\nLine 2\nLine 3\nLine 4";
+        [canvas commitActiveTextEditing];
+        CGPoint tallOrig = canvas.textAnnotationsForConfirmation.firstObject.origin;
+        drag(NSMakePoint(70, 62), NSMakePoint(84, 62)); // +14pt X, 0pt Y
+        CGPoint tallAfterX = canvas.textAnnotationsForConfirmation.firstObject.origin;
+        if (fabs(tallAfterX.y - tallOrig.y) > 1e-5) {
+            return SNPTestFail(errBuf, errBufSize, "oversized tall text jumped vertically on horizontal drag");
+        }
+        drag(NSMakePoint(84, 62), NSMakePoint(84, 42)); // -20pt Y -> origin.y < 0
+        SNPMarkupTextAnnotation *tallExport = canvas.textAnnotationsForConfirmation.firstObject;
+        if (!tallExport || tallExport.origin.y >= 0.0 || !SNPMarkupTextAnnotationIsValid(tallExport)) {
+            return SNPTestFail(errBuf, errBufSize, "oversized tall text dragged upward must stay valid for export");
+        }
+    }
+
+    // 2. Issue 2: Unified drawing & hit-testing inside imageRect, no ghost handles,
+    //    no dark-desktop chrome overflow, and full hidden geometry preserved on resize.
+    {
+        NSSize canvasSize = NSMakeSize(400, 300);
+        SNPTestKeyWindow *win = [[SNPTestKeyWindow alloc] initWithContentRect:NSMakeRect(-2400, -2400, canvasSize.width, canvasSize.height)
+                                                                    styleMask:NSWindowStyleMaskBorderless
+                                                                      backing:NSBackingStoreBuffered
+                                                                        defer:NO];
+        win.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+        SNPMarkupCanvasView *canvas = [[SNPMarkupCanvasView alloc] initWithFrame:NSMakeRect(0, 0, canvasSize.width, canvasSize.height)];
+        canvas.appearance = win.appearance;
+        canvas.imageRect = CGRectMake(80, 60, 200, 140);
+        win.contentView = canvas;
+        void (^drag)(NSPoint, NSPoint) = ^(NSPoint s, NSPoint e) {
+            [canvas mouseDown:SNPTestRegionMouse(NSEventTypeLeftMouseDown, canvas, s)];
+            [canvas mouseDragged:SNPTestRegionMouse(NSEventTypeLeftMouseDragged, canvas, e)];
+            [canvas mouseUp:SNPTestRegionMouse(NSEventTypeLeftMouseUp, canvas, e)];
+        };
+
+        // 2A. Partially clipped Redaction: bounds = [-0.25, 0.2, 0.65, 0.5] -> visible x=[80..160], y=[88..158].
+        canvas.activeTool = SNPMarkupToolRedact;
+        canvas.redactionStyle = SNPRedactionStyleSolid;
+        drag(NSMakePoint(100, 88), NSMakePoint(160, 158));
+        drag(NSMakePoint(120, 120), NSMakePoint(120, 120)); // Select it.
+        SNPCanvasRedactionItem *red = canvas.selectedRedactionItem;
+        red.bounds = CGRectMake(-0.25, 0.2, 0.65, 0.5);
+        // Raw offscreen left handle at x = 80 - 50 = 30 must NOT hit (no ghost handle).
+        if ([canvas redactionHandleAtPoint:CGPointMake(30, 123)] != SNPMarkupResizeNone ||
+            [canvas canvasCursorAtPoint:CGPointMake(30, 123)] != NSCursor.arrowCursor) {
+            return SNPTestFail(errBuf, errBufSize, "clipped redaction exposed ghost handle outside selection");
+        }
+        // Clipped left edge at x = 80 must NOT offer a left resize handle.
+        if ([canvas redactionHandleAtPoint:CGPointMake(80, 123)] != SNPMarkupResizeNone) {
+            return SNPTestFail(errBuf, errBufSize, "clipped redaction left boundary should not expose resize handle");
+        }
+        // Visible top-mid handle sits at midX of visible [80..160] = 120, NOT raw midX (95).
+        if ([canvas redactionHandleAtPoint:CGPointMake(120, 88)] != SNPMarkupResizeTop ||
+            [canvas redactionHandleAtPoint:CGPointMake(95, 88)] != SNPMarkupResizeNone) {
+            return SNPTestFail(errBuf, errBufSize, "redaction top-mid hit target did not match visible handle");
+        }
+        // Resize right handle (+20pt) must preserve hidden left (-0.25).
+        drag(NSMakePoint(160, 123), NSMakePoint(180, 123));
+        if (fabs(red.bounds.origin.x - (-0.25)) > 1e-5 || fabs(CGRectGetMaxX(red.bounds) - 0.5) > 1e-5) {
+            return SNPTestFail(errBuf, errBufSize, "resizing clipped redaction truncated hidden left bounds");
+        }
+        NSBitmapImageRep *redRep = SNPTestRenderViewToWhiteBitmap(canvas, canvasSize);
+        if (SNPTestHasNonWhitePixelOutsideRect(redRep, canvas.imageRect)) {
+            return SNPTestFail(errBuf, errBufSize, "selected clipped redaction overflowed onto dark desktop");
+        }
+        [canvas deleteSelectedRedaction];
+
+        // 2B. Partially clipped Rectangle: bounds = [-0.3, 0.2, 0.65, 0.5] -> visible x=[80..150], y=[88..158].
+        [canvas snpTestAppendOutline:[[SNPMarkupOutline alloc] initWithBounds:CGRectMake(-0.3, 0.2, 0.65, 0.5)
+                                                                  strokeWidth:2 rgb:0xEB3741 shape:SNPMarkupShapeRectangle]];
+        drag(NSMakePoint(120, 88), NSMakePoint(120, 88)); // Select it.
+        // Offscreen left grip at 80 - 60 - 8 = 12 must NOT hit.
+        if ([canvas outlineHandleAtPoint:CGPointMake(12, 123)] != SNPMarkupResizeNone ||
+            [canvas canvasCursorAtPoint:CGPointMake(12, 123)] != NSCursor.arrowCursor) {
+            return SNPTestFail(errBuf, errBufSize, "clipped rectangle exposed ghost handle outside selection");
+        }
+        // Visible right grip at 80 + 70 + 8 = 158 must hit and preserve hidden left (-0.3).
+        if ([canvas outlineHandleAtPoint:CGPointMake(158, 123)] != SNPMarkupResizeRight) {
+            return SNPTestFail(errBuf, errBufSize, "clipped rectangle visible right grip did not hit");
+        }
+        NSBitmapImageRep *rectRep = SNPTestRenderViewToWhiteBitmap(canvas, canvasSize);
+        if (SNPTestHasNonWhitePixelOutsideRect(rectRep, canvas.imageRect)) {
+            return SNPTestFail(errBuf, errBufSize, "selected clipped rectangle chrome/handles overflowed onto dark desktop");
+        }
+        drag(NSMakePoint(158, 123), NSMakePoint(178, 123));
+        SNPMarkupOutline *resizedRect = canvas.outlinesForConfirmation.lastObject;
+        if (fabs(resizedRect.bounds.origin.x - (-0.3)) > 1e-5 || fabs(CGRectGetMaxX(resizedRect.bounds) - 0.45) > 1e-5) {
+            return SNPTestFail(errBuf, errBufSize, "resizing clipped rectangle truncated hidden left bounds");
+        }
+        [canvas deleteSelectedOutline];
+
+        // 2C. Partially clipped Arrow: (-0.3, 0.5) -> (0.6, 0.5).
+        [canvas snpTestAppendOutline:[[SNPMarkupPath alloc] initWithPoints:@[
+            [NSValue valueWithPoint:CGPointMake(-0.3, 0.5)],
+            [NSValue valueWithPoint:CGPointMake(0.6, 0.5)],
+        ] width:2 rgb:0xEB3741 shape:SNPMarkupShapeArrow]];
+        drag(NSMakePoint(140, 130), NSMakePoint(140, 130)); // Select it.
+        if ([canvas selectedEndpointAtPoint:CGPointMake(20, 130)] != SNPLineDragNew ||
+            [canvas selectedEndpointAtPoint:CGPointMake(200, 130)] != SNPLineDragEnd) {
+            return SNPTestFail(errBuf, errBufSize, "clipped arrow endpoint hit testing leaked offscreen or missed visible end");
+        }
+        NSBitmapImageRep *arrowRep = SNPTestRenderViewToWhiteBitmap(canvas, canvasSize);
+        if (SNPTestHasNonWhitePixelOutsideRect(arrowRep, canvas.imageRect)) {
+            return SNPTestFail(errBuf, errBufSize, "selected clipped arrow handle overflowed onto dark desktop");
+        }
+        drag(NSMakePoint(200, 130), NSMakePoint(200, 150));
+        SNPMarkupPath *editedArrow = (id)canvas.outlinesForConfirmation.lastObject;
+        if (fabs(editedArrow.points.firstObject.pointValue.x - (-0.3)) > 1e-5) {
+            return SNPTestFail(errBuf, errBufSize, "dragging visible arrow tip truncated hidden start point");
+        }
+        [canvas deleteSelectedOutline];
+
+        // 2D. Partially clipped Text re-editing (overflowing left, top, right, bottom).
+        canvas.imageRect = CGRectMake(40, 40, 260, 160);
+        canvas.activeTool = SNPMarkupToolText;
+        [canvas applyTextFontFamilyChoice:@""];
+        [canvas applyTextFontSizeChoice:28.0];
+        [canvas applyTextColorChoice:0xEB3741];
+        [canvas beginNewTextEditingAtViewPoint:CGPointMake(50, 48)];
+        SNPMarkupTextEditorView *editor = nil;
+        for (NSView *sub in canvas.subviews) {
+            if ([sub isKindOfClass:SNPMarkupTextEditorView.class]) { editor = (SNPMarkupTextEditorView *)sub; break; }
+        }
+        if (!editor) return SNPTestFail(errBuf, errBufSize, "missing text editor in clipped re-edit test");
+        editor.string = @"Clipped Header Line\nVisible Middle Row 1234567890\nOverflow Bottom Line";
+        [canvas commitActiveTextEditing];
+        // Crop inward on all 4 sides so text extends beyond left, top, right, and bottom of imageRect.
+        [canvas commitRegion:CGRectMake(90, 75, 130, 50)];
+        [canvas snpTestSelectTextAtIndex:0];
+        NSBitmapImageRep *committedClippedRep = SNPTestRenderViewToWhiteBitmap(canvas, canvasSize);
+        if (SNPTestHasNonWhitePixelOutsideRect(committedClippedRep, canvas.imageRect)) {
+            return SNPTestFail(errBuf, errBufSize, "selected clipped text border overflowed onto dark desktop");
+        }
+        SNPTestPixelBounds commitBorder, commitInk;
+        SNPTestMeasureCommittedCanvasPixels(committedClippedRep, &commitBorder, &commitInk);
+        if (!commitInk.valid) {
+            return SNPTestFail(errBuf, errBufSize, "clipped committed text rendered no visible ink");
+        }
+
+        [canvas snpTestBeginReEditSelectedText];
+        if (!canvas.isEditingText || !CGRectContainsRect(canvas.imageRect, editor.frame) ||
+            editor.contentOriginOffset.x >= 0.0 || editor.contentOriginOffset.y >= 0.0) {
+            return SNPTestFail(errBuf, errBufSize, "re-editing clipped text overflowed imageRect or lost origin offset");
+        }
+        NSBitmapImageRep *editingClippedRep = SNPTestRenderViewToWhiteBitmap(canvas, canvasSize);
+        if (SNPTestHasNonWhitePixelOutsideRect(editingClippedRep, canvas.imageRect)) {
+            return SNPTestFail(errBuf, errBufSize, "re-editing clipped text editor or focus border overflowed onto dark desktop");
+        }
+        NSBitmapImageRep *editingOnlyRep = SNPTestRenderEditorAtCanvasOrigin(editor, canvasSize);
+        SNPTestPixelBounds editBorder, editSel, editInk;
+        SNPTestMeasureActiveCanvasPixels(editingClippedRep, editingOnlyRep, &editBorder, &editSel, &editInk);
+        (void)editBorder; (void)editSel;
+        if (!editInk.valid || abs(editInk.minX - commitInk.minX) > 2 || abs(editInk.maxX - commitInk.maxX) > 2 ||
+            abs(editInk.minY - commitInk.minY) > 2 || abs(editInk.maxY - commitInk.maxY) > 2) {
+            return SNPTestFail(errBuf, errBufSize, "clipped re-edit text glyphs jumped relative to committed render");
+        }
+        [canvas cancelActiveTextEditing];
+        if (!NSEqualPoints(editor.contentOriginOffset, NSZeroPoint)) {
+            return SNPTestFail(errBuf, errBufSize, "canceling clipped re-edit did not reset editor contentOriginOffset");
+        }
+    }
+
+    // 3. Issue 3: Pan selection so text/redaction becomes completely invisible, then Undo.
+    //    Hidden items must NOT be selected, must NOT open strips or draw floating chrome,
+    //    and pressing Delete must NOT delete them; expanding back must recover them.
+    SNPTestRegionPanel *panel = [[SNPTestRegionPanel alloc] initWithContentRect:CGRectMake(0, 0, 400, 300)
+        styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef bgCtx = CGBitmapContextCreate(NULL, 800, 600, 8, 0, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    CGContextSetRGBFillColor(bgCtx, 1, 1, 1, 1);
+    CGContextFillRect(bgCtx, CGRectMake(0, 0, 800, 600));
+    id frozen = CFBridgingRelease(CGBitmapContextCreateImage(bgCtx));
+    CGContextRelease(bgCtx);
+    CGColorSpaceRelease(space);
+
+    // Selection at unflipped (20, 190, 100, 80) -> flipped imageRect = (20, 30, 100, 80).
+    NSDictionary *images = @{@(panel.windowNumber): frozen};
+    if (!SNPShowMarkupEditor(panel, @[], CGRectMake(20, 190, 100, 80), images,
+                             ^(SNPMarkupAction action, CGImageRef image, NSArray *outlines,
+                               NSArray *redactions, NSArray *texts, CGFloat imageShortSide, CGRect region) {
+        (void)action; (void)image; (void)outlines; (void)redactions; (void)texts; (void)imageShortSide; (void)region;
+    })) {
+        return SNPTestFail(errBuf, errBufSize, "could not open editor for pan-then-undo visibility test");
+    }
+
+    @try {
+        SNPMarkupController *controller = activeMarkupController;
+        SNPMarkupCanvasView *canvas = panel.contentView.subviews[1];
+        CGImageRef crop = SNPCopyDetachedRegionImage((__bridge CGImageRef)frozen, CGRectMake(40, 60, 200, 160));
+        SNPSetMarkupImage(crop);
+        CGImageRelease(crop);
+
+        void (^drag)(NSPoint, NSPoint) = ^(NSPoint s, NSPoint e) {
+            [canvas mouseDown:SNPTestRegionMouse(NSEventTypeLeftMouseDown, canvas, s)];
+            [canvas mouseDragged:SNPTestRegionMouse(NSEventTypeLeftMouseDragged, canvas, e)];
+            [canvas mouseUp:SNPTestRegionMouse(NSEventTypeLeftMouseUp, canvas, e)];
+        };
+        NSEvent *deleteKey = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0
+                                             timestamp:0 windowNumber:panel.windowNumber context:nil
+                                            characters:@"\x7f" charactersIgnoringModifiers:@"\x7f"
+                                             isARepeat:NO keyCode:kVK_Delete];
+
+        // 3A. Text: create, recolor (snapshot selects T1), pan away so T1 is invisible, then Undo.
+        [controller snpTestSetActiveTool:SNPMarkupToolText];
+        [canvas applyTextFontFamilyChoice:@""];
+        [canvas applyTextFontSizeChoice:16.0];
+        [canvas applyTextColorChoice:0x20232A];
+        [canvas beginNewTextEditingAtViewPoint:CGPointMake(30, 45)];
+        SNPMarkupTextEditorView *editor = nil;
+        for (NSView *sub in canvas.subviews) {
+            if ([sub isKindOfClass:SNPMarkupTextEditorView.class]) { editor = (SNPMarkupTextEditorView *)sub; break; }
+        }
+        editor.string = @"Hide";
+        [canvas commitActiveTextEditing];
+        [canvas applyTextColorChoice:0xEB3741]; // Snapshot has selectedTextID = T1, color = 0x20232A.
+
+        [controller snpTestSetActiveTool:SNPMarkupToolNone];
+        // Pan selection +200pt right so T1 is completely offscreen.
+        drag(NSMakePoint(100, 90), NSMakePoint(300, 90));
+        if (canvas.textAnnotationsForConfirmation.count != 0) {
+            return SNPTestFail(errBuf, errBufSize, "expected text to be completely clipped after panning");
+        }
+        [controller undoMarkupAction:nil];
+        if (canvas.hasSelectedText || [controller activeSecondaryStrip] != nil) {
+            return SNPTestFail(errBuf, errBufSize, "undo after pan selected completely invisible text or opened text strip");
+        }
+        NSBitmapImageRep *hiddenTextRep = SNPTestRenderViewToWhiteBitmap(canvas, canvas.bounds.size);
+        if (SNPTestHasNonWhitePixelOutsideRect(hiddenTextRep, CGRectZero)) {
+            return SNPTestFail(errBuf, errBufSize, "undo after pan drew floating selection chrome for hidden text");
+        }
+        [controller handleKeyEvent:deleteKey];
+        // Pan back left -200pt -> T1 must still exist with its undone color (0x20232A)!
+        drag(NSMakePoint(270, 70), NSMakePoint(70, 70));
+        SNPMarkupTextAnnotation *recoveredText = canvas.textAnnotationsForConfirmation.firstObject;
+        if (!recoveredText || recoveredText.rgb != 0x20232A) {
+            return SNPTestFail(errBuf, errBufSize, "hidden text was deleted or lost undone color after pan+undo+Delete");
+        }
+
+        // 3B. Redaction: draw, select, delete (snapshot selects R1), pan away so R1 is invisible,
+        //     switch to Redact, Undo -> R1 must NOT be selected and Delete must NOT remove it.
+        [controller snpTestSetActiveTool:SNPMarkupToolRedact];
+        canvas.redactionStyle = SNPRedactionStyleSolid;
+        drag(NSMakePoint(25, 35), NSMakePoint(55, 65));
+        drag(NSMakePoint(40, 50), NSMakePoint(40, 50)); // Select R1.
+        [canvas deleteSelectedRedaction]; // Snapshot has R1 and selectedRedactionID = R1.
+
+        [controller snpTestSetActiveTool:SNPMarkupToolNone];
+        drag(NSMakePoint(100, 90), NSMakePoint(300, 90)); // Pan +200pt right.
+        [controller snpTestSetActiveTool:SNPMarkupToolRedact];
+        [controller undoMarkupAction:nil];
+        if (canvas.hasSelectedRedaction) {
+            return SNPTestFail(errBuf, errBufSize, "undo after pan selected completely invisible redaction");
+        }
+        [controller handleKeyEvent:deleteKey];
+        // Pan back left -200pt -> R1 must still exist!
+        [controller snpTestSetActiveTool:SNPMarkupToolNone];
+        drag(NSMakePoint(270, 70), NSMakePoint(70, 70));
+        if (canvas.redactionsForConfirmation.count != 1) {
+            return SNPTestFail(errBuf, errBufSize, "hidden redaction was accidentally deleted after pan+undo+Delete");
+        }
+    } @finally {
+        SNPCancelMarkupEditor();
+        [panel close];
+    }
+
+    return 0;
+}
+
 int SNPTestTextMarkupInteractions(char *errBuf, size_t errBufSize) {
     @autoreleasepool {
         NSString *const recentKey = @"SnipTickRecentTextFontFamilies";
@@ -1960,6 +2591,8 @@ int SNPTestTextMarkupInteractions(char *errBuf, size_t errBufSize) {
             if (pathRC != 0) return pathRC;
             int reviewRC = SNPTestMarkupReviewRegressions(errBuf, errBufSize);
             if (reviewRC != 0) return reviewRC;
+            int croppedRC = SNPTestCroppedMarkupReviewFixes(errBuf, errBufSize);
+            if (croppedRC != 0) return croppedRC;
             int geoRC = SNPTestTextPresentationGeometry(errBuf, errBufSize);
             if (geoRC != 0) return geoRC;
             // 1. Key routing during CJK IME composition (inline text & font picker search).

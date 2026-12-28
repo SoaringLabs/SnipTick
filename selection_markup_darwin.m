@@ -689,6 +689,23 @@ static CGRect SNPNormalizedPointBounds(NSArray<NSValue *> *points) {
     return path;
 }
 
+static BOOL SNPRectContainsPointInclusive(CGRect rect, CGPoint point) {
+    if (CGRectIsEmpty(rect)) return NO;
+    const CGFloat eps = 1e-4;
+    return point.x >= CGRectGetMinX(rect) - eps && point.x <= CGRectGetMaxX(rect) + eps &&
+           point.y >= CGRectGetMinY(rect) - eps && point.y <= CGRectGetMaxY(rect) + eps;
+}
+
+// Keep existing offscreen overflow intact on an axis when moving, never shift an
+// orthogonal axis (delta == 0 -> 0), and allow oversized elements (> 1) to pan smoothly.
+static CGFloat SNPClampMoveDelta(CGFloat minVal, CGFloat maxVal, CGFloat delta) {
+    CGFloat toStart = -minVal;
+    CGFloat toEnd = 1.0 - maxVal;
+    CGFloat lower = MIN(0.0, MIN(toStart, toEnd));
+    CGFloat upper = MAX(0.0, MAX(toStart, toEnd));
+    return MAX(lower, MIN(upper, delta));
+}
+
 - (BOOL)hitTestPoint:(CGPoint)p inRect:(CGRect)rect dragMode:(SNPLineDrag *)mode {
     if (_points.count < 2 || CGRectIsEmpty(rect) || !SNPMarkupRectIsFinite(rect)) return NO;
     if ((_cachedPath || _cachedHitPath) && !CGRectEqualToRect(_hitCacheRect, rect)) {
@@ -709,8 +726,10 @@ static CGRect SNPNormalizedPointBounds(NSArray<NSValue *> *points) {
     if (!CGRectContainsPoint(hitBounds, p)) return NO;
 
     if (self.shape != SNPMarkupShapePen) {
-        CGFloat da = SNPPointDistance(p, SNPPathPoint(_points.firstObject, rect));
-        CGFloat db = SNPPointDistance(p, SNPPathPoint(_points.lastObject, rect));
+        CGPoint ptA = SNPPathPoint(_points.firstObject, rect);
+        CGPoint ptB = SNPPathPoint(_points.lastObject, rect);
+        CGFloat da = SNPRectContainsPointInclusive(rect, ptA) ? SNPPointDistance(p, ptA) : CGFLOAT_MAX;
+        CGFloat db = SNPRectContainsPointInclusive(rect, ptB) ? SNPPointDistance(p, ptB) : CGFLOAT_MAX;
         if (MIN(da, db) <= 9.0) {
             if (mode) *mode = da < db ? SNPLineDragStart : SNPLineDragEnd;
             return YES;
@@ -4764,7 +4783,8 @@ static NSCursor *SNPRegionDragCursor(SNPMarkupResizeEdges edges, BOOL dragging) 
 @interface SNPCanvasTextItem : NSObject <NSCopying>
 @property (nonatomic) uint64_t itemID;
 @property (nonatomic, copy) NSString *text;
-@property (nonatomic) CGPoint normalizedOrigin; // Normalized top-left [0, 1].
+@property (nonatomic) CGPoint normalizedOrigin; // May lie outside the current crop.
+@property (nonatomic) CGFloat layoutWidth;
 @property (nonatomic, copy) NSString *fontFamily;
 @property (nonatomic) CGFloat fontSize;
 @property (nonatomic) uint32_t rgb;
@@ -4777,6 +4797,7 @@ static NSCursor *SNPRegionDragCursor(SNPMarkupResizeEdges edges, BOOL dragging) 
     copy->_itemID = _itemID;
     copy->_text = [_text copy] ?: @"";
     copy->_normalizedOrigin = _normalizedOrigin;
+    copy->_layoutWidth = _layoutWidth;
     copy->_fontFamily = [_fontFamily copy] ?: @"";
     copy->_fontSize = _fontSize;
     copy->_rgb = _rgb;
@@ -4786,6 +4807,7 @@ static NSCursor *SNPRegionDragCursor(SNPMarkupResizeEdges edges, BOOL dragging) 
 @end
 
 @interface SNPMarkupUndoSnapshot : NSObject
+@property (nonatomic) CGRect imageRect;
 @property (nonatomic, copy) NSArray<SNPMarkupOutline *> *outlines;
 @property (nonatomic, copy) NSArray<SNPCanvasRedactionItem *> *redactions;
 @property (nonatomic, copy) NSArray<SNPCanvasTextItem *> *textItems;
@@ -4880,6 +4902,7 @@ static NSCursor *SNPRegionDragCursor(SNPMarkupResizeEdges edges, BOOL dragging) 
 - (void)syncRegionHandles;
 - (void)syncSizeBadgeVisibility;
 - (void)confirm;
+- (void)cancelOnRightClickIfEmpty;
 - (void)cancel;
 - (void)focusPrimaryPanel;
 - (void)setActiveTool:(SNPMarkupTool)tool;
@@ -4895,6 +4918,7 @@ static NSCursor *SNPRegionDragCursor(SNPMarkupResizeEdges edges, BOOL dragging) 
 @end
 
 @implementation SNPMarkupCanvasView {
+    CGRect _regionPreview;
     BOOL _regionDragArmed;
     CGPoint _regionDragAnchor;
     SNPMarkupResizeEdges _regionResizeEdges;
@@ -4945,6 +4969,7 @@ static NSCursor *SNPRegionDragCursor(SNPMarkupResizeEdges edges, BOOL dragging) 
     BOOL _textDragMoved;
     CGPoint _textDragStartPoint;
     CGPoint _textDragOriginalOrigin;
+    CGFloat _textDragOriginalLayoutWidth;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -5043,20 +5068,92 @@ static NSCursor *SNPRegionDragCursor(SNPMarkupResizeEdges edges, BOOL dragging) 
 - (BOOL)hasCommittedMarkup { return _undoStack.count > 0 || self.hasVisibleMarkup; }
 - (BOOL)hasVisibleMarkup { return _outlines.count > 0 || _redactions.count > 0 || _textItems.count > 0; }
 
-- (void)resetHistoryForChangedRegion {
-    // Undo entries and rejected redaction regions all refer to the previous crop.
-    [_undoStack removeAllObjects];
-    [_suppressedZones removeAllObjects];
-    [_undoneAutoZones removeAllObjects];
+// A drag only changes the clip. Keep the source image and all annotation geometry
+// in their committed coordinate space until mouse-up (or keyboard confirmation).
+- (void)previewRegion:(CGRect)rect {
+    _regionPreview = rect;
+    self.needsDisplay = YES;
+}
+
+static void SNPTransformZones(NSMutableArray<NSValue *> *zones, CGAffineTransform transform) {
+    for (NSUInteger i = 0; i < zones.count; i++) {
+        zones[i] = [NSValue valueWithRect:CGRectApplyAffineTransform(zones[i].rectValue, transform)];
+    }
+}
+
+// Undo edits, not crops. Each snapshot remembers its own frame and is converted
+// only when restored. Never clamp stored geometry: expanding must recover it.
+- (void)rebaseMarkupFrom:(CGRect)from to:(CGRect)to rejectedZones:(NSMutableArray<NSValue *> *)zones {
+    if (CGRectEqualToRect(from, to) || CGRectIsEmpty(from) || CGRectIsEmpty(to)) return;
+    CGAffineTransform t = CGAffineTransformMake(from.size.width / to.size.width, 0, 0,
+        from.size.height / to.size.height, (from.origin.x - to.origin.x) / to.size.width,
+        (from.origin.y - to.origin.y) / to.size.height);
+    for (NSUInteger i = 0; i < _outlines.count; i++) {
+        SNPMarkupOutline *mark = _outlines[i];
+        if ([mark isKindOfClass:SNPMarkupPath.class]) {
+            NSMutableArray *points = [NSMutableArray array];
+            for (NSValue *v in ((SNPMarkupPath *)mark).points) {
+                [points addObject:[NSValue valueWithPoint:CGPointApplyAffineTransform(v.pointValue, t)]];
+            }
+            _outlines[i] = [[SNPMarkupPath alloc] initWithPoints:points width:mark.strokeWidth
+                                                            rgb:mark.rgb shape:mark.shape];
+        } else {
+            _outlines[i] = [[SNPMarkupOutline alloc] initWithBounds:CGRectApplyAffineTransform(mark.bounds, t)
+                                                       strokeWidth:mark.strokeWidth rgb:mark.rgb shape:mark.shape];
+        }
+    }
+    _selectedOutline = nil;
+    for (SNPCanvasTextItem *item in _textItems) {
+        if (!item.layoutWidth) item.layoutWidth = MAX(1, (1 - item.normalizedOrigin.x) * from.size.width);
+        item.normalizedOrigin = CGPointApplyAffineTransform(item.normalizedOrigin, t);
+    }
+    // Cleared masks may be shared with older undo snapshots.
+    if (_clearedAutoRedactions.count)
+        _clearedAutoRedactions = [[NSArray alloc] initWithArray:_clearedAutoRedactions copyItems:YES];
+    for (SNPCanvasRedactionItem *item in _redactions)
+        item.bounds = CGRectApplyAffineTransform(item.bounds, t);
+    for (SNPCanvasRedactionItem *item in _clearedAutoRedactions)
+        item.bounds = CGRectApplyAffineTransform(item.bounds, t);
+    SNPTransformZones(_suppressedZones, t);
+    SNPTransformZones(zones, t);
+}
+
+- (void)commitRegion:(CGRect)rect {
+    _regionPreview = CGRectZero;
     [_deferredAutoBatches removeAllObjects];
-    _clearedAutoRedactions = nil;
-    [self stopWipeAnimation];
+    [self rebaseMarkupFrom:_imageRect to:rect rejectedZones:_undoneAutoZones];
+    self.imageRect = rect;
+    [self clearInvisibleSelections];
+    self.needsDisplay = YES;
+}
+
+- (BOOL)isRedactionVisible:(SNPCanvasRedactionItem *)item {
+    if (!item || CGRectIsEmpty(_imageRect)) return NO;
+    return !CGRectIsEmpty(CGRectIntersection(item.bounds, CGRectMake(0, 0, 1, 1)));
+}
+
+- (BOOL)isTextItemVisible:(SNPCanvasTextItem *)item {
+    if (!item || CGRectIsEmpty(_imageRect)) return NO;
+    return !CGRectIsEmpty(CGRectIntersection([self viewRectForTextItem:item], _imageRect));
+}
+
+- (void)clearInvisibleSelections {
+    if (_selectedRedactionID != 0 && ![self isRedactionVisible:[self selectedRedactionItem]]) {
+        _selectedRedactionID = 0;
+    }
+    if (_selectedTextID != 0 && _editingTextID != _selectedTextID &&
+        ![self isTextItemVisible:[self selectedTextItem]]) {
+        _selectedTextID = 0;
+    }
 }
 
 - (BOOL)hasSelectedRedaction { return [self selectedRedactionItem] != nil; }
 - (BOOL)isEditingText { return _editingTextID != 0; }
+- (BOOL)hasMarkupDrag {
+    return _dragging || _redactionDragMode != SNPRedactionDragNone || _textDragging;
+}
 - (BOOL)isInteractingWithMarkup {
-    return _dragging || _redactionDragMode != SNPRedactionDragNone || _textDragging || _editingTextID != 0;
+    return self.hasMarkupDrag || _editingTextID != 0;
 }
 - (BOOL)hasSelectedText { return [self selectedTextItem] != nil; }
 - (BOOL)activeTextHasMarkedText { return _editingTextID != 0 && _textEditor != nil && _textEditor.hasMarkedText; }
@@ -5121,6 +5218,7 @@ static NSCursor *SNPRegionDragCursor(SNPMarkupResizeEdges edges, BOOL dragging) 
 
 - (void)pushUndoSnapshotWithIsAutoBatch:(BOOL)isAutoBatch autoBatchRects:(NSArray<NSValue *> *)batchRects {
     SNPMarkupUndoSnapshot *snap = [[SNPMarkupUndoSnapshot alloc] init];
+    snap.imageRect = _imageRect;
     snap.outlines = [_outlines copy];
     snap.redactions = [self copyRedactionsArray];
     snap.textItems = [self copyTextItemsArray];
@@ -5174,6 +5272,12 @@ static NSCursor *SNPRegionDragCursor(SNPMarkupResizeEdges edges, BOOL dragging) 
                                                                rgb:_strokeColorRGB shape:mark.shape];
     }
     if (_selectedOutline) _selectedOutline = _outlines[index];
+}
+
+@synthesize imageRect = _imageRect;
+
+- (CGRect)imageRect {
+    return CGRectIsEmpty(_regionPreview) ? _imageRect : _regionPreview;
 }
 
 - (void)setImageRect:(CGRect)imageRect {
@@ -5237,6 +5341,7 @@ static NSCursor *SNPRegionDragCursor(SNPMarkupResizeEdges edges, BOOL dragging) 
         SNPCanvasTextItem *item = [self selectedTextItem];
         if (item) {
             item.normalizedOrigin = _textDragOriginalOrigin;
+            item.layoutWidth = _textDragOriginalLayoutWidth;
         }
     }
     _dragging = NO;
@@ -5271,16 +5376,18 @@ static NSCursor *SNPRegionDragCursor(SNPMarkupResizeEdges edges, BOOL dragging) 
         [_textItems setArray:snap.textItems ?: @[]];
         [_suppressedZones setArray:snap.suppressedZones ?: @[]];
         // Keep rejected scan batches for the whole capture, even after older edits are undone.
-        if (snap.isAutoBatch && snap.autoBatchRects.count > 0) {
-            [_undoneAutoZones addObjectsFromArray:snap.autoBatchRects];
-        }
+        NSMutableArray *rejected = snap.isAutoBatch ? [snap.autoBatchRects mutableCopy] : nil;
         _clearedAutoRedactions = snap.clearedAutoRedactions;
+        [self rebaseMarkupFrom:snap.imageRect to:_imageRect rejectedZones:rejected];
+        if (rejected.count) [_undoneAutoZones addObjectsFromArray:rejected];
         _selectedRedactionID = _activeTool == SNPMarkupToolRedact ? snap.selectedRedactionID : 0;
-        if (![self selectedRedactionItem]) {
+        SNPCanvasRedactionItem *selectedRedaction = [self selectedRedactionItem];
+        if (!selectedRedaction || ![self isRedactionVisible:selectedRedaction]) {
             _selectedRedactionID = 0;
         }
         _selectedTextID = (_activeTool == SNPMarkupToolText || _activeTool == SNPMarkupToolNone) ? snap.selectedTextID : 0;
-        if (![self selectedTextItem]) {
+        SNPCanvasTextItem *selectedText = [self selectedTextItem];
+        if (!selectedText || ![self isTextItemVisible:selectedText]) {
             _selectedTextID = 0;
         }
         _stylesLastMarkup = NO;
@@ -5345,16 +5452,17 @@ static NSCursor *SNPRegionDragCursor(SNPMarkupResizeEdges edges, BOOL dragging) 
 - (CGRect)viewRectForTextItem:(SNPCanvasTextItem *)item {
     if (!item || CGRectIsEmpty(_imageRect)) return CGRectZero;
     CGPoint origin = [self viewPointFromNormalizedPoint:item.normalizedOrigin];
-    CGFloat availW = MAX(1.0, CGRectGetMaxX(_imageRect) - origin.x);
+    CGFloat availW = item.layoutWidth ?: MAX(1.0, CGRectGetMaxX(_imageRect) - origin.x);
     CGSize sz = SNPMarkupMeasureTextSize(item.text, item.fontFamily, item.fontSize, availW);
     return CGRectMake(origin.x, origin.y, sz.width, sz.height);
 }
 
 - (SNPCanvasTextItem *)hitTestTextItemAtPoint:(CGPoint)point {
+    if (!SNPRectContainsPointInclusive(_imageRect, point)) return nil;
     for (NSInteger i = (NSInteger)_textItems.count - 1; i >= 0; i--) {
         SNPCanvasTextItem *item = _textItems[(NSUInteger)i];
         if (item.itemID == _editingTextID) continue;
-        CGRect vr = [self viewRectForTextItem:item];
+        CGRect vr = CGRectIntersection([self viewRectForTextItem:item], _imageRect);
         if (CGRectIsEmpty(vr)) continue;
         CGRect hitRect = CGRectInset(vr, -5.0, -3.0);
         if (CGRectContainsPoint(hitRect, point)) {
@@ -5389,17 +5497,26 @@ static NSCursor *SNPRegionDragCursor(SNPMarkupResizeEdges edges, BOOL dragging) 
 - (void)layoutActiveTextEditor {
     if (_editingTextID == 0 || !_textEditor || CGRectIsEmpty(_imageRect)) return;
     CGPoint origin = [self viewPointFromNormalizedPoint:_editingOrigin];
-    CGFloat availW = MAX(1.0, CGRectGetMaxX(_imageRect) - origin.x);
-    CGFloat availH = MAX(1.0, CGRectGetMaxY(_imageRect) - origin.y);
+    CGFloat preservedWidth = _editingIsNewText ? 0 : [self textItemWithID:_editingTextID].layoutWidth;
+    CGFloat availW = preservedWidth ?: MAX(1.0, CGRectGetMaxX(_imageRect) - origin.x);
     NSTextContainer *container = _textEditor.textContainer;
     NSLayoutManager *layout = _textEditor.layoutManager;
 
     // Size the active editor from the shared TextKit layout used for glyphs, caret, selection,
-    // committed canvas drawing, and flattened export.
+    // committed canvas drawing, and flattened export, then clip its view frame to _imageRect
+    // while shifting textContainerOrigin so partially cropped text stays aligned without overflow.
     container.containerSize = NSMakeSize(availW, CGFLOAT_MAX);
     CGSize used = SNPMarkupLayoutUsedSize(layout, container, _textEditor.font, [self currentDisplayTextFontSize]);
-    _textEditor.frame = NSMakeRect(origin.x, origin.y,
-                                   MIN(availW, used.width), MIN(availH, MAX(1.0, used.height)));
+    CGRect fullRect = CGRectMake(origin.x, origin.y, MIN(availW, used.width), MAX(1.0, used.height));
+    CGRect visibleRect = CGRectIntersection(fullRect, _imageRect);
+    if (CGRectIsEmpty(visibleRect)) {
+        _textEditor.contentOriginOffset = NSZeroPoint;
+        _textEditor.frame = NSZeroRect;
+        return;
+    }
+    _textEditor.contentOriginOffset = NSMakePoint(origin.x - CGRectGetMinX(visibleRect),
+                                                  origin.y - CGRectGetMinY(visibleRect));
+    _textEditor.frame = visibleRect;
 }
 
 - (void)beginNewTextEditingAtViewPoint:(CGPoint)point {
@@ -5436,7 +5553,7 @@ static NSCursor *SNPRegionDragCursor(SNPMarkupResizeEdges edges, BOOL dragging) 
 }
 
 - (void)beginEditingExistingTextItem:(SNPCanvasTextItem *)item {
-    if (!item || CGRectIsEmpty(_imageRect)) return;
+    if (!item || CGRectIsEmpty(_imageRect) || ![self isTextItemVisible:item]) return;
     [self ensureTextEditor];
 
     _editingTextID = item.itemID;
@@ -5487,6 +5604,7 @@ static NSCursor *SNPRegionDragCursor(SNPMarkupResizeEdges edges, BOOL dragging) 
     _editingTextID = 0;
     _editingIsNewText = NO;
     _editingOriginalText = nil;
+    _textEditor.contentOriginOffset = NSZeroPoint;
     _textEditor.hidden = YES;
 
     if (isNew) {
@@ -5545,12 +5663,14 @@ static NSCursor *SNPRegionDragCursor(SNPMarkupResizeEdges edges, BOOL dragging) 
     _editingTextID = 0;
     _editingIsNewText = NO;
     _editingOriginalText = nil;
+    _textEditor.contentOriginOffset = NSZeroPoint;
     _textEditor.hidden = YES;
 
     if (isNew) {
         _selectedTextID = 0;
     } else {
-        _selectedTextID = [self textItemWithID:editID] ? editID : 0;
+        SNPCanvasTextItem *existing = [self textItemWithID:editID];
+        _selectedTextID = (existing && [self isTextItemVisible:existing]) ? editID : 0;
     }
 
     if (editorWasFocused) {
@@ -5576,7 +5696,7 @@ static NSCursor *SNPRegionDragCursor(SNPMarkupResizeEdges edges, BOOL dragging) 
 - (void)deleteSelectedText {
     if (_editingTextID != 0) return;
     SNPCanvasTextItem *selected = [self selectedTextItem];
-    if (!selected) return;
+    if (!selected || ![self isTextItemVisible:selected]) return;
 
     [self pushUndoSnapshotWithIsAutoBatch:NO autoBatchRects:nil];
     [_textItems removeObjectIdenticalTo:selected];
@@ -5696,11 +5816,12 @@ static NSCursor *SNPRegionDragCursor(SNPMarkupResizeEdges edges, BOOL dragging) 
         if ([text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length == 0) {
             continue;
         }
-        [result addObject:[[SNPMarkupTextAnnotation alloc] initWithText:text
-                                                                 origin:item.normalizedOrigin
-                                                             fontFamily:item.fontFamily
-                                                               fontSize:item.fontSize
-                                                                    rgb:item.rgb]];
+        if (item.layoutWidth && !CGRectIntersectsRect([self viewRectForTextItem:item], _imageRect)) continue;
+        SNPMarkupTextAnnotation *annotation = [[SNPMarkupTextAnnotation alloc]
+            initWithText:text origin:item.normalizedOrigin fontFamily:item.fontFamily
+            fontSize:item.fontSize rgb:item.rgb];
+        annotation.layoutWidth = item.layoutWidth;
+        [result addObject:annotation];
     }
     if (_editingTextID != 0 && _editingIsNewText && _textEditor) {
         NSString *live = _textEditor.string ?: @"";
@@ -5804,7 +5925,7 @@ static NSCursor *SNPRegionDragCursor(SNPMarkupResizeEdges edges, BOOL dragging) 
 
 - (void)deleteSelectedRedaction {
     SNPCanvasRedactionItem *selected = [self selectedRedactionItem];
-    if (!selected) return;
+    if (!selected || ![self isRedactionVisible:selected]) return;
 
     [self pushUndoSnapshotWithIsAutoBatch:NO autoBatchRects:nil];
     [_suppressedZones addObject:[NSValue valueWithRect:selected.bounds]];
@@ -6048,23 +6169,20 @@ static NSCursor *SNPRegionDragCursor(SNPMarkupResizeEdges edges, BOOL dragging) 
     if (_textDragging || _redactionDragMode == SNPRedactionDragMove || (_dragging && _selectedOutline))
         return NSCursor.closedHandCursor;
 
+    SNPMarkupResizeEdges edges = SNPMarkupResizeNone;
+    BOOL region = [self.controller canAdjustRegion] && SNPRegionDragAtPoint(_imageRect, point, &edges);
+    if (region && edges) return SNPRegionDragCursor(edges, NO);
     BOOL inside = CGRectContainsPoint(_imageRect, point);
     if (!_dragging && _redactionDragMode == SNPRedactionDragNone) {
         SNPMarkupResizeEdges grip = [self outlineHandleAtPoint:point];
         if (grip) return SNPRegionDragCursor(grip, NO);
         if ([self selectedEndpointAtPoint:point] != SNPLineDragNew) return NSCursor.openHandCursor;
-        SNPCanvasRedactionItem *selected = [self selectedRedactionItem];
-        if (selected) {
-            SNPMarkupResizeEdges edges = [self hitTestResizeHandleForRect:[self viewRectFromNormalized:selected.bounds]
-                                                                  atPoint:point];
-            if (edges != SNPMarkupResizeNone) return SNPRegionDragCursor(edges, NO);
-        }
-        if ((inside && [self hitTestRedactionAtPoint:point]) || [self hitTestTextItemAtPoint:point] ||
+        SNPMarkupResizeEdges redactEdges = [self redactionHandleAtPoint:point];
+        if (redactEdges != SNPMarkupResizeNone) return SNPRegionDragCursor(redactEdges, NO);
+        if ((inside && [self hitTestRedactionAtPoint:point]) || (inside && [self hitTestTextItemAtPoint:point]) ||
             (inside && [self outlineAtPoint:point dragMode:NULL])) return NSCursor.openHandCursor;
     }
-    SNPMarkupResizeEdges edges;
-    if ([self.controller canAdjustRegion] && SNPRegionDragAtPoint(_imageRect, point, &edges))
-        return SNPRegionDragCursor(edges, NO);
+    if (region && _activeTool == SNPMarkupToolNone) return SNPRegionDragCursor(edges, NO);
     if (!inside || _activeTool == SNPMarkupToolNone) return NSCursor.arrowCursor;
     return _activeTool == SNPMarkupToolText ? NSCursor.IBeamCursor : NSCursor.crosshairCursor;
 }
@@ -6131,20 +6249,59 @@ static NSCursor *SNPRegionDragCursor(SNPMarkupResizeEdges edges, BOOL dragging) 
                                               (p.y-_imageRect.origin.y)/_imageRect.size.height)];
 }
 
+- (CGRect)inkBoundsForOutline:(SNPMarkupOutline *)mark {
+    if (!mark || CGRectIsEmpty(_imageRect)) return CGRectZero;
+    CGRect ink = [self viewRectFromNormalized:mark.bounds];
+    if ([mark isKindOfClass:SNPMarkupPath.class]) {
+        CGPathRef path = [(SNPMarkupPath *)mark newPathInRect:_imageRect scale:1];
+        if (!path) return CGRectZero;
+        ink = CGPathGetPathBoundingBox(path);
+        CGPathRelease(path);
+        // Arrowheads are filled paths. Lines and freehand strokes have round caps.
+        if (mark.shape == SNPMarkupShapeLine || mark.shape == SNPMarkupShapePen) {
+            CGFloat radius = mark.strokeWidth / 2;
+            ink = CGRectInset(ink, -radius, -radius);
+        }
+    }
+    return ink;
+}
+
+// Include the rendered ink, not the larger hit targets or selection handles.
+// Clip each mark before taking the union so offscreen items cannot pin an edge.
+- (CGRect)visibleMarkupBounds {
+    CGRect bounds = CGRectNull;
+    for (SNPMarkupOutline *mark in _outlines) {
+        CGRect visible = CGRectIntersection([self inkBoundsForOutline:mark], _imageRect);
+        if (!CGRectIsEmpty(visible)) bounds = CGRectUnion(bounds, visible);
+    }
+    for (SNPCanvasTextItem *item in _textItems) {
+        CGRect visible = CGRectIntersection([self viewRectForTextItem:item], _imageRect);
+        if (!CGRectIsEmpty(visible)) bounds = CGRectUnion(bounds, visible);
+    }
+    for (SNPCanvasRedactionItem *item in _redactions) {
+        CGRect visible = CGRectIntersection([self viewRectFromNormalized:item.bounds], _imageRect);
+        if (!CGRectIsEmpty(visible)) bounds = CGRectUnion(bounds, visible);
+    }
+    return bounds;
+}
+
 - (CGRect)extentOfOutline:(SNPMarkupOutline *)mark {
     return mark ? mark.bounds : CGRectZero;
 }
 
 - (SNPLineDrag)selectedEndpointAtPoint:(CGPoint)p {
     SNPMarkupPath *line = self.selectedLine;
-    if (!line) return SNPLineDragNew;
-    CGFloat a = SNPPointDistance(p, SNPPathPoint(line.points.firstObject, _imageRect));
-    CGFloat b = SNPPointDistance(p, SNPPathPoint(line.points.lastObject, _imageRect));
+    if (!line || !SNPRectContainsPointInclusive(_imageRect, p)) return SNPLineDragNew;
+    CGPoint ptA = SNPPathPoint(line.points.firstObject, _imageRect);
+    CGPoint ptB = SNPPathPoint(line.points.lastObject, _imageRect);
+    CGFloat a = SNPRectContainsPointInclusive(_imageRect, ptA) ? SNPPointDistance(p, ptA) : CGFLOAT_MAX;
+    CGFloat b = SNPRectContainsPointInclusive(_imageRect, ptB) ? SNPPointDistance(p, ptB) : CGFLOAT_MAX;
     if (MIN(a,b) > 9) return SNPLineDragNew;
     return a < b ? SNPLineDragStart : SNPLineDragEnd;
 }
 
 - (SNPMarkupOutline *)outlineAtPoint:(CGPoint)p dragMode:(SNPLineDrag *)mode {
+    if (!SNPRectContainsPointInclusive(_imageRect, p)) return nil;
     for (SNPMarkupOutline *mark in _outlines.reverseObjectEnumerator) {
         SNPLineDrag drag = SNPLineDragBody;
         if ([mark isKindOfClass:SNPMarkupPath.class]) {
@@ -6157,6 +6314,10 @@ static NSCursor *SNPRegionDragCursor(SNPMarkupResizeEdges edges, BOOL dragging) 
             if (!(oval ? [[NSBezierPath bezierPathWithOvalInRect:outer] containsPoint:p] : CGRectContainsPoint(outer, p))) continue;
             if (!CGRectIsEmpty(inner) && (oval ? [[NSBezierPath bezierPathWithOvalInRect:inner] containsPoint:p] : CGRectContainsPoint(inner, p))) continue;
         }
+        // Run the cached hit test first. Only clipped candidates need an ink
+        // bounds check to reject hits on the invisible part of a stroke.
+        if (!CGRectContainsRect(CGRectMake(0, 0, 1, 1), mark.bounds) &&
+            CGRectIsEmpty(CGRectIntersection([self inkBoundsForOutline:mark], _imageRect))) continue;
         if (mode) *mode = drag;
         return mark;
     }
@@ -6188,15 +6349,23 @@ static NSCursor *SNPRegionDragCursor(SNPMarkupResizeEdges edges, BOOL dragging) 
 static BOOL SNPResizeShapeAxis(CGFloat *origin, CGFloat *size, BOOL fromMin, CGFloat delta, CGFloat length) {
     // A perfectly horizontal or vertical stroke has no samples to scale on its flat axis.
     if (*size == 0 || delta == 0 || length <= 0) return fromMin;
-    CGFloat anchor = fromMin ? *origin + *size : *origin;
+    CGFloat origMin = *origin;
+    CGFloat origMax = *origin + *size;
+    CGFloat anchor = fromMin ? origMax : origMin;
     CGFloat padding = SNPOutlineGripOffset / length;
-    CGFloat grip = (fromMin ? *origin - padding : *origin + *size + padding) + delta;
+    CGFloat grip = (fromMin ? origMin - padding : origMax + padding) + delta;
     CGFloat minimum = MIN(*size, SNPMarkupMinDragPoints / length);
     BOOL negative = grip < anchor || (grip == anchor && fromMin);
     if (anchor < minimum) negative = NO;
     else if (1 - anchor < minimum) negative = YES;
     CGFloat distance = negative ? anchor - grip : grip - anchor;
-    CGFloat span = MAX(minimum, distance - padding);
+    CGFloat minSpan = minimum;
+    if (!negative && anchor < 0) {
+        minSpan = MAX(minimum, MIN(origMax, minimum) - anchor);
+    } else if (negative && anchor > 1) {
+        minSpan = MAX(minimum, anchor - MAX(origMin, 1 - minimum));
+    }
+    CGFloat span = MAX(minSpan, distance - padding);
     *size = MIN(span, negative ? anchor : 1 - anchor);
     *origin = negative ? anchor - *size : anchor;
     return negative;
@@ -6238,8 +6407,8 @@ static BOOL SNPResizeShapeAxis(CGFloat *origin, CGFloat *size, BOOL fromMin, CGF
     if (_outlineEdges) {
         dst = [self resizeOutlineBounds:src resolvedEdges:&resolved];
     } else {
-        dx = MAX(-CGRectGetMinX(src), MIN(dx, 1 - CGRectGetMaxX(src)));
-        dy = MAX(-CGRectGetMinY(src), MIN(dy, 1 - CGRectGetMaxY(src)));
+        dx = SNPClampMoveDelta(CGRectGetMinX(src), CGRectGetMaxX(src), dx);
+        dy = SNPClampMoveDelta(CGRectGetMinY(src), CGRectGetMaxY(src), dy);
         dst = CGRectOffset(src, dx, dy);
     }
     if (CGRectEqualToRect(src, dst)) return nil;
@@ -6370,13 +6539,26 @@ static BOOL SNPResizeShapeAxis(CGFloat *origin, CGFloat *size, BOOL fromMin, CGF
     return draft ? [_outlines arrayByAddingObject:draft] : [_outlines copy];
 }
 
+// A narrow remnant may be too small to downsample safely. Keep the original
+// style on the item so expanding the selection restores its mosaic.
+static SNPRedactionStyle SNPVisibleMaskStyle(SNPCanvasRedactionItem *item, CGRect visible, CGImageRef image) {
+    if (item.style == SNPRedactionStyleMosaic && image &&
+        !CGRectContainsRect(CGRectMake(0, 0, 1, 1), item.bounds) &&
+        MIN(visible.size.width * CGImageGetWidth(image), visible.size.height * CGImageGetHeight(image)) < 8) {
+        return SNPRedactionStyleSolid;
+    }
+    return item.style;
+}
+
 // Always returns the full effective redaction bounds (ignoring wipe animation progress)
 // so confirming mid-wipe includes the complete mask.
 - (NSArray<SNPRedactionMark *> *)redactionsForConfirmation {
     NSMutableArray<SNPRedactionMark *> *marks = [NSMutableArray arrayWithCapacity:_redactions.count + 1];
     for (SNPCanvasRedactionItem *item in _redactions) {
-        [marks addObject:[[SNPRedactionMark alloc] initWithBounds:item.bounds
-                                                            style:item.style
+        CGRect visible = CGRectIntersection(item.bounds, CGRectMake(0, 0, 1, 1));
+        if (CGRectIsEmpty(visible)) continue;
+        [marks addObject:[[SNPRedactionMark alloc] initWithBounds:visible
+                                                            style:SNPVisibleMaskStyle(item, visible, _sourceImage)
                                                            origin:item.origin]];
     }
     if (_redactionDragMode == SNPRedactionDragDraw && _hasDraft) {
@@ -6410,17 +6592,38 @@ static void SNPBoxGrips(CGRect rect, SNPBoxGrip grips[8]) {
     return CGRectInset(rect, -SNPOutlineGripOffset, -SNPOutlineGripOffset);
 }
 
-- (SNPMarkupResizeEdges)outlineHandleAtPoint:(CGPoint)point {
-    if (!_selectedOutline || self.selectedLine) return SNPMarkupResizeNone;
-    return [self hitTestResizeHandleForRect:[self outlineBox:_selectedOutline] atPoint:point];
+- (NSUInteger)visibleGripsForOutline:(SNPMarkupOutline *)mark
+                            clipRect:(CGRect)clipRect
+                            outGrips:(SNPBoxGrip[8])outGrips {
+    if (!mark || CGRectIsEmpty(_imageRect) || CGRectIsEmpty(clipRect)) return 0;
+    CGRect box = [self outlineBox:mark];
+    CGRect visibleBox = CGRectIntersection(box, clipRect);
+    if (CGRectIsEmpty(visibleBox)) return 0;
+
+    SNPBoxGrip all[8];
+    SNPBoxGrips(box, all);
+    CGFloat visMidX = CGRectGetMidX(visibleBox);
+    CGFloat visMidY = CGRectGetMidY(visibleBox);
+    all[4].center.x = visMidX;
+    all[5].center.x = visMidX;
+    all[6].center.y = visMidY;
+    all[7].center.y = visMidY;
+
+    NSUInteger count = 0;
+    for (int i = 0; i < 8; i++) {
+        if (SNPRectContainsPointInclusive(clipRect, all[i].center)) {
+            outGrips[count++] = all[i];
+        }
+    }
+    return count;
 }
 
-- (SNPMarkupResizeEdges)hitTestResizeHandleForRect:(CGRect)vr atPoint:(CGPoint)point {
-    SNPBoxGrip handles[8];
-    SNPBoxGrips(vr, handles);
+- (SNPMarkupResizeEdges)hitTestGrips:(const SNPBoxGrip *)handles
+                               count:(NSUInteger)count
+                             atPoint:(CGPoint)point {
     CGFloat bestDist = SNPMarkupHandleHitRadius;
     SNPMarkupResizeEdges best = SNPMarkupResizeNone;
-    for (int i = 0; i < 8; i++) {
+    for (NSUInteger i = 0; i < count; i++) {
         CGFloat d = hypot(point.x - handles[i].center.x, point.y - handles[i].center.y);
         if (d <= bestDist) {
             bestDist = d;
@@ -6430,11 +6633,64 @@ static void SNPBoxGrips(CGRect rect, SNPBoxGrip grips[8]) {
     return best;
 }
 
+- (SNPMarkupResizeEdges)outlineHandleAtPoint:(CGPoint)point {
+    if (!_selectedOutline || self.selectedLine || !SNPRectContainsPointInclusive(_imageRect, point)) {
+        return SNPMarkupResizeNone;
+    }
+    SNPBoxGrip grips[8];
+    NSUInteger count = [self visibleGripsForOutline:_selectedOutline clipRect:_imageRect outGrips:grips];
+    return [self hitTestGrips:grips count:count atPoint:point];
+}
+
+- (CGRect)visibleViewRectForRedaction:(SNPCanvasRedactionItem *)item {
+    if (!item || CGRectIsEmpty(_imageRect)) return CGRectZero;
+    CGRect visible = CGRectIntersection(item.bounds, CGRectMake(0, 0, 1, 1));
+    if (CGRectIsEmpty(visible)) return CGRectZero;
+    return [self viewRectFromNormalized:SNPRedactionPixelAlignedBounds(_sourceImage, visible)];
+}
+
+- (SNPMarkupResizeEdges)clippedEdgesForNormalizedRect:(CGRect)bounds {
+    const CGFloat eps = 1e-6;
+    SNPMarkupResizeEdges clipped = SNPMarkupResizeNone;
+    if (CGRectGetMinX(bounds) < -eps) clipped |= SNPMarkupResizeLeft;
+    if (CGRectGetMaxX(bounds) > 1.0 + eps) clipped |= SNPMarkupResizeRight;
+    if (CGRectGetMinY(bounds) < -eps) clipped |= SNPMarkupResizeTop;
+    if (CGRectGetMaxY(bounds) > 1.0 + eps) clipped |= SNPMarkupResizeBottom;
+    return clipped;
+}
+
+- (NSUInteger)visibleGripsForRedaction:(SNPCanvasRedactionItem *)item
+                              viewRect:(CGRect)rect
+                              outGrips:(SNPBoxGrip[8])outGrips {
+    if (!item || CGRectIsEmpty(rect)) return 0;
+    SNPMarkupResizeEdges clipped = [self clippedEdgesForNormalizedRect:item.bounds];
+    SNPBoxGrip all[8];
+    SNPBoxGrips(rect, all);
+    NSUInteger count = 0;
+    for (int i = 0; i < 8; i++) {
+        if ((all[i].edges & clipped) == 0) {
+            outGrips[count++] = all[i];
+        }
+    }
+    return count;
+}
+
+- (SNPMarkupResizeEdges)redactionHandleAtPoint:(CGPoint)point {
+    SNPCanvasRedactionItem *selected = [self selectedRedactionItem];
+    if (!selected || !SNPRectContainsPointInclusive(_imageRect, point)) return SNPMarkupResizeNone;
+    CGRect vr = [self visibleViewRectForRedaction:selected];
+    if (CGRectIsEmpty(vr)) return SNPMarkupResizeNone;
+    SNPBoxGrip grips[8];
+    NSUInteger count = [self visibleGripsForRedaction:selected viewRect:vr outGrips:grips];
+    return [self hitTestGrips:grips count:count atPoint:point];
+}
+
 - (SNPCanvasRedactionItem *)hitTestRedactionAtPoint:(CGPoint)point {
+    if (!SNPRectContainsPointInclusive(_imageRect, point)) return nil;
     for (NSInteger i = (NSInteger)_redactions.count - 1; i >= 0; i--) {
         SNPCanvasRedactionItem *item = _redactions[(NSUInteger)i];
-        CGRect vr = [self viewRectFromNormalized:item.bounds];
-        if (CGRectContainsPoint(vr, point)) {
+        CGRect vr = [self visibleViewRectForRedaction:item];
+        if (!CGRectIsEmpty(vr) && CGRectContainsPoint(vr, point)) {
             return item;
         }
     }
@@ -6477,8 +6733,9 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
     BOOL dark = SNPMarkupIsDarkAppearance(self.effectiveAppearance);
     CFTimeInterval now = CACurrentMediaTime();
 
+    CGRect clipRect = CGRectIsEmpty(_regionPreview) ? _imageRect : _regionPreview;
     CGContextSaveGState(context);
-    CGContextClipToRect(context, _imageRect);
+    CGContextClipToRect(context, clipRect);
 
     // 1. Regular outlines first.
     SNPMarkupOutline *path = [self outlineEditOrPathDraft];
@@ -6502,12 +6759,14 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
         if (item.itemID == _editingTextID) continue;
         CGRect vr = [self viewRectForTextItem:item];
         if (CGRectIsEmpty(vr)) continue;
-        CGFloat availW = MAX(1.0, CGRectGetMaxX(_imageRect) - CGRectGetMinX(vr));
+        CGFloat availW = item.layoutWidth ?: MAX(1.0, CGRectGetMaxX(_imageRect) - CGRectGetMinX(vr));
         CGRect drawRect = CGRectMake(CGRectGetMinX(vr), CGRectGetMinY(vr), availW, CGRectGetHeight(vr));
         SNPMarkupDrawTextInFlippedContext(context, item.text, item.fontFamily, item.fontSize, item.rgb, drawRect);
         if (item.itemID == _selectedTextID && _editingTextID == 0) {
-            CGRect clipped = CGRectIntersection(vr, _imageRect);
-            selectedTextOutlineRect = CGRectIsEmpty(clipped) ? vr : clipped;
+            CGRect clipped = CGRectIntersection(vr, clipRect);
+            if (!CGRectIsEmpty(clipped)) {
+                selectedTextOutlineRect = clipped;
+            }
         }
     }
 
@@ -6542,21 +6801,26 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
         }
     }
 
-    CGContextRestoreGState(context);
-
-    // Selection chrome is drawn only in the editor, outside the image clip.
+    // Selection chrome is drawn only in the editor, clipped to the active capture region.
     if (_selectedOutline) {
         SNPMarkupOutline *mark = path ?: _selectedOutline;
-        SNPBoxGrip grips[8] = {0};
         NSColor *accent = SNPMarkupAccentColor(self.effectiveAppearance, 1);
         BOOL line = self.selectedLine != nil;
+        CGPoint gripCenters[8];
+        NSUInteger gripCount = 0;
         if (line) {
             NSArray<NSValue *> *points = ((SNPMarkupPath *)mark).points;
-            grips[0].center = SNPPathPoint(points.firstObject, _imageRect);
-            grips[1].center = SNPPathPoint(points.lastObject, _imageRect);
+            CGPoint pts[2] = {
+                SNPPathPoint(points.firstObject, _imageRect),
+                SNPPathPoint(points.lastObject, _imageRect),
+            };
+            for (int i = 0; i < 2; i++) {
+                if (SNPRectContainsPointInclusive(clipRect, pts[i])) {
+                    gripCenters[gripCount++] = pts[i];
+                }
+            }
         } else {
             CGRect box = [self outlineBox:mark];
-            SNPBoxGrips(box, grips);
             NSBezierPath *frame = [NSBezierPath bezierPathWithRect:box];
             frame.lineWidth = 3;
             [[NSColor colorWithWhite:1 alpha:0.8] setStroke];
@@ -6564,9 +6828,15 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
             frame.lineWidth = 1;
             [accent setStroke];
             [frame stroke];
+
+            SNPBoxGrip grips[8];
+            gripCount = [self visibleGripsForOutline:mark clipRect:clipRect outGrips:grips];
+            for (NSUInteger i = 0; i < gripCount; i++) {
+                gripCenters[i] = grips[i].center;
+            }
         }
-        for (int i = 0; i < (line ? 2 : 8); i++) {
-            CGPoint p = grips[i].center;
+        for (NSUInteger i = 0; i < gripCount; i++) {
+            CGPoint p = gripCenters[i];
             NSRect rect = NSMakeRect(p.x - 3.5, p.y - 3.5, 7, 7);
             NSBezierPath *grip = [NSBezierPath bezierPathWithRoundedRect:rect xRadius:1 yRadius:1];
             [NSColor.whiteColor setFill];
@@ -6578,7 +6848,7 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
     }
     CGRect selectionFrame = CGRectZero;
     if (_editingTextID != 0 && _textEditor && !_textEditor.hidden) {
-        selectionFrame = [self convertRect:[_textEditor focusOutlineRect] fromView:_textEditor];
+        selectionFrame = CGRectIntersection([self convertRect:[_textEditor focusOutlineRect] fromView:_textEditor], clipRect);
     } else if (!CGRectIsEmpty(selectedTextOutlineRect)) {
         selectionFrame = selectedTextOutlineRect;
     }
@@ -6591,6 +6861,8 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
         [borderColor setStroke];
         [outline stroke];
     }
+
+    CGContextRestoreGState(context);
 }
 
 - (void)drawRedaction:(SNPCanvasRedactionItem *)item
@@ -6598,13 +6870,24 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
                 time:(CFTimeInterval)now
             clearing:(BOOL)clearing
                 dark:(BOOL)dark {
-    CGRect rect = [self viewRectFromNormalized:SNPRedactionPixelAlignedBounds(_sourceImage, item.bounds)];
+    CGRect visible = CGRectIntersection(item.bounds, CGRectMake(0, 0, 1, 1));
+    if (CGRectIsEmpty(_regionPreview) && CGRectIsEmpty(visible)) return;
+    // Expansion can reveal previously hidden pixels before the new crop exists.
+    if (!CGRectIsEmpty(_regionPreview) && !CGRectContainsRect(CGRectMake(0, 0, 1, 1), item.bounds)) {
+        CGContextSaveGState(context);
+        CGContextSetGrayFillColor(context, 0, 1);
+        CGContextFillRect(context, CGRectIntegral([self viewRectFromNormalized:item.bounds]));
+        CGContextRestoreGState(context);
+        return;
+    }
+    CGRect rect = [self viewRectFromNormalized:SNPRedactionPixelAlignedBounds(_sourceImage, visible)];
     if (CGRectIsEmpty(rect)) return;
 
     CGFloat progress = [item wipeProgressAtTime:now clearing:clearing];
     if (progress <= 0.0) return;
-    if (item.style == SNPRedactionStyleMosaic && !item.cachedMosaicTile && _sourceImage) {
-        CGImageRef tile = SNPCopyMosaicTileForNormalizedRect(_sourceImage, item.bounds);
+    SNPRedactionStyle style = SNPVisibleMaskStyle(item, visible, _sourceImage);
+    if (style == SNPRedactionStyleMosaic && !item.cachedMosaicTile && _sourceImage) {
+        CGImageRef tile = SNPCopyMosaicTileForNormalizedRect(_sourceImage, visible);
         if (tile) {
             item.cachedMosaicTile = tile;
             CGImageRelease(tile);
@@ -6612,8 +6895,34 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
     }
 
     BOOL selected = !clearing && item.itemID == _selectedRedactionID;
-    SNPDrawRedactionPreview(context, item.cachedMosaicTile, rect, item.style, item.origin,
-                            progress, item.wipeFadeOnly, selected, dark);
+    SNPDrawRedactionPreview(context, item.cachedMosaicTile, rect, style, item.origin,
+                            progress, item.wipeFadeOnly, NO, dark);
+    if (selected) {
+        NSColor *accent = SNPMarkupAccentColor(self.effectiveAppearance, 1.0);
+        CGContextSaveGState(context);
+        CGContextSetStrokeColorWithColor(context, [NSColor colorWithWhite:1.0 alpha:0.9].CGColor);
+        CGContextSetLineWidth(context, 2.5);
+        CGContextStrokeRect(context, CGRectInset(rect, -0.5, -0.5));
+
+        CGContextSetStrokeColorWithColor(context, accent.CGColor);
+        CGContextSetLineWidth(context, 1.5);
+        CGContextStrokeRect(context, CGRectInset(rect, -0.5, -0.5));
+
+        SNPBoxGrip grips[8];
+        NSUInteger count = [self visibleGripsForRedaction:item viewRect:rect outGrips:grips];
+        const CGFloat handleSize = 6.0;
+        for (NSUInteger i = 0; i < count; i++) {
+            CGRect hr = CGRectMake(grips[i].center.x - handleSize * 0.5,
+                                   grips[i].center.y - handleSize * 0.5,
+                                   handleSize, handleSize);
+            CGContextSetFillColorWithColor(context, NSColor.whiteColor.CGColor);
+            CGContextFillRect(context, hr);
+            CGContextSetStrokeColorWithColor(context, accent.CGColor);
+            CGContextSetLineWidth(context, 1.25);
+            CGContextStrokeRect(context, hr);
+        }
+        CGContextRestoreGState(context);
+    }
 }
 
 - (void)beginCanvasInteraction:(NSEvent *)event {
@@ -6633,6 +6942,13 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
     if (editing) [self commitActiveTextEditing];
     [self.window makeFirstResponder:self];
 
+    // Frame grips resize with every tool. Interior drags still belong to the tool or mark.
+    if ([self.controller canAdjustRegion] && SNPRegionDragAtPoint(_imageRect, point, &_regionResizeEdges) &&
+        _regionResizeEdges != SNPMarkupResizeNone) {
+        _regionDragArmed = YES;
+        _regionDragAnchor = point;
+        return;
+    }
     _outlineEdges = [self outlineHandleAtPoint:point];
     SNPLineDrag endpoint = [self selectedEndpointAtPoint:point];
     if (_outlineEdges || endpoint != SNPLineDragNew) {
@@ -6648,15 +6964,14 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
     BOOL inside = CGRectContainsPoint(_imageRect, point);
     SNPCanvasRedactionItem *mask = inside ? [self hitTestRedactionAtPoint:point] : nil;
     SNPCanvasRedactionItem *selected = [self selectedRedactionItem];
-    SNPMarkupResizeEdges edges = selected ? [self hitTestResizeHandleForRect:[self viewRectFromNormalized:selected.bounds]
-                                                                     atPoint:point] : SNPMarkupResizeNone;
+    SNPMarkupResizeEdges edges = [self redactionHandleAtPoint:point];
     if (!mask && edges == SNPMarkupResizeNone) {
         if (_selectedRedactionID) {
             _selectedRedactionID = 0;
             self.needsDisplay = YES;
             [self.controller redactionSelectionDidChange];
         }
-        SNPCanvasTextItem *hit = [self hitTestTextItemAtPoint:point];
+        SNPCanvasTextItem *hit = inside ? [self hitTestTextItemAtPoint:point] : nil;
         if (hit) {
             if (self.controller) [self.controller setActiveTool:SNPMarkupToolText];
             else self.activeTool = SNPMarkupToolText;
@@ -6675,6 +6990,7 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
                 _textDragMoved = NO;
                 _textDragStartPoint = point;
                 _textDragOriginalOrigin = hit.normalizedOrigin;
+                _textDragOriginalLayoutWidth = hit.layoutWidth;
                 [self.controller syncSizeBadgeVisibility];
             }
             return;
@@ -6783,22 +7099,28 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
             [self.window invalidateCursorRectsForView:self];
         }
 
-        CGRect vr = [self viewRectForTextItem:item];
-        CGFloat normW = MIN(1.0, CGRectGetWidth(vr) / iw);
-        CGFloat normH = MIN(1.0, CGRectGetHeight(vr) / ih);
-        CGFloat maxNX = MAX(0.0, 1.0 - normW);
-        CGFloat maxNY = MAX(0.0, 1.0 - normH);
-        CGFloat nx = MAX(0.0, MIN(maxNX, _textDragOriginalOrigin.x + dxPt / iw));
-        CGFloat ny = MAX(0.0, MIN(maxNY, _textDragOriginalOrigin.y + dyPt / ih));
+        CGFloat origAvailW = _textDragOriginalLayoutWidth ?: MAX(1.0, (1.0 - _textDragOriginalOrigin.x) * iw);
+        CGSize origSz = SNPMarkupMeasureTextSize(item.text, item.fontFamily, item.fontSize, origAvailW);
+        CGFloat normW = origSz.width / iw;
+        CGFloat normH = origSz.height / ih;
+        CGFloat dx = SNPClampMoveDelta(_textDragOriginalOrigin.x, _textDragOriginalOrigin.x + normW, dxPt / iw);
+        CGFloat dy = SNPClampMoveDelta(_textDragOriginalOrigin.y, _textDragOriginalOrigin.y + normH, dyPt / ih);
+        CGFloat nx = _textDragOriginalOrigin.x + dx;
+        CGFloat ny = _textDragOriginalOrigin.y + dy;
         item.normalizedOrigin = CGPointMake(nx, ny);
+        if ((nx < 0.0 || ny < 0.0) && !item.layoutWidth) {
+            item.layoutWidth = origAvailW;
+        } else if (nx >= 0.0 && ny >= 0.0) {
+            item.layoutWidth = _textDragOriginalLayoutWidth;
+        }
         self.needsDisplay = YES;
         return;
     }
 
     if (_redactionDragMode != SNPRedactionDragNone) {
-        CGPoint point = [self clampPointToImage:[self convertPoint:event.locationInWindow fromView:nil]];
+        CGPoint rawPoint = [self convertPoint:event.locationInWindow fromView:nil];
         if (_redactionDragMode == SNPRedactionDragDraw) {
-            _dragCurrent = point;
+            _dragCurrent = [self clampPointToImage:rawPoint];
             CGRect draft = [self currentDraftViewRect];
             _hasDraft = CGRectGetWidth(draft) > 0.0 || CGRectGetHeight(draft) > 0.0;
             self.needsDisplay = YES;
@@ -6811,8 +7133,8 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
         CGFloat ih = CGRectGetHeight(_imageRect);
         if (!(iw > 0.0) || !(ih > 0.0)) return;
 
-        CGFloat dxPt = point.x - _dragStartPoint.x;
-        CGFloat dyPt = point.y - _dragStartPoint.y;
+        CGFloat dxPt = rawPoint.x - _dragStartPoint.x;
+        CGFloat dyPt = rawPoint.y - _dragStartPoint.y;
         if (!_dragModified && hypot(dxPt, dyPt) < 1.5) return;
         _dragModified = YES;
 
@@ -6821,9 +7143,9 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
         CGRect orig = _dragOriginalBounds;
 
         if (_redactionDragMode == SNPRedactionDragMove) {
-            CGFloat nx = MAX(0.0, MIN(1.0 - orig.size.width, orig.origin.x + dx));
-            CGFloat ny = MAX(0.0, MIN(1.0 - orig.size.height, orig.origin.y + dy));
-            item.bounds = CGRectMake(nx, ny, orig.size.width, orig.size.height);
+            CGFloat clampedDX = SNPClampMoveDelta(CGRectGetMinX(orig), CGRectGetMaxX(orig), dx);
+            CGFloat clampedDY = SNPClampMoveDelta(CGRectGetMinY(orig), CGRectGetMaxY(orig), dy);
+            item.bounds = CGRectOffset(orig, clampedDX, clampedDY);
             item.wipeStartTime = 0.0;
         } else if (_redactionDragMode == SNPRedactionDragResize) {
             CGFloat minW = MIN(0.5, MAX(SNPMarkupMinDragPoints / iw, 0.004));
@@ -6833,16 +7155,24 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
             CGFloat top = CGRectGetMinY(orig);
             CGFloat bottom = CGRectGetMaxY(orig);
             if (_resizeEdges & SNPMarkupResizeLeft) {
-                left = MAX(0.0, MIN(right - minW, left + dx));
+                CGFloat minLeft = MIN(0.0, CGRectGetMinX(orig));
+                CGFloat maxLeft = MAX(CGRectGetMinX(orig), MIN(1.0, right) - minW);
+                left = MAX(minLeft, MIN(maxLeft, left + dx));
             }
             if (_resizeEdges & SNPMarkupResizeRight) {
-                right = MIN(1.0, MAX(left + minW, right + dx));
+                CGFloat minRight = MIN(CGRectGetMaxX(orig), MAX(0.0, left) + minW);
+                CGFloat maxRight = MAX(1.0, CGRectGetMaxX(orig));
+                right = MAX(minRight, MIN(maxRight, right + dx));
             }
             if (_resizeEdges & SNPMarkupResizeTop) {
-                top = MAX(0.0, MIN(bottom - minH, top + dy));
+                CGFloat minTop = MIN(0.0, CGRectGetMinY(orig));
+                CGFloat maxTop = MAX(CGRectGetMinY(orig), MIN(1.0, bottom) - minH);
+                top = MAX(minTop, MIN(maxTop, top + dy));
             }
             if (_resizeEdges & SNPMarkupResizeBottom) {
-                bottom = MIN(1.0, MAX(top + minH, bottom + dy));
+                CGFloat minBottom = MIN(CGRectGetMaxY(orig), MAX(0.0, top) + minH);
+                CGFloat maxBottom = MAX(1.0, CGRectGetMaxY(orig));
+                bottom = MAX(minBottom, MIN(maxBottom, bottom + dy));
             }
             item.bounds = CGRectMake(left, top, right - left, bottom - top);
             item.wipeStartTime = 0.0;
@@ -6891,13 +7221,16 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
         BOOL moved = _textDragMoved;
         SNPCanvasTextItem *item = [self selectedTextItem];
         CGPoint finalOrigin = item ? item.normalizedOrigin : CGPointZero;
+        CGFloat finalLayoutWidth = item ? item.layoutWidth : 0.0;
         _textDragging = NO;
         _textDragMoved = NO;
 
         if (moved && item && !CGPointEqualToPoint(finalOrigin, _textDragOriginalOrigin)) {
             item.normalizedOrigin = _textDragOriginalOrigin;
+            item.layoutWidth = _textDragOriginalLayoutWidth;
             [self pushUndoSnapshotWithIsAutoBatch:NO autoBatchRects:nil];
             item.normalizedOrigin = finalOrigin;
+            item.layoutWidth = finalLayoutWidth;
             _stylesLastMarkup = NO;
             self.needsDisplay = YES;
             [self.window invalidateCursorRectsForView:self];
@@ -7026,7 +7359,7 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
 }
 
 - (void)rightMouseDown:(NSEvent *)event {
-    [self.controller cancel];
+    [self.controller cancelOnRightClickIfEmpty];
 }
 
 - (void)keyDown:(NSEvent *)event {
@@ -7107,7 +7440,7 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
 }
 
 - (void)rightMouseDown:(NSEvent *)event {
-    [self.controller cancel];
+    [self.controller cancelOnRightClickIfEmpty];
 }
 
 - (void)keyDown:(NSEvent *)event {
@@ -7249,6 +7582,7 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
     NSDictionary<NSNumber *, id> *_frozenPanelImages;
     CGSize _regionPixelScale;
     CGRect _regionPixels;
+    CGRect _protectedRegionPixels;
     BOOL _regionDragging;
     SNPMarkupResizeEdges _regionDragEdges;
     CGImageRef _image;
@@ -7389,10 +7723,8 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
 
     _toolbarView = [[SNPMarkupToolbarView alloc] initWithFrame:NSZeroRect showsScrollButton:regionSource != NULL];
     __weak typeof(self) weakSelf = self;
-    _toolbarView.onRightClick = ^{
-        __strong typeof(weakSelf) strongSelf = weakSelf;
-        [strongSelf cancel];
-    };
+    void (^cancelIfEmpty)(void) = ^{ [weakSelf cancelOnRightClickIfEmpty]; };
+    _toolbarView.onRightClick = cancelIfEmpty;
     _toolbarView.onHoverChange = ^(SNPMarkupIconButton *button, BOOL hovering) {
         [weakSelf trackTooltipForButton:button hovering:hovering];
     };
@@ -7426,10 +7758,7 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
 
     _styleStripView = [[SNPMarkupStyleStripView alloc] initWithFrame:NSZeroRect];
     _styleStripView.hidden = YES;
-    _styleStripView.onRightClick = ^{
-        __strong typeof(weakSelf) strongSelf = weakSelf;
-        [strongSelf cancel];
-    };
+    _styleStripView.onRightClick = cancelIfEmpty;
     _styleStripView.onHoverChange = ^(SNPMarkupIconButton *button, BOOL hovering) {
         [weakSelf trackTooltipForButton:button hovering:hovering];
     };
@@ -7459,10 +7788,7 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
 
     _redactionStripView = [[SNPMarkupRedactionStripView alloc] initWithFrame:NSZeroRect];
     _redactionStripView.hidden = YES;
-    _redactionStripView.onRightClick = ^{
-        __strong typeof(weakSelf) strongSelf = weakSelf;
-        [strongSelf cancel];
-    };
+    _redactionStripView.onRightClick = cancelIfEmpty;
     _redactionStripView.onHoverChange = ^(SNPMarkupIconButton *button, BOOL hovering) {
         [weakSelf trackTooltipForButton:button hovering:hovering];
     };
@@ -7493,10 +7819,7 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
 
     _textStyleStripView = [[SNPMarkupTextStyleStripView alloc] initWithFrame:NSZeroRect];
     _textStyleStripView.hidden = YES;
-    _textStyleStripView.onRightClick = ^{
-        __strong typeof(weakSelf) strongSelf = weakSelf;
-        [strongSelf cancel];
-    };
+    _textStyleStripView.onRightClick = cancelIfEmpty;
     _textStyleStripView.onHoverChange = ^(SNPMarkupIconButton *button, BOOL hovering) {
         [weakSelf trackTooltipForButton:button hovering:hovering];
     };
@@ -7660,8 +7983,12 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
 }
 
 - (BOOL)canAdjustRegion {
-    return _image && _regionPixelScale.width > 0 && !_finished && _pendingAction == SNPMarkupActionCancel &&
-           _canvasView.activeTool == SNPMarkupToolNone && !_canvasView.hasVisibleMarkup && !_canvasView.isEditingText;
+    return _image && _regionPixelScale.width > 0 && !_finished && _pendingAction == SNPMarkupActionCancel;
+}
+
+- (BOOL)canStartScrollCapture {
+    return [self canAdjustRegion] && _canvasView.activeTool == SNPMarkupToolNone &&
+           !_canvasView.isEditingText && !_canvasView.hasVisibleMarkup;
 }
 
 - (CGRect)regionPixelsForRect:(CGRect)rect {
@@ -7680,10 +8007,11 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
 - (void)syncRegionHandles {
     if (_finished || !_backdropView) return;
     BOOL canAdjust = [self canAdjustRegion];
+    BOOL canScroll = [self canStartScrollCapture];
     BOOL largeEnough = _regionPixels.size.width >= 64 && _regionPixels.size.height >= 64;
-    _toolbarView.scrollButton.enabled = canAdjust && !_regionDragging && largeEnough;
+    _toolbarView.scrollButton.enabled = canScroll && !_regionDragging && largeEnough;
     _toolbarView.scrollButton.hint = !largeEnough ? SNPMarkupLocalized(@"Select a larger area to scroll") :
-        !canAdjust ? SNPMarkupLocalized(@"Start scrolling before adding markup") :
+        !canScroll ? SNPMarkupLocalized(@"Start scrolling before adding markup") :
         SNPMarkupLocalized(@"Scrolling Screenshot");
     if (!canAdjust) {
         [_canvasView clearRegionHover];
@@ -7727,6 +8055,15 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
         pixels.origin.x = MAX(0, MIN(displayWidth - pixels.size.width, pixels.origin.x + dx));
         pixels.origin.y = MAX(0, MIN(displayHeight - pixels.size.height, pixels.origin.y + dy));
     } else {
+        // Freeze the visible bounds for this drag. Round outward in source pixels
+        // and clamp before resolving edge crossings, keeping the opposite side fixed.
+        if (!_regionDragging) {
+            CGRect ink = [_canvasView visibleMarkupBounds];
+            CGAffineTransform scale = CGAffineTransformMakeScale(_regionPixelScale.width, _regionPixelScale.height);
+            _protectedRegionPixels = CGRectIsNull(ink) ? CGRectNull :
+                CGRectIntersection(pixels, CGRectIntegral(CGRectApplyAffineTransform(ink, scale)));
+        }
+        CGRect ink = _protectedRegionPixels;
         // Offsets stay relative to the original drag. The opposite edge remains the anchor after a crossing.
         SNPMarkupResizeEdges previous = _regionDragging ? _regionDragEdges : edges;
         SNPMarkupResizeEdges horizontal = SNPMarkupResizeLeft | SNPMarkupResizeRight;
@@ -7735,7 +8072,12 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
             BOOL fromLeft = (edges & SNPMarkupResizeLeft) != 0;
             CGFloat left = CGRectGetMinX(pixels), right = CGRectGetMaxX(pixels);
             CGFloat minimum = MIN(pixels.size.width, ceil(SNPMarkupMinDragPoints * _regionPixelScale.width));
-            CGFloat side = SNPResizeRegionAxis(fromLeft ? right : left, (fromLeft ? left : right) + dx,
+            CGFloat requested = (fromLeft ? left : right) + dx;
+            if (!CGRectIsEmpty(ink)) {
+                requested = fromLeft ? MIN(requested, MIN(CGRectGetMinX(ink), right - minimum))
+                                     : MAX(requested, MAX(CGRectGetMaxX(ink), left + minimum));
+            }
+            CGFloat side = SNPResizeRegionAxis(fromLeft ? right : left, requested,
                                                displayWidth, minimum, &pixels.origin.x, &pixels.size.width);
             resolvedEdges |= side == 0 ? (previous & horizontal) : (side < 0 ? SNPMarkupResizeLeft : SNPMarkupResizeRight);
         }
@@ -7743,7 +8085,12 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
             BOOL fromTop = (edges & SNPMarkupResizeTop) != 0;
             CGFloat top = CGRectGetMinY(pixels), bottom = CGRectGetMaxY(pixels);
             CGFloat minimum = MIN(pixels.size.height, ceil(SNPMarkupMinDragPoints * _regionPixelScale.height));
-            CGFloat side = SNPResizeRegionAxis(fromTop ? bottom : top, (fromTop ? top : bottom) + dy,
+            CGFloat requested = (fromTop ? top : bottom) + dy;
+            if (!CGRectIsEmpty(ink)) {
+                requested = fromTop ? MIN(requested, MIN(CGRectGetMinY(ink), bottom - minimum))
+                                    : MAX(requested, MAX(CGRectGetMaxY(ink), top + minimum));
+            }
+            CGFloat side = SNPResizeRegionAxis(fromTop ? bottom : top, requested,
                                                displayHeight, minimum, &pixels.origin.y, &pixels.size.height);
             resolvedEdges |= side == 0 ? (previous & vertical) : (side < 0 ? SNPMarkupResizeTop : SNPMarkupResizeBottom);
         }
@@ -7774,7 +8121,7 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
 
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    _canvasView.imageRect = rect;
+    [_canvasView previewRegion:rect];
     [_backdropView configureWithImage:NULL imageRectInParent:rect parentView:_canvasView scale:[self backingScale]];
     [_backdropView setRegionHandlesVisible:YES highlightedEdges:_regionDragEdges dragging:YES];
     [self layoutToolbarAndKeyLoop];
@@ -7793,10 +8140,12 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
             return;
         }
         _regionPixels = pixels;
-        [_canvasView resetHistoryForChangedRegion];
+        [_canvasView commitRegion:_imageRect];
         [self setImage:crop];
         CGImageRelease(crop);
         [self markupStateDidChange];
+    } else {
+        [_canvasView previewRegion:CGRectZero];
     }
     _regionDragging = NO;
     _regionDragEdges = SNPMarkupResizeNone;
@@ -8621,7 +8970,7 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
 }
 
 - (void)scrollCaptureAction:(id)sender {
-    if (!_toolbarView.scrollButton.enabled || ![self canAdjustRegion] || _regionDragging) return;
+    if (!_toolbarView.scrollButton.enabled || ![self canStartScrollCapture] || _regionDragging) return;
     // The completion installs the live shade synchronously. Commit both window
     // changes together so the unshaded desktop never gets its own frame.
     [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
@@ -8869,7 +9218,13 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
             outlines:(NSArray<SNPMarkupOutline *> *)outlines
           redactions:(NSArray<SNPRedactionMark *> *)redactions
      textAnnotations:(NSArray<SNPMarkupTextAnnotation *> *)textAnnotations {
-    [self commitRegionDrag];
+    if (_regionDragging) {
+        [self commitRegionDrag];
+        if (_finished) return;
+        outlines = [_canvasView outlinesForConfirmation];
+        redactions = [_canvasView redactionsForConfirmation];
+        textAnnotations = [_canvasView textAnnotationsForConfirmation];
+    }
     if (_finished) return;
     if (!_image) {
         _pendingAction = action;
@@ -8886,6 +9241,13 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
         return;
     }
     [self finishWithAction:action outlines:outlines redactions:redactions textAnnotations:textAnnotations];
+}
+
+- (void)cancelOnRightClickIfEmpty {
+    // Deleting the last mark leaves undo history, but no content to discard.
+    if (_canvasView.hasVisibleMarkup || ![_canvasView activeEditorIsEmpty] ||
+        _canvasView.activeTextHasMarkedText || _canvasView.hasMarkupDrag) return;
+    [self cancel];
 }
 
 - (void)cancel {

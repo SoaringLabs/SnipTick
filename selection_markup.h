@@ -75,6 +75,8 @@ typedef NS_ENUM(NSInteger, SNPMarkupShape) {
 @end
 
 @interface SNPMarkupTextAnnotation : NSObject <NSCopying>
+// Preserve wrapping for cropped text whose origin may now be outside the image.
+@property (nonatomic) CGFloat layoutWidth;
 @property (nonatomic, readonly, copy) NSString *text;
 @property (nonatomic, readonly) CGPoint origin;      // Unit coordinates with a top-left origin.
 @property (nonatomic, readonly, copy) NSString *fontFamily; // Empty string selects System Font.
@@ -108,6 +110,7 @@ void SNPMarkupDrawTextInFlippedContext(CGContextRef context,
                                        CGFloat fontSize,
                                        uint32_t rgb,
                                        CGRect textRect);
+BOOL SNPMarkupTextAnnotationIsValid(SNPMarkupTextAnnotation *annotation);
 BOOL SNPDrawMarkupTextAnnotations(CGContextRef context,
                                   CGColorSpaceRef sRGB,
                                   CGSize imageSize,
@@ -121,6 +124,7 @@ CGRect SNPMarkupComputeFontPickerFrame(CGRect screenBounds,
                                        CGSize popupSize);
 
 @interface SNPMarkupTextEditorView : NSTextView
+@property (nonatomic) NSPoint contentOriginOffset;
 @property (nonatomic, copy) void (^onTextDidChange)(void);
 @property (nonatomic, copy) void (^onCommitRequest)(void);
 @property (nonatomic, copy) void (^onCancelRequest)(void);
@@ -169,6 +173,7 @@ CGPoint SNPMarkupComputeToolbarOrigin(CGRect screenBounds, CGRect visibleFlipped
 
 #ifdef SNP_ENABLE_TEST_SUPPORT
 CGImageRef SNPTestCopyMarkupPNGRoundTrip(CGImageRef original, NSArray<SNPMarkupOutline *> *outlines,
+                                        NSArray<SNPRedactionMark *> *redactions, NSArray<SNPMarkupTextAnnotation *> *texts,
                                         CGFloat imageShortSide) CF_RETURNS_RETAINED;
 
 @interface SNPScrollToolbar (SNPTestSupport)
