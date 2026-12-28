@@ -317,6 +317,11 @@ int SNPTestMarkupRegionMove(char *errBuf, size_t errBufSize) {
 
         [canvas snpTestAppendOutline:[[SNPMarkupOutline alloc] initWithBounds:CGRectMake(0, 0, 0.5, 0.5)
             strokeWidth:2 rgb:0x5145CD shape:SNPMarkupShapeRectangle]];
+        NSEvent *rightClick = SNPTestRegionMouse(NSEventTypeRightMouseDown, canvas, NSMakePoint(50, 50));
+        [other.contentView rightMouseDown:rightClick];
+        if (activeMarkupController != controller) {
+            return SNPTestFail(errBuf, errBufSize, "right-click on secondary display discarded markup");
+        }
         canvas.redactionStyle = SNPRedactionStyleMosaic;
         NSArray *results = @[[NSValue valueWithRect:CGRectMake(0.2, 0.2, 0.4, 0.4)]];
         SNPReceiveRedactionResultsOnMain(scanID, SNPRedactionScanSourceLocal, results, NO);
@@ -776,9 +781,40 @@ int SNPTestMarkupSizeBadge(char *errBuf, size_t errBufSize) {
             return SNPTestFail(errBuf, errBufSize, "inside-selection badge did not hide while drawing markup");
         }
         [canvas mouseDragged:SNPTestRegionMouse(NSEventTypeLeftMouseDragged, canvas, NSMakePoint(120, 120))];
+        NSEvent *rightClick = SNPTestRegionMouse(NSEventTypeRightMouseDown, canvas, NSMakePoint(120, 120));
+        [canvas rightMouseDown:rightClick];
+        if (activeMarkupController != controller) {
+            return SNPTestFail(errBuf, errBufSize, "right-click discarded an in-progress rectangle");
+        }
         [canvas mouseUp:SNPTestRegionMouse(NSEventTypeLeftMouseUp, canvas, NSMakePoint(120, 120))];
         if (badge.hidden) {
             return SNPTestFail(errBuf, errBufSize, "inside-selection badge did not reappear after drawing ended");
+        }
+        SNPMarkupToolbarView *toolbar = panel.contentView.subviews[3];
+        [canvas rightMouseDown:rightClick];
+        [toolbar.cancelButton rightMouseDown:rightClick];
+        [[controller activeSecondaryStrip] rightMouseDown:rightClick];
+        if (activeMarkupController != controller || canvas.outlinesForConfirmation.count != 1) {
+            return SNPTestFail(errBuf, errBufSize, "right-click on canvas or controls discarded a mark");
+        }
+        [canvas undoLastMarkup];
+        [controller snpTestSetActiveTool:SNPMarkupToolText];
+        [canvas beginNewTextEditingAtViewPoint:NSMakePoint(50, 50)];
+        for (NSView *view in canvas.subviews) {
+            if ([view isKindOfClass:SNPMarkupTextEditorView.class]) ((SNPMarkupTextEditorView *)view).string = @"draft";
+        }
+        [canvas rightMouseDown:rightClick];
+        if (activeMarkupController != controller || !canvas.isEditingText) {
+            return SNPTestFail(errBuf, errBufSize, "right-click discarded uncommitted text");
+        }
+        [canvas commitActiveTextEditing];
+        [canvas deleteSelectedText];
+        if (canvas.hasVisibleMarkup || !canvas.hasCommittedMarkup) {
+            return SNPTestFail(errBuf, errBufSize, "expected an empty canvas with undo history");
+        }
+        [canvas rightMouseDown:rightClick];
+        if (activeMarkupController) {
+            return SNPTestFail(errBuf, errBufSize, "right-click should dismiss after deleting the last mark");
         }
         return 0;
     } @finally {

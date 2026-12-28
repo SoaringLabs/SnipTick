@@ -4883,6 +4883,7 @@ static NSCursor *SNPRegionDragCursor(SNPMarkupResizeEdges edges, BOOL dragging) 
 - (void)syncRegionHandles;
 - (void)syncSizeBadgeVisibility;
 - (void)confirm;
+- (void)cancelOnRightClickIfEmpty;
 - (void)cancel;
 - (void)focusPrimaryPanel;
 - (void)setActiveTool:(SNPMarkupTool)tool;
@@ -5107,8 +5108,11 @@ static void SNPTransformZones(NSMutableArray<NSValue *> *zones, CGAffineTransfor
 
 - (BOOL)hasSelectedRedaction { return [self selectedRedactionItem] != nil; }
 - (BOOL)isEditingText { return _editingTextID != 0; }
+- (BOOL)hasMarkupDrag {
+    return _dragging || _redactionDragMode != SNPRedactionDragNone || _textDragging;
+}
 - (BOOL)isInteractingWithMarkup {
-    return _dragging || _redactionDragMode != SNPRedactionDragNone || _textDragging || _editingTextID != 0;
+    return self.hasMarkupDrag || _editingTextID != 0;
 }
 - (BOOL)hasSelectedText { return [self selectedTextItem] != nil; }
 - (BOOL)activeTextHasMarkedText { return _editingTextID != 0 && _textEditor != nil && _textEditor.hasMarkedText; }
@@ -7150,7 +7154,7 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
 }
 
 - (void)rightMouseDown:(NSEvent *)event {
-    [self.controller cancel];
+    [self.controller cancelOnRightClickIfEmpty];
 }
 
 - (void)keyDown:(NSEvent *)event {
@@ -7231,7 +7235,7 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
 }
 
 - (void)rightMouseDown:(NSEvent *)event {
-    [self.controller cancel];
+    [self.controller cancelOnRightClickIfEmpty];
 }
 
 - (void)keyDown:(NSEvent *)event {
@@ -7514,10 +7518,8 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
 
     _toolbarView = [[SNPMarkupToolbarView alloc] initWithFrame:NSZeroRect showsScrollButton:regionSource != NULL];
     __weak typeof(self) weakSelf = self;
-    _toolbarView.onRightClick = ^{
-        __strong typeof(weakSelf) strongSelf = weakSelf;
-        [strongSelf cancel];
-    };
+    void (^cancelIfEmpty)(void) = ^{ [weakSelf cancelOnRightClickIfEmpty]; };
+    _toolbarView.onRightClick = cancelIfEmpty;
     _toolbarView.onHoverChange = ^(SNPMarkupIconButton *button, BOOL hovering) {
         [weakSelf trackTooltipForButton:button hovering:hovering];
     };
@@ -7551,10 +7553,7 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
 
     _styleStripView = [[SNPMarkupStyleStripView alloc] initWithFrame:NSZeroRect];
     _styleStripView.hidden = YES;
-    _styleStripView.onRightClick = ^{
-        __strong typeof(weakSelf) strongSelf = weakSelf;
-        [strongSelf cancel];
-    };
+    _styleStripView.onRightClick = cancelIfEmpty;
     _styleStripView.onHoverChange = ^(SNPMarkupIconButton *button, BOOL hovering) {
         [weakSelf trackTooltipForButton:button hovering:hovering];
     };
@@ -7584,10 +7583,7 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
 
     _redactionStripView = [[SNPMarkupRedactionStripView alloc] initWithFrame:NSZeroRect];
     _redactionStripView.hidden = YES;
-    _redactionStripView.onRightClick = ^{
-        __strong typeof(weakSelf) strongSelf = weakSelf;
-        [strongSelf cancel];
-    };
+    _redactionStripView.onRightClick = cancelIfEmpty;
     _redactionStripView.onHoverChange = ^(SNPMarkupIconButton *button, BOOL hovering) {
         [weakSelf trackTooltipForButton:button hovering:hovering];
     };
@@ -7618,10 +7614,7 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
 
     _textStyleStripView = [[SNPMarkupTextStyleStripView alloc] initWithFrame:NSZeroRect];
     _textStyleStripView.hidden = YES;
-    _textStyleStripView.onRightClick = ^{
-        __strong typeof(weakSelf) strongSelf = weakSelf;
-        [strongSelf cancel];
-    };
+    _textStyleStripView.onRightClick = cancelIfEmpty;
     _textStyleStripView.onHoverChange = ^(SNPMarkupIconButton *button, BOOL hovering) {
         [weakSelf trackTooltipForButton:button hovering:hovering];
     };
@@ -9043,6 +9036,13 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
         return;
     }
     [self finishWithAction:action outlines:outlines redactions:redactions textAnnotations:textAnnotations];
+}
+
+- (void)cancelOnRightClickIfEmpty {
+    // Deleting the last mark leaves undo history, but no content to discard.
+    if (_canvasView.hasVisibleMarkup || ![_canvasView activeEditorIsEmpty] ||
+        _canvasView.activeTextHasMarkedText || _canvasView.hasMarkupDrag) return;
+    [self cancel];
 }
 
 - (void)cancel {
