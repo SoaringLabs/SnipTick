@@ -59,6 +59,7 @@ const (
 	settingsScreenshot settingsPage = iota
 	settingsRecent
 	settingsAI
+	settingsDevices
 	settingsGeneral
 	settingsTranslation
 )
@@ -73,6 +74,7 @@ var settingsSections = [...]struct {
 	{settingsScreenshot, "Screenshot", kubai.Accent("#8654EC").Camera},
 	{settingsTranslation, "Translation", kubai.Accent("#0EA5E9").Languages},
 	{settingsAI, "AI", kubai.Accent("#FF942E").Sparkles},
+	{settingsDevices, "Device Sync", kubai.Accent("#20A997").LaptopSync},
 }
 
 func settingsWindowHeight() int {
@@ -202,6 +204,16 @@ func (a *snipTick) settingsBody(c *ui.Context) {
 						ui.Box(c).Size(6, 6).Shrink(0).Radius(3).Background(dot).
 							Transition(dsColorTransition(dsDurFast))
 					}
+					if section.page == settingsDevices {
+						dot := a.deviceSyncStatusColor(t)
+						if dot == t.Accent && !c.Preferences().ReduceMotion {
+							elapsed := c.Now().UnixMilli() % 1200
+							dot = dot.Alpha(0.55 + 0.45*float32(min(elapsed, 1200-elapsed))/600)
+							c.After(60 * time.Millisecond)
+						}
+						ui.Box(c).Size(6, 6).Shrink(0).Radius(3).Background(dot).
+							Transition(dsColorTransition(dsDurFast))
+					}
 				})
 			}
 		})
@@ -222,7 +234,7 @@ func (a *snipTick) settingsBody(c *ui.Context) {
 		pane.Children(func() {
 			content := ui.Column(c).AlignSelf(ui.Stretch).Shrink(0).
 				Padding(settingsContentTopInset, settingsContentInset, 18).Gap(10)
-			if a.settingsPage == settingsGeneral {
+			if a.settingsPage == settingsGeneral || a.settingsPage == settingsDevices {
 				content.Gap(12)
 			}
 			content.Children(func() {
@@ -231,12 +243,14 @@ func (a *snipTick) settingsBody(c *ui.Context) {
 					a.translationSettingsView(c)
 				case settingsAI:
 					a.aiSettingsView(c)
+				case settingsDevices:
+					a.deviceSyncSettingsView(c)
 				case settingsGeneral:
 					a.generalSettingsView(c)
 				default:
 					a.screenshotSettingsView(c)
 				}
-				if a.status != "" && a.settingsPage != settingsAI {
+				if a.status != "" && a.settingsPage != settingsAI && a.settingsPage != settingsDevices {
 					ui.Text(c, a.status).FontSize(12).TextColor(p.danger).Wrap()
 				}
 			})

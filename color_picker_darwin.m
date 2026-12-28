@@ -2,6 +2,7 @@
 #import <QuartzCore/QuartzCore.h>
 #include <math.h>
 #include <string.h>
+#include "_cgo_export.h"
 
 const NSInteger SNPColorLoupeCols = 11;
 const NSInteger SNPColorLoupeRows = 8;
@@ -389,8 +390,16 @@ BOOL SNPWriteColorTextToClipboard(NSString *text) {
     NSPasteboardItem *item = [[NSPasteboardItem alloc] init];
     if (![item setString:text forType:NSPasteboardTypeString]) return NO;
     NSPasteboard *board = NSPasteboard.generalPasteboard;
-    [board clearContents];
-    return [board writeObjects:@[item]];
+    if (SNPDeviceSyncCanSend((void *)text.UTF8String, [text lengthOfBytesUsingEncoding:NSUTF8StringEncoding], false)) {
+        [board prepareForNewContentsWithOptions:NSPasteboardContentsCurrentHostOnly];
+    } else {
+        [board clearContents];
+    }
+    BOOL written = [board writeObjects:@[item]];
+    if (written && text.UTF8String) {
+        SNPColorCopiedToClipboard((char *)text.UTF8String);
+    }
+    return written;
 }
 
 @implementation SNPColorPickerSampler {

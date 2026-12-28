@@ -823,7 +823,7 @@ func (t *translationController) changeTranslationTarget(next translationTarget) 
 var writeTranslationClipboard = func(text string) clipboardResult {
 	cStr := C.CString(text)
 	defer C.free(unsafe.Pointer(cStr))
-	return C.SNPWriteRecognizedScreenshotText(cStr, C.SNPScreenshotClipboardChangeCount())
+	return C.SNPWriteTranslationText(cStr, C.SNPScreenshotClipboardChangeCount())
 }
 
 func (t *translationController) copyCurrentTranslation() {
