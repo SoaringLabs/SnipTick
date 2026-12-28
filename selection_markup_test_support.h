@@ -324,6 +324,16 @@ int SNPTestMarkupRegionMove(char *errBuf, size_t errBufSize) {
             [canvas redactionsForConfirmation].count != 1) {
             return SNPTestFail(errBuf, errBufSize, "marks must keep the region adjustable");
         }
+        // The box pins the top-left; the mask extends farther right and down.
+        drag(NSMakePoint(20, 30), NSMakePoint(90, 90));
+        if (!CGRectEqualToRect(canvas.imageRect, CGRectMake(20, 30, 40, 30))) {
+            return SNPTestFail(errBuf, errBufSize, "top-left corner crossed a visible box");
+        }
+        drag(NSMakePoint(60, 60), NSMakePoint(0, 0));
+        if (!CGRectEqualToRect(canvas.imageRect, CGRectMake(20, 30, 24, 18))) {
+            return SNPTestFail(errBuf, errBufSize, "bottom-right corner cut into the mask or flipped sides");
+        }
+        drag(NSMakePoint(44, 48), NSMakePoint(60, 60));
         drag(NSMakePoint(59, 45), NSMakePoint(99, 45));
         SNPMarkupOutline *box = canvas.outlinesForConfirmation.firstObject;
         SNPRedactionMark *mask = canvas.redactionsForConfirmation.firstObject;
@@ -339,15 +349,28 @@ int SNPTestMarkupRegionMove(char *errBuf, size_t errBufSize) {
             fabs(mask.bounds.origin.y) > 1e-7 || fabs(mask.bounds.size.height * 30 - 8) > 1e-7) {
             return SNPTestFail(errBuf, errBufSize, "moved crop must clip the original mask on both axes");
         }
+        drag(NSMakePoint(36, 40), NSMakePoint(90, 60));
+        if (!CGRectEqualToRect(canvas.imageRect, CGRectMake(36, 40, 80, 30))) {
+            return SNPTestFail(errBuf, errBufSize, "partially visible marks must pin only their visible portion");
+        }
         drag(NSMakePoint(85, 55), NSMakePoint(92.5, 55));
         if (canvas.redactionsForConfirmation.firstObject.style != SNPRedactionStyleSolid) {
             return SNPTestFail(errBuf, errBufSize, "one-pixel mosaic remnant must be opaque");
         }
+        drag(NSMakePoint(123.5, 55), NSMakePoint(0, 55));
+        if (!CGRectEqualToRect(canvas.imageRect, CGRectMake(43.5, 40, 2, 30))) {
+            return SNPTestFail(errBuf, errBufSize, "minimum width moved the fixed edge off a one-pixel mask");
+        }
+        drag(NSMakePoint(45.5, 55), NSMakePoint(123.5, 55));
         drag(NSMakePoint(92.5, 55), NSMakePoint(125, 55));
         if (canvas.redactionsForConfirmation.count) {
             return SNPTestFail(errBuf, errBufSize, "fully clipped mask leaked into export");
         }
-        drag(NSMakePoint(76, 40), NSMakePoint(20, 30));
+        drag(NSMakePoint(76, 40), NSMakePoint(86, 45));
+        if (!CGRectEqualToRect(canvas.imageRect, CGRectMake(86, 45, 70, 25))) {
+            return SNPTestFail(errBuf, errBufSize, "offscreen marks restricted resizing");
+        }
+        drag(NSMakePoint(86, 45), NSMakePoint(20, 30));
         mask = canvas.redactionsForConfirmation.firstObject;
         if (!mask || mask.style != SNPRedactionStyleMosaic || fabs(mask.bounds.origin.x * 136 - 8) > 1e-7 ||
             fabs(mask.bounds.size.width * 136 - 16) > 1e-7) {
@@ -668,6 +691,13 @@ int SNPTestMarkupSizeBadge(char *errBuf, size_t errBufSize) {
         }
         [canvas mouseUp:SNPTestRegionMouse(NSEventTypeLeftMouseUp, canvas, NSMakePoint(140, 160))];
         SNPMarkupOutline *original = canvas.outlinesForConfirmation.lastObject;
+        // With a tool active, each axis stops independently at the drawn box.
+        [canvas mouseDown:SNPTestRegionMouse(NSEventTypeLeftMouseDown, canvas, NSMakePoint(60, 100))];
+        [canvas mouseDragged:SNPTestRegionMouse(NSEventTypeLeftMouseDragged, canvas, NSMakePoint(170, 110))];
+        if (!CGRectEqualToRect(canvas.imageRect, CGRectMake(80, 110, 105, 70))) {
+            return SNPTestFail(errBuf, errBufSize, "live resize must clamp just the constrained axis");
+        }
+        [canvas mouseUp:SNPTestRegionMouse(NSEventTypeLeftMouseUp, canvas, NSMakePoint(60, 100))];
         // Resize with the rectangle tool still selected, then draw again inside.
         [canvas mouseDown:SNPTestRegionMouse(NSEventTypeLeftMouseDown, canvas, NSMakePoint(185, 140))];
         [canvas mouseUp:SNPTestRegionMouse(NSEventTypeLeftMouseUp, canvas, NSMakePoint(210, 140))];
@@ -1247,6 +1277,11 @@ static int SNPTestPathMarkup(char *errBuf, size_t errBufSize) {
     if (first.shape != SNPMarkupShapeArrow || first.points.firstObject.pointValue.x != 0.9 ||
         first.points.lastObject.pointValue.x != 0.1)
         return SNPTestFail(errBuf, errBufSize, "horizontal arrow lost direction");
+    CGRect arrowInk = [canvas visibleMarkupBounds];
+    CGFloat wing = (10 + 4 * first.strokeWidth) * 0.46;
+    if (fabs(CGRectGetMinY(arrowInk) - (40 - wing)) > 0.001 ||
+        fabs(CGRectGetMaxY(arrowInk) - (40 + wing)) > 0.001)
+        return SNPTestFail(errBuf, errBufSize, "resize bounds must include the full arrowhead");
     // The endpoint hit area extends beyond the visible square.
     drag(NSMakePoint(30,47), NSMakePoint(30,87));
     SNPMarkupPath *edited = (id)canvas.outlinesForConfirmation.lastObject;
@@ -1777,6 +1812,9 @@ static int SNPTestMarkupReviewRegressions(char *errBuf, size_t errBufSize) {
         editor.string = @"Cross";
         [canvas commitActiveTextEditing];
         CGPoint origText = canvas.textAnnotationsForConfirmation.firstObject.origin;
+        CGRect textBounds = [canvas visibleMarkupBounds];
+        if (fabs(textBounds.origin.x - 30) > 0.001 || textBounds.size.width < 10 || textBounds.size.height < 5)
+            return SNPTestFail(errBuf, errBufSize, "resize bounds must include the laid-out text");
 
         canvas.activeTool = SNPMarkupToolRedact;
         canvas.redactionStyle = SNPRedactionStyleSolid;

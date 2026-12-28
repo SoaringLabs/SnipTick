@@ -6193,6 +6193,37 @@ static void SNPTransformZones(NSMutableArray<NSValue *> *zones, CGAffineTransfor
                                               (p.y-_imageRect.origin.y)/_imageRect.size.height)];
 }
 
+// Include the rendered ink, not the larger hit targets or selection handles.
+// Clip each mark before taking the union so offscreen items cannot pin an edge.
+- (CGRect)visibleMarkupBounds {
+    CGRect bounds = CGRectNull;
+    for (SNPMarkupOutline *mark in _outlines) {
+        CGRect ink = [self viewRectFromNormalized:mark.bounds];
+        if ([mark isKindOfClass:SNPMarkupPath.class]) {
+            CGPathRef path = [(SNPMarkupPath *)mark newPathInRect:_imageRect scale:1];
+            if (!path) continue;
+            ink = CGPathGetPathBoundingBox(path);
+            CGPathRelease(path);
+            // Arrowheads are filled paths. Lines and freehand strokes have round caps.
+            if (mark.shape == SNPMarkupShapeLine || mark.shape == SNPMarkupShapePen) {
+                CGFloat radius = mark.strokeWidth / 2;
+                ink = CGRectInset(ink, -radius, -radius);
+            }
+        }
+        CGRect visible = CGRectIntersection(ink, _imageRect);
+        if (!CGRectIsEmpty(visible)) bounds = CGRectUnion(bounds, visible);
+    }
+    for (SNPCanvasTextItem *item in _textItems) {
+        CGRect visible = CGRectIntersection([self viewRectForTextItem:item], _imageRect);
+        if (!CGRectIsEmpty(visible)) bounds = CGRectUnion(bounds, visible);
+    }
+    for (SNPCanvasRedactionItem *item in _redactions) {
+        CGRect visible = CGRectIntersection([self viewRectFromNormalized:item.bounds], _imageRect);
+        if (!CGRectIsEmpty(visible)) bounds = CGRectUnion(bounds, visible);
+    }
+    return bounds;
+}
+
 - (CGRect)extentOfOutline:(SNPMarkupOutline *)mark {
     return mark ? mark.bounds : CGRectZero;
 }
@@ -7342,6 +7373,7 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
     NSDictionary<NSNumber *, id> *_frozenPanelImages;
     CGSize _regionPixelScale;
     CGRect _regionPixels;
+    CGRect _protectedRegionPixels;
     BOOL _regionDragging;
     SNPMarkupResizeEdges _regionDragEdges;
     CGImageRef _image;
@@ -7825,6 +7857,15 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
         pixels.origin.x = MAX(0, MIN(displayWidth - pixels.size.width, pixels.origin.x + dx));
         pixels.origin.y = MAX(0, MIN(displayHeight - pixels.size.height, pixels.origin.y + dy));
     } else {
+        // Freeze the visible bounds for this drag. Round outward in source pixels
+        // and clamp before resolving edge crossings, keeping the opposite side fixed.
+        if (!_regionDragging) {
+            CGRect ink = [_canvasView visibleMarkupBounds];
+            CGAffineTransform scale = CGAffineTransformMakeScale(_regionPixelScale.width, _regionPixelScale.height);
+            _protectedRegionPixels = CGRectIsNull(ink) ? CGRectNull :
+                CGRectIntersection(pixels, CGRectIntegral(CGRectApplyAffineTransform(ink, scale)));
+        }
+        CGRect ink = _protectedRegionPixels;
         // Offsets stay relative to the original drag. The opposite edge remains the anchor after a crossing.
         SNPMarkupResizeEdges previous = _regionDragging ? _regionDragEdges : edges;
         SNPMarkupResizeEdges horizontal = SNPMarkupResizeLeft | SNPMarkupResizeRight;
@@ -7833,7 +7874,12 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
             BOOL fromLeft = (edges & SNPMarkupResizeLeft) != 0;
             CGFloat left = CGRectGetMinX(pixels), right = CGRectGetMaxX(pixels);
             CGFloat minimum = MIN(pixels.size.width, ceil(SNPMarkupMinDragPoints * _regionPixelScale.width));
-            CGFloat side = SNPResizeRegionAxis(fromLeft ? right : left, (fromLeft ? left : right) + dx,
+            CGFloat requested = (fromLeft ? left : right) + dx;
+            if (!CGRectIsEmpty(ink)) {
+                requested = fromLeft ? MIN(requested, MIN(CGRectGetMinX(ink), right - minimum))
+                                     : MAX(requested, MAX(CGRectGetMaxX(ink), left + minimum));
+            }
+            CGFloat side = SNPResizeRegionAxis(fromLeft ? right : left, requested,
                                                displayWidth, minimum, &pixels.origin.x, &pixels.size.width);
             resolvedEdges |= side == 0 ? (previous & horizontal) : (side < 0 ? SNPMarkupResizeLeft : SNPMarkupResizeRight);
         }
@@ -7841,7 +7887,12 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
             BOOL fromTop = (edges & SNPMarkupResizeTop) != 0;
             CGFloat top = CGRectGetMinY(pixels), bottom = CGRectGetMaxY(pixels);
             CGFloat minimum = MIN(pixels.size.height, ceil(SNPMarkupMinDragPoints * _regionPixelScale.height));
-            CGFloat side = SNPResizeRegionAxis(fromTop ? bottom : top, (fromTop ? top : bottom) + dy,
+            CGFloat requested = (fromTop ? top : bottom) + dy;
+            if (!CGRectIsEmpty(ink)) {
+                requested = fromTop ? MIN(requested, MIN(CGRectGetMinY(ink), bottom - minimum))
+                                    : MAX(requested, MAX(CGRectGetMaxY(ink), top + minimum));
+            }
+            CGFloat side = SNPResizeRegionAxis(fromTop ? bottom : top, requested,
                                                displayHeight, minimum, &pixels.origin.y, &pixels.size.height);
             resolvedEdges |= side == 0 ? (previous & vertical) : (side < 0 ? SNPMarkupResizeTop : SNPMarkupResizeBottom);
         }
