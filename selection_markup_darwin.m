@@ -6126,7 +6126,7 @@ static void SNPTransformZones(NSMutableArray<NSValue *> *zones, CGAffineTransfor
         if ((inside && [self hitTestRedactionAtPoint:point]) || (inside && [self hitTestTextItemAtPoint:point]) ||
             (inside && [self outlineAtPoint:point dragMode:NULL])) return NSCursor.openHandCursor;
     }
-    if (region) return SNPRegionDragCursor(edges, NO);
+    if (region && _activeTool == SNPMarkupToolNone) return SNPRegionDragCursor(edges, NO);
     if (!inside || _activeTool == SNPMarkupToolNone) return NSCursor.arrowCursor;
     return _activeTool == SNPMarkupToolText ? NSCursor.IBeamCursor : NSCursor.crosshairCursor;
 }
@@ -6719,7 +6719,7 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
     if (editing) [self commitActiveTextEditing];
     [self.window makeFirstResponder:self];
 
-    // In pointer mode the visible frame grips win even over an overlapping mask.
+    // Frame grips resize with every tool. Interior drags still belong to the tool or mark.
     if ([self.controller canAdjustRegion] && SNPRegionDragAtPoint(_imageRect, point, &_regionResizeEdges) &&
         _regionResizeEdges != SNPMarkupResizeNone) {
         _regionDragArmed = YES;
@@ -7753,8 +7753,12 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
 }
 
 - (BOOL)canAdjustRegion {
-    return _image && _regionPixelScale.width > 0 && !_finished && _pendingAction == SNPMarkupActionCancel &&
-           _canvasView.activeTool == SNPMarkupToolNone && !_canvasView.isEditingText;
+    return _image && _regionPixelScale.width > 0 && !_finished && _pendingAction == SNPMarkupActionCancel;
+}
+
+- (BOOL)canStartScrollCapture {
+    return [self canAdjustRegion] && _canvasView.activeTool == SNPMarkupToolNone &&
+           !_canvasView.isEditingText && !_canvasView.hasVisibleMarkup;
 }
 
 - (CGRect)regionPixelsForRect:(CGRect)rect {
@@ -7773,7 +7777,7 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
 - (void)syncRegionHandles {
     if (_finished || !_backdropView) return;
     BOOL canAdjust = [self canAdjustRegion];
-    BOOL canScroll = canAdjust && !_canvasView.hasVisibleMarkup;
+    BOOL canScroll = [self canStartScrollCapture];
     BOOL largeEnough = _regionPixels.size.width >= 64 && _regionPixels.size.height >= 64;
     _toolbarView.scrollButton.enabled = canScroll && !_regionDragging && largeEnough;
     _toolbarView.scrollButton.hint = !largeEnough ? SNPMarkupLocalized(@"Select a larger area to scroll") :
@@ -8717,7 +8721,7 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
 }
 
 - (void)scrollCaptureAction:(id)sender {
-    if (!_toolbarView.scrollButton.enabled || ![self canAdjustRegion] || _canvasView.hasVisibleMarkup || _regionDragging) return;
+    if (!_toolbarView.scrollButton.enabled || ![self canStartScrollCapture] || _regionDragging) return;
     // The completion installs the live shade synchronously. Commit both window
     // changes together so the unshaded desktop never gets its own frame.
     [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {

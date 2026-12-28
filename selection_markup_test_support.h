@@ -266,17 +266,44 @@ int SNPTestMarkupRegionMove(char *errBuf, size_t errBufSize) {
             return SNPTestFail(errBuf, errBufSize, "mouseExited did not clear edge hover highlight");
         }
 
-        // Active tool hides all handles/highlights; exiting tool restores handles + hover.
-        [canvas mouseMoved:SNPTestRegionMouse(NSEventTypeMouseMoved, canvas, NSMakePoint(40, 29))];
-        [controller snpTestSetActiveTool:SNPMarkupToolRectangle];
-        if ([controller canAdjustRegion] || ![handles snpTestAllRegionHintsHidden]) {
-            return SNPTestFail(errBuf, errBufSize, "active tool did not hide resize handles and highlights");
+        void (^drag)(NSPoint, NSPoint) = ^(NSPoint from, NSPoint to) {
+            [canvas mouseDown:SNPTestRegionMouse(NSEventTypeLeftMouseDown, canvas, from)];
+            [canvas mouseDragged:SNPTestRegionMouse(NSEventTypeLeftMouseDragged, canvas, to)];
+            [canvas mouseUp:SNPTestRegionMouse(NSEventTypeLeftMouseUp, canvas, to)];
+        };
+        // Exercise every canvas tool without starting a live redaction scan.
+        SNPMarkupTool tools[] = {SNPMarkupToolRectangle, SNPMarkupToolCircle, SNPMarkupToolLine,
+                                 SNPMarkupToolPen, SNPMarkupToolRedact, SNPMarkupToolText};
+        for (NSUInteger i = 0; i < sizeof(tools) / sizeof(tools[0]); i++) {
+            canvas.activeTool = tools[i];
+            [canvas mouseMoved:SNPTestRegionMouse(NSEventTypeMouseMoved, canvas, NSMakePoint(40, 29))];
+            NSCursor *interior = tools[i] == SNPMarkupToolText ? NSCursor.IBeamCursor : NSCursor.crosshairCursor;
+            if (![controller canAdjustRegion] || !SNPTestBackdropAllCornersVisible(handles, YES) ||
+                !SNPTestBackdropShowsOnlyHighlights(handles, SNPMarkupResizeTop) ||
+                [canvas canvasCursorAtPoint:NSMakePoint(40, 45)] != interior) {
+                return SNPTestFail(errBuf, errBufSize, "active tool lost resize grips or interior tool cursor");
+            }
+            drag(NSMakePoint(60, 60), NSMakePoint(80, 75));
+            if (!CGRectEqualToRect(canvas.imageRect, CGRectMake(20, 30, 60, 45)) ||
+                canvas.activeTool != tools[i] || canvas.hasCommittedMarkup || canvas.isEditingText) {
+                return SNPTestFail(errBuf, errBufSize, "corner resize changed tool or created a mark");
+            }
+            drag(NSMakePoint(80, 75), NSMakePoint(60, 60));
         }
+        [canvas beginNewTextEditingAtViewPoint:NSMakePoint(30, 40)];
+        if (!canvas.isEditingText || ![controller canAdjustRegion]) {
+            return SNPTestFail(errBuf, errBufSize, "inline text editing hid the region grips");
+        }
+        drag(NSMakePoint(61, 45), NSMakePoint(81, 45));
+        if (canvas.isEditingText || canvas.activeTool != SNPMarkupToolText || canvas.imageRect.size.width != 60) {
+            return SNPTestFail(errBuf, errBufSize, "frame drag did not finish editing and retain text mode");
+        }
+        drag(NSMakePoint(81, 45), NSMakePoint(61, 45));
+        [canvas mouseMoved:SNPTestRegionMouse(NSEventTypeMouseMoved, canvas, NSMakePoint(40, 29))];
         [controller snpTestSetActiveTool:SNPMarkupToolNone];
-        if (![controller canAdjustRegion] || !SNPTestBackdropAllCornersVisible(handles, YES) ||
-            !SNPTestBackdropMidHandlesVisible(handles, NO, NO) ||
-            !SNPTestBackdropShowsOnlyHighlights(handles, SNPMarkupResizeTop)) {
-            return SNPTestFail(errBuf, errBufSize, "exiting tool did not restore resize handles and hover state");
+        if (!SNPTestBackdropShowsOnlyHighlights(handles, SNPMarkupResizeTop) ||
+            [canvas canvasCursorAtPoint:NSMakePoint(40, 45)] != NSCursor.openHandCursor) {
+            return SNPTestFail(errBuf, errBufSize, "exiting tool lost frame hover or blank-area move cursor");
         }
 
         uint64_t scanID = ++nextRedactionSessionID;
@@ -297,11 +324,6 @@ int SNPTestMarkupRegionMove(char *errBuf, size_t errBufSize) {
             [canvas redactionsForConfirmation].count != 1) {
             return SNPTestFail(errBuf, errBufSize, "marks must keep the region adjustable");
         }
-        void (^drag)(NSPoint, NSPoint) = ^(NSPoint from, NSPoint to) {
-            [canvas mouseDown:SNPTestRegionMouse(NSEventTypeLeftMouseDown, canvas, from)];
-            [canvas mouseDragged:SNPTestRegionMouse(NSEventTypeLeftMouseDragged, canvas, to)];
-            [canvas mouseUp:SNPTestRegionMouse(NSEventTypeLeftMouseUp, canvas, to)];
-        };
         drag(NSMakePoint(59, 45), NSMakePoint(99, 45));
         SNPMarkupOutline *box = canvas.outlinesForConfirmation.firstObject;
         SNPRedactionMark *mask = canvas.redactionsForConfirmation.firstObject;
@@ -646,6 +668,25 @@ int SNPTestMarkupSizeBadge(char *errBuf, size_t errBufSize) {
         }
         [canvas mouseUp:SNPTestRegionMouse(NSEventTypeLeftMouseUp, canvas, NSMakePoint(140, 160))];
         SNPMarkupOutline *original = canvas.outlinesForConfirmation.lastObject;
+        // Resize with the rectangle tool still selected, then draw again inside.
+        [canvas mouseDown:SNPTestRegionMouse(NSEventTypeLeftMouseDown, canvas, NSMakePoint(185, 140))];
+        [canvas mouseUp:SNPTestRegionMouse(NSEventTypeLeftMouseUp, canvas, NSMakePoint(210, 140))];
+        if (canvas.activeTool != SNPMarkupToolRectangle || !toolbar.rectangleButton.accentSelected ||
+            toolbar.scrollButton.enabled || !CGRectEqualToRect(canvas.imageRect, CGRectMake(60, 100, 150, 80))) {
+            return SNPTestFail(errBuf, errBufSize, "right-edge resize did not retain rectangle mode");
+        }
+        [canvas mouseDown:SNPTestRegionMouse(NSEventTypeLeftMouseDown, canvas, NSMakePoint(156, 120))];
+        [canvas mouseDragged:SNPTestRegionMouse(NSEventTypeLeftMouseDragged, canvas, NSMakePoint(175, 150))];
+        [canvas mouseUp:SNPTestRegionMouse(NSEventTypeLeftMouseUp, canvas, NSMakePoint(175, 150))];
+        SNPMarkupOutline *second = canvas.outlinesForConfirmation.lastObject;
+        if (canvas.outlinesForConfirmation.count != 2 || second.strokeWidth != original.strokeWidth ||
+            second.rgb != original.rgb || second.shape != original.shape) {
+            return SNPTestFail(errBuf, errBufSize, "interior drag did not draw with the retained style");
+        }
+        [controller undoMarkupAction:nil];
+        [canvas mouseDown:SNPTestRegionMouse(NSEventTypeLeftMouseDown, canvas, NSMakePoint(210, 140))];
+        [canvas mouseUp:SNPTestRegionMouse(NSEventTypeLeftMouseUp, canvas, NSMakePoint(185, 140))];
+        original = canvas.outlinesForConfirmation.lastObject;
         [controller snpTestSetActiveTool:SNPMarkupToolPen];
         NSPoint border = NSMakePoint(110, 120);
         [canvas mouseDown:SNPTestRegionMouse(NSEventTypeLeftMouseDown, canvas, border)];
