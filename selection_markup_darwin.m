@@ -2475,6 +2475,7 @@ static NSStackView *SNPInstallToolbar(NSView *surface, NSArray<NSView *> *views,
 
 @interface SNPMarkupToolbarView : SNPMarkupFloatingSurfaceView
 - (instancetype)initWithFrame:(NSRect)frame showsScrollButton:(BOOL)showsScrollButton;
+- (instancetype)initWithFrame:(NSRect)frame scrollMarkupMode:(BOOL)scrollMarkupMode;
 @property (nonatomic, readonly) SNPMarkupIconButton *rectangleButton;
 @property (nonatomic, readonly) SNPMarkupIconButton *circleButton;
 @property (nonatomic, readonly) SNPMarkupIconButton *lineButton;
@@ -2482,6 +2483,8 @@ static NSStackView *SNPInstallToolbar(NSView *surface, NSArray<NSView *> *views,
 @property (nonatomic, readonly) SNPMarkupIconButton *redactButton;
 @property (nonatomic, readonly) SNPMarkupIconButton *textButton;
 @property (nonatomic, readonly) SNPMarkupIconButton *undoButton;
+@property (nonatomic, readonly) SNPMarkupIconButton *panButton;
+@property (nonatomic, readonly) SNPMarkupIconButton *minimapButton;
 @property (nonatomic, readonly) SNPMarkupIconButton *recognizeTextButton;
 @property (nonatomic, readonly) SNPMarkupIconButton *translateButton;
 @property (nonatomic, readonly) SNPMarkupIconButton *scrollButton;
@@ -2489,6 +2492,7 @@ static NSStackView *SNPInstallToolbar(NSView *surface, NSArray<NSView *> *views,
 @property (nonatomic, readonly) SNPMarkupIconButton *confirmButton;
 @property (nonatomic, copy) void (^onHoverChange)(SNPMarkupIconButton *button, BOOL hovering);
 - (void)updateForActiveTool:(SNPMarkupTool)activeTool hasMarkup:(BOOL)hasMarkup;
+- (void)setMinimapVisible:(BOOL)visible;
 - (void)setRedactionStatusText:(NSString *)text tone:(SNPRedactionStatusTone)tone;
 - (void)setPendingAction:(SNPMarkupAction)action;
 @end
@@ -2500,11 +2504,23 @@ static NSStackView *SNPInstallToolbar(NSView *surface, NSArray<NSView *> *views,
     CALayer *_redactStatusDot;
     NSString *_redactStatusText;
     SNPRedactionStatusTone _redactStatusTone;
+    BOOL _scrollMarkupMode;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame showsScrollButton:(BOOL)showsScrollButton {
+    return [self initWithFrame:frame showsScrollButton:showsScrollButton scrollMarkupMode:NO];
+}
+
+- (instancetype)initWithFrame:(NSRect)frame scrollMarkupMode:(BOOL)scrollMarkupMode {
+    return [self initWithFrame:frame showsScrollButton:NO scrollMarkupMode:scrollMarkupMode];
+}
+
+- (instancetype)initWithFrame:(NSRect)frame
+            showsScrollButton:(BOOL)showsScrollButton
+             scrollMarkupMode:(BOOL)scrollMarkupMode {
     self = [super initWithFrame:frame];
     if (!self) return nil;
+    _scrollMarkupMode = scrollMarkupMode;
     [self setAccessibilityElement:NO];
     [self setAccessibilityRole:NSAccessibilityToolbarRole];
     [self setAccessibilityLabel:SNPMarkupLocalized(@"Markup Toolbar")];
@@ -2541,15 +2557,28 @@ static NSStackView *SNPInstallToolbar(NSView *surface, NSArray<NSView *> *views,
     _recognizeTextButton = [self makeButtonWithSymbol:@"text.viewfinder" type:NSButtonTypeMomentaryPushIn role:SNPMarkupButtonRoleNeutral];
     _recognizeTextButton.hint = SNPMarkupLocalized(@"Recognize Text");
     _recognizeTextButton.accessibilityLabel = SNPMarkupLocalized(@"Recognize Text");
-    _translateButton = [self makeButtonWithSymbol:@"translate" type:NSButtonTypeMomentaryPushIn role:SNPMarkupButtonRoleNeutral];
-    _translateButton.hint = SNPMarkupLocalized(@"Translate Text");
-    _translateButton.accessibilityLabel = SNPMarkupLocalized(@"Translate Text");
+
+    if (scrollMarkupMode) {
+        _panButton = [self makeButtonWithSymbol:@"hand.raised" type:NSButtonTypePushOnPushOff role:SNPMarkupButtonRoleToggleAccent];
+        _panButton.hint = SNPMarkupLocalized(@"Pan and Select");
+        _panButton.accessibilityLabel = _panButton.hint;
+
+        _minimapButton = [self makeButtonWithSymbol:@"sidebar.right" type:NSButtonTypePushOnPushOff role:SNPMarkupButtonRoleToggleAccent];
+        _minimapButton.hint = SNPMarkupLocalized(@"Toggle Long Screenshot Preview");
+        _minimapButton.accessibilityLabel = _minimapButton.hint;
+    } else {
+        _translateButton = [self makeButtonWithSymbol:@"translate" type:NSButtonTypeMomentaryPushIn role:SNPMarkupButtonRoleNeutral];
+        _translateButton.hint = SNPMarkupLocalized(@"Translate Text");
+        _translateButton.accessibilityLabel = SNPMarkupLocalized(@"Translate Text");
+
+        _scrollButton = [self makeButtonWithSymbol:@"arrow.up.and.down.square" type:NSButtonTypeMomentaryPushIn role:SNPMarkupButtonRoleNeutral];
+        _scrollButton.hint = SNPMarkupLocalized(@"Scrolling Screenshot");
+        _scrollButton.accessibilityLabel = _scrollButton.hint;
+        _scrollButton.enabled = NO;
+        _scrollButton.hidden = !showsScrollButton;
+    }
 
     _actionSeparator = [self makeSeparatorViewWithHeight:16.0];
-    _scrollButton = [self makeButtonWithSymbol:@"arrow.up.and.down.square" type:NSButtonTypeMomentaryPushIn role:SNPMarkupButtonRoleNeutral];
-    _scrollButton.hint = SNPMarkupLocalized(@"Scrolling Screenshot");
-    _scrollButton.accessibilityLabel = _scrollButton.hint;
-    _scrollButton.enabled = NO;
 
     _cancelButton = [self makeButtonWithSymbol:@"xmark" type:NSButtonTypeMomentaryPushIn role:SNPMarkupButtonRoleNeutral];
     _cancelButton.hint = SNPMarkupLocalized(@"Cancel Screenshot");
@@ -2560,12 +2589,16 @@ static NSStackView *SNPInstallToolbar(NSView *surface, NSArray<NSView *> *views,
     _confirmButton.accessibilityLabel = SNPMarkupLocalized(@"Copy");
 
     // Omit unsupported actions before computing the stack's divider spacing and fitting size.
-    _scrollButton.hidden = !showsScrollButton;
     NSMutableArray<NSView *> *items = [@[
         _rectangleButton, _circleButton, _lineButton, _penButton, _redactButton, _textButton, _undoButton,
-        _separator, _recognizeTextButton, _translateButton,
+        _separator,
     ] mutableCopy];
-    if (showsScrollButton) [items addObject:_scrollButton];
+    if (scrollMarkupMode) {
+        [items addObjectsFromArray:@[_panButton, _minimapButton, _recognizeTextButton]];
+    } else {
+        [items addObjectsFromArray:@[_recognizeTextButton, _translateButton]];
+        if (showsScrollButton) [items addObject:_scrollButton];
+    }
     [items addObjectsFromArray:@[_actionSeparator, _cancelButton, _confirmButton]];
     _stack = SNPInstallToolbar(self.surfaceView, items, @[_separator, _actionSeparator]);
 
@@ -2615,9 +2648,22 @@ static NSStackView *SNPInstallToolbar(NSView *surface, NSArray<NSView *> *views,
     _textButton.accentSelected = textActive;
     _textButton.hint = SNPMarkupLocalized(textActive ? @"Stop Adding Text" : @"Add Text");
 
+    if (_panButton) {
+        BOOL panActive = (activeTool == SNPMarkupToolNone);
+        _panButton.state = panActive ? NSControlStateValueOn : NSControlStateValueOff;
+        _panButton.accentSelected = panActive;
+    }
+
     // Keep the Undo button in its fixed slot.
     _undoButton.enabled = hasMarkup;
     [self refreshAppearance];
+}
+
+- (void)setMinimapVisible:(BOOL)visible {
+    if (!_minimapButton) return;
+    _minimapButton.state = visible ? NSControlStateValueOn : NSControlStateValueOff;
+    _minimapButton.accentSelected = visible;
+    [_minimapButton refreshAppearance];
 }
 
 - (void)setPendingAction:(SNPMarkupAction)action {
@@ -2683,7 +2729,10 @@ static NSStackView *SNPInstallToolbar(NSView *surface, NSArray<NSView *> *views,
         [_textButton refreshAppearance];
         [_undoButton refreshAppearance];
         _actionSeparator.layer.backgroundColor = _separator.layer.backgroundColor;
+        [_panButton refreshAppearance];
+        [_minimapButton refreshAppearance];
         [_recognizeTextButton refreshAppearance];
+        [_translateButton refreshAppearance];
         [_scrollButton refreshAppearance];
         [_cancelButton refreshAppearance];
         [_confirmButton refreshAppearance];
@@ -2696,6 +2745,91 @@ static NSStackView *SNPInstallToolbar(NSView *surface, NSArray<NSView *> *views,
 
 @implementation SNPScrollIndicatorView
 - (NSEdgeInsets)alignmentRectInsets { return NSEdgeInsetsZero; }
+@end
+
+@interface SNPScrollAnnotateButton : SNPMarkupIconButton
+@end
+
+@implementation SNPScrollAnnotateButton {
+    NSImage *_glyphImage;
+    NSString *_labelText;
+    CGFloat _preferredWidth;
+}
+
+- (instancetype)initWithFrame:(NSRect)frame {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+    self.buttonRole = SNPMarkupButtonRoleToggleAccent;
+    self.accentSelected = YES;
+    self.colorOnlySelection = YES;
+    _labelText = SNPMarkupLocalized(@"Annotate");
+    NSImageSymbolConfiguration *cfg =
+        [NSImageSymbolConfiguration configurationWithPointSize:11.0 weight:NSFontWeightMedium];
+    NSImage *symbol = [NSImage imageWithSystemSymbolName:@"pencil" accessibilityDescription:nil];
+    _glyphImage = symbol ? ([symbol imageWithSymbolConfiguration:cfg] ?: symbol) : nil;
+    _glyphImage.template = YES;
+
+    NSFont *font = [NSFont systemFontOfSize:11.0 weight:NSFontWeightMedium];
+    NSSize textSize = [_labelText sizeWithAttributes:@{NSFontAttributeName: font}];
+    CGFloat iconW = _glyphImage ? ceil(MIN(13.0, _glyphImage.size.width)) : 0.0;
+    CGFloat gap = iconW > 0.0 ? 3.5 : 0.0;
+    _preferredWidth = ceil(7.0 + iconW + gap + ceil(textSize.width) + 7.0);
+    return self;
+}
+
+- (NSSize)intrinsicContentSize {
+    return NSMakeSize(_preferredWidth, SNPMarkupButtonSize);
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+    [super drawRect:dirtyRect];
+
+    NSAppearance *appearance = self.effectiveAppearance;
+    BOOL enabled = self.enabled;
+    BOOL pressed = enabled && self.isHighlighted;
+    BOOL hovered = enabled && self.isHovered;
+    NSColor *ink = nil;
+    SNPMarkupResolveControlVisuals(appearance,
+                                   SNPMarkupButtonRoleToggleAccent,
+                                   YES,
+                                   enabled,
+                                   hovered,
+                                   pressed,
+                                   NULL,
+                                   NULL,
+                                   NULL,
+                                   &ink);
+    if (!ink) {
+        ink = SNPMarkupAccentColor(appearance, enabled ? 1.0 : 0.35);
+    }
+
+    NSRect bounds = self.bounds;
+    NSFont *font = [NSFont systemFontOfSize:11.0 weight:NSFontWeightMedium];
+    NSDictionary *attrs = @{
+        NSFontAttributeName: font,
+        NSForegroundColorAttributeName: ink,
+    };
+    NSSize textSize = [_labelText sizeWithAttributes:attrs];
+    CGFloat iconW = _glyphImage ? MIN(13.0, _glyphImage.size.width) : 0.0;
+    CGFloat iconH = _glyphImage ? MIN(13.0, _glyphImage.size.height) : 0.0;
+    CGFloat gap = iconW > 0.0 ? 3.5 : 0.0;
+    CGFloat contentW = iconW + gap + ceil(textSize.width);
+    CGFloat x = floor((NSWidth(bounds) - contentW) * 0.5);
+
+    if (_glyphImage && iconW > 0.0) {
+        NSRect iconRect = NSMakeRect(x, floor((NSHeight(bounds) - iconH) * 0.5), iconW, iconH);
+        NSImage *tinted = [_glyphImage copy];
+        [tinted lockFocus];
+        [ink set];
+        NSRectFillUsingOperation(NSMakeRect(0, 0, tinted.size.width, tinted.size.height), NSCompositingOperationSourceAtop);
+        [tinted unlockFocus];
+        [tinted drawInRect:iconRect fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1.0];
+        x += iconW + gap;
+    }
+
+    NSRect textRect = NSMakeRect(x, floor((NSHeight(bounds) - ceil(textSize.height)) * 0.5), ceil(textSize.width) + 1.0, ceil(textSize.height));
+    [_labelText drawInRect:textRect withAttributes:attrs];
+}
 @end
 
 @implementation SNPScrollToolbar {
@@ -2757,12 +2891,18 @@ static NSStackView *SNPInstallToolbar(NSView *surface, NSArray<NSView *> *views,
     [_spacer setContentCompressionResistancePriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationHorizontal];
 
     _previewButton = SNPToolbarButton(@"sidebar.right", NSButtonTypePushOnPushOff, SNPMarkupButtonRoleToggleAccent);
+    _annotateButton = [[SNPScrollAnnotateButton alloc] initWithFrame:NSZeroRect];
+    _annotateButton.translatesAutoresizingMaskIntoConstraints = NO;
+    [_annotateButton setButtonType:NSButtonTypeMomentaryPushIn];
+    [_annotateButton.heightAnchor constraintEqualToConstant:SNPMarkupButtonSize].active = YES;
     _cancelButton = SNPToolbarButton(@"xmark", NSButtonTypeMomentaryPushIn, SNPMarkupButtonRoleNeutral);
     _confirmButton = SNPToolbarButton(@"checkmark", NSButtonTypeMomentaryPushIn, SNPMarkupButtonRolePrimaryAccent);
     _previewButton.toolTip = SNPMarkupLocalized(@"Toggle Long Screenshot Preview");
+    _annotateButton.toolTip = SNPMarkupLocalized(@"Annotate Long Screenshot");
     _cancelButton.toolTip = SNPMarkupLocalized(@"Cancel Screenshot");
     _confirmButton.toolTip = SNPMarkupLocalized(@"Finish Scrolling Screenshot");
     for (SNPMarkupIconButton *button in @[(SNPMarkupIconButton *)_previewButton,
+                                          (SNPMarkupIconButton *)_annotateButton,
                                           (SNPMarkupIconButton *)_cancelButton,
                                           (SNPMarkupIconButton *)_confirmButton]) {
         button.hint = button.toolTip;
@@ -2772,11 +2912,12 @@ static NSStackView *SNPInstallToolbar(NSView *surface, NSArray<NSView *> *views,
     _cancelButton.keyEquivalent = @"\e";
     _cancelButton.keyEquivalentModifierMask = 0;
     _confirmButton.keyEquivalentModifierMask = 0;
+    _annotateButton.enabled = NO;
     _confirmButton.enabled = NO;
 
     _divider = [_surfaceBackdropView makeSeparatorViewWithHeight:16.0];
     NSStackView *stack = SNPInstallToolbar(self, @[
-        _statusCluster, _spacer, _previewButton, _divider, _cancelButton, _confirmButton,
+        _statusCluster, _spacer, _previewButton, _divider, _annotateButton, _cancelButton, _confirmButton,
     ], @[_divider]);
     [stack setCustomSpacing:0.0 afterView:_statusCluster];
     [stack setCustomSpacing:0.0 afterView:_spacer];
@@ -2869,6 +3010,7 @@ static NSStackView *SNPInstallToolbar(NSView *surface, NSArray<NSView *> *views,
         _divider.layer.backgroundColor = [_surfaceBackdropView separatorColorForAppearance:appearance].CGColor;
         [self updateStatusPresentationForAppearance:appearance];
         [(SNPMarkupIconButton *)_previewButton refreshAppearance];
+        [(SNPMarkupIconButton *)_annotateButton refreshAppearance];
         [(SNPMarkupIconButton *)_cancelButton refreshAppearance];
         [(SNPMarkupIconButton *)_confirmButton refreshAppearance];
     }];
@@ -2888,6 +3030,7 @@ static NSStackView *SNPInstallToolbar(NSView *surface, NSArray<NSView *> *views,
     _statusText = [status copy];
     _heightText = [height copy];
     _warning = warning;
+    _annotateButton.enabled = height.length > 0;
     _confirmButton.enabled = height.length > 0;
     NSAppearance *appearance = self.effectiveAppearance;
     [appearance performAsCurrentDrawingAppearance:^{
@@ -4822,7 +4965,34 @@ static NSCursor *SNPRegionDragCursor(SNPMarkupResizeEdges edges, BOOL dragging) 
 @implementation SNPMarkupUndoSnapshot
 @end
 
+@protocol SNPMarkupRegionHost <NSObject>
+- (BOOL)canAdjustRegion;
+- (BOOL)dragRegionByOffset:(CGPoint)offset edges:(SNPMarkupResizeEdges)edges
+               activeEdges:(SNPMarkupResizeEdges *)activeEdges;
+- (void)endRegionDrag;
+- (void)updateRegionHoverEdges:(SNPMarkupResizeEdges)edges;
+- (void)syncRegionHandles;
+- (void)syncSizeBadgeVisibility;
+@end
+
+@protocol SNPMarkupCanvasHost <NSObject>
+- (void)confirm;
+- (void)undoMarkupAction:(id)sender;
+- (void)closeTextPopups;
+- (void)cancelOnRightClickIfEmpty;
+- (void)cancel;
+- (void)focusPrimaryPanel;
+- (void)setActiveTool:(SNPMarkupTool)tool;
+- (void)markupStateDidChange;
+- (void)redactionSelectionDidChange;
+- (void)textSelectionDidChange;
+- (BOOL)dismissOpenTextPopups;
+- (BOOL)handleKeyEvent:(NSEvent *)event;
+@end
+
 @interface SNPMarkupCanvasView : NSView
+@property (nonatomic) BOOL scrollMarkupMode;
+@property (nonatomic) BOOL spacePanning;
 @property (nonatomic) SNPMarkupShape lineType;
 - (BOOL)deleteSelectedOutline;
 @property (nonatomic) CGRect imageRect;
@@ -4844,7 +5014,8 @@ static NSCursor *SNPRegionDragCursor(SNPMarkupResizeEdges edges, BOOL dragging) 
 @property (nonatomic, readonly) NSUInteger manualRedactionCount;
 @property (nonatomic, readonly) BOOL autoRedactionsCleared;
 @property (nonatomic, readonly) BOOL hasDeferredAutoRedactions;
-@property (nonatomic, weak) SNPMarkupController *controller;
+@property (nonatomic, weak) id<SNPMarkupCanvasHost> controller;
+@property (nonatomic, weak) id<SNPMarkupRegionHost> regionHost;
 - (void)setSourceImage:(CGImageRef)image;
 - (void)undoLastMarkup;
 - (void)applyRedactionStyleChoice:(SNPRedactionStyle)style;
@@ -4864,6 +5035,7 @@ static NSCursor *SNPRegionDragCursor(SNPMarkupResizeEdges edges, BOOL dragging) 
 - (void)stopWipeAnimation;
 - (SNPMarkupResizeEdges)refreshRegionHover;
 - (void)clearRegionHover;
+- (void)drawMinimapAnnotationsInContext:(CGContextRef)context rect:(CGRect)rect;
 - (NSArray<SNPMarkupOutline *> *)outlinesForConfirmation;
 - (NSArray<SNPRedactionMark *> *)redactionsForConfirmation;
 - (NSArray<SNPMarkupTextAnnotation *> *)textAnnotationsForConfirmation;
@@ -4873,7 +5045,7 @@ static NSCursor *SNPRegionDragCursor(SNPMarkupResizeEdges edges, BOOL dragging) 
 #ifdef SNP_ENABLE_TEST_SUPPORT
 @property (nonatomic, strong) NSNumber *testPressedButtons;
 #endif
-@property (nonatomic, weak) SNPMarkupController *controller;
+@property (nonatomic, weak) id<SNPMarkupCanvasHost> controller;
 - (instancetype)initWithFrame:(NSRect)frame frozenImage:(id)image;
 @end
 
@@ -4886,7 +5058,7 @@ static NSCursor *SNPRegionDragCursor(SNPMarkupResizeEdges edges, BOOL dragging) 
 @implementation SNPMarkupSavedPanel
 @end
 
-@interface SNPMarkupController : NSObject
+@interface SNPMarkupController : NSObject <SNPMarkupCanvasHost, SNPMarkupRegionHost>
 - (instancetype)initWithSelectionPanel:(NSPanel *)selectionPanel
                            otherPanels:(NSArray<NSPanel *> *)otherPanels
                         selectionFrame:(CGRect)selectionFrame
@@ -4970,6 +5142,8 @@ static NSCursor *SNPRegionDragCursor(SNPMarkupResizeEdges edges, BOOL dragging) 
     CGPoint _textDragStartPoint;
     CGPoint _textDragOriginalOrigin;
     CGFloat _textDragOriginalLayoutWidth;
+    BOOL _panDragging;
+    NSPoint _panLastWindowPoint;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -5327,7 +5501,7 @@ static void SNPTransformZones(NSMutableArray<NSValue *> *zones, CGAffineTransfor
     }
     [self updateAccessibilityLabel];
     [self.window invalidateCursorRectsForView:self];
-    [self.controller syncRegionHandles];
+    [self.regionHost syncRegionHandles];
 }
 
 - (void)cancelActiveDrag {
@@ -5356,7 +5530,7 @@ static void SNPTransformZones(NSMutableArray<NSValue *> *zones, CGAffineTransfor
     _textDragMoved = NO;
     self.needsDisplay = YES;
     [self applyDeferredAutoRedactions];
-    [self.controller syncSizeBadgeVisibility];
+    [self.regionHost syncSizeBadgeVisibility];
 }
 
 - (void)undoLastMarkup {
@@ -5402,7 +5576,7 @@ static void SNPTransformZones(NSMutableArray<NSValue *> *zones, CGAffineTransfor
         [_outlines removeLastObject];
         _stylesLastMarkup = NO;
         self.needsDisplay = YES;
-        [self.controller syncRegionHandles];
+        [self.regionHost syncRegionHandles];
     }
 }
 
@@ -6110,7 +6284,7 @@ static void SNPTransformZones(NSMutableArray<NSValue *> *zones, CGAffineTransfor
 }
 
 - (SNPMarkupResizeEdges)regionHoverEdgesAtPoint:(CGPoint)point {
-    if (![self.controller canAdjustRegion] || CGRectIsEmpty(_imageRect)) return SNPMarkupResizeNone;
+    if (![self.regionHost canAdjustRegion] || CGRectIsEmpty(_imageRect)) return SNPMarkupResizeNone;
     if (!CGRectContainsPoint(self.bounds, point)) return SNPMarkupResizeNone;
     NSArray<NSView *> *siblings = self.superview.subviews;
     NSUInteger selfIdx = [siblings indexOfObjectIdenticalTo:self];
@@ -6137,11 +6311,11 @@ static void SNPTransformZones(NSMutableArray<NSValue *> *zones, CGAffineTransfor
     SNPMarkupResizeEdges next = [self regionHoverEdgesAtPoint:point];
     if (!force && next == _regionHoverEdges) return;
     _regionHoverEdges = next;
-    [self.controller updateRegionHoverEdges:next];
+    [self.regionHost updateRegionHoverEdges:next];
 }
 
 - (SNPMarkupResizeEdges)refreshRegionHover {
-    if (![self.controller canAdjustRegion]) {
+    if (![self.regionHost canAdjustRegion]) {
         _regionHoverEdges = SNPMarkupResizeNone;
         return SNPMarkupResizeNone;
     }
@@ -6164,13 +6338,15 @@ static void SNPTransformZones(NSMutableArray<NSValue *> *zones, CGAffineTransfor
 }
 
 - (NSCursor *)canvasCursorAtPoint:(CGPoint)point {
+    if (_panDragging) return NSCursor.closedHandCursor;
+    if (_scrollMarkupMode && _spacePanning) return NSCursor.openHandCursor;
     if (_outlineEdges) return SNPRegionDragCursor([self activeOutlineEdges], YES);
     if (_redactionDragMode == SNPRedactionDragResize) return SNPRegionDragCursor(_resizeEdges, YES);
     if (_textDragging || _redactionDragMode == SNPRedactionDragMove || (_dragging && _selectedOutline))
         return NSCursor.closedHandCursor;
 
     SNPMarkupResizeEdges edges = SNPMarkupResizeNone;
-    BOOL region = [self.controller canAdjustRegion] && SNPRegionDragAtPoint(_imageRect, point, &edges);
+    BOOL region = [self.regionHost canAdjustRegion] && SNPRegionDragAtPoint(_imageRect, point, &edges);
     if (region && edges) return SNPRegionDragCursor(edges, NO);
     BOOL inside = CGRectContainsPoint(_imageRect, point);
     if (!_dragging && _redactionDragMode == SNPRedactionDragNone) {
@@ -6183,6 +6359,7 @@ static void SNPTransformZones(NSMutableArray<NSValue *> *zones, CGAffineTransfor
             (inside && [self outlineAtPoint:point dragMode:NULL])) return NSCursor.openHandCursor;
     }
     if (region && _activeTool == SNPMarkupToolNone) return SNPRegionDragCursor(edges, NO);
+    if (_scrollMarkupMode && inside && _activeTool == SNPMarkupToolNone) return NSCursor.openHandCursor;
     if (!inside || _activeTool == SNPMarkupToolNone) return NSCursor.arrowCursor;
     return _activeTool == SNPMarkupToolText ? NSCursor.IBeamCursor : NSCursor.crosshairCursor;
 }
@@ -6222,7 +6399,7 @@ static void SNPTransformZones(NSMutableArray<NSValue *> *zones, CGAffineTransfor
     _hasPointerLocation = NO;
     if (_regionHoverEdges != SNPMarkupResizeNone) {
         _regionHoverEdges = SNPMarkupResizeNone;
-        [self.controller updateRegionHoverEdges:SNPMarkupResizeNone];
+        [self.regionHost updateRegionHoverEdges:SNPMarkupResizeNone];
     }
     if (_regionDragArmed || _dragging || _textDragging || _redactionDragMode != SNPRedactionDragNone) return;
     NSView *hit = (self.window && event) ? [self hitTestViewAtWindowPoint:event.locationInWindow] : nil;
@@ -6724,8 +6901,64 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
     }
 }
 
+- (void)drawMinimapAnnotationsInContext:(CGContextRef)context rect:(CGRect)rect {
+    if (!context || CGRectIsEmpty(rect) || CGRectIsEmpty(_imageRect)) return;
+    CGFloat scale = MAX(0.05, CGRectGetWidth(rect) / MAX(1.0, CGRectGetWidth(_imageRect)));
+    CGFloat strokeBoost = MAX(1.25, 2.2 * scale);
+
+    CGContextSaveGState(context);
+    CGContextClipToRect(context, rect);
+
+    for (SNPMarkupOutline *outline in _outlines) {
+        if ([outline isKindOfClass:SNPMarkupPath.class]) {
+            [(SNPMarkupPath *)outline drawInContext:context imageRect:rect scale:MAX(scale * 2.0, 0.35)];
+        } else {
+            CGRect r = CGRectMake(CGRectGetMinX(rect) + CGRectGetMinX(outline.bounds) * CGRectGetWidth(rect),
+                                  CGRectGetMinY(rect) + CGRectGetMinY(outline.bounds) * CGRectGetHeight(rect),
+                                  CGRectGetWidth(outline.bounds) * CGRectGetWidth(rect),
+                                  CGRectGetHeight(outline.bounds) * CGRectGetHeight(rect));
+            CGFloat sw = MAX(1.2, outline.strokeWidth * strokeBoost);
+            SNPMarkupDrawOutline(context, r, sw, outline.rgb, outline.shape);
+        }
+    }
+
+    for (SNPCanvasTextItem *item in _textItems) {
+        if (item.text.length == 0) continue;
+        CGRect vr = [self viewRectForTextItem:item];
+        if (CGRectIsEmpty(vr)) continue;
+        CGFloat nx = (CGRectGetMinX(vr) - CGRectGetMinX(_imageRect)) / CGRectGetWidth(_imageRect);
+        CGFloat ny = (CGRectGetMinY(vr) - CGRectGetMinY(_imageRect)) / CGRectGetHeight(_imageRect);
+        CGFloat nw = CGRectGetWidth(vr) / CGRectGetWidth(_imageRect);
+        CGFloat nh = CGRectGetHeight(vr) / CGRectGetHeight(_imageRect);
+        CGRect bar = CGRectMake(CGRectGetMinX(rect) + nx * CGRectGetWidth(rect),
+                                CGRectGetMinY(rect) + ny * CGRectGetHeight(rect),
+                                MAX(4.0, nw * CGRectGetWidth(rect)),
+                                MAX(2.5, nh * CGRectGetHeight(rect)));
+        CGContextSetFillColorWithColor(context, SNPMarkupColorFromRGB(item.rgb, 0.82).CGColor);
+        CGPathRef pill = CGPathCreateWithRoundedRect(bar, 1.0, 1.0, NULL);
+        CGContextAddPath(context, pill);
+        CGContextFillPath(context);
+        CGPathRelease(pill);
+    }
+
+    for (SNPCanvasRedactionItem *item in _redactions) {
+        CGRect visible = CGRectIntersection(item.bounds, CGRectMake(0, 0, 1, 1));
+        if (CGRectIsEmpty(visible)) continue;
+        CGRect r = CGRectMake(CGRectGetMinX(rect) + CGRectGetMinX(visible) * CGRectGetWidth(rect),
+                              CGRectGetMinY(rect) + CGRectGetMinY(visible) * CGRectGetHeight(rect),
+                              MAX(2.0, CGRectGetWidth(visible) * CGRectGetWidth(rect)),
+                              MAX(2.0, CGRectGetHeight(visible) * CGRectGetHeight(rect)));
+        NSColor *fill = item.style == SNPRedactionStyleSolid
+            ? SNPMarkupColorFromRGB(0x1E2430, 1.0)
+            : SNPMarkupColorFromRGB(0x94A3B8, 1.0);
+        CGContextSetFillColorWithColor(context, fill.CGColor);
+        CGContextFillRect(context, CGRectIntegral(r));
+    }
+
+    CGContextRestoreGState(context);
+}
+
 - (void)drawRect:(NSRect)dirtyRect {
-    (void)dirtyRect;
     if (CGRectIsEmpty(_imageRect)) return;
     CGContextRef context = NSGraphicsContext.currentContext.CGContext;
     if (!context) return;
@@ -6734,17 +6967,57 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
     CFTimeInterval now = CACurrentMediaTime();
 
     CGRect clipRect = CGRectIsEmpty(_regionPreview) ? _imageRect : _regionPreview;
+    CGRect cullRect = _scrollMarkupMode ? CGRectInset(dirtyRect, -48.0, -48.0) : CGRectNull;
     CGContextSaveGState(context);
     CGContextClipToRect(context, clipRect);
+
+    // 0. In scroll markup mode, render only the visible pixel slice of the long screenshot.
+    if (_scrollMarkupMode && _sourceImage) {
+        CGRect drawBounds = CGRectIntersection(dirtyRect, clipRect);
+        CGFloat imgW = (CGFloat)CGImageGetWidth(_sourceImage);
+        CGFloat imgH = (CGFloat)CGImageGetHeight(_sourceImage);
+        if (!CGRectIsEmpty(drawBounds) && imgW > 0.0 && imgH > 0.0 &&
+            CGRectGetWidth(_imageRect) > 0.0 && CGRectGetHeight(_imageRect) > 0.0) {
+            CGFloat scaleX = imgW / CGRectGetWidth(_imageRect);
+            CGFloat scaleY = imgH / CGRectGetHeight(_imageRect);
+            CGFloat px0 = MAX(0.0, floor((CGRectGetMinX(drawBounds) - CGRectGetMinX(_imageRect)) * scaleX) - 1.0);
+            CGFloat py0 = MAX(0.0, floor((CGRectGetMinY(drawBounds) - CGRectGetMinY(_imageRect)) * scaleY) - 1.0);
+            CGFloat px1 = MIN(imgW, ceil((CGRectGetMaxX(drawBounds) - CGRectGetMinX(_imageRect)) * scaleX) + 1.0);
+            CGFloat py1 = MIN(imgH, ceil((CGRectGetMaxY(drawBounds) - CGRectGetMinY(_imageRect)) * scaleY) + 1.0);
+            CGRect pixelSlice = CGRectMake(px0, py0, px1 - px0, py1 - py0);
+            if (!CGRectIsEmpty(pixelSlice)) {
+                CGRect targetRect = CGRectMake(
+                    CGRectGetMinX(_imageRect) + px0 / scaleX,
+                    CGRectGetMinY(_imageRect) + py0 / scaleY,
+                    pixelSlice.size.width / scaleX,
+                    pixelSlice.size.height / scaleY
+                );
+                CGImageRef slice = CGImageCreateWithImageInRect(_sourceImage, pixelSlice);
+                if (slice) {
+                    CGContextSaveGState(context);
+                    CGContextTranslateCTM(context, 0.0, CGRectGetMinY(targetRect) + CGRectGetMaxY(targetRect));
+                    CGContextScaleCTM(context, 1.0, -1.0);
+                    CGContextSetInterpolationQuality(context, kCGInterpolationHigh);
+                    CGContextDrawImage(context, targetRect, slice);
+                    CGContextRestoreGState(context);
+                    CGImageRelease(slice);
+                }
+            }
+        }
+    }
 
     // 1. Regular outlines first.
     SNPMarkupOutline *path = [self outlineEditOrPathDraft];
     for (SNPMarkupOutline *original in _outlines) {
         SNPMarkupOutline *outline = (original == _selectedOutline && path) ? path : original;
+        CGRect outlineViewBounds = [self viewRectFromNormalized:outline.bounds];
+        if (!CGRectIsNull(cullRect) && !CGRectIntersectsRect(CGRectInset(outlineViewBounds, -24.0, -24.0), cullRect)) {
+            continue;
+        }
         if ([outline isKindOfClass:SNPMarkupPath.class]) {
             [(SNPMarkupPath *)outline drawInContext:context imageRect:_imageRect scale:1];
         } else {
-            SNPMarkupDrawOutline(context, [self viewRectFromNormalized:outline.bounds],
+            SNPMarkupDrawOutline(context, outlineViewBounds,
                                  outline.strokeWidth, outline.rgb, outline.shape);
         }
     }
@@ -6759,6 +7032,7 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
         if (item.itemID == _editingTextID) continue;
         CGRect vr = [self viewRectForTextItem:item];
         if (CGRectIsEmpty(vr)) continue;
+        if (!CGRectIsNull(cullRect) && !CGRectIntersectsRect(vr, cullRect)) continue;
         CGFloat availW = item.layoutWidth ?: MAX(1.0, CGRectGetMaxX(_imageRect) - CGRectGetMinX(vr));
         CGRect drawRect = CGRectMake(CGRectGetMinX(vr), CGRectGetMinY(vr), availW, CGRectGetHeight(vr));
         SNPMarkupDrawTextInFlippedContext(context, item.text, item.fontFamily, item.fontSize, item.rgb, drawRect);
@@ -6772,9 +7046,11 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
 
     // 3. Redactions drawn atop regular annotation pixels to preserve privacy.
     for (SNPCanvasRedactionItem *item in _clearingAutoRedactions) {
+        if (!CGRectIsNull(cullRect) && !CGRectIntersectsRect([self viewRectFromNormalized:item.bounds], cullRect)) continue;
         [self drawRedaction:item context:context time:now clearing:YES dark:dark];
     }
     for (SNPCanvasRedactionItem *item in _redactions) {
+        if (!CGRectIsNull(cullRect) && !CGRectIntersectsRect([self viewRectFromNormalized:item.bounds], cullRect)) continue;
         [self drawRedaction:item context:context time:now clearing:NO dark:dark];
     }
 
@@ -6942,8 +7218,15 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
     if (editing) [self commitActiveTextEditing];
     [self.window makeFirstResponder:self];
 
+    if (_scrollMarkupMode && _spacePanning) {
+        _panDragging = YES;
+        _panLastWindowPoint = event.locationInWindow;
+        [NSCursor.closedHandCursor set];
+        return;
+    }
+
     // Frame grips resize with every tool. Interior drags still belong to the tool or mark.
-    if ([self.controller canAdjustRegion] && SNPRegionDragAtPoint(_imageRect, point, &_regionResizeEdges) &&
+    if ([self.regionHost canAdjustRegion] && SNPRegionDragAtPoint(_imageRect, point, &_regionResizeEdges) &&
         _regionResizeEdges != SNPMarkupResizeNone) {
         _regionDragArmed = YES;
         _regionDragAnchor = point;
@@ -6955,7 +7238,7 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
         _dragging = YES;
         _lineDrag = _outlineEdges ? SNPLineDragBody : endpoint;
         _dragAnchor = _dragCurrent = point;
-        [self.controller syncSizeBadgeVisibility];
+        [self.regionHost syncSizeBadgeVisibility];
         return;
     }
     if (_selectedOutline) self.needsDisplay = YES;
@@ -6991,7 +7274,7 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
                 _textDragStartPoint = point;
                 _textDragOriginalOrigin = hit.normalizedOrigin;
                 _textDragOriginalLayoutWidth = hit.layoutWidth;
-                [self.controller syncSizeBadgeVisibility];
+                [self.regionHost syncSizeBadgeVisibility];
             }
             return;
         }
@@ -7003,9 +7286,13 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
         if (committedText && inside) return;
         [self clearTextSelection];
         if (_activeTool == SNPMarkupToolNone) {
-            if ([self.controller canAdjustRegion] && SNPRegionDragAtPoint(_imageRect, point, &_regionResizeEdges)) {
+            if ([self.regionHost canAdjustRegion] && SNPRegionDragAtPoint(_imageRect, point, &_regionResizeEdges)) {
                 _regionDragArmed = YES;
                 _regionDragAnchor = point;
+            } else if (_scrollMarkupMode && inside) {
+                _panDragging = YES;
+                _panLastWindowPoint = event.locationInWindow;
+                [NSCursor.closedHandCursor set];
             }
             return;
         }
@@ -7025,7 +7312,7 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
             _dragOriginalOrigin = selected.origin;
             _dragStartPoint = [self clampPointToImage:point];
             _dragModified = NO;
-            [self.controller syncSizeBadgeVisibility];
+            [self.regionHost syncSizeBadgeVisibility];
             return;
         }
         if (!inside) return;
@@ -7044,7 +7331,7 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
             if (selectionChanged) {
                 [self.controller redactionSelectionDidChange];
             }
-            [self.controller syncSizeBadgeVisibility];
+            [self.regionHost syncSizeBadgeVisibility];
             return;
         }
 
@@ -7055,7 +7342,7 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
         _dragAnchor = [self clampPointToImage:point];
         _dragCurrent = _dragAnchor;
         self.needsDisplay = YES;
-        [self.controller syncSizeBadgeVisibility];
+        [self.regionHost syncSizeBadgeVisibility];
         return;
     }
 
@@ -7068,17 +7355,34 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
     _dragCurrent = _dragAnchor;
     _lineDrag = SNPLineDragNew;
     if (_activeTool == SNPMarkupToolPen) _penPoints = [NSMutableArray arrayWithObject:[self unitPoint:_dragAnchor]];
-    [self.controller syncSizeBadgeVisibility];
+    [self.regionHost syncSizeBadgeVisibility];
 }
 
 - (void)mouseDragged:(NSEvent *)event {
+    if (_panDragging) {
+        NSScrollView *scroll = self.enclosingScrollView;
+        NSClipView *clip = scroll.contentView;
+        if (scroll && clip) {
+            NSPoint previous = [clip convertPoint:_panLastWindowPoint fromView:nil];
+            NSPoint current = [clip convertPoint:event.locationInWindow fromView:nil];
+            NSRect bounds = NSOffsetRect(clip.bounds, previous.x - current.x, previous.y - current.y);
+            [clip scrollToPoint:[clip constrainBoundsRect:bounds].origin];
+            [scroll reflectScrolledClipView:clip];
+            _panLastWindowPoint = event.locationInWindow;
+            [NSCursor.closedHandCursor set];
+        }
+        return;
+    }
+    if (_scrollMarkupMode && (_dragging || _textDragging || _redactionDragMode != SNPRedactionDragNone)) {
+        [self autoscroll:event];
+    }
     if (_regionDragArmed) {
         CGPoint point = [self convertPoint:event.locationInWindow fromView:nil];
         _hasPointerLocation = YES;
         _lastPointerLocation = point;
         CGPoint offset = CGPointMake(point.x - _regionDragAnchor.x, point.y - _regionDragAnchor.y);
         SNPMarkupResizeEdges activeEdges;
-        if ([self.controller dragRegionByOffset:offset edges:_regionResizeEdges activeEdges:&activeEdges]) {
+        if ([self.regionHost dragRegionByOffset:offset edges:_regionResizeEdges activeEdges:&activeEdges]) {
             [SNPRegionDragCursor(activeEdges, YES) set];
         }
         return;
@@ -7206,13 +7510,17 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
 }
 
 - (void)endCanvasInteraction:(NSEvent *)event {
+    if (_panDragging) {
+        _panDragging = NO;
+        return;
+    }
     if (_regionDragArmed) {
         [self mouseDragged:event];
         _regionDragArmed = NO;
         CGPoint point = [self convertPoint:event.locationInWindow fromView:nil];
         _hasPointerLocation = YES;
         _lastPointerLocation = point;
-        [self.controller endRegionDrag];
+        [self.regionHost endRegionDrag];
         [self.window invalidateCursorRectsForView:self];
         [self updateRegionHoverAtPoint:point force:YES];
         return;
@@ -7237,7 +7545,7 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
             [self.controller markupStateDidChange];
         } else {
             [self.window invalidateCursorRectsForView:self];
-            [self.controller syncSizeBadgeVisibility];
+            [self.regionHost syncSizeBadgeVisibility];
         }
         return;
     }
@@ -7265,7 +7573,7 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
                 [self.controller markupStateDidChange];
             } else {
                 self.needsDisplay = YES;
-                [self.controller syncSizeBadgeVisibility];
+                [self.regionHost syncSizeBadgeVisibility];
             }
             return;
         }
@@ -7294,7 +7602,7 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
             [self.window invalidateCursorRectsForView:self];
             [self.controller markupStateDidChange];
         } else {
-            [self.controller syncSizeBadgeVisibility];
+            [self.regionHost syncSizeBadgeVisibility];
         }
         [self applyDeferredAutoRedactions];
         return;
@@ -7332,7 +7640,7 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
     if (outline) {
         [self.controller markupStateDidChange];
     } else {
-        [self.controller syncSizeBadgeVisibility];
+        [self.regionHost syncSizeBadgeVisibility];
     }
 }
 
@@ -7342,7 +7650,7 @@ static void SNPMarkupDrawOutline(CGContextRef context, CGRect rect, CGFloat stro
 }
 
 - (void)mouseUp:(NSEvent *)event {
-    BOOL wasDragging = _dragging || _textDragging || _redactionDragMode != SNPRedactionDragNone || _regionDragArmed;
+    BOOL wasDragging = _panDragging || _dragging || _textDragging || _redactionDragMode != SNPRedactionDragNone || _regionDragArmed;
     [self endCanvasInteraction:event];
     if (!self.window) return;
     NSPoint windowPoint = event.locationInWindow;
@@ -7575,6 +7883,179 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
     return SNPMarkupKeyPassThrough;
 }
 
+@interface SNPMarkupRedactionSession : NSObject
+@property (nonatomic) BOOL requested;
+@property (nonatomic, readonly) BOOL started;
+- (BOOL)startIfNeeded:(CGImageRef)image;
+- (void)cancel;
+- (BOOL)acceptSession:(uint64_t)sessionID source:(SNPRedactionScanSource)source failed:(BOOL)failed;
+- (void)updateToolbar:(SNPMarkupToolbarView *)toolbar strip:(SNPMarkupRedactionStripView *)strip
+               canvas:(SNPMarkupCanvasView *)canvas;
+@end
+
+@implementation SNPMarkupRedactionSession {
+    uint64_t _sessionID;
+    BOOL _localScanning, _cloudScanning;
+    BOOL _localFailed, _cloudFailed;
+}
+
+- (BOOL)started { return _sessionID != 0; }
+
+- (BOOL)startIfNeeded:(CGImageRef)image {
+    if (!_requested || self.started || !image) return NO;
+    _sessionID = ++nextRedactionSessionID;
+    _localScanning = YES;
+    _localFailed = _cloudFailed = NO;
+    _cloudScanning = SNPStartRedactionScan(_sessionID, (uintptr_t)image);
+    return YES;
+}
+
+- (void)cancel {
+    uint64_t previous = _sessionID;
+    _sessionID = 0;
+    _localScanning = _cloudScanning = NO;
+    if (previous) SNPCancelRedactionScan(previous);
+}
+
+- (void)dealloc { [self cancel]; }
+
+- (BOOL)acceptSession:(uint64_t)sessionID source:(SNPRedactionScanSource)source failed:(BOOL)failed {
+    if (!sessionID || sessionID != _sessionID) return NO;
+    if (source == SNPRedactionScanSourceLocal) {
+        _localScanning = NO;
+        _localFailed = failed;
+    } else {
+        _cloudScanning = NO;
+        _cloudFailed = failed;
+    }
+    return YES;
+}
+
+#ifdef SNP_ENABLE_TEST_SUPPORT
+- (void)setTestSessionID:(uint64_t)sessionID { _sessionID = sessionID; }
+#endif
+
+- (void)updateToolbar:(SNPMarkupToolbarView *)toolbar strip:(SNPMarkupRedactionStripView *)strip
+               canvas:(SNPMarkupCanvasView *)canvas {
+    NSUInteger autoCount = canvas.autoRedactionCount;
+    NSUInteger manualCount = canvas.manualRedactionCount;
+    BOOL hasSelected = canvas.hasSelectedRedaction;
+    BOOL autoCleared = canvas.autoRedactionsCleared;
+    BOOL scanning = _localScanning || _cloudScanning || canvas.hasDeferredAutoRedactions ||
+                    (_requested && !self.started);
+
+    NSString *statusText = nil;
+    SNPRedactionStatusTone tone = SNPRedactionStatusToneNeutral;
+    if (autoCleared) {
+        statusText = SNPMarkupLocalized(@"Auto cleared");
+    } else if (scanning) {
+        tone = SNPRedactionStatusToneScanning;
+        statusText = autoCount > 0
+            ? [NSString stringWithFormat:SNPMarkupLocalized(@"Auto %d · Scanning…"), (int)autoCount]
+            : SNPMarkupLocalized(@"Scanning…");
+    } else if (_cloudFailed) {
+        tone = SNPRedactionStatusToneWarning;
+        statusText = autoCount > 0
+            ? [NSString stringWithFormat:SNPMarkupLocalized(@"Auto %d · Cloud unavailable"), (int)autoCount]
+            : SNPMarkupLocalized(@"Cloud unavailable");
+    } else if (_localFailed) {
+        tone = SNPRedactionStatusToneWarning;
+        statusText = SNPMarkupLocalized(@"Detection unavailable");
+    } else if (autoCount > 0 && manualCount > 0) {
+        statusText = [NSString stringWithFormat:SNPMarkupLocalized(@"Auto %d · Manual %d"), (int)autoCount, (int)manualCount];
+    } else if (autoCount > 0) {
+        statusText = [NSString stringWithFormat:SNPMarkupLocalized(@"Auto %d"), (int)autoCount];
+    } else if (manualCount > 0) {
+        statusText = [NSString stringWithFormat:SNPMarkupLocalized(@"Manual %d"), (int)manualCount];
+    } else if (self.started) {
+        statusText = SNPMarkupLocalized(@"No redactions suggested");
+    }
+
+    [toolbar setRedactionStatusText:statusText tone:tone];
+    SNPCanvasRedactionItem *selected = [canvas selectedRedactionItem];
+    strip.selectedStyle = selected ? selected.style : canvas.redactionStyle;
+    [strip updateWithAutoCount:autoCount autoCleared:autoCleared hasSelected:hasSelected];
+}
+@end
+
+static BOOL SNPDispatchMarkupKey(NSEvent *event, id<SNPMarkupCanvasHost> host,
+                                 SNPMarkupCanvasView *canvas, SNPMarkupFontPickerView *picker,
+                                 SNPMarkupFontSizePopupView *sizes, void (^translate)(void)) {
+    BOOL fontPickerOpen = (picker && !picker.hidden);
+    BOOL fontSearchMarked = fontPickerOpen && [picker hasSearchMarkedText];
+    BOOL sizePopupOpen = (sizes && !sizes.hidden);
+    BOOL editingText = canvas.isEditingText;
+    BOOL textMarked = editingText && canvas.activeTextHasMarkedText;
+    BOOL hasSelectedText = !editingText && canvas.hasSelectedText;
+    BOOL redactSelected = canvas.hasSelectedRedaction;
+
+    NSString *charsLower = event.charactersIgnoringModifiers.lowercaseString ?: @"";
+    SNPMarkupKeyAction action = SNPMarkupResolveKeyAction(event.keyCode,
+                                                          event.modifierFlags,
+                                                          charsLower,
+                                                          editingText,
+                                                          textMarked,
+                                                          fontPickerOpen,
+                                                          fontSearchMarked,
+                                                          sizePopupOpen,
+                                                          hasSelectedText,
+                                                          redactSelected);
+    switch (action) {
+        case SNPMarkupKeyPassThrough:
+            return NO;
+        case SNPMarkupKeyConfirmScreenshot:
+            [host confirm];
+            return YES;
+        case SNPMarkupKeyCancelScreenshot:
+            [host cancel];
+            return YES;
+        case SNPMarkupKeyUndoMarkup:
+            [host undoMarkupAction:nil];
+            return YES;
+        case SNPMarkupKeyDeleteSelectedRedaction:
+            [canvas deleteSelectedRedaction];
+            return YES;
+        case SNPMarkupKeyDeleteSelectedText:
+            [canvas deleteSelectedText];
+            return YES;
+        case SNPMarkupKeyCommitText:
+            [canvas commitActiveTextEditing];
+            return YES;
+        case SNPMarkupKeyCancelText:
+            [canvas cancelActiveTextEditing];
+            return YES;
+        case SNPMarkupKeyCloseFontPicker:
+            [host closeTextPopups];
+            return YES;
+        case SNPMarkupKeyFontPickerMoveUp:
+            [picker moveHighlightBy:-1];
+            return YES;
+        case SNPMarkupKeyFontPickerMoveDown:
+            [picker moveHighlightBy:1];
+            return YES;
+        case SNPMarkupKeyFontPickerConfirm:
+            [picker confirmHighlighted];
+            return YES;
+        case SNPMarkupKeyCloseSizePopup:
+            [host closeTextPopups];
+            return YES;
+        case SNPMarkupKeySizePopupMoveUp:
+            [sizes moveHighlightBy:-1];
+            return YES;
+        case SNPMarkupKeySizePopupMoveDown:
+            [sizes moveHighlightBy:1];
+            return YES;
+        case SNPMarkupKeySizePopupConfirm:
+            [sizes confirmHighlighted];
+            return YES;
+        case SNPMarkupKeyTranslateScreenshot:
+            if (!translate) return NO;
+            translate();
+            return YES;
+    }
+    return NO;
+}
+
 @implementation SNPMarkupController {
     NSPanel *_selectionPanel;
     NSArray<NSPanel *> *_otherPanels;
@@ -7614,13 +8095,7 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
     id _keyMonitor;
     id _accessibilityObserver;
 
-    uint64_t _redactionSessionID;
-    BOOL _redactionRequested;
-    BOOL _redactionStarted;
-    BOOL _localScanning;
-    BOOL _cloudScanning;
-    BOOL _localFailed;
-    BOOL _cloudFailed;
+    SNPMarkupRedactionSession *_scan;
 }
 
 - (instancetype)initWithSelectionPanel:(NSPanel *)selectionPanel
@@ -7635,15 +8110,12 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
     _selectionFrame = selectionFrame;
     _frozenPanelImages = [frozenPanelImages copy];
     _completion = [completion copy];
+    _scan = [SNPMarkupRedactionSession new];
     _savedOtherPanels = [NSMutableArray array];
     return self;
 }
 
 - (void)dealloc {
-    if (_redactionSessionID != 0) {
-        SNPCancelRedactionScan(_redactionSessionID);
-        _redactionSessionID = 0;
-    }
     [_tooltipDelay invalidate];
     if (_keyMonitor) {
         [NSEvent removeMonitor:_keyMonitor];
@@ -7714,6 +8186,7 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
     _canvasView = [[SNPMarkupCanvasView alloc] initWithFrame:localBounds];
     _canvasView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     _canvasView.controller = self;
+    _canvasView.regionHost = self;
     _canvasView.imageRect = _imageRect;
     [rootView addSubview:_canvasView];
 
@@ -7953,29 +8426,15 @@ static SNPMarkupKeyAction SNPMarkupResolveKeyAction(unsigned short keyCode,
 }
 
 - (void)startRedactionScanIfNeeded {
-    if (_finished || _regionDragging || _redactionStarted || !_redactionRequested || !_image) return;
-    _redactionStarted = YES;
-    _redactionSessionID = ++nextRedactionSessionID;
-    _localScanning = YES;
-    _localFailed = NO;
-    _cloudFailed = NO;
-    BOOL cloudStarted = SNPStartRedactionScan(_redactionSessionID, (uintptr_t)_image) ? YES : NO;
-    _cloudScanning = cloudStarted;
-    [self refreshRedactionStrip];
+    if (_finished || _regionDragging) return;
+    if ([_scan startIfNeeded:_image]) [self refreshRedactionStrip];
 }
 
 - (void)receiveRedactionResultsForSession:(uint64_t)sessionID
                                    source:(SNPRedactionScanSource)source
                                     rects:(NSArray<NSValue *> *)rects
                                    failed:(BOOL)failed {
-    if (_finished || sessionID == 0 || sessionID != _redactionSessionID) return;
-    if (source == SNPRedactionScanSourceLocal) {
-        _localScanning = NO;
-        if (failed) _localFailed = YES;
-    } else {
-        _cloudScanning = NO;
-        if (failed) _cloudFailed = YES;
-    }
+    if (_finished || ![_scan acceptSession:sessionID source:source failed:failed]) return;
     if (!failed && rects.count > 0) {
         [_canvasView applyAutoRedactions:rects fromSource:source];
     }
@@ -8112,8 +8571,7 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
         [_canvasView stopWipeAnimation];
         [self hideTooltip];
         // The old scan cannot apply marks while the preview shows a different crop.
-        [self cancelRedactionSession];
-        _redactionStarted = NO;
+        [_scan cancel];
     }
     CGRect rect = CGRectMake(pixels.origin.x / _regionPixelScale.width, pixels.origin.y / _regionPixelScale.height,
                              pixels.size.width / _regionPixelScale.width, pixels.size.height / _regionPixelScale.height);
@@ -8202,7 +8660,7 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
     [CATransaction commit];
 
     if (_regionPixelScale.width > 0) [_selectionPanel invalidateCursorRectsForView:_canvasView];
-    if (_redactionRequested && !_redactionStarted) {
+    if (_scan.requested && !_scan.started) {
         [self startRedactionScanIfNeeded];
     }
 }
@@ -8586,56 +9044,13 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
 
 - (void)refreshRedactionStrip {
     if (_finished || !_redactionStripView) return;
-    NSUInteger autoCount = _canvasView.autoRedactionCount;
-    NSUInteger manualCount = _canvasView.manualRedactionCount;
-    BOOL hasSelected = _canvasView.hasSelectedRedaction;
-    BOOL autoCleared = _canvasView.autoRedactionsCleared;
-    BOOL scanning = _localScanning || _cloudScanning || _canvasView.hasDeferredAutoRedactions ||
-                    (_redactionRequested && !_redactionStarted);
-
-    NSString *statusText = nil;
-    SNPRedactionStatusTone tone = SNPRedactionStatusToneNeutral;
-
-    if (autoCleared) {
-        statusText = SNPMarkupLocalized(@"Auto cleared");
-    } else if (scanning) {
-        tone = SNPRedactionStatusToneScanning;
-        if (autoCount > 0) {
-            statusText = [NSString stringWithFormat:SNPMarkupLocalized(@"Auto %d · Scanning…"), (int)autoCount];
-        } else {
-            statusText = SNPMarkupLocalized(@"Scanning…");
-        }
-    } else if (_cloudFailed) {
-        tone = SNPRedactionStatusToneWarning;
-        if (autoCount > 0) {
-            statusText = [NSString stringWithFormat:SNPMarkupLocalized(@"Auto %d · Cloud unavailable"), (int)autoCount];
-        } else {
-            statusText = SNPMarkupLocalized(@"Cloud unavailable");
-        }
-    } else if (_localFailed) {
-        tone = SNPRedactionStatusToneWarning;
-        statusText = SNPMarkupLocalized(@"Detection unavailable");
-    } else if (autoCount > 0 && manualCount > 0) {
-        statusText = [NSString stringWithFormat:SNPMarkupLocalized(@"Auto %d · Manual %d"), (int)autoCount, (int)manualCount];
-    } else if (autoCount > 0) {
-        statusText = [NSString stringWithFormat:SNPMarkupLocalized(@"Auto %d"), (int)autoCount];
-    } else if (manualCount > 0) {
-        statusText = [NSString stringWithFormat:SNPMarkupLocalized(@"Manual %d"), (int)manualCount];
-    } else if (_redactionStarted) {
-        statusText = SNPMarkupLocalized(@"No redactions suggested");
-    }
-
     SNPMarkupIconButton *redactButton = _toolbarView.redactButton;
     NSString *previousHint = redactButton.hint;
-    [_toolbarView setRedactionStatusText:statusText tone:tone];
+    [_scan updateToolbar:_toolbarView strip:_redactionStripView canvas:_canvasView];
     if (_tooltipButton == redactButton && _tooltipView && !_tooltipView.hidden &&
         ![previousHint isEqualToString:redactButton.hint]) {
         [self showTooltipText:redactButton.hint forButton:redactButton];
     }
-
-    SNPCanvasRedactionItem *selected = [_canvasView selectedRedactionItem];
-    _redactionStripView.selectedStyle = selected ? selected.style : _canvasView.redactionStyle;
-    [_redactionStripView updateWithAutoCount:autoCount autoCleared:autoCleared hasSelected:hasSelected];
 
     if (!_redactionStripView.hidden) {
         CGRect screenBounds = CGRectZero;
@@ -8860,8 +9275,8 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
         [_styleStripView refreshAppearance];
         if (!prevHadStrip) [self animateSecondaryStripOpening:_styleStripView];
     } else if (nextIsRedact) {
-        if (!_redactionRequested) {
-            _redactionRequested = YES;
+        if (!_scan.requested) {
+            _scan.requested = YES;
             [self startRedactionScanIfNeeded];
         }
         [self refreshRedactionStrip];
@@ -8940,7 +9355,7 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
 
 - (void)undoMarkupAction:(id)sender {
     (void)sender;
-    if (_finished) return;
+    if (_finished || _regionDragging) return;
     [self closeTextPopups];
     BOOL undoWasFocused = (_selectionPanel.firstResponder == _toolbarView.undoButton);
     BOOL hadMarkup = _canvasView.hasCommittedMarkup;
@@ -9038,92 +9453,13 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
     if ((event.keyCode == kVK_Delete || event.keyCode == kVK_ForwardDelete) &&
         !(event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption)) &&
         [_canvasView deleteSelectedOutline]) return YES;
-    BOOL fontPickerOpen = (_fontPickerView && !_fontPickerView.hidden);
-    BOOL fontSearchMarked = fontPickerOpen && [_fontPickerView hasSearchMarkedText];
-    BOOL sizePopupOpen = (_fontSizePopupView && !_fontSizePopupView.hidden);
-    BOOL editingText = _canvasView.isEditingText;
-    BOOL textMarked = editingText && _canvasView.activeTextHasMarkedText;
-    BOOL hasSelectedText = !editingText && _canvasView.hasSelectedText;
-    BOOL redactSelected = _canvasView.hasSelectedRedaction;
-
-    NSString *charsLower = event.charactersIgnoringModifiers.lowercaseString ?: @"";
-    SNPMarkupKeyAction action = SNPMarkupResolveKeyAction(event.keyCode,
-                                                          event.modifierFlags,
-                                                          charsLower,
-                                                          editingText,
-                                                          textMarked,
-                                                          fontPickerOpen,
-                                                          fontSearchMarked,
-                                                          sizePopupOpen,
-                                                          hasSelectedText,
-                                                          redactSelected);
-    switch (action) {
-        case SNPMarkupKeyPassThrough:
-            return NO;
-        case SNPMarkupKeyConfirmScreenshot:
-            [self confirm];
-            return YES;
-        case SNPMarkupKeyCancelScreenshot:
-            [self cancel];
-            return YES;
-        case SNPMarkupKeyUndoMarkup:
-            if (!_regionDragging) [self undoMarkupAction:nil];
-            return YES;
-        case SNPMarkupKeyDeleteSelectedRedaction:
-            [_canvasView deleteSelectedRedaction];
-            return YES;
-        case SNPMarkupKeyDeleteSelectedText:
-            [_canvasView deleteSelectedText];
-            return YES;
-        case SNPMarkupKeyCommitText:
-            [_canvasView commitActiveTextEditing];
-            return YES;
-        case SNPMarkupKeyCancelText:
-            [_canvasView cancelActiveTextEditing];
-            return YES;
-        case SNPMarkupKeyCloseFontPicker:
-            [self closeTextPopups];
-            return YES;
-        case SNPMarkupKeyFontPickerMoveUp:
-            [_fontPickerView moveHighlightBy:-1];
-            return YES;
-        case SNPMarkupKeyFontPickerMoveDown:
-            [_fontPickerView moveHighlightBy:1];
-            return YES;
-        case SNPMarkupKeyFontPickerConfirm:
-            [_fontPickerView confirmHighlighted];
-            return YES;
-        case SNPMarkupKeyCloseSizePopup:
-            [self closeTextPopups];
-            return YES;
-        case SNPMarkupKeySizePopupMoveUp:
-            [_fontSizePopupView moveHighlightBy:-1];
-            return YES;
-        case SNPMarkupKeySizePopupMoveDown:
-            [_fontSizePopupView moveHighlightBy:1];
-            return YES;
-        case SNPMarkupKeySizePopupConfirm:
-            [_fontSizePopupView confirmHighlighted];
-            return YES;
-        case SNPMarkupKeyTranslateScreenshot:
-            [self translateTextAction:nil];
-            return YES;
-    }
-    return NO;
-}
-
-- (void)cancelRedactionSession {
-    if (_redactionSessionID != 0) {
-        uint64_t sid = _redactionSessionID;
-        _redactionSessionID = 0;
-        SNPCancelRedactionScan(sid);
-    }
-    _localScanning = NO;
-    _cloudScanning = NO;
+    return SNPDispatchMarkupKey(event, self, _canvasView, _fontPickerView, _fontSizePopupView, ^{
+        [self translateTextAction:nil];
+    });
 }
 
 - (void)disposeOverlayForAction:(SNPMarkupAction)action {
-    [self cancelRedactionSession];
+    [_scan cancel];
     [_canvasView stopWipeAnimation];
     [_canvasView setSourceImage:NULL];
     [self hideTooltip];
@@ -9256,17 +9592,26 @@ static CGFloat SNPResizeRegionAxis(CGFloat anchor, CGFloat requested, CGFloat li
 }
 @end
 
+#include "scroll_markup_editor.h"
+
 void SNPReceiveRedactionResultsOnMain(uint64_t sessionID,
                                       SNPRedactionScanSource source,
                                       NSArray<NSValue *> *normalizedRects,
                                       BOOL failed) {
     if (!NSThread.isMainThread) return;
-    SNPMarkupController *controller = activeMarkupController;
-    if (!controller) return;
-    [controller receiveRedactionResultsForSession:sessionID
-                                           source:source
-                                            rects:normalizedRects ?: @[]
-                                           failed:failed];
+    NSArray<NSValue *> *rects = normalizedRects ?: @[];
+    if (activeMarkupController) {
+        [activeMarkupController receiveRedactionResultsForSession:sessionID
+                                                           source:source
+                                                            rects:rects
+                                                           failed:failed];
+    }
+    if (activeScrollMarkupController) {
+        [activeScrollMarkupController receiveRedactionResultsForSession:sessionID
+                                                                 source:source
+                                                                  rects:rects
+                                                                 failed:failed];
+    }
 }
 
 BOOL SNPShowMarkupEditor(NSPanel *selectionPanel, NSArray<NSPanel *> *otherPanels, CGRect selectionFrame,
@@ -9276,7 +9621,7 @@ BOOL SNPShowMarkupEditor(NSPanel *selectionPanel, NSArray<NSPanel *> *otherPanel
         return NO;
     }
 
-    if (activeMarkupController) {
+    if (activeMarkupController || activeScrollMarkupController) {
         SNPCancelMarkupEditor();
     }
 
@@ -9291,6 +9636,27 @@ BOOL SNPShowMarkupEditor(NSPanel *selectionPanel, NSArray<NSPanel *> *otherPanel
     return YES;
 }
 
+BOOL SNPShowScrollMarkupEditor(NSScreen *screen, CGImageRef image, CGRect displayRegion,
+                               SNPMarkupCompletion completion) {
+    if (!NSThread.isMainThread) return NO;
+    if (!image || CGImageGetWidth(image) == 0 || CGImageGetHeight(image) == 0 || !completion) {
+        return NO;
+    }
+
+    if (activeMarkupController || activeScrollMarkupController) {
+        SNPCancelMarkupEditor();
+    }
+
+    SNPScrollMarkupController *controller = [[SNPScrollMarkupController alloc] initWithScreen:screen
+                                                                                        image:image
+                                                                                displayRegion:displayRegion
+                                                                                   completion:completion];
+    if (!controller) return NO;
+    activeScrollMarkupController = controller;
+    [controller show];
+    return YES;
+}
+
 void SNPSetMarkupImage(CGImageRef image) {
     if (!NSThread.isMainThread) return;
     if (!image || CGImageGetWidth(image) == 0 || CGImageGetHeight(image) == 0) return;
@@ -9301,9 +9667,12 @@ void SNPSetMarkupImage(CGImageRef image) {
 
 void SNPCancelMarkupEditor(void) {
     if (!NSThread.isMainThread) return;
-    SNPMarkupController *controller = activeMarkupController;
-    if (!controller) return;
-    [controller cancel];
+    if (activeMarkupController) {
+        [activeMarkupController cancel];
+    }
+    if (activeScrollMarkupController) {
+        [activeScrollMarkupController cancel];
+    }
 }
 
 #ifdef SNP_ENABLE_TEST_SUPPORT

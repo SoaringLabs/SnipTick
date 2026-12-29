@@ -10,7 +10,7 @@
 @end
 
 @interface SNPScrollSession : NSObject <SCStreamDelegate, SCStreamOutput>
-@property (nonatomic, copy) void (^completion)(CGImageRef, NSError *);
+@property (nonatomic, copy) void (^completion)(CGImageRef, BOOL, NSError *);
 @property (atomic) BOOL stopped;
 @property (atomic) BOOL previewVisible;
 @property (atomic) NSUInteger previewGeneration;
@@ -213,14 +213,6 @@ static NSColor *ScrollWarning(NSAppearance *appearance) {
 }
 @end
 
-// Match dsPopoverTransition. Reduced motion keeps only the short linear fade.
-static void ConfigurePreviewMotion(NSAnimationContext *context, BOOL opening, BOOL reduced) {
-    context.duration = (reduced ? SNPReducedMS : (opening ? SNPPanelOpenMS : SNPPanelCloseMS)) / 1000.0;
-    context.timingFunction = reduced ? [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear]
-        : opening ? [CAMediaTimingFunction functionWithControlPoints:0.2 :0.85 :0.3 :1]
-                  : [CAMediaTimingFunction functionWithControlPoints:0.4 :0 :0.85 :0.6];
-}
-
 @interface SNPScrollOverlay : NSView
 - (void)presentPreview:(BOOL)visible;
 - (void)animatePreviewTransform:(BOOL)opening context:(NSAnimationContext *)context;
@@ -337,7 +329,7 @@ static void ConfigurePreviewMotion(NSAnimationContext *context, BOOL opening, BO
         return;
     }
     [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
-        ConfigurePreviewMotion(context, visible, NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion);
+        SNPConfigurePanelFade(context, visible, NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion);
         [self animatePreviewTransform:visible context:context];
         self->_strip.animator.alphaValue = visible ? 1 : 0;
     } completionHandler:^{
@@ -470,6 +462,8 @@ static void ConfigurePreviewMotion(NSAnimationContext *context, BOOL opening, BO
     _controls.contentView = _toolbar;
     [_toolbar layoutSubtreeIfNeeded];
     [_toolbar refreshAppearance];
+    _toolbar.annotateButton.target = self;
+    _toolbar.annotateButton.action = @selector(annotate:);
     _toolbar.cancelButton.target = self;
     _toolbar.cancelButton.action = @selector(cancel:);
     _toolbar.confirmButton.target = self;
@@ -669,22 +663,33 @@ static void ConfigurePreviewMotion(NSAnimationContext *context, BOOL opening, BO
     }
 }
 
+- (void)annotate:(id)sender {
+    (void)sender;
+    if (_ready) [self endWithFinish:YES annotate:YES error:nil];
+}
+
 - (void)confirm:(id)sender {
-    if (_ready) [self end:YES error:nil];
+    (void)sender;
+    if (_ready) [self endWithFinish:YES annotate:NO error:nil];
 }
 
 - (void)cancel:(id)sender {
-    [self end:NO error:nil];
+    (void)sender;
+    [self endWithFinish:NO annotate:NO error:nil];
 }
 
 - (void)end:(BOOL)finish error:(NSError *)error {
+    [self endWithFinish:finish annotate:NO error:error];
+}
+
+- (void)endWithFinish:(BOOL)finish annotate:(BOOL)annotate error:(NSError *)error {
     if (self.stopped) return;
     self.stopped = YES;
     if (_accessibilityObserver) {
         [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:_accessibilityObserver];
         _accessibilityObserver = nil;
     }
-    void (^completion)(CGImageRef, NSError *) = self.completion;
+    void (^completion)(CGImageRef, BOOL, NSError *) = self.completion;
     self.completion = nil;
     [_stream stopCaptureWithCompletionHandler:nil];
     _stream = nil;
@@ -694,15 +699,16 @@ static void ConfigurePreviewMotion(NSAnimationContext *context, BOOL opening, BO
         [self->_border orderOut:nil];
         for (SNPScrollPanel *shade in self->_otherShades) [shade orderOut:nil];
         activeScroll = nil;
-        [self completeCapture:finish error:error completion:completion];
+        [self completeCapture:finish annotate:annotate error:error completion:completion];
     };
-    if (!_overlay.map.thumbnail || _overlay.strip.hidden || error) {
+    // Transitioning directly into the long-screenshot editor keeps the screen shaded without fade flicker.
+    if (annotate || !_overlay.map.thumbnail || _overlay.strip.hidden || error) {
         dismiss();
         return;
     }
     // Fade the passive panel as a unit so the preview and its shadow leave together.
     [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
-        ConfigurePreviewMotion(context, NO, NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion);
+        SNPConfigurePanelFade(context, NO, NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion);
         [self->_overlay animatePreviewTransform:NO context:context];
         self->_controls.animator.alphaValue = 0;
         self->_border.animator.alphaValue = 0;
@@ -710,19 +716,20 @@ static void ConfigurePreviewMotion(NSAnimationContext *context, BOOL opening, BO
     } completionHandler:dismiss];
 }
 
-- (void)completeCapture:(BOOL)finish error:(NSError *)error
-             completion:(void (^)(CGImageRef, NSError *))completion {
+- (void)completeCapture:(BOOL)finish annotate:(BOOL)annotate error:(NSError *)error
+             completion:(void (^)(CGImageRef, BOOL, NSError *))completion {
+    if (!completion) return;
     if (finish) {
         // Finish behind any in-flight frame without blocking the AppKit event loop.
         dispatch_async(_samples, ^{
             CGImageRef image = [self->_stitcher takeImage];
             dispatch_async(dispatch_get_main_queue(), ^{
-                completion(image, image ? nil : ScrollError());
+                completion(image, annotate && image != NULL, image ? nil : ScrollError());
                 if (image) CGImageRelease(image);
             });
         });
     } else {
-        completion(NULL, error);
+        completion(NULL, NO, error);
     }
 }
 #ifdef SNP_ENABLE_TEST_SUPPORT
@@ -745,12 +752,59 @@ static void ConfigurePreviewMotion(NSAnimationContext *context, BOOL opening, BO
     [self displayPreview:stale generation:previous];
     return overlay.map.thumbnail == latest && !overlay.strip.hidden && overlay.strip.alphaValue == 1;
 }
+- (BOOL)testCompletionRouting {
+    _samples = dispatch_queue_create("SnipTick.TestCompletion", DISPATCH_QUEUE_SERIAL);
+    _stitcher = [SNPScrollStitcher new];
+    uint32_t pixels[64][64];
+    for (int y = 0; y < 64; y++) {
+        for (int x = 0; x < 64; x++) pixels[y][x] = 0xff224466u;
+    }
+    if ([_stitcher appendBGRA:(const uint8_t *)pixels width:64 height:64 stride:256] != SNPScrollAdded) return NO;
+    _ready = YES;
+
+    __block BOOL called = NO;
+    __block BOOL gotAnnotate = NO;
+    __block size_t gotH = 0;
+    self.completion = ^(CGImageRef img, BOOL annotate, NSError *err) {
+        (void)err;
+        called = YES;
+        gotAnnotate = annotate;
+        gotH = img ? CGImageGetHeight(img) : 0;
+    };
+    [self annotate:nil];
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:1.0];
+    while (!called && [deadline timeIntervalSinceNow] > 0) {
+        [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+    }
+    if (!called || !gotAnnotate || gotH != 64) return NO;
+
+    SNPScrollSession *direct = [SNPScrollSession new];
+    direct->_samples = dispatch_queue_create("SnipTick.TestCompletionDirect", DISPATCH_QUEUE_SERIAL);
+    direct->_stitcher = [SNPScrollStitcher new];
+    if ([direct->_stitcher appendBGRA:(const uint8_t *)pixels width:64 height:64 stride:256] != SNPScrollAdded) return NO;
+    direct->_ready = YES;
+    called = NO;
+    gotAnnotate = YES;
+    gotH = 0;
+    direct.completion = ^(CGImageRef img, BOOL annotate, NSError *err) {
+        (void)err;
+        called = YES;
+        gotAnnotate = annotate;
+        gotH = img ? CGImageGetHeight(img) : 0;
+    };
+    [direct confirm:nil];
+    deadline = [NSDate dateWithTimeIntervalSinceNow:1.0];
+    while (!called && [deadline timeIntervalSinceNow] > 0) {
+        [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+    }
+    return called && !gotAnnotate && gotH == 64;
+}
 #endif
 
 @end
 
 void SNPBeginScrollCapture(NSScreen *screen, CGRect region, CGSize pixels,
-                           void (^completion)(CGImageRef, NSError *)) {
+                           void (^completion)(CGImageRef, BOOL, NSError *)) {
     activeScroll = [SNPScrollSession new];
     activeScroll.completion = completion;
     [activeScroll startOnScreen:screen region:region pixels:pixels];
@@ -798,6 +852,10 @@ int SNPTestScrollPresentation(void) {
             NSMidY([button convertRect:button.bounds toView:bar]) != 19 ||
             !button.toolTip.length || !button.accessibilityLabel.length) return 12;
     }
+    if (NSHeight(bar.annotateButton.frame) != 30 ||
+        NSWidth(bar.annotateButton.frame) < 44 ||
+        NSMidY([bar.annotateButton convertRect:bar.annotateButton.bounds toView:bar]) != 19 ||
+        !bar.annotateButton.toolTip.length || !bar.annotateButton.accessibilityLabel.length) return 24;
     if (![bar.cancelButton.keyEquivalent isEqualToString:@"\e"] ||
         ![bar.confirmButton.keyEquivalent isEqualToString:@"\r"]) return 15;
     [bar setPreviewVisible:YES];
@@ -805,6 +863,7 @@ int SNPTestScrollPresentation(void) {
     [bar setPreviewVisible:NO];
     if (bar.previewButton.state != NSControlStateValueOff) return 16;
     // Verify Chinese and English statuses keep paired status+height with no truncation or button drift.
+    CGFloat baselinePreviewX = -1, baselineDivX = -1, baselineAnnotateX = -1;
     for (NSArray *item in @[@[@"Preparing Screenshot\u2026", @"", @NO],
                             @[@"Stitching", @"950", @NO],
                             @[@"Return to last match", @"1,110", @YES],
@@ -818,15 +877,31 @@ int SNPTestScrollPresentation(void) {
         [bar showStatus:st height:ht warning:[item[2] boolValue]];
         [bar layoutSubtreeIfNeeded];
         if (bar.confirmButton.enabled != (ht != nil)) return 20;
+        if (bar.annotateButton.enabled != (ht != nil)) return 25;
         NSRect indRect = [bar.indicatorView convertRect:bar.indicatorView.bounds toView:bar];
         NSRect labelRect = [bar.statusLabel convertRect:bar.statusLabel.bounds toView:bar];
         NSRect previewRect = [bar.previewButton convertRect:bar.previewButton.bounds toView:bar];
         NSRect divRect = [bar.dividerView convertRect:bar.dividerView.bounds toView:bar];
+        NSRect annotateRect = [bar.annotateButton convertRect:bar.annotateButton.bounds toView:bar];
+        NSRect cancelRect = [bar.cancelButton convertRect:bar.cancelButton.bounds toView:bar];
+        NSRect confirmRect = [bar.confirmButton convertRect:bar.confirmButton.bounds toView:bar];
         if (NSMidY(indRect) != 19 || fabs(NSMidY(labelRect) - 19) > 1.0 || NSMidY(divRect) != 19) return 21;
         if (NSMinX(labelRect) - NSMaxX(indRect) > 5.0 ||
             ceil(bar.statusLabel.cell.cellSize.width) > NSWidth(labelRect) + 0.5 ||
             NSMaxX(labelRect) + 4.5 > NSMinX(previewRect)) return 22;
-        if (NSMinX(previewRect) != NSWidth(bar.frame) - 109 || NSMinX(divRect) != NSWidth(bar.frame) - 74) return 23;
+        if (NSMaxX(previewRect) >= NSMinX(divRect) ||
+            NSMaxX(divRect) >= NSMinX(annotateRect) ||
+            NSMaxX(annotateRect) >= NSMinX(cancelRect) ||
+            NSMaxX(cancelRect) >= NSMinX(confirmRect)) return 23;
+        if (baselinePreviewX < 0) {
+            baselinePreviewX = NSMinX(previewRect);
+            baselineDivX = NSMinX(divRect);
+            baselineAnnotateX = NSMinX(annotateRect);
+        } else if (NSMinX(previewRect) != baselinePreviewX ||
+                   NSMinX(divRect) != baselineDivX ||
+                   NSMinX(annotateRect) != baselineAnnotateX) {
+            return 23;
+        }
     }
     NSRect controls = NSMakeRect(NSMaxX(region) - NSWidth(bar.frame), 428, NSWidth(bar.frame), NSHeight(bar.frame));
     NSRect toolbarScreen = NSMakeRect(NSMinX(controls), NSHeight(screen) - NSMaxY(controls),
@@ -898,13 +973,14 @@ int SNPTestScrollPresentation(void) {
     [overlay presentPreview:YES];
     if (overlay.strip.hidden || overlay.strip.alphaValue != 1) return 45;
     if (![[SNPScrollSession new] testReopeningPreview:overlay]) return 47;
+    if (![[SNPScrollSession new] testCompletionRouting]) return 48;
     [NSAnimationContext beginGrouping];
     NSAnimationContext *motion = NSAnimationContext.currentContext;
-    ConfigurePreviewMotion(motion, YES, NO);
+    SNPConfigurePanelFade(motion, YES, NO);
     BOOL timing = motion.duration == 0.32;
-    ConfigurePreviewMotion(motion, NO, NO);
+    SNPConfigurePanelFade(motion, NO, NO);
     timing &= motion.duration == 0.17;
-    ConfigurePreviewMotion(motion, YES, YES);
+    SNPConfigurePanelFade(motion, YES, YES);
     timing &= motion.duration == 0.12;
     [NSAnimationContext endGrouping];
     if (!timing) return 46;

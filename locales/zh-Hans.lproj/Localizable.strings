@@ -345,6 +345,13 @@
 
 "Scrolling Screenshot" = "滚动截图";
 "Finish Scrolling Screenshot" = "完成滚动截图";
+"Annotate" = "标注";
+"Annotate Long Screenshot" = "结束拼接并标注长截图";
+"Long Screenshot Markup" = "长截图标注";
+"Long Screenshot Navigator" = "长图缩略导航";
+"Pan and Select" = "浏览与选择";
+"Fit" = "适应";
+"Fit to Width" = "适应画布宽度";
 "Scroll down" = "向下滚动";
 "Return to last match" = "请滚回上次衔接处";
 "Length limit reached" = "已达到长度上限";

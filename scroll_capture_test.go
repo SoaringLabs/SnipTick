@@ -5,7 +5,9 @@ package main
 import (
 	"bytes"
 	"math/rand/v2"
+	"os"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -97,6 +99,35 @@ func TestScrollPreviewPlacementTailAndRecovery(t *testing.T) {
 	runOnMainThread(func() { failure = testScrollPresentation() })
 	if failure != 0 {
 		t.Fatalf("native scroll presentation check %d failed", failure)
+	}
+}
+
+func TestScrollMarkupEditorLayoutInteractionAndFullResExport(t *testing.T) {
+	var failure string
+	runOnMainThread(func() { failure = testScrollMarkupEditor() })
+	if failure != "" {
+		t.Fatalf("native scroll markup editor check failed: %s", failure)
+	}
+}
+
+func TestScrollMarkupLocalizationsPresent(t *testing.T) {
+	raw, err := os.ReadFile("locales/zh-Hans.lproj/Localizable.strings")
+	if err != nil {
+		t.Fatalf("read zh-Hans Localizable.strings: %v", err)
+	}
+	content := string(raw)
+	for _, key := range []string{
+		`"Annotate" =`,
+		`"Annotate Long Screenshot" =`,
+		`"Long Screenshot Markup" =`,
+		`"Long Screenshot Navigator" =`,
+		`"Pan and Select" =`,
+		`"Fit" =`,
+		`"Fit to Width" =`,
+	} {
+		if !strings.Contains(content, key) {
+			t.Errorf("zh-Hans Localizable.strings missing %s", key)
+		}
 	}
 }
 

@@ -46,6 +46,14 @@ static inline BOOL SNPReducedMotion(void) {
     return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
 }
 
+// Match dsPopoverTransition. Reduced motion keeps only the short linear fade.
+static inline void SNPConfigurePanelFade(NSAnimationContext *context, BOOL opening, BOOL reduced) {
+    context.duration = (reduced ? SNPReducedMS : (opening ? SNPPanelOpenMS : SNPPanelCloseMS)) / 1000.0;
+    context.timingFunction = reduced ? [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear]
+        : opening ? [CAMediaTimingFunction functionWithControlPoints:0.2 :0.85 :0.3 :1]
+                  : [CAMediaTimingFunction functionWithControlPoints:0.4 :0 :0.85 :0.6];
+}
+
 // Animate the presentation only. AppKit keeps final layout, focus and hit targets.
 static inline CATransform3D SNPTransform(CALayer *layer, CGFloat scale, CGPoint offset) {
     CGPoint anchor = layer.anchorPoint;

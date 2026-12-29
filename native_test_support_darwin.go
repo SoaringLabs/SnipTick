@@ -8,6 +8,7 @@ package main
 #include "native.h"
 #include "scroll_capture.h"
 #include "redaction.h"
+int SNPTestScrollMarkupEditor(char *errBuf, size_t errBufSize);
 */
 import "C"
 
@@ -498,6 +499,14 @@ func testScrollStitch(frames []byte, width, height, stride int) ([]byte, []int, 
 
 func testScrollPresentation() int {
 	return int(C.SNPTestScrollPresentation())
+}
+
+func testScrollMarkupEditor() string {
+	buf := make([]C.char, 512)
+	if C.SNPTestScrollMarkupEditor(unsafe.SliceData(buf), C.size_t(len(buf))) == 0 {
+		return ""
+	}
+	return C.GoString(unsafe.SliceData(buf))
 }
 
 func testColorPickerFormattingAndGeometry() string {
