@@ -152,6 +152,8 @@ typedef void (^SNPMarkupCompletion)(SNPMarkupAction action,
 // Frozen images keyed by panel window number enable translation for a manually selected region.
 BOOL SNPShowMarkupEditor(NSPanel *selectionPanel, NSArray<NSPanel *> *otherPanels, CGRect selectionFrame,
                          NSDictionary<NSNumber *, id> *frozenPanelImages, SNPMarkupCompletion completion);
+BOOL SNPShowScrollMarkupEditor(NSScreen *screen, CGImageRef image, CGRect displayRegion,
+                               SNPMarkupCompletion completion);
 CGImageRef SNPCopyDetachedRegionImage(CGImageRef source, CGRect pixels) CF_RETURNS_RETAINED;
 void SNPSetMarkupImage(CGImageRef image);
 void SNPCancelMarkupEditor(void);
@@ -163,6 +165,7 @@ CGPoint SNPMarkupComputeToolbarOrigin(CGRect screenBounds, CGRect visibleFlipped
 @interface SNPScrollToolbar : NSView
 // Visible frosted card and drop shadow mounted in the click-through overlay behind the toolbar window.
 @property (nonatomic, readonly) SNPMarkupFloatingSurfaceView *surfaceBackdropView;
+@property (nonatomic, readonly) NSButton *annotateButton;
 @property (nonatomic, readonly) NSButton *cancelButton;
 @property (nonatomic, readonly) NSButton *confirmButton;
 @property (nonatomic, readonly) NSButton *previewButton;
@@ -175,6 +178,7 @@ CGPoint SNPMarkupComputeToolbarOrigin(CGRect screenBounds, CGRect visibleFlipped
 CGImageRef SNPTestCopyMarkupPNGRoundTrip(CGImageRef original, NSArray<SNPMarkupOutline *> *outlines,
                                         NSArray<SNPRedactionMark *> *redactions, NSArray<SNPMarkupTextAnnotation *> *texts,
                                         CGFloat imageShortSide) CF_RETURNS_RETAINED;
+int SNPTestScrollMarkupEditor(char *errBuf, size_t errBufSize);
 
 @interface SNPScrollToolbar (SNPTestSupport)
 @property (nonatomic, readonly) NSTextField *statusLabel;

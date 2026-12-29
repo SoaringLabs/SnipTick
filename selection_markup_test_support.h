@@ -118,8 +118,7 @@ static int SNPTestFail(char *errBuf, size_t errBufSize, const char *msg) {
 
 @implementation SNPMarkupController (SNPRegionMoveTest)
 - (void)snpTestSetRedactionSession:(uint64_t)sessionID {
-    _redactionSessionID = sessionID;
-    _redactionStarted = YES;
+    [_scan setTestSessionID:sessionID];
 }
 - (void)snpTestSetActiveTool:(SNPMarkupTool)tool {
     [self setActiveTool:tool];
@@ -135,7 +134,7 @@ static int SNPTestFail(char *errBuf, size_t errBufSize, const char *msg) {
 - (void)makeKeyWindow {}
 @end
 
-static NSEvent *SNPTestRegionMouse(NSEventType type, SNPMarkupCanvasView *canvas, NSPoint point) {
+static NSEvent *SNPTestRegionMouse(NSEventType type, NSView *canvas, NSPoint point) {
     return [NSEvent mouseEventWithType:type
                             location:[canvas convertPoint:point toView:nil]
                        modifierFlags:0 timestamp:0 windowNumber:canvas.window.windowNumber
@@ -2733,15 +2732,21 @@ int SNPTestTextMarkupInteractions(char *errBuf, size_t errBufSize) {
             CGPoint scrollOrigin = SNPMarkupComputeToolbarOrigin(testScreen, testScreen, testRegion, scrollBar.frame.size);
             if (!CGPointEqualToPoint(outerOrigin, scrollOrigin))
                 return SNPTestFail(errBuf, errBufSize, "toolbar origin shifted on entering scroll capture");
-            NSView *outerActionDivider = arranged[11];
-            for (NSArray<NSView *> *pair in @[@[toolbar.scrollButton, scrollBar.previewButton],
-                                              @[outerActionDivider, scrollBar.dividerView],
-                                              @[toolbar.cancelButton, scrollBar.cancelButton],
+            for (NSArray<NSView *> *pair in @[@[toolbar.cancelButton, scrollBar.cancelButton],
                                               @[toolbar.confirmButton, scrollBar.confirmButton]]) {
                 NSRect outer = [pair[0] convertRect:pair[0].bounds toView:toolbar];
                 NSRect inner = [pair[1] convertRect:pair[1].bounds toView:scrollBar];
                 if (!NSEqualRects(outer, inner))
                     return SNPTestFail(errBuf, errBufSize, "toolbar right group geometry drifted on entering scroll capture");
+            }
+            NSRect scrollPreviewRect = [scrollBar.previewButton convertRect:scrollBar.previewButton.bounds toView:scrollBar];
+            NSRect scrollDivRect = [scrollBar.dividerView convertRect:scrollBar.dividerView.bounds toView:scrollBar];
+            NSRect scrollAnnotateRect = [scrollBar.annotateButton convertRect:scrollBar.annotateButton.bounds toView:scrollBar];
+            NSRect scrollCancelRect = [scrollBar.cancelButton convertRect:scrollBar.cancelButton.bounds toView:scrollBar];
+            if (NSMaxX(scrollPreviewRect) >= NSMinX(scrollDivRect) ||
+                NSMaxX(scrollDivRect) >= NSMinX(scrollAnnotateRect) ||
+                NSMaxX(scrollAnnotateRect) >= NSMinX(scrollCancelRect)) {
+                return SNPTestFail(errBuf, errBufSize, "scroll toolbar annotate button ordering invalid");
             }
             NSArray<NSArray *> *statusCases = @[
                 @[@"Preparing Screenshot\u2026", @"", @NO],
@@ -2913,5 +2918,439 @@ int SNPTestTextMarkupInteractions(char *errBuf, size_t errBufSize) {
             if (savedRecent) [NSUserDefaults.standardUserDefaults setObject:savedRecent forKey:recentKey];
             else [NSUserDefaults.standardUserDefaults removeObjectForKey:recentKey];
         }
+    }
+}
+
+static CGImageRef SNPTestCreateSolidRGBImage(size_t width, size_t height, uint8_t r, uint8_t g, uint8_t b) CF_RETURNS_RETAINED {
+    CGColorSpaceRef sRGB = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    if (!sRGB) return NULL;
+    CGContextRef ctx = CGBitmapContextCreate(NULL, width, height, 8, width * 4, sRGB,
+        (CGBitmapInfo)(kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little));
+    CGColorSpaceRelease(sRGB);
+    if (!ctx) return NULL;
+    CGContextSetRGBFillColor(ctx, r / 255.0, g / 255.0, b / 255.0, 1.0);
+    CGContextFillRect(ctx, CGRectMake(0, 0, (CGFloat)width, (CGFloat)height));
+    CGImageRef image = CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    return image;
+}
+
+static void SNPTestDragOnView(SNPMarkupCanvasView *canvas, CGPoint start, CGPoint end) {
+    [canvas mouseDown:SNPTestRegionMouse(NSEventTypeLeftMouseDown, canvas, start)];
+    [canvas mouseDragged:SNPTestRegionMouse(NSEventTypeLeftMouseDragged, canvas, end)];
+    [canvas mouseUp:SNPTestRegionMouse(NSEventTypeLeftMouseUp, canvas, end)];
+}
+
+int SNPTestScrollMarkupEditor(char *errBuf, size_t errBufSize) {
+    @autoreleasepool {
+        // 1. Deterministic workspace layout checks: standard screen, wide image + collapse, narrow screen.
+        CGRect screen1440 = CGRectMake(0, 0, 1440, 900);
+        CGRect visible1440 = CGRectMake(0, 25, 1440, 840);
+        CGSize badgeSz = CGSizeMake(92, 22);
+        CGSize zoomSz = CGSizeMake(96, 24);
+        CGSize tbSz = CGSizeMake(SNPMarkupToolbarStandardWidth, 38);
+
+        SNPScrollMarkupLayout stdOpen = SNPComputeScrollMarkupLayout(
+            screen1440, visible1440, CGSizeMake(640, 1920), badgeSz, zoomSz, tbSz);
+        if (!stdOpen.minimapAvailable || CGRectIsEmpty(stdOpen.minimapFrame)) {
+            return SNPTestFail(errBuf, errBufSize, "minimap should be visible on standard desktop");
+        }
+        if (CGRectGetMinX(stdOpen.minimapFrame) <= CGRectGetMaxX(stdOpen.canvasFrame) ||
+            CGRectGetMinY(stdOpen.minimapFrame) != CGRectGetMinY(stdOpen.canvasFrame) ||
+            CGRectGetHeight(stdOpen.minimapFrame) != CGRectGetHeight(stdOpen.canvasFrame)) {
+            return SNPTestFail(errBuf, errBufSize, "minimap frame not aligned beside canvas");
+        }
+        if (CGRectGetMinX(stdOpen.sizeBadgeFrame) != CGRectGetMinX(stdOpen.canvasFrame) ||
+            CGRectGetMaxX(stdOpen.zoomPillFrame) != CGRectGetMaxX(stdOpen.canvasFrame) ||
+            CGRectIntersectsRect(stdOpen.sizeBadgeFrame, stdOpen.zoomPillFrame) ||
+            CGRectGetMaxY(stdOpen.sizeBadgeFrame) >= CGRectGetMinY(stdOpen.canvasFrame)) {
+            return SNPTestFail(errBuf, errBufSize, "top size badge / zoom pill alignment invalid");
+        }
+        if (CGRectGetMinY(stdOpen.toolbarFrame) <= CGRectGetMaxY(stdOpen.canvasFrame) ||
+            CGRectGetMaxY(stdOpen.toolbarFrame) + 38.0 > CGRectGetMaxY(visible1440)) {
+            return SNPTestFail(errBuf, errBufSize, "toolbar frame missing style strip room inside visible screen");
+        }
+
+        SNPScrollMarkupLayout wideOpen = SNPComputeScrollMarkupLayout(
+            screen1440, visible1440, CGSizeMake(1360, 2800), badgeSz, zoomSz, tbSz);
+        if (wideOpen.fitScale >= 1.0 || CGRectGetMaxX(wideOpen.minimapFrame) > CGRectGetMaxX(visible1440)) {
+            return SNPTestFail(errBuf, errBufSize, "wide image should fit beside reserved minimap space");
+        }
+
+        SNPScrollMarkupLayout narrow = SNPComputeScrollMarkupLayout(
+            CGRectMake(0, 0, 420, 700), CGRectMake(0, 25, 420, 650), CGSizeMake(400, 1800), badgeSz, zoomSz, tbSz);
+        if (narrow.minimapAvailable || !CGRectIsEmpty(narrow.minimapFrame)) {
+            return SNPTestFail(errBuf, errBufSize, "narrow viewport should hide minimap gracefully");
+        }
+
+        // 2. Minimap thumbnail downscaling caps ultra-tall images safely while preserving aspect ratio.
+        CGImageRef ultraTall = SNPTestCreateSolidRGBImage(640, 8000, 248, 250, 252);
+        if (!ultraTall) return SNPTestFail(errBuf, errBufSize, "failed to create ultra-tall test image");
+        CGImageRef ultraThumb = SNPCreateScrollMinimapThumbnail(ultraTall, 134.0, 2.0);
+        CGImageRelease(ultraTall);
+        if (!ultraThumb) return SNPTestFail(errBuf, errBufSize, "failed to create minimap thumbnail");
+        size_t tw = CGImageGetWidth(ultraThumb), th = CGImageGetHeight(ultraThumb);
+        SNPScrollMarkupMinimapContentView *map = [[SNPScrollMarkupMinimapContentView alloc]
+            initWithFrame:NSMakeRect(0, 0, 134, 510)];
+        map.thumbnail = ultraThumb;
+        CGImageRelease(ultraThumb);
+        map.visibleFraction = 250.0 / 16000.0;
+        CGRect paper = [map paperImageRect];
+        for (NSNumber *fraction in @[@0.1, @0.9]) {
+            NSPoint click = NSMakePoint(CGRectGetMidX(paper), CGRectGetMinY(paper) + fraction.doubleValue * CGRectGetHeight(paper));
+            [map mouseDown:SNPTestRegionMouse(NSEventTypeLeftMouseDown, map, click)];
+            [map mouseDragged:SNPTestRegionMouse(NSEventTypeLeftMouseDragged, map, click)];
+            [map mouseUp:SNPTestRegionMouse(NSEventTypeLeftMouseUp, map, click)];
+            CGFloat center = map.scrollRatio * (16000.0 - 250.0) + 125.0;
+            if (fabs(center - 16000.0 * fraction.doubleValue) > 1.0) {
+                return SNPTestFail(errBuf, errBufSize, "minimum handle height displaced minimap click");
+            }
+        }
+        if (th > 1600 || tw == 0 || fabs(((double)th / (double)tw) - (8000.0 / 640.0)) > 0.25) {
+            return SNPTestFail(errBuf, errBufSize, "minimap thumbnail exceeded memory bound or distorted aspect ratio");
+        }
+
+        // 3. Long-screenshot toolbar verifies optical symbols & exact 419x38 size.
+        SNPMarkupToolbarView *scrollMarkupBar = [[SNPMarkupToolbarView alloc] initWithFrame:NSZeroRect scrollMarkupMode:YES];
+        [scrollMarkupBar setFrameSize:scrollMarkupBar.fittingSize];
+        [scrollMarkupBar layoutSubtreeIfNeeded];
+        if (NSWidth(scrollMarkupBar.frame) != SNPMarkupToolbarStandardWidth || NSHeight(scrollMarkupBar.frame) != 38) {
+            return SNPTestFail(errBuf, errBufSize, "scroll markup toolbar size mismatch");
+        }
+        if (!scrollMarkupBar.panButton || !scrollMarkupBar.minimapButton || !scrollMarkupBar.recognizeTextButton ||
+            scrollMarkupBar.translateButton || scrollMarkupBar.scrollButton) {
+            return SNPTestFail(errBuf, errBufSize, "scroll markup toolbar button set mismatch");
+        }
+
+        // 4. End-to-end live editor: Retina 1280x3840 (displayRegion 640x480 -> 2x), minimap scrubbing, zoom,
+        //    tool switches, drawing across scrolled positions, undo, and full-res compositing.
+        CGImageRef longImg = SNPTestCreateSolidRGBImage(1280, 3840, 255, 255, 255);
+        if (!longImg) return SNPTestFail(errBuf, errBufSize, "failed to create Retina long test image");
+
+        __block SNPMarkupAction gotAction = SNPMarkupActionCancel;
+        __block CGImageRef gotImage = NULL;
+        __block NSArray<SNPMarkupOutline *> *gotOutlines = nil;
+        __block NSArray<SNPRedactionMark *> *gotRedactions = nil;
+        __block NSArray<SNPMarkupTextAnnotation *> *gotTexts = nil;
+        __block CGFloat gotShortSide = 0;
+
+        CGRect displayRegion = CGRectMake(120, 80, 640, 480);
+        BOOL shown = SNPShowScrollMarkupEditor(NSScreen.mainScreen, longImg, displayRegion,
+            ^(SNPMarkupAction action, CGImageRef img,
+              NSArray<SNPMarkupOutline *> *outlines,
+              NSArray<SNPRedactionMark *> *redactions,
+              NSArray<SNPMarkupTextAnnotation *> *texts,
+              CGFloat shortSide, CGRect region) {
+                (void)region;
+                gotAction = action;
+                gotImage = img ? CGImageRetain(img) : NULL;
+                gotOutlines = [outlines copy];
+                gotRedactions = [redactions copy];
+                gotTexts = [texts copy];
+                gotShortSide = shortSide;
+            });
+        if (!shown || !activeScrollMarkupController) {
+            CGImageRelease(longImg);
+            return SNPTestFail(errBuf, errBufSize, "failed to show scroll markup editor");
+        }
+
+        SNPScrollMarkupController *ctrl = activeScrollMarkupController;
+        if (fabs([ctrl testPixelsPerPoint] - 2.0) > 0.01 ||
+            !CGSizeEqualToSize([ctrl testBaseSize], CGSizeMake(640, 1920))) {
+            SNPCancelMarkupEditor();
+            CGImageRelease(longImg);
+            return SNPTestFail(errBuf, errBufSize, "Retina pixelsPerPoint or baseSize mismatch");
+        }
+        // Size badge must show dimensions only (no Y coordinate readout).
+        NSString *badgeText = [ctrl testSizeBadgeView].displayText;
+        if (![badgeText containsString:@"1280"] || ![badgeText containsString:@"3840"] ||
+            [badgeText containsString:@"Y"]) {
+            SNPCancelMarkupEditor();
+            CGImageRelease(longImg);
+            return SNPTestFail(errBuf, errBufSize, "size badge should show pixel dimensions only without coordinates");
+        }
+        // Minimap starts open and shows no annotation count / jump footer.
+        SNPScrollMarkupMinimapView *minimap = [ctrl testMinimapView];
+        if (![ctrl testMinimapOpen] || minimap.hidden ||
+            minimap.content.superview != minimap.surfaceView ||
+            minimap.content.subviews.count != 0) {
+            SNPCancelMarkupEditor();
+            CGImageRelease(longImg);
+            return SNPTestFail(errBuf, errBufSize, "minimap structure invalid");
+        }
+
+        // Scrub minimap to middle & bottom and verify scroll synchronization.
+        SNPScrollCanvasFrameView *frameView = [ctrl testCanvasFrameView];
+        CGFloat initialY = frameView.clipView.bounds.origin.y;
+        CGRect vpTop = [minimap.content viewportRect];
+        [ctrl scrollToRatio:0.5];
+        CGFloat midY = frameView.clipView.bounds.origin.y;
+        CGRect vpMid = [minimap.content viewportRect];
+        [ctrl scrollToRatio:1.0];
+        CGFloat bottomY = frameView.clipView.bounds.origin.y;
+        CGRect vpBottom = [minimap.content viewportRect];
+        if (!(midY > initialY + 10.0) || !(bottomY > midY + 10.0) ||
+            !(CGRectGetMinY(vpMid) > CGRectGetMinY(vpTop)) ||
+            !(CGRectGetMinY(vpBottom) > CGRectGetMinY(vpMid))) {
+            SNPCancelMarkupEditor();
+            CGImageRelease(longImg);
+            return SNPTestFail(errBuf, errBufSize, "minimap viewport and canvas scroll did not stay synchronized");
+        }
+
+        // Reverse a fade while zoomed and scrolled. The document must stay anchored.
+        [ctrl zoomInAction:nil];
+        [ctrl scrollToRatio:0.5];
+        void (^settleFade)(void) = ^{
+            [CATransaction flush];
+            [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:
+                MAX(SNPPanelOpenMS, SNPPanelCloseMS) / 1000.0 + 0.1]];
+        };
+        // AppKit tiles legacy scrollbars asynchronously after magnification.
+        settleFade();
+        CGRect originalCanvas = frameView.frame;
+        CGRect originalViewport = frameView.clipView.bounds;
+        CGFloat originalZoom = frameView.scrollView.magnification;
+        [ctrl toggleMinimapAction:nil];
+        if ([ctrl testMinimapOpen] || !CGRectEqualToRect(originalCanvas, frameView.frame) ||
+            !CGRectEqualToRect(originalViewport, frameView.clipView.bounds) ||
+            originalZoom != frameView.scrollView.magnification || [ctrl testToolbarView].minimapButton.state != NSControlStateValueOff) {
+            SNPCancelMarkupEditor();
+            CGImageRelease(longImg);
+            return SNPTestFail(errBuf, errBufSize, "toggling minimap closed failed");
+        }
+        [ctrl toggleMinimapAction:nil];
+        if (![ctrl testMinimapOpen] || minimap.hidden || !CGRectEqualToRect(originalCanvas, frameView.frame) ||
+            !CGRectEqualToRect(originalViewport, frameView.clipView.bounds) ||
+            originalZoom != frameView.scrollView.magnification || [ctrl testToolbarView].minimapButton.state != NSControlStateValueOn) {
+            SNPCancelMarkupEditor();
+            CGImageRelease(longImg);
+            return SNPTestFail(errBuf, errBufSize, "toggling minimap open failed");
+        }
+
+        // Let AppKit deliver the completions, including the superseded fade-out.
+        settleFade();
+        BOOL reversed = !minimap.hidden && minimap.alphaValue == 1.0;
+        [ctrl toggleMinimapAction:nil];
+        settleFade();
+        BOOL closed = minimap.hidden && minimap.alphaValue == 0.0;
+        [ctrl toggleMinimapAction:nil];
+        settleFade();
+        if (!reversed || !closed || minimap.hidden || minimap.alphaValue != 1.0 ||
+            !CGRectEqualToRect(originalViewport, frameView.clipView.bounds)) {
+            SNPCancelMarkupEditor();
+            CGImageRelease(longImg);
+            return SNPTestFail(errBuf, errBufSize, "minimap did not settle after reversal, close and reopen");
+        }
+        [ctrl zoomResetAction:nil];
+
+        // Zoom in, out, and reset to Fit.
+        CGFloat fitMag = frameView.scrollView.magnification;
+        [ctrl zoomInAction:nil];
+        CGFloat zoomedInMag = frameView.scrollView.magnification;
+        [ctrl zoomOutAction:nil];
+        [ctrl zoomResetAction:nil];
+        CGFloat resetMag = frameView.scrollView.magnification;
+        if (!(zoomedInMag > fitMag + 0.05) || fabs(resetMag - fitMag) > 0.01) {
+            SNPCancelMarkupEditor();
+            CGImageRelease(longImg);
+            return SNPTestFail(errBuf, errBufSize, "zoom controls failed to zoom in and reset to fit");
+        }
+
+        // Exercise tool toggles + style strips + light/dark appearance refresh.
+        [ctrl setActiveTool:SNPMarkupToolRectangle];
+        if ([ctrl testStyleStripView].hidden || ![ctrl testRedactionStripView].hidden || ![ctrl testTextStyleStripView].hidden) {
+            SNPCancelMarkupEditor();
+            CGImageRelease(longImg);
+            return SNPTestFail(errBuf, errBufSize, "rectangle tool did not show style strip");
+        }
+        [ctrl setActiveTool:SNPMarkupToolText];
+        if ([ctrl testTextStyleStripView].hidden || ![ctrl testStyleStripView].hidden) {
+            SNPCancelMarkupEditor();
+            CGImageRelease(longImg);
+            return SNPTestFail(errBuf, errBufSize, "text tool did not show text style strip");
+        }
+        [ctrl setActiveTool:SNPMarkupToolNone];
+        if (![ctrl testStyleStripView].hidden || ![ctrl testTextStyleStripView].hidden ||
+            [ctrl testToolbarView].panButton.state != NSControlStateValueOn) {
+            SNPCancelMarkupEditor();
+            CGImageRelease(longImg);
+            return SNPTestFail(errBuf, errBufSize, "pan tool did not hide strips and activate pan button");
+        }
+
+        // Draw rectangle near top, arrow & solid redaction near bottom, and test undo.
+        SNPMarkupCanvasView *canvas = [ctrl testCanvasView];
+        [ctrl scrollToRatio:0.0];
+        [ctrl setActiveTool:SNPMarkupToolRectangle];
+        canvas.strokeWidth = 2.0;
+        canvas.strokeColorRGB = 0xEB3741;
+        SNPTestDragOnView(canvas, CGPointMake(64, 120), CGPointMake(256, 220));
+
+        [ctrl scrollToRatio:1.0];
+        [ctrl setActiveTool:SNPMarkupToolLine];
+        canvas.lineType = SNPMarkupShapeArrow;
+        canvas.strokeWidth = 2.0;
+        canvas.strokeColorRGB = 0x2488E8;
+        SNPTestDragOnView(canvas, CGPointMake(100, 1600), CGPointMake(320, 1600));
+
+        // Draw an extra rectangle and undo it to confirm Undo works cleanly.
+        [ctrl setActiveTool:SNPMarkupToolRectangle];
+        SNPTestDragOnView(canvas, CGPointMake(400, 1700), CGPointMake(500, 1780));
+        if ([canvas outlinesForConfirmation].count != 3) {
+            SNPCancelMarkupEditor();
+            CGImageRelease(longImg);
+            return SNPTestFail(errBuf, errBufSize, "expected 3 outlines before undo");
+        }
+        [ctrl undoMarkupAction:nil];
+        if ([canvas outlinesForConfirmation].count != 2) {
+            SNPCancelMarkupEditor();
+            CGImageRelease(longImg);
+            return SNPTestFail(errBuf, errBufSize, "undo did not remove last outline");
+        }
+
+        // Draw a manual solid redaction near bottom.
+        [ctrl setActiveTool:SNPMarkupToolRedact];
+        [canvas applyRedactionStyleChoice:SNPRedactionStyleSolid];
+        SNPTestDragOnView(canvas, CGPointMake(80, 1720), CGPointMake(280, 1780));
+
+        // Render just the minimap overlay on transparency. Both mask styles must fully cover the source.
+        for (NSNumber *style in @[@(SNPRedactionStyleMosaic), @(SNPRedactionStyleSolid)]) {
+            [canvas applyRedactionStyleChoice:style.integerValue];
+            uint8_t pixels[192][64][4] = {0};
+            CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+            CGContextRef ctx = CGBitmapContextCreate(pixels, 64, 192, 8, 64 * 4, space,
+                (CGBitmapInfo)(kCGBitmapByteOrder32Big | kCGImageAlphaPremultipliedLast));
+            CGColorSpaceRelease(space);
+            if (ctx) {
+                // Match the flipped coordinate system of the AppKit minimap.
+                CGContextTranslateCTM(ctx, 0, 192);
+                CGContextScaleCTM(ctx, 1, -1);
+                [canvas drawMinimapAnnotationsInContext:ctx rect:CGRectMake(0, 0, 64, 192)];
+                CGContextRelease(ctx);
+            }
+            if (pixels[175][18][3] != 255 || [canvas redactionsForConfirmation].firstObject.style != style.integerValue) {
+                SNPCancelMarkupEditor();
+                CGImageRelease(longImg);
+                NSString *reason = [NSString stringWithFormat:@"minimap mask style %@, actual %ld, alpha %d",
+                    style, (long)[canvas redactionsForConfirmation].firstObject.style, pixels[175][18][3]];
+                return SNPTestFail(errBuf, errBufSize, reason.UTF8String);
+            }
+        }
+
+        // Add a text annotation in the middle.
+        [ctrl scrollToRatio:0.5];
+        [ctrl setActiveTool:SNPMarkupToolText];
+        [canvas applyTextFontSizeChoice:20.0];
+        [canvas applyTextColorChoice:0x28A662];
+        NSPoint textPt = [canvas convertPoint:NSMakePoint(120, 960) toView:nil];
+        NSEvent *textClick = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown
+                                                location:textPt
+                                           modifierFlags:0
+                                               timestamp:0
+                                            windowNumber:canvas.window.windowNumber
+                                                 context:nil
+                                             eventNumber:0
+                                              clickCount:1
+                                                pressure:1.0];
+        [canvas mouseDown:textClick];
+        [canvas mouseUp:textClick];
+        NSTextView *editor = nil;
+        for (NSView *sub in canvas.subviews) {
+            if ([sub isKindOfClass:[SNPMarkupTextEditorView class]]) { editor = (NSTextView *)sub; break; }
+        }
+        if (editor) {
+            editor.string = @"SNIPTICK LONG";
+            [canvas commitActiveTextEditing];
+        }
+
+        // Refresh light and dark appearances before confirming.
+        for (NSAppearanceName name in @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]) {
+            canvas.window.appearance = [NSAppearance appearanceNamed:name];
+            [ctrl refreshAllAppearances];
+        }
+
+        [ctrl confirm];
+        if (gotAction != SNPMarkupActionCopyImage || !gotImage ||
+            CGImageGetWidth(gotImage) != 1280 || CGImageGetHeight(gotImage) != 3840 ||
+            fabs(gotShortSide - 640.0) > 0.01 ||
+            gotOutlines.count != 2 || gotRedactions.count != 1 || gotTexts.count != 1) {
+            if (gotImage) CGImageRelease(gotImage);
+            CGImageRelease(longImg);
+            return SNPTestFail(errBuf, errBufSize, "confirm callback payload mismatch");
+        }
+
+        // Flatten at full resolution (1280x3840) and verify Retina pixels at top, middle, and bottom!
+        CGImageRef flat = SNPTestCopyMarkupPNGRoundTrip(gotImage, gotOutlines, gotRedactions, gotTexts, gotShortSide);
+        CGImageRelease(gotImage);
+        if (!flat || CGImageGetWidth(flat) != 1280 || CGImageGetHeight(flat) != 3840) {
+            if (flat) CGImageRelease(flat);
+            CGImageRelease(longImg);
+            return SNPTestFail(errBuf, errBufSize, "full-resolution long-image compositing failed");
+        }
+        NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithCGImage:flat];
+        CGImageRelease(flat);
+        // Top rectangle border at base (64..256, 120..220) -> pixels (128..512, 240..440), red 0xEB3741 (235, 55, 65).
+        NSUInteger topPx[4] = {0}, arrowPx[4] = {0}, botPx[4] = {0}, bgPx[4] = {0};
+        [rep getPixel:topPx atX:240 y:241];
+        // Lower blue arrow shaft at base (100..320, 1600) -> pixels (200..640, 3200), blue 0x2488E8 (36, 136, 232).
+        [rep getPixel:arrowPx atX:420 y:3200];
+        // Bottom solid redaction at base (80..280, 1720..1780) -> pixels (160..560, 3440..3560), dark 0x181A20 (24, 26, 32).
+        [rep getPixel:botPx atX:320 y:3500];
+        // Untouched corner stays pure white (255, 255, 255).
+        [rep getPixel:bgPx atX:10 y:10];
+        // Middle green text at base (120, 960) -> pixels around (240..600, 1920..1990).
+        NSInteger textInkCount = 0;
+        for (NSInteger ty = 1915; ty < 1985; ty += 2) {
+            for (NSInteger tx = 235; tx < 560; tx += 2) {
+                NSUInteger px[4] = {0};
+                [rep getPixel:px atX:tx y:ty];
+                if (px[1] > px[0] + 30 && px[1] > 100) textInkCount++;
+            }
+        }
+        if (topPx[0] != 235 || topPx[1] != 55 || topPx[2] != 65 ||
+            arrowPx[0] != 36 || arrowPx[1] != 136 || arrowPx[2] != 232 ||
+            botPx[0] != 24 || botPx[1] != 26 || botPx[2] != 32 ||
+            bgPx[0] != 255 || bgPx[1] != 255 || bgPx[2] != 255 ||
+            textInkCount < 20) {
+            NSString *diag = [NSString stringWithFormat:
+                @"full-res pixel mismatch: top=(%lu,%lu,%lu) arrow=(%lu,%lu,%lu) bot=(%lu,%lu,%lu) bg=(%lu,%lu,%lu) textInk=%ld",
+                (unsigned long)topPx[0], (unsigned long)topPx[1], (unsigned long)topPx[2],
+                (unsigned long)arrowPx[0], (unsigned long)arrowPx[1], (unsigned long)arrowPx[2],
+                (unsigned long)botPx[0], (unsigned long)botPx[1], (unsigned long)botPx[2],
+                (unsigned long)bgPx[0], (unsigned long)bgPx[1], (unsigned long)bgPx[2],
+                (long)textInkCount];
+            CGImageRelease(longImg);
+            return SNPTestFail(errBuf, errBufSize, diag.UTF8String);
+        }
+
+        // 5. Cancel path must return SNPMarkupActionCancel with NULL image and empty annotations.
+        __block BOOL cancelFired = NO;
+        __block SNPMarkupAction cancelAction = SNPMarkupActionCopyImage;
+        __block BOOL cancelHadImage = YES;
+        __block NSUInteger cancelCount = 99;
+        BOOL shownCancel = SNPShowScrollMarkupEditor(NSScreen.mainScreen, longImg, displayRegion,
+            ^(SNPMarkupAction action, CGImageRef img,
+              NSArray<SNPMarkupOutline *> *outlines,
+              NSArray<SNPRedactionMark *> *redactions,
+              NSArray<SNPMarkupTextAnnotation *> *texts,
+              CGFloat shortSide, CGRect region) {
+                (void)shortSide; (void)region;
+                cancelFired = YES;
+                cancelAction = action;
+                cancelHadImage = (img != NULL);
+                cancelCount = outlines.count + redactions.count + texts.count;
+            });
+        if (!shownCancel || !activeScrollMarkupController) {
+            CGImageRelease(longImg);
+            return SNPTestFail(errBuf, errBufSize, "failed to reopen scroll markup editor for cancel test");
+        }
+        [activeScrollMarkupController setActiveTool:SNPMarkupToolRectangle];
+        SNPTestDragOnView([activeScrollMarkupController testCanvasView], CGPointMake(40, 40), CGPointMake(140, 120));
+        SNPCancelMarkupEditor();
+        CGImageRelease(longImg);
+        if (!cancelFired || cancelAction != SNPMarkupActionCancel || cancelHadImage || cancelCount != 0 || activeScrollMarkupController != nil) {
+            return SNPTestFail(errBuf, errBufSize, "cancel path leaked image or annotations");
+        }
+
+        return 0;
     }
 }

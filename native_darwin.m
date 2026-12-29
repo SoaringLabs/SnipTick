@@ -4579,8 +4579,54 @@ static SNPMarkupCapture *BeginMarkupCapture(NSScreen *screen, CGRect selectionFr
         activeMarkupCapture = nil;
         if (action == SNPMarkupActionScroll && image && canMove) {
             CGSize pixels = CGSizeMake(CGImageGetWidth(image), CGImageGetHeight(image));
-            SNPBeginScrollCapture(screen, displayRegion, pixels, ^(CGImageRef result, NSError *error) {
-                if (result) {
+            SNPBeginScrollCapture(screen, displayRegion, pixels, ^(CGImageRef result, BOOL annotate, NSError *error) {
+                if (result && annotate) {
+                    BOOL opened = SNPShowScrollMarkupEditor(screen, result, displayRegion, ^(SNPMarkupAction scrollAction,
+                                                                                             CGImageRef finalImage,
+                                                                                             NSArray<SNPMarkupOutline *> *finalOutlines,
+                                                                                             NSArray<SNPRedactionMark *> *finalRedactions,
+                                                                                             NSArray<SNPMarkupTextAnnotation *> *finalTexts,
+                                                                                             CGFloat finalShortSide,
+                                                                                             CGRect finalRegion) {
+                        (void)finalRegion;
+                        if (scrollAction == SNPMarkupActionCopyImage && finalImage) {
+                            EncodeCapture(finalImage, finalOutlines, finalRedactions, finalTexts, finalShortSide, capture.displayID);
+                        } else if (scrollAction == SNPMarkupActionRecognizeText && finalImage) {
+                            if (finalOutlines.count > 0 || finalRedactions.count > 0 || finalTexts.count > 0) {
+                                CGImageRef sourceImage = CGImageRetain(finalImage);
+                                dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
+                                    CGImageRef flattened = CopyImageWithMarkupAndRedactions(sourceImage, finalOutlines, finalRedactions, finalTexts, finalShortSide);
+                                    CGImageRelease(sourceImage);
+                                    dispatch_async(dispatch_get_main_queue(), ^{
+                                        if (!flattened) {
+                                            ReturnCapture(nil, nil, 0, 0, 0, 0, capture.displayID, 0,
+                                                          SNPLocalized(@"Couldn’t create a PNG screenshot."));
+                                            return;
+                                        }
+                                        capturing = NO;
+                                        SNPSelectionCompletedForText();
+                                        SNPShowScreenshotTextWindow(flattened, screen);
+                                        CGImageRelease(flattened);
+                                    });
+                                });
+                            } else {
+                                id snapshot = (__bridge id)finalImage;
+                                dispatch_async(dispatch_get_main_queue(), ^{
+                                    capturing = NO;
+                                    SNPSelectionCompletedForText();
+                                    SNPShowScreenshotTextWindow((__bridge CGImageRef)snapshot, screen);
+                                });
+                            }
+                        } else {
+                            capturing = NO;
+                            SNPSelectionCancelled();
+                        }
+                    });
+                    if (!opened) {
+                        capturing = NO;
+                        SNPSelectionCancelled();
+                    }
+                } else if (result) {
                     EncodeCapture(result, @[], @[], @[], 0, capture.displayID);
                 } else if (error) {
                     ReturnCapture(nil, nil, 0, 0, 0, 0, capture.displayID, 0, error.localizedDescription);

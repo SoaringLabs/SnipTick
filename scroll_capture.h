@@ -7,7 +7,7 @@
 
 // Region is display-local, in points measured from the top left.
 void SNPBeginScrollCapture(NSScreen *screen, CGRect region, CGSize pixels,
-                           void (^completion)(CGImageRef image, NSError *error));
+                           void (^completion)(CGImageRef image, BOOL annotate, NSError *error));
 void SNPCancelScrollCapture(void);
 
 typedef NS_ENUM(NSInteger, SNPScrollResult) {
