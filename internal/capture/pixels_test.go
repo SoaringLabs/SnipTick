@@ -170,3 +170,153 @@ func TestScrollPixelDoubledRows(t *testing.T) {
 		t.Fatal("scroll lost or repeated rows")
 	}
 }
+
+func TestDecodeClipboardPNG(t *testing.T) {
+	encodePNG := func(t *testing.T, img image.Image) []byte {
+		t.Helper()
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, img); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes()
+	}
+
+	t.Run("opaque", func(t *testing.T) {
+		src := image.NewRGBA(image.Rect(0, 0, 4, 3))
+		for y := range 3 {
+			for x := range 4 {
+				src.SetRGBA(x, y, color.RGBA{byte(10 + x*30), byte(20 + y*40), 180, 255})
+			}
+		}
+		data, err := Encode(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := DecodeClipboardPNG(data)
+		if got == nil || got.Bounds() != src.Bounds() || !bytes.Equal(got.Pix, src.Pix) {
+			t.Fatalf("opaque decode mismatch: got %v", got)
+		}
+	})
+
+	t.Run("fully_transparent", func(t *testing.T) {
+		src := image.NewNRGBA(image.Rect(0, 0, 3, 2))
+		src.SetNRGBA(0, 0, color.NRGBA{0, 0, 0, 0})
+		src.SetNRGBA(1, 0, color.NRGBA{200, 100, 50, 0})
+		src.SetNRGBA(2, 1, color.NRGBA{10, 20, 30, 0})
+		got := DecodeClipboardPNG(encodePNG(t, src))
+		if got == nil || got.Bounds() != src.Bounds() {
+			t.Fatalf("unexpected bounds: %v", got)
+		}
+		want := color.RGBA{255, 255, 255, 255}
+		for y := range 2 {
+			for x := range 3 {
+				if c := got.RGBAAt(x, y); c != want {
+					t.Fatalf("pixel (%d,%d) = %v, want %v", x, y, c, want)
+				}
+			}
+		}
+	})
+
+	t.Run("semi_transparent_over_white", func(t *testing.T) {
+		src := image.NewNRGBA(image.Rect(0, 0, 3, 2))
+		src.SetNRGBA(0, 0, color.NRGBA{0, 0, 0, 0})
+		src.SetNRGBA(1, 0, color.NRGBA{200, 100, 50, 128})
+		src.SetNRGBA(2, 0, color.NRGBA{13, 11, 37, 255})
+		src.SetNRGBA(0, 1, color.NRGBA{0, 0, 0, 128})
+		src.SetNRGBA(1, 1, color.NRGBA{199, 100, 50, 128})
+		src.SetNRGBA(2, 1, color.NRGBA{255, 255, 255, 64})
+		got := DecodeClipboardPNG(encodePNG(t, src))
+		if got == nil || got.Bounds() != src.Bounds() {
+			t.Fatalf("unexpected bounds: %v", got)
+		}
+		cases := []struct {
+			x, y int
+			want color.RGBA
+		}{
+			{0, 0, color.RGBA{255, 255, 255, 255}},
+			{1, 0, color.RGBA{228, 177, 152, 255}},
+			{2, 0, color.RGBA{13, 11, 37, 255}},
+			{0, 1, color.RGBA{127, 127, 127, 255}},
+			{1, 1, color.RGBA{227, 177, 152, 255}},
+			{2, 1, color.RGBA{255, 255, 255, 255}},
+		}
+		for _, tc := range cases {
+			if c := got.RGBAAt(tc.x, tc.y); c != tc.want {
+				t.Fatalf("pixel (%d,%d) = %v, want %v", tc.x, tc.y, c, tc.want)
+			}
+		}
+	})
+
+	t.Run("paletted_transparency", func(t *testing.T) {
+		palette := color.Palette{
+			color.NRGBA{0, 0, 0, 0},
+			color.NRGBA{200, 100, 50, 128},
+			color.NRGBA{12, 34, 56, 255},
+		}
+		src := image.NewPaletted(image.Rect(0, 0, 3, 1), palette)
+		src.SetColorIndex(0, 0, 0)
+		src.SetColorIndex(1, 0, 1)
+		src.SetColorIndex(2, 0, 2)
+		data := encodePNG(t, src)
+		if !bytes.Contains(data, []byte("tRNS")) {
+			t.Fatal("expected paletted PNG with tRNS chunk")
+		}
+		got := DecodeClipboardPNG(data)
+		if got == nil || got.Bounds() != src.Bounds() {
+			t.Fatalf("unexpected bounds: %v", got)
+		}
+		if c := got.RGBAAt(0, 0); c != (color.RGBA{255, 255, 255, 255}) {
+			t.Fatalf("transparent palette pixel = %v, want white", c)
+		}
+		if c := got.RGBAAt(1, 0); c != (color.RGBA{228, 177, 152, 255}) {
+			t.Fatalf("semi-transparent palette pixel = %v, want {228 177 152 255}", c)
+		}
+		if c := got.RGBAAt(2, 0); c != (color.RGBA{12, 34, 56, 255}) {
+			t.Fatalf("opaque palette pixel = %v, want {12 34 56 255}", c)
+		}
+	})
+
+	t.Run("corrupt_and_truncated", func(t *testing.T) {
+		valid, err := Encode(desktop(8, 8))
+		if err != nil {
+			t.Fatal(err)
+		}
+		badCRC := bytes.Clone(valid)
+		badCRC[len(badCRC)-1] ^= 0xff
+		headerOnly := bytes.Clone(valid[:33]) // Signature + IHDR only, passes DecodeConfig but fails Decode.
+		for name, raw := range map[string][]byte{
+			"nil":         nil,
+			"empty":       {},
+			"garbage":     []byte("not a png"),
+			"half":        valid[:len(valid)/2],
+			"header_only": headerOnly,
+			"bad_crc":     badCRC,
+		} {
+			if got := DecodeClipboardPNG(raw); got != nil {
+				t.Errorf("%s: decoded non-nil image %v", name, got.Bounds())
+			}
+		}
+	})
+
+	t.Run("oversized", func(t *testing.T) {
+		makeIHDR := func(w, h uint32) []byte {
+			out := append([]byte(nil), "\x89PNG\r\n\x1a\n"...)
+			var ihdr [13]byte
+			binary.BigEndian.PutUint32(ihdr[0:4], w)
+			binary.BigEndian.PutUint32(ihdr[4:8], h)
+			ihdr[8], ihdr[9] = 8, 6 // 8-bit RGBA
+			out = appendPNGChunk(out, "IHDR", ihdr[:])
+			return appendPNGChunk(out, "IEND", nil)
+		}
+		for _, dim := range [][2]uint32{{8192, 8193}, {10000, 10000}, {MaxPixels + 1, 1}} {
+			raw := makeIHDR(dim[0], dim[1])
+			cfg, err := png.DecodeConfig(bytes.NewReader(raw))
+			if err != nil || cfg.Width != int(dim[0]) || cfg.Height != int(dim[1]) {
+				t.Fatalf("invalid synthetic header for %v: cfg=%+v err=%v", dim, cfg, err)
+			}
+			if ValidSize(cfg.Width, cfg.Height) || DecodeClipboardPNG(raw) != nil {
+				t.Fatalf("accepted oversized PNG %dx%d", dim[0], dim[1])
+			}
+		}
+	})
+}

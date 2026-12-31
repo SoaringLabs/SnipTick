@@ -161,6 +161,33 @@ func TestWindowsPrivateClipboard(t *testing.T) {
 		t.Fatal("invalid DIB")
 	}
 	check(8, dib)
+	alphaSrc := image.NewNRGBA(image.Rect(0, 0, 4, 3))
+	alphaExpected := image.NewRGBA(alphaSrc.Rect)
+	for y := range 3 {
+		for x := range 4 {
+			alphaSrc.SetNRGBA(x, y, color.NRGBA{0, 0, 0, 0})
+			alphaExpected.SetRGBA(x, y, color.RGBA{255, 255, 255, 255})
+		}
+	}
+	alphaSrc.SetNRGBA(1, 0, color.NRGBA{200, 100, 50, 128})
+	alphaExpected.SetRGBA(1, 0, color.RGBA{228, 177, 152, 255})
+	alphaSrc.SetNRGBA(2, 0, color.NRGBA{13, 11, 37, 255})
+	alphaExpected.SetRGBA(2, 0, color.RGBA{13, 11, 37, 255})
+	alphaSrc.SetNRGBA(3, 2, color.NRGBA{0, 0, 0, 128})
+	alphaExpected.SetRGBA(3, 2, color.RGBA{127, 127, 127, 255})
+	alphaData, err := capture.Encode(alphaSrc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !receiver.WriteSilentPNG(alphaData, receiver.ChangeCount()) {
+		t.Fatal("transparent image was not copied")
+	}
+	check(winFormat("PNG"), alphaData)
+	alphaDIB := make([]byte, 40+4*alphaExpected.Rect.Dx()*alphaExpected.Rect.Dy())
+	if !capture.DIB(alphaDIB, alphaExpected) {
+		t.Fatal("invalid white-composited DIB")
+	}
+	check(8, alphaDIB)
 	sequence := clipboardChangeCount()
 	if _, _, result, err := encodeAndCopy(owner, img, sequence, func() bool { return false }); err != nil || result != clipboardSkipped || clipboardChangeCount() != sequence {
 		t.Fatalf("canceled capture reached clipboard: %v %v", result, err)

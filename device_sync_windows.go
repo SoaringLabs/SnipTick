@@ -136,10 +136,9 @@ func discoveredEntry(e *zeroconf.ServiceEntry, localID string) (discoveredPeer, 
 	}
 	for _, addrs := range [][]net.IP{e.AddrIPv4, e.AddrIPv6} {
 		for _, ip := range addrs {
-			if ip.To16() == nil || ip.IsUnspecified() || ip.IsMulticast() || ip.IsLoopback() || ip.To4() == nil && ip.IsLinkLocalUnicast() {
-				continue
+			if addr, _, ok := normalizeDiscoveredIP(ip); ok {
+				peer.Addresses = append(peer.Addresses, addr)
 			}
-			peer.Addresses = append(peer.Addresses, ip.String())
 		}
 	}
 	peer.Port = e.Port
@@ -149,39 +148,11 @@ func discoveredEntry(e *zeroconf.ServiceEntry, localID string) (discoveredPeer, 
 func browseSnipTick(ctx context.Context, localID string, cb deviceSyncDiscoveryCallbacks) {
 	// The resolver coalesces repeats per browse. Refresh before the service
 	// expires, and remove a vanished peer only after two missed refreshes.
-	lastSeen := make(map[string]time.Time)
-	for ctx.Err() == nil {
-		scan, stop := context.WithTimeout(ctx, 30*time.Second)
-		err := syncmdns.Browse(scan, deviceSyncServiceType, func(entry *zeroconf.ServiceEntry) {
-			if peer, valid := discoveredEntry(entry, localID); valid && ctx.Err() == nil {
-				lastSeen[peer.ID] = time.Now()
-				if cb.OnPeerUp != nil {
-					cb.OnPeerUp(peer)
-				}
+	browseDiscoveredPeers(ctx, cb, func(scan context.Context, found func(discoveredPeer)) error {
+		return syncmdns.Browse(scan, deviceSyncServiceType, func(entry *zeroconf.ServiceEntry) {
+			if peer, valid := discoveredEntry(entry, localID); valid {
+				found(peer)
 			}
 		})
-		failed := scan.Err() == nil && err != nil
-		stop()
-		if ctx.Err() != nil {
-			return
-		}
-		if failed && cb.OnError != nil {
-			cb.OnError(err, false)
-		}
-		for id, seen := range lastSeen {
-			if time.Since(seen) >= 65*time.Second {
-				delete(lastSeen, id)
-				if cb.OnPeerDown != nil {
-					cb.OnPeerDown(id)
-				}
-			}
-		}
-		if failed {
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(10 * time.Second):
-			}
-		}
-	}
+	}, 30*time.Second, 65*time.Second, 10*time.Second, time.Now)
 }
