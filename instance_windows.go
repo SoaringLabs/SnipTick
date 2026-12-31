@@ -33,21 +33,59 @@ func (e *instanceEvents) close() {
 // Native named events work without a Unix socket, broker or network access.
 // The Local namespace and user SID keep Terminal Services sessions separate.
 // Only these three actions are accepted, never a forwarded command line.
-func claimInstance() bool {
+func instanceID() (string, error) {
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf(`Local\%s-%s`, appBundleID, user.User.Sid.String()), nil
+}
+
+// Windows can rename a running executable. Wait for the original instance
+// to close its event handles before letting setup replace or remove files.
+func quitAndWait(id string, timeout time.Duration) error {
+	owner := wstr(fmt.Sprintf("%s-%d", id, showInstance))
+	quit := wstr(fmt.Sprintf("%s-%d", id, quitInstance))
+	sent := false
+	deadline := time.Now().Add(timeout)
+	for {
+		h, err := windows.OpenEvent(windows.SYNCHRONIZE, false, owner)
+		if err == windows.ERROR_FILE_NOT_FOUND {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		windows.CloseHandle(h)
+		if !sent {
+			h, err = windows.OpenEvent(windows.EVENT_MODIFY_STATE, false, quit)
+			if err == nil {
+				err = windows.SetEvent(h)
+				windows.CloseHandle(h)
+				if err != nil {
+					return err
+				}
+				sent = true
+			} else if err != windows.ERROR_FILE_NOT_FOUND {
+				return err
+			}
+		}
+		if time.Now().After(deadline) {
+			return errUpdateBusy
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func claimInstance() bool {
+	id, err := instanceID()
 	if err != nil {
 		log.Print("single instance: ", err)
 		return false
 	}
-	id := fmt.Sprintf(`Local\%s-%s`, appBundleID, user.User.Sid.String())
 	action := showInstance
-	if len(os.Args) > 1 {
-		switch os.Args[1] {
-		case "--capture":
-			action = captureInstance
-		case "--quit":
-			action = quitInstance
-		}
+	if len(os.Args) > 1 && os.Args[1] == "--capture" {
+		action = captureInstance
 	}
 	var e instanceEvents
 	for i := range e {
@@ -81,10 +119,6 @@ func claimInstance() bool {
 			return false
 		}
 	}
-	if action == quitInstance {
-		e.close()
-		return false
-	}
 	instance = e
 	return true
 }
@@ -108,7 +142,7 @@ func listenForLaunches(a *snipTick) {
 				}
 				switch event {
 				case quitInstance:
-					if !a.capturing && a.previews.saving == nil && a.recent.savingID == "" {
+					if !a.updateBlocked() {
 						mygo.App.Quit()
 					}
 				case captureInstance:

@@ -31,6 +31,7 @@ type snipTick struct {
 	installingUpdate              bool
 	updateProgress                float64
 	updateInstallError            bool
+	updateBusy                    bool
 	updateNotes                   updateContent
 	updateStarted                 time.Time
 	updateLinkError               bool

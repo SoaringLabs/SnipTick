@@ -132,7 +132,7 @@ func (a *snipTick) confirmUnpairDevice(dev deviceSyncPeerView) {
 		Parent:             a.settings,
 		Type:               mygo.MessageWarning,
 		Message:            fmt.Sprintf(localized("Unpair “%s”?"), dev.Name),
-		Detail:             localized("Disconnecting stops automatic SnipTick clipboard sync between both Macs. To sync again later, pair with a 6-digit code."),
+		Detail:             localized("Disconnecting stops automatic SnipTick clipboard sync between both devices. To sync again later, pair with a 6-digit code."),
 		Buttons:            []string{localized("Cancel"), localized("Unpair")},
 		DefaultButton:      0,
 		CancelButton:       0,
@@ -283,10 +283,10 @@ func (a *snipTick) deviceSyncNoticeBanner(c *ui.Context, notice deviceSyncNotice
 func (a *snipTick) deviceSyncMasterSection(c *ui.Context, snap deviceSyncSnapshot) {
 	p := snipTickPalette(c)
 	meta := localized("Off by Default")
-	desc := localized("When off, this Mac isn’t visible on your LAN, doesn’t discover or connect to other Macs, and never sends or receives clipboard items.")
+	desc := localized("When off, this device isn’t visible on your LAN, doesn’t discover or connect to other devices, and never sends or receives clipboard items.")
 	if snap.Enabled {
 		meta = localized("Enabled · Direct LAN")
-		desc = localized("Automatically syncs SnipTick screenshots, re-copies, OCR text, and color values both ways with paired Macs.")
+		desc = localized("Automatically syncs SnipTick screenshots, re-copies, OCR text, and color values both ways with paired devices.")
 	}
 	ui.Column(c.Key("master-group")).Gap(settingsSectionGap).Children(func() {
 		ui.Row(c).MinHeight(20).Padding(0, settingsSectionHeaderInset).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -339,10 +339,10 @@ func (a *snipTick) deviceSyncEmptyOffCard(c *ui.Context) {
 		})
 		ui.Text(c, localized("LAN Device Sync Is Off")).FontSize(dsTypeLabel).FontWeight(600).
 			TextColor(p.textPrimary).TextAlign(ui.Center)
-		ui.Text(c, localized("Turn on to automatically discover other Macs on the same LAN. Choose a Mac and verify a 6-digit code on both devices to pair directly—supports multiple Macs independently.")).
+		ui.Text(c, localized("Turn on to automatically discover other devices on the same LAN. Choose a device and verify a 6-digit code on both devices to pair directly—supports multiple devices independently.")).
 			MaxWidth(440).FontSize(dsTypeMeta).TextColor(p.textSecondary).TextAlign(ui.Center).Wrap()
 		ui.Box(c).Padding(4, 0, 0).Children(func() {
-			dsPrimaryButton(c, localized("Turn On & Search Nearby Macs")).OnClick(func() {
+			dsPrimaryButton(c, localized("Turn On & Search Nearby Devices")).OnClick(func() {
 				if a.deviceSync != nil {
 					a.deviceSync.discoveryOpen = true
 				}
@@ -405,7 +405,7 @@ func deviceSyncPeerSubtitle(enabled bool, dev deviceSyncPeerView) string {
 	case !enabled:
 		return localized("Sync is off; will reconnect automatically when turned on")
 	case dev.Paused:
-		return localized("Two-way sync paused with this Mac (neither sending nor receiving)")
+		return localized("Two-way sync paused with this device (neither sending nor receiving)")
 	case dev.Status == devicePeerOnline:
 		return localized("Direct LAN connection · Silent two-way sync active")
 	case dev.Status == devicePeerReconnecting:
@@ -512,13 +512,13 @@ func (a *snipTick) deviceSyncDiscoverySection(c *ui.Context, snap deviceSyncSnap
 	nearbyCount := len(snap.NearbyDevices)
 
 	if !expanded {
-		hint := localized("No new Macs found on this LAN")
+		hint := localized("No new devices found on this LAN")
 		if nearbyCount == 1 {
-			hint = localized("1 nearby Mac found")
+			hint = localized("1 nearby device found")
 		} else if nearbyCount > 1 {
-			hint = fmt.Sprintf(localized("%d nearby Macs found"), nearbyCount)
+			hint = fmt.Sprintf(localized("%d nearby devices found"), nearbyCount)
 		}
-		addBtn := ui.ButtonBase(c.Key("add-lan-mac")).Role(ui.RoleButton).Label(localized("Add LAN Mac")).
+		addBtn := ui.ButtonBase(c.Key("add-lan-mac")).Role(ui.RoleButton).Label(localized("Add LAN Device")).
 			MinHeight(40).Padding(8, 14).Gap(10).Radius(dsRadiusMD).FillWidth().MinWidth(0).
 			Justify(ui.SpaceBetween).AlignItems(ui.Center).
 			Border(1, p.borderControl).BorderStyle(ui.BorderDashed).
@@ -540,7 +540,7 @@ func (a *snipTick) deviceSyncDiscoverySection(c *ui.Context, snap deviceSyncSnap
 		addBtn.Background(bg).Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Icon(c, iconSyncPlus).Size(13, 13).TextColor(p.textPrimary).AccessHidden(true)
-				ui.Text(c, localized("Add LAN Mac")).FontSize(dsTypeControl).FontWeight(500).
+				ui.Text(c, localized("Add LAN Device")).FontSize(dsTypeControl).FontWeight(500).
 					TextColor(p.textPrimary).SingleLine()
 			})
 			ui.Row(c).Gap(5).AlignItems(ui.Center).Shrink(0).Children(func() {
@@ -564,7 +564,7 @@ func (a *snipTick) deviceSyncDiscoverySection(c *ui.Context, snap deviceSyncSnap
 		Transition(dsDisclosureTransition(c.Preferences().ReduceMotion)).Children(func() {
 		ui.Row(c).MinHeight(22).Padding(0, settingsSectionHeaderInset).Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Row(c).Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
-				settingsSectionTitle(c, localized("Nearby Macs on This LAN")).SingleLine().Shrink(1)
+				settingsSectionTitle(c, localized("Nearby Devices on This LAN")).SingleLine().Shrink(1)
 				if snap.Scanning {
 					ui.Row(c).Height(dsMetaTagHeight).Shrink(0).Padding(0, 7).Gap(4).Radius(dsRadiusXS).
 						AlignItems(ui.Center).Background(p.accentSoft).Children(func() {
@@ -601,9 +601,9 @@ func (a *snipTick) deviceSyncDiscoverySection(c *ui.Context, snap deviceSyncSnap
 		ui.Column(c).Radius(dsRadiusMD).Background(cardBg).Border(1, cardBorder).Children(func() {
 			if nearbyCount == 0 && snap.OutgoingPairing == nil {
 				ui.Column(c).Padding(18, 14).Gap(5).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, localized("No unpaired Macs found on this LAN")).FontSize(dsTypeLabel).FontWeight(500).
+					ui.Text(c, localized("No unpaired devices found on this LAN")).FontSize(dsTypeLabel).FontWeight(500).
 						TextColor(p.textPrimary).TextAlign(ui.Center)
-					ui.Text(c, localized("Make sure the other Mac is on the same Wi-Fi or LAN and has “LAN Device Sync” turned on in SnipTick Settings.")).
+					ui.Text(c, localized("Make sure the other device is on the same Wi-Fi or LAN and has “LAN Device Sync” turned on in SnipTick Settings.")).
 						MaxWidth(440).FontSize(dsTypeCaption).TextColor(p.textTertiary).TextAlign(ui.Center).Wrap()
 				})
 				return
@@ -732,7 +732,7 @@ func deviceSyncDualConfirmTrack(c *ui.Context, localName, peerName string, local
 	}
 
 	width, _ := c.Size()
-	localLabel := fmt.Sprintf(localized("This Mac (%s)"), localName)
+	localLabel := fmt.Sprintf(localized("This Device (%s)"), localName)
 	if width < 640 {
 		ui.Column(c).Gap(8).Children(func() {
 			renderNode(localLabel, localConfirmed, false)
@@ -760,7 +760,7 @@ func (a *snipTick) deviceSyncOutgoingPairingWell(c *ui.Context, snap deviceSyncS
 				ui.Text(c, localized("Pairing Incomplete")).FontSize(12.5).FontWeight(600).TextColor(p.warning)
 				msg := fmt.Sprintf(localized("“%s” cancelled or didn’t confirm the 6-digit code. Make sure the device is nearby and try again."), pair.PeerName)
 				if pair.State == devicePairingFailed {
-					msg = fmt.Sprintf(localized("Couldn’t connect to “%s”. Make sure both Macs are on the same LAN and try again."), pair.PeerName)
+					msg = fmt.Sprintf(localized("Couldn’t connect to “%s”. Make sure both devices are on the same LAN and try again."), pair.PeerName)
 				}
 				ui.Text(c, msg).FontSize(dsTypeMeta).TextColor(p.textSecondary).Wrap()
 			})
@@ -784,9 +784,9 @@ func (a *snipTick) deviceSyncOutgoingPairingWell(c *ui.Context, snap deviceSyncS
 
 		ui.Row(c).Gap(10).AlignItems(ui.Start).Justify(ui.SpaceBetween).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, localized("Verify 6-Digit Code on Both Macs")).FontSize(12.5).FontWeight(600).
+				ui.Text(c, localized("Verify 6-Digit Code on Both Devices")).FontSize(12.5).FontWeight(600).
 					TextColor(p.textPrimary)
-				ui.Text(c, fmt.Sprintf(localized("Check that “%s” shows the same code, then confirm on both Macs."), pair.PeerName)).
+				ui.Text(c, fmt.Sprintf(localized("Check that “%s” shows the same code, then confirm on both devices."), pair.PeerName)).
 					FontSize(dsTypeMeta).TextColor(p.textSecondary).Wrap()
 			})
 			aiInlineCancelButton(c, func() {
@@ -834,14 +834,14 @@ func (a *snipTick) deviceSyncIncomingBanner(c *ui.Context, snap deviceSyncSnapsh
 		ui.Column(c).Gap(2).Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
 				dsMetaTag(c, localized("Pairing Request"), true)
-				ui.Text(c, fmt.Sprintf(localized("“%s” wants to pair with this Mac"), req.PeerName)).
+				ui.Text(c, fmt.Sprintf(localized("“%s” wants to pair with this device"), req.PeerName)).
 					FontSize(12.5).FontWeight(600).TextColor(p.textPrimary).Wrap()
 			})
-			ui.Text(c, localized("Verify that both Macs show the same 6-digit code, then confirm on both devices to start direct two-way sync.")).
+			ui.Text(c, localized("Verify that both devices show the same 6-digit code, then confirm on both devices to start direct two-way sync.")).
 				FontSize(dsTypeMeta).TextColor(p.textSecondary).Wrap()
 		})
 
-		deviceSyncCodeStage(c, req.Code, localized("Effective once both Macs confirm the same 6-digit code"))
+		deviceSyncCodeStage(c, req.Code, localized("Effective once both devices confirm the same 6-digit code"))
 		deviceSyncDualConfirmTrack(c, snap.LocalName, req.PeerName, req.LocalConfirmed, req.RemoteConfirmed)
 
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Justify(ui.SpaceBetween).Wrap().Children(func() {
@@ -890,7 +890,7 @@ func (a *snipTick) deviceSyncRulesSection(c *ui.Context) {
 		{
 			icon:  iconSyncDirect,
 			title: localized("Independent direct links, no relay"),
-			body:  localized("Each paired Mac connects directly and can be paused individually. Received items are never forwarded to other devices."),
+			body:  localized("Each paired device connects directly and can be paused individually. Received items are never forwarded to other devices."),
 		},
 		{
 			icon:  iconSyncLAN,

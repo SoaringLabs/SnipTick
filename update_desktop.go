@@ -8,7 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
-
+	"os/exec"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -138,7 +138,9 @@ func (a *snipTick) updateView(c *ui.Context) {
 		})
 		ui.Divider(c)
 		ui.Column(c).Shrink(0).Padding(15, 26).Gap(8).Background(footer).Children(func() {
-			if a.updateInstallError {
+			if a.updateBusy {
+				ui.Text(c, localized("Finish your current capture or save, then retry the update.")).TextColor(theme.Danger).Wrap()
+			} else if a.updateInstallError {
 				ui.Text(c, localized("Couldn’t install the update. SnipTick is still on the previous version.")).TextColor(theme.Danger).Wrap()
 			}
 			if a.updateLinkError {
@@ -192,8 +194,38 @@ func (a *snipTick) updateButton(c *ui.Context, theme *ui.Theme, asset releaseAss
 	})
 }
 
+type stagedUpdate struct {
+	cmd     *exec.Cmd
+	cleanup func()
+}
+
+var errUpdateBusy = errors.New("capture or save in progress")
+
+func (a *snipTick) updateBlocked() bool {
+	return a.quitting || a.capturing || a.previews.saving != nil || a.previews.exporting != nil ||
+		a.previews.systemAction != nil || a.recent.savingID != ""
+}
+
+// The download may outlast a user action. Recheck on the UI thread in
+// the same callback that starts the installer and quits the application.
+func (a *snipTick) launchUpdate(update *stagedUpdate) error {
+	if a.updateBlocked() {
+		return errUpdateBusy
+	}
+	if err := update.cmd.Start(); err != nil {
+		return err
+	}
+	_ = update.cmd.Process.Release()
+	return nil
+}
+
 func (a *snipTick) installRelease(asset releaseAsset) {
 	if a.installingUpdate || a.checking {
+		return
+	}
+	a.updateBusy = a.updateBlocked()
+	if a.updateBusy {
+		a.updateWindow.Invalidate()
 		return
 	}
 	a.installingUpdate, a.updateInstallError, a.updateLinkError = true, false, false
@@ -205,17 +237,29 @@ func (a *snipTick) installRelease(asset releaseAsset) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
-		err := stageReleaseUpdate(ctx, tag, version, asset, func(progress float64) {
+		update, err := stageReleaseUpdate(ctx, tag, version, asset, func(progress float64) {
 			a.updateWindow.Update(func() { a.updateProgress = progress })
 		})
 		a.updateWindow.Update(func() {
 			if err == nil {
-				mygo.App.Quit()
+				err = a.launchUpdate(update)
+				if err == nil {
+					mygo.App.Quit()
+					return
+				}
+				go update.cleanup()
+			}
+			if a.quitting {
 				return
 			}
+			a.updateBusy = errors.Is(err, errUpdateBusy)
 			log.Printf("update: %v", err)
-			a.installingUpdate, a.updateInstallError = false, true
+			a.installingUpdate, a.updateInstallError = false, !a.updateBusy
 			a.settings.Invalidate()
+			if a.updateBusy {
+				a.updateWindow.Invalidate()
+				return
+			}
 			a.showUpdateWindow()
 		})
 	}()

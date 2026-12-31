@@ -4,6 +4,8 @@ package main
 
 import (
 	"bytes"
+	"errors"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -42,5 +44,28 @@ func TestUpdateWindowFitsIntroduction(t *testing.T) {
 	notes.intro = strings.Repeat("Long introduction. ", 100)
 	if notes.windowHeight() != 620 {
 		t.Fatal("very long notes should scroll at the maximum initial height")
+	}
+}
+
+func TestDownloadedUpdateDoesNotInterruptWork(t *testing.T) {
+	for name, busy := range map[string]func(*snipTick){
+		"capture": func(a *snipTick) { a.capturing = true },
+		"save":    func(a *snipTick) { a.previews.saving = &previewItem{} },
+		"export":  func(a *snipTick) { a.previews.exporting = &previewItem{} },
+		"share":   func(a *snipTick) { a.previews.systemAction = &screenshotSystemAction{} },
+		"recent":  func(a *snipTick) { a.recent.savingID = "capture" },
+		"quit":    func(a *snipTick) { a.quitting = true },
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := &snipTick{installingUpdate: true}
+			if a.updateBlocked() {
+				t.Fatal("an idle app should allow installation")
+			}
+			busy(a) // Work can start while the installer is downloading.
+			update := &stagedUpdate{cmd: exec.Command("must-not-start")}
+			if err := a.launchUpdate(update); !errors.Is(err, errUpdateBusy) {
+				t.Fatalf("attempted to start update during %s: %v", name, err)
+			}
+		})
 	}
 }

@@ -35,8 +35,8 @@ func TestDeviceSyncSettingsUIStatesAndUnpairConfirmation(t *testing.T) {
 	if !view.HasText(localized("LAN Device Sync Is Off")) {
 		t.Fatal("expected default-off onboarding card")
 	}
-	if !view.HasText(localized("Turn On & Search Nearby Macs")) {
-		t.Fatal("expected Turn On & Search Nearby Macs primary button")
+	if !view.HasText(localized("Turn On & Search Nearby Devices")) {
+		t.Fatal("expected Turn On & Search Nearby Devices primary button")
 	}
 	if !view.HasText(localized("How Sync Works")) {
 		t.Fatal("expected sync rules summary section")
@@ -73,7 +73,7 @@ func TestDeviceSyncSettingsUIStatesAndUnpairConfirmation(t *testing.T) {
 		},
 		Notice: &deviceSyncNotice{
 			Tone:             deviceNoticeWarning,
-			MessageKey:       "Local Network permission is needed to discover and sync with nearby Macs.",
+			MessageKey:       "Local Network permission is needed to discover and sync with nearby devices.",
 			PermissionDenied: true,
 		},
 	}
@@ -93,7 +93,7 @@ func TestDeviceSyncSettingsUIStatesAndUnpairConfirmation(t *testing.T) {
 		localized("Online"),
 		localized("Paused"),
 		localized("Offline"),
-		localized("Verify 6-Digit Code on Both Macs"),
+		localized("Verify 6-Digit Code on Both Devices"),
 		localized("Open System Settings"),
 	} {
 		if !darkView.HasText(want) {
@@ -133,7 +133,7 @@ func TestDeviceSyncSettingsUIStatesAndUnpairConfirmation(t *testing.T) {
 	}, settingsWindowWidth, settingsWindowHeight())
 
 	for _, want := range []string{
-		localized("1 nearby Mac found"),
+		localized("1 nearby device found"),
 		fmt.Sprintf(localized("1 device · %d online"), 1),
 		localized("Retry"),
 	} {

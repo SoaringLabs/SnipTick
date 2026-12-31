@@ -139,7 +139,12 @@ Section "SnipTick"
   IfErrors cleanup
 
   ${If} ${FileExists} "$INSTDIR\SnipTick.exe"
-    ExecWait '"$Stage\Files\SnipTick.exe" --quit'
+    ClearErrors
+    ExecWait '"$Stage\Files\SnipTick.exe" --quit' $0
+    IfErrors cleanup
+    ${If} $0 != 0
+      Goto cleanup
+    ${EndIf}
     StrCpy $0 80
   waitForExit:
     ClearErrors
@@ -198,7 +203,12 @@ FunctionEnd
 
 Section "Uninstall"
   ${If} ${FileExists} "$INSTDIR\SnipTick.exe"
-    ExecWait '"$INSTDIR\SnipTick.exe" --quit'
+    ClearErrors
+    ExecWait '"$INSTDIR\SnipTick.exe" --quit' $0
+    IfErrors busy
+    ${If} $0 != 0
+      Goto busy
+    ${EndIf}
     StrCpy $0 80
   waitForExit:
     ClearErrors

@@ -159,23 +159,29 @@ def describe_installer(path, tag, key, work):
     return asset
 
 
-def build(args, arch, version, public_key, work):
-    print(f"Building Windows {arch} {version}", flush=True)
-    app = work / "payload"
-    app.mkdir()
-    exe = app / "SnipTick.exe"
+def build_executable(exe, arch, version, work, public_key=""):
     env = dict(os.environ, CGO_ENABLED="0", GOOS="windows", GOARCH=PLATFORMS[arch][0])
     flags = f"-s -w -H=windowsgui -X main.windowsVersion={version}"
     if public_key:
         flags += f" -X main.windowsUpdateKey={public_key}"
     subprocess.run(["go", "build", "-mod=readonly", "-buildvcs=false", "-trimpath", "-tags=sniptick_release",
                     "-ldflags", flags, "-o", exe, "."], env=env, cwd=ROOT, check=True)
-    subprocess.run(["go", "run", "./scripts/windows-icon.go", "assets/logo.png", work / "SnipTick.ico"],
-                   cwd=ROOT, check=True)
-    shutil.copyfile(SCRIPTS / "windows-resources.json", work / "winres.json")
     subprocess.run(["go-winres", "patch", "--in", "winres.json", "--no-backup", "--file-version", version,
                     "--product-version", version, exe], check=True, cwd=work)
     check_pe(exe, arch, application=True)
+
+
+def build(args, arch, version, public_key, work):
+    print(f"Building Windows {arch} {version}", flush=True)
+    app = work / "payload"
+    app.mkdir()
+    exe = app / "SnipTick.exe"
+    subprocess.run(["go", "run", "./scripts/windows-icon.go", "assets/logo.png", work / "SnipTick.ico"],
+                   cwd=ROOT, check=True)
+    shutil.copyfile(SCRIPTS / "windows-resources.json", work / "winres.json")
+    # A portable executable must stay manual-only even if a user extracts
+    # it over an existing installation, including its uninstaller and registry keys.
+    build_executable(exe, arch, version, work)
     bundle_ocr(app, args.cache, arch)
     for filename in ("LICENSE", "THIRD_PARTY_LICENSES.md"):
         shutil.copyfile(ROOT / filename, app / filename)
@@ -186,6 +192,8 @@ def build(args, arch, version, public_key, work):
     portable(package, app, files)
     outputs = [package]
     if not args.portable_only:
+        if public_key:
+            build_executable(exe, arch, version, work, public_key)
         outputs.append(setup(work, arch, version, files).rename(work / (base + "-setup.exe")))
     return outputs
 
@@ -211,6 +219,8 @@ def main():
         p.error("Expected a stable version in Info.plist")
     args.output.mkdir(parents=True, exist_ok=True)
     public_key = update_public_key(args.update_key)
+    if public_key and public_key != (SCRIPTS / "windows-update-public.txt").read_text().strip():
+        p.error("Update key does not match the public key trusted by SnipTick releases")
     dependencies(args.cache)
     with TemporaryDirectory(prefix="sniptick-build-", dir=args.output) as staging:
         root = Path(staging)

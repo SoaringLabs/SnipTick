@@ -41,17 +41,17 @@ const updateStagePrefix = ".sniptick-update-"
 // Require the same notarized Developer ID identity as the public SnipTick release.
 const releaseSignature = `identifier "` + productionBundleID + `" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "45JA4GW37W" and notarized`
 
-func stageReleaseUpdate(ctx context.Context, tag, installedVersion string, asset releaseAsset, progress func(float64)) error {
+func stageReleaseUpdate(ctx context.Context, tag, installedVersion string, asset releaseAsset, progress func(float64)) (*stagedUpdate, error) {
 	if err := requireNewerVersion(tag, installedVersion); err != nil {
-		return err
+		return nil, err
 	}
 	executable, target, err := runningAppBundle()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	work, err := os.MkdirTemp(filepath.Dir(target), updateStagePrefix)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	handedOff := false
 	defer func() {
@@ -62,28 +62,24 @@ func stageReleaseUpdate(ctx context.Context, tag, installedVersion string, asset
 
 	archive := filepath.Join(work, "update.zip")
 	if err := downloadUpdate(ctx, githubDownloadBase+tag+"/"+asset.Name, asset, archive, progress); err != nil {
-		return err
+		return nil, err
 	}
 	if err := validateUpdateArchive(archive); err != nil {
-		return err
+		return nil, err
 	}
 	if err := runUpdateTool(ctx, "/usr/bin/ditto", "-x", "-k", archive, work); err != nil {
-		return err
+		return nil, err
 	}
 	if err := verifyUpdateBundle(ctx, filepath.Join(work, "SnipTick.app"), tag); err != nil {
-		return err
+		return nil, err
 	}
 
 	// Install only after the old app quits, so the new process can register
 	// its global shortcut immediately and Launch Services reopens the same path.
 	helper := exec.Command(executable, "--install-staged-update", strconv.Itoa(os.Getpid()), work, tag)
 	helper.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := helper.Start(); err != nil {
-		return err
-	}
 	handedOff = true
-	_ = helper.Process.Release()
-	return nil
+	return &stagedUpdate{cmd: helper, cleanup: func() { _ = os.RemoveAll(work) }}, nil
 }
 
 func validateUpdateArchive(archive string) error {
