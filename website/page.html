@@ -4,23 +4,23 @@
         <div class="hero-main">
           <div class="hero-kicker mono">[[kicker]] · v[[version]]</div>
           <h1 id="headline">[[headlineTop]]<br>[[headlineBottom]]</h1>
-          <p class="hero-copy">[[heroBeforeKey]]<kbd class="kbd">⌥⇧4</kbd>[[heroAfterKey]]</p>
+          [[#heroCopy]]<p class="hero-copy">[[heroBeforeKey]]<kbd class="kbd">⌥⇧4</kbd>[[heroAfterKey]]</p>[[/heroCopy]]
           <a id="try-translation" class="text-link try-translation" href="#translate">[[translate]] ↓</a>
         </div>
 
         <aside class="hero-rail">
-          <dl class="spec-list mono">
+          [[#heroDownloads]]<dl class="spec-list mono">
             <div class="spec-row"><dt>[[specHotkeyLabel]]</dt><dd>⌥ ⇧ 4</dd></div>
             <div class="spec-row"><dt>[[specOutputLabel]]</dt><dd>[[specOutputValue]]</dd></div>
             <div class="spec-row"><dt>[[specOcrLabel]]</dt><dd>[[specOcrValue]]</dd></div>
           </dl>
-          <div class="cta-block">
-            <a class="cta-btn" href="[[releaseUrl]]" data-posthog-download="hero">
+          <a class="cta-btn" href="[[releaseUrl]]" data-posthog-download="hero">
               <span>[[download]]</span>
               <span class="cta-arrow" aria-hidden="true">↓</span>
             </a>
             [[downloadLinks]]
-            [[windowsDownloads]]
+            [[/heroDownloads]]
+          <div class="cta-block">
             <div class="brew-install" data-homebrew-install data-state="idle">
               <div class="brew-box">
                 <div class="brew-head">
@@ -57,6 +57,7 @@
         </aside>
       </section>
 
+      [[syncDemo]]
       <section class="workbench" id="workbench" aria-labelledby="capture-title">
         <div class="ch3-head">
           <div>
@@ -669,7 +670,7 @@
             <p>[[closingBody]]</p>
           </div>
           <div class="closing-actions">
-            <div class="closing-buttons">
+            [[#bottomDownloads]]<div class="closing-buttons">
               <a class="cta-btn" href="[[releaseUrl]]" data-posthog-download="bottom">
                 <span>[[download]]</span>
                 <span class="cta-arrow" aria-hidden="true">↓</span>
@@ -680,7 +681,7 @@
               </a>
             </div>
             [[downloadLinks]]
-            [[windowsDownloads]]
+            [[/bottomDownloads]]
             <p class="cta-meta mono">[[platformCell]] · [[licenseCell]]</p>
           </div>
         </div>

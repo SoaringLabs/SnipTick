@@ -1,3 +1,4 @@
+import { desktopPage } from './desktop.mjs';
 import { toolsCopy } from './tools-copy.mjs';
 import { createHash } from 'node:crypto';
 import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -13,17 +14,9 @@ const version = process.env.SNIPTICK_RELEASE_VERSION || '0.6.0';
 if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('Invalid SnipTick release version');
 const [major, minor] = version.split('.').map(Number);
 const hasWindows = major > 0 || minor >= 8;
-const updatedTime = '2026-12-31T00:00:00Z';
+const updatedTime = '2027-01-01T00:00:00Z';
 const updatedDate = updatedTime.slice(0, 10);
 const releaseUrl = repository + '/releases/latest';
-function windowsDownloads(lang) {
-  if (!hasWindows) return '';
-  const base = repository + '/releases/download/v' + version + '/SnipTick-v' + version + '-windows-';
-  const guide = repository + '/blob/v' + version + '/docs/windows.md' + (lang === 'zh-CN' ? '#简体中文' : '#install');
-  const label = { 'zh-CN': '安装指南', 'zh-TW': '安裝指南', ja: 'ガイド', ko: '설치 안내', de: 'Anleitung', es: 'Guía', fr: 'Guide', 'pt-BR': 'Guia', ru: 'Инструкция' }[lang] ?? 'Setup guide';
-  return `<span class="download-options windows-downloads">Windows <a class="text-link" href="${base}x64-setup.exe">x64</a> · <a class="text-link" href="${base}arm64-setup.exe">ARM64</a> · <a class="text-link" href="${guide}">${label}</a></span>`;
-}
-
 function downloadLinks(lang) {
   if (version === '0.6.0') return '';
   const base = repository + '/releases/download/v' + version + '/SnipTick-v' + version + '-macos-';
@@ -59,7 +52,10 @@ function postHogScript(env) {
   return `<script src="/analytics.js" defer data-project-token="${token}" data-capture-url="${endpoint}"></script>`;
 }
 
+// Optional desktop blocks keep older releases on the Mac-only layout.
 function render(template, values, markup = {}) {
+  template = template.replace(/\[\[#(\w+)\]\]([\s\S]*?)\[\[\/\1\]\]/g,
+    (_, key, fallback) => markup[key] ?? fallback);
   return template.replace(/\[\[(\w+)\]\]/g, (_, name) => {
     if (Object.hasOwn(markup, name)) return markup[name];
     if (!Object.hasOwn(values, name)) throw new Error(`Missing ${values.lang} copy for ${name}`);
@@ -194,12 +190,13 @@ async function buildVersionedAsset(path) {
 
 const analyticsScript = postHogScript(process.env);
 await mkdir(file('dist/'), { recursive: true });
-const [stylesheetPath, demoPath, pinsPath, headerPath, downloadPath] = await Promise.all([
+const [stylesheetPath, demoPath, pinsPath, headerPath, downloadPath, syncPath] = await Promise.all([
   buildVersionedAsset('styles.css'),
   buildVersionedAsset('demo.js'),
   buildVersionedAsset('pins.js'),
   buildVersionedAsset('header.js'),
   buildVersionedAsset('download.js'),
+  buildVersionedAsset('sync.js'),
   ...['assets', 'homebrew.js', 'analytics.js'].map((path) => (
     cp(file(path), file(`dist/${path}`), { recursive: true })
   )),
@@ -212,15 +209,20 @@ for (const { template, isHome, pages } of routeGroups) {
     `<link rel="alternate" hreflang="${lang}" href="${site}${path}">`
   )).join('\n');
 
-  for (const page of pages) {
+  for (const route of pages) {
+    const desktop = hasWindows && !isPolicy
+      ? desktopPage(route.locale, isHome, repository, version, escapeHtml)
+      : null;
+    const page = desktop ? { ...route, copy: { ...route.copy, ...desktop.copy } } : route;
     const { locale, path, copy } = page;
     const canonical = site + path;
     const sourceLanguage = locale.lang === 'en' ? 'zh-CN' : 'en';
     const sample = toolsCopy[sourceLanguage];
     const privacyLang = privacyCopy[locale.lang] ? locale.lang : 'en';
     const contentMarkup = {
-      downloadLinks: downloadLinks(locale.lang),
-      windowsDownloads: windowsDownloads(locale.lang),
+      downloadLinks: hasWindows ? '' : downloadLinks(locale.lang),
+      syncDemo: '', syncGuide: '', syncNav: '', installDownloads: '', captureKeys: '',
+      ...desktop?.markup,
     };
     if (isPolicy) contentMarkup.policySections = renderPolicySections(copy.sections);
     if (template === guide) contentMarkup.scrollInstructions = renderScrollInstructions(locale);
@@ -273,7 +275,8 @@ for (const { template, isHome, pages } of routeGroups) {
       content: render(template, values, contentMarkup),
       privacyCurrent: isPolicy ? ' aria-current="page"' : '',
       guideCurrent: isHome || isPolicy ? '' : ' aria-current="page"',
-      downloadScript: !isPolicy && contentMarkup.downloadLinks ? `<script src="${downloadPath}" defer></script>` : '',
+      downloadScript: desktop && isHome ? `<script src="${syncPath}" defer></script>`
+        : !isPolicy && contentMarkup.downloadLinks ? `<script src="${downloadPath}" defer></script>` : '',
       analyticsScript: isPolicy ? '' : analyticsScript,
       pageScripts: isHome
         ? `<script id="demo-copy" type="application/json">${scriptJson({
