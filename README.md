@@ -50,6 +50,12 @@ brew install --cask soaringlabs/tap/sniptick
 - **[Pins](https://sniptick.soaring-labs.com/guide/#pins).** Click the pin in the floating preview or Recent Captures. Drag the top bar to move a pin, resize it from a corner or hide all pins from the menu bar or notification area.
 - **[Recent Captures](https://sniptick.soaring-labs.com/guide/#recents).** Search today’s screenshots by words in the image. Delete one capture or confirm Clear All. History clears at local midnight. Pins stay until closed or until you quit.
 
+## Paste a screenshot on another computer
+
+Connect both computers to the same local network. In SnipTick, open **Settings → Device Sync** on both computers and turn on LAN sync. On either computer, choose the other device and click **Pair**. Confirm on both computers only if the six-digit codes match. Once both show **Online**, take a SnipTick screenshot on your Mac and press **Ctrl + V** in a Windows app that accepts images. For the reverse direction, paste with **⌘V** on your Mac.
+
+[Pairing and troubleshooting](docs/windows.md#paste-a-mac-screenshot-on-windows)
+
 ## Privacy
 
 Capture, annotation, OCR and history search run on your computer without a SnipTick account.

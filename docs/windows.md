@@ -31,13 +31,23 @@ For a long screenshot, select a scrollable area before drawing, choose **Scrolli
 
 Use the floating preview to pin, save, drag or share an image. Drag a pin by its top edge, resize from a corner or zoom with the wheel. Hold **Alt** while dragging to skip snapping. Double-click the image to switch between actual size and the default size. In **Recent Captures**, use **Ctrl + F** to search today's captures and **Ctrl + S** to export. Pick PNG, JPEG, TIFF or WebP in the save dialog. Select the format before editing the name so the dialog can supply the extension.
 
+## Paste a Mac screenshot on Windows
+
+1. Connect both computers to the same local network. In SnipTick on each, open **Settings → Device Sync** and turn on **LAN Device Sync**.
+2. On either computer, choose **Pair** next to the trusted device. Check that both show the same six digits and confirm on both. Wait for **Online**.
+3. Take a new screenshot with SnipTick on the Mac and finish copying it. In Paint on Windows, press **Ctrl + V**. The image goes straight to the clipboard without a preview or a new entry in Recent Captures. To send it again, copy it from SnipTick’s Recent Captures on the Mac.
+
+If the device is missing, check SnipTick’s local network permission on the Mac and whether the network allows devices to communicate. Choose **Rescan**. If the Mac sees the PC but pairing times out, Windows Firewall may be blocking incoming connections to SnipTick. Close the request on the Mac and start pairing from Windows. Once paired, either computer can send screenshots.
+
+If you copy something locally during a transfer, your newer copy wins. Offline captures are not sent on reconnect.
+
 ## Local data and network use
 
 Capture, annotation, OCR and history search work offline. The bundled OCR models focus on Chinese and English. If OCR fails, check the `OCR` directory and install the matching [Microsoft Visual C++ v14 runtime](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist) required by [ONNX Runtime](https://onnxruntime.ai/docs/install/). When the bundled engine cannot load, SnipTick tries the Windows OCR engine with installed language packs.
 
 Settings and recent images are in `%LOCALAPPDATA%\SnipTick`. Recent captures expire at local midnight. Pins remain until closed or the app quits. API keys and the device identity use Windows Credential Manager. Uninstalling leaves your data and exports in place.
 
-Translation and AI redaction require a verified provider. **Send Text Only** prevents translation from falling back to sending the selected image. Turn off **AI Redaction** for local-only detection. Review every mask before sharing. Device Sync is opt-in. Only pair trusted devices on the same network after comparing their six-digit codes.
+Translation and AI redaction require a verified provider. **Send Text Only** prevents translation from falling back to sending the selected image. Turn off **AI Redaction** for local-only detection. Review every mask before sharing. Device Sync is off by default. Paired devices share SnipTick screenshots, re-copies, OCR text and colors in both directions. SnipTick never forwards ordinary clipboard copies.
 
 ## 简体中文
 
@@ -56,11 +66,21 @@ Translation and AI redaction require a verified provider. **Send Text Only** pre
 | 贴图 | 从预览或最近截图固定图片。拖动顶部移动，按住 Alt 可临时关闭吸附。拖动四角或使用滚轮缩放，双击图片切换原图尺寸和默认尺寸。 |
 | 历史与导出 | 在「最近截图」按 Ctrl + F 搜索当天截图，按 Ctrl + S 保存。先选择 PNG、JPEG、TIFF 或 WebP，再输入文件名，系统会补上扩展名。 |
 
+**在 Mac 截图，在 Windows 粘贴**
+
+1. 将两台电脑连到同一局域网，在两端的 SnipTick「设置 → 设备同步」中开启「局域网设备同步」。
+2. 在任一端找到你信任的另一台电脑，点击「配对」。核对两端六位数字一致后，分别确认，等双方显示「在线」。
+3. 在 Mac 上用 SnipTick 截图并完成复制。在 Windows 上打开画图，按 **Ctrl + V** 粘贴。图片直接写入剪贴板，不会弹出预览或加入「最近截图」。如果需要重发，可在 Mac 的 SnipTick「最近截图」中重新复制。
+
+找不到设备时，请检查 Mac 上 SnipTick 的本地网络权限，确认网络允许设备互访，再点击「重新搜索」。如果 Mac 能看到 Windows 电脑但配对超时，可能是 Windows 防火墙阻止了 SnipTick 的入站连接。请在 Mac 上关闭本次请求，改从 Windows 发起配对。配对后两端都能发送截图。
+
+传输期间在本机新复制的内容会保留，离线时的截图不会在重连后补发。
+
 **隐私与排错**　截图、标注、文字识别和历史搜索可以离线使用。内置模型以中英文为主。若无法识别，请检查 `OCR` 目录，并按架构安装 [微软 Visual C++ v14 运行库](https://learn.microsoft.com/zh-cn/cpp/windows/latest-supported-vc-redist)。内置引擎无法加载时，应用会尝试使用系统已安装的 OCR 语言包。
 
 应用设置与最近截图保存在 `%LOCALAPPDATA%\SnipTick`，最近截图按本地午夜清理。贴图保留到关闭或退出应用为止。API 密钥和设备身份保存在 Windows 凭据管理器。卸载时会保留个人数据和已导出的文件。
 
-翻译和 AI 打码会使用你验证过的服务。翻译时开启「仅发送文字」可以避免识别失败后发送选区原图。若只希望在本机识别敏感信息，请关闭 AI 打码。分享前请逐处检查遮罩。设备同步需要主动开启，并在同一局域网内核对两端的六位配对码。
+翻译和 AI 打码会使用你验证过的服务。翻译时开启「仅发送文字」可以避免识别失败后发送选区原图。若只希望在本机识别敏感信息，请关闭 AI 打码。分享前请逐处检查遮罩。设备同步默认关闭。配对后会双向同步 SnipTick 截图、重新复制的截图、识别文字和色值。SnipTick 不会同步普通剪贴板内容。
 
 ## Build and test
 

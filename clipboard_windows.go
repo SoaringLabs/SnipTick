@@ -1,10 +1,8 @@
 package main
 
 import (
-	"bytes"
 	"errors"
 	"image"
-	"image/png"
 	"runtime"
 	"strings"
 	"sync"
@@ -208,17 +206,9 @@ func (nativeSyncClipboard) WriteSilentText(text string, expected int64) bool {
 	return putText(syncOwner.Load(), text, expected) == clipboardCopied
 }
 func (nativeSyncClipboard) WriteSilentPNG(data []byte, expected int64) bool {
-	cfg, err := png.DecodeConfig(bytes.NewReader(data))
-	if err != nil || !capture.ValidSize(cfg.Width, cfg.Height) {
+	rgba := capture.DecodeClipboardPNG(data)
+	if rgba == nil {
 		return false
-	}
-	img, err := png.Decode(bytes.NewReader(data))
-	if err != nil {
-		return false
-	}
-	rgba, ok := img.(*image.RGBA)
-	if !ok {
-		rgba = capture.Thumbnail(img, cfg.Width, cfg.Height)
 	}
 	return putImage(syncOwner.Load(), data, rgba, expected) == clipboardCopied
 }
