@@ -7,6 +7,7 @@ import (
 	"unsafe"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 	"golang.org/x/sys/windows"
 
 	"sniptick/internal/capture"
@@ -44,6 +45,11 @@ func (r pixelRect) rect() image.Rectangle {
 type displayInfo struct {
 	mygo.Display
 	physical image.Rectangle
+}
+
+func (d displayInfo) controlArea() ui.Rect {
+	work := d.WorkArea
+	return ui.Rect{X: float32(work.X - d.Bounds.X), Y: float32(work.Y - d.Bounds.Y), W: float32(work.Width), H: float32(work.Height)}
 }
 
 func describeDisplay(d mygo.Display) (displayInfo, bool) {
@@ -181,6 +187,11 @@ type winCatalog struct {
 
 func getCatalog(settings uintptr) []visibleWindow {
 	cat := winCatalog{owner: windows.GetCurrentProcessId(), settings: settings}
+	// EnumWindows passes the original address back as LPARAM even if a
+	// callback grows the capture goroutine's stack.
+	var pin runtime.Pinner
+	pin.Pin(&cat)
+	defer pin.Unpin()
 	_ = windows.EnumWindows(enumWindowCallback, unsafe.Pointer(&cat))
 	return cat.windows
 }

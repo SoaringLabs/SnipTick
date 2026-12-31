@@ -150,3 +150,23 @@ func BenchmarkCapture(b *testing.B) {
 		})
 	}
 }
+
+func TestScrollPixelDoubledRows(t *testing.T) {
+	// Windows bitmap-scales legacy apps at 200% DPI. Every row now has
+	// a twin, but each adjacent pair can still be a unique scroll anchor.
+	const w, h, dy = 816, 520, 142
+	src := desktop(w, h+dy)
+	for y := 1; y < h+dy; y += 2 {
+		copy(src.Pix[y*src.Stride:(y+1)*src.Stride], src.Pix[(y-1)*src.Stride:y*src.Stride])
+	}
+	var s Stitcher
+	for _, off := range []int{0, dy} {
+		frame := src.SubImage(image.Rect(0, off, w, off+h)).(*image.RGBA)
+		if got := s.Append(frame); got != Added {
+			t.Fatalf("offset %d returned %v", off, got)
+		}
+	}
+	if !bytes.Equal(s.Image().Pix, src.Pix) {
+		t.Fatal("scroll lost or repeated rows")
+	}
+}

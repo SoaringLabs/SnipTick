@@ -16,7 +16,6 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/libp2p/zeroconf/v2"
-	"golang.org/x/sys/windows"
 )
 
 func TestWindowsTapDetectionIgnoresChordsAndRepeats(t *testing.T) {
@@ -228,12 +227,16 @@ func TestWindowsCoveredWindowPixels(t *testing.T) {
 	defer send.Call(hwnd, stmSetImage, 0, 0)
 	user32.NewProc("UpdateWindow").Call(hwnd)
 	gdiFlush.Call()
-	cat := winCatalog{owner: windows.GetCurrentProcessId(), settings: hwnd}
-	catalogWindow(hwnd, unsafe.Pointer(&cat))
-	if len(cat.windows) != 1 {
+	// Start on a fresh goroutine like beginNativeSelection. Calling the
+	// callback directly would bypass the native EnumWindows round trip.
+	result := make(chan []visibleWindow, 1)
+	go func() { result <- getCatalog(hwnd) }()
+	catalog := <-result
+	index := slices.IndexFunc(catalog, func(w visibleWindow) bool { return w.handle == hwnd })
+	if index < 0 {
 		t.Fatal("fixture missing from window catalog")
 	}
-	target := cat.windows[0]
+	target := catalog[index]
 	frame := target.frame
 	clip := frame.Inset(7)
 	got, err := readWindow(target, clip)

@@ -4,6 +4,7 @@ import (
 	"image"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // The bilingual recognizer often joins adjacent English words, even when
@@ -32,12 +33,16 @@ func restoreWordGaps(src *image.RGBA, line Line) Line {
 	// side of punctuation is not an instruction to split a token.
 	address := strings.ContainsAny(line.Text, "@/\\_")
 	b := line.Box
-	var bins [32]int
+	var bins, edges [32]int
 	lightness := func(p []byte) int { return (int(p[0])*54 + int(p[1])*183 + int(p[2])*19) >> 8 }
 	for y := b.Min.Y; y < b.Max.Y; y++ {
 		p := src.Pix[src.PixOffset(b.Min.X, y):]
 		for i := 0; i < b.Dx()*4; i += 4 {
-			bins[lightness(p[i:])>>3]++
+			tone := lightness(p[i:]) >> 3
+			bins[tone]++
+			if y == b.Min.Y || y == b.Max.Y-1 {
+				edges[tone]++
+			}
 		}
 	}
 	mode := 0
@@ -46,7 +51,15 @@ func restoreWordGaps(src *image.RGBA, line Line) Line {
 			mode = k
 		}
 	}
-	if bins[mode]*3 < b.Dx()*b.Dy() {
+	// On tightly cropped bold text the ink can outnumber the paper.
+	// Prefer a substantial background shared by the top and bottom edges.
+	for k, n := range edges {
+		if n > b.Dx() && bins[k]*4 >= b.Dx()*b.Dy() {
+			mode = k
+			break
+		}
+	}
+	if bins[mode]*3 < b.Dx()*b.Dy() && edges[mode] <= b.Dx() {
 		return line
 	}
 	paper := mode*8 + 4
@@ -103,7 +116,12 @@ func restoreWordGaps(src *image.RGBA, line Line) Line {
 		western := func(r rune) bool { return unicode.Is(unicode.Latin, r) || decimal(r) }
 		switch {
 		case unicode.Is(unicode.Han, a) && western(z):
-			if x-start < minGap*2 {
+			if (x-start)*3 < b.Dy() {
+				continue
+			}
+		case unicode.Is(unicode.Latin, a) && decimal(z) && !address:
+			// An identifier like "A1" needs more evidence than a narrow 1.
+			if (x-start)*3 < b.Dy() || line.Centers[index]-line.Centers[index-1] < float32(b.Dy()) {
 				continue
 			}
 		case address:
@@ -123,6 +141,10 @@ func restoreWordGaps(src *image.RGBA, line Line) Line {
 			}
 		case (a == '·' || a == '•') && western(z):
 		case unicode.In(a, unicode.Latin) && unicode.In(z, unicode.Latin):
+			// Uppercase strokes have wider side bearings than lowercase.
+			if unicode.IsUpper(a) && unicode.IsUpper(z) && (x-start)*4 <= b.Dy() {
+				continue
+			}
 			if line.Centers[index]-line.Centers[index-1] < float32(x-start)+1 {
 				continue
 			}
@@ -167,4 +189,30 @@ func numberBoundary(chars []rune, index int) bool {
 	}
 	identifier := func(v rune) bool { return unicode.Is(unicode.Latin, v) || v == '.' || v == '-' || v == '_' }
 	return !(start > 0 && identifier(chars[start-1]) || end < len(chars) && identifier(chars[end]))
+}
+
+// SystemLineText removes separators introduced by Windows OCR between
+// adjacent Han glyphs or isolated digits. Leave other word boundaries alone,
+// including grouped numbers, and keep the OS text if the boxes don't align.
+func SystemLineText(raw string, boxes []image.Rectangle) string {
+	words := strings.Split(raw, " ")
+	if len(words) != len(boxes) || len(words) < 2 {
+		return raw
+	}
+	var out strings.Builder
+	out.WriteString(words[0])
+	for i := 1; i < len(words); i++ {
+		a, b := boxes[i-1], boxes[i]
+		gap, height := b.Min.X-a.Max.X, min(a.Dy(), b.Dy())
+		left, _ := utf8.DecodeLastRuneInString(words[i-1])
+		right, _ := utf8.DecodeRuneInString(words[i])
+		// Narrow ones have wide side bearings even without a blank.
+		han := unicode.Is(unicode.Han, left) && unicode.Is(unicode.Han, right) && gap*4 < height
+		digits := len(words[i-1]) == 1 && len(words[i]) == 1 && decimal(left) && decimal(right) && gap*5 < height*2
+		if height <= 0 || b.Min.X < a.Min.X || !(han || digits) {
+			out.WriteByte(' ')
+		}
+		out.WriteString(words[i])
+	}
+	return out.String()
 }

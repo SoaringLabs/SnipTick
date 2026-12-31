@@ -623,6 +623,33 @@ type recentSnippet struct {
 	clippedLeft, clippedRight bool
 }
 
+// Older Windows OCR records may contain a space after every Han glyph.
+// Normalize both the query and the displayed snippet so highlighting uses
+// the same rune offsets. Never match across line breaks.
+func recentSearchText(text string) string {
+	if !strings.Contains(text, " ") {
+		return text
+	}
+	var out strings.Builder
+	var prev rune
+	from := 0
+	for i, ch := range text {
+		if ch == ' ' && unicode.Is(unicode.Han, prev) {
+			next, _ := utf8.DecodeRuneInString(text[i+1:])
+			if unicode.Is(unicode.Han, next) {
+				out.WriteString(text[from:i])
+				from = i + 1
+			}
+		}
+		prev = ch
+	}
+	if from == 0 {
+		return text
+	}
+	out.WriteString(text[from:])
+	return out.String()
+}
+
 func (r *recentCapturesController) visibleItems() []*recentCaptureItem {
 	query := strings.TrimSpace(r.searchQuery)
 	if query == "" {
@@ -633,14 +660,15 @@ func (r *recentCapturesController) visibleItems() []*recentCaptureItem {
 		return r.searchCache.items
 	}
 	cache := recentSearchCache{query: query}
-	needle := strings.ToLower(query)
+	needle := strings.ToLower(recentSearchText(query))
 	length := utf8.RuneCountInString(needle)
 	for _, item := range r.items {
 		text := item.record.OCRText
 		if text == nil {
 			continue
 		}
-		lower := strings.ToLower(*text)
+		normalized := recentSearchText(*text)
+		lower := strings.ToLower(normalized)
 		index := strings.Index(lower, needle)
 		if index < 0 {
 			continue
@@ -651,7 +679,7 @@ func (r *recentCapturesController) visibleItems() []*recentCaptureItem {
 		excerpt := make([]rune, 0, right-left)
 		pos := 0
 		clippedRight := false
-		for _, ch := range *text {
+		for _, ch := range normalized {
 			if pos >= right {
 				clippedRight = true
 				break

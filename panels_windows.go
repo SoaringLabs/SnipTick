@@ -20,7 +20,7 @@ var (
 	clientToScreen    = user32.NewProc("ClientToScreen")
 	doubleClickTime   = user32.NewProc("GetDoubleClickTime")
 	systemMetrics     = user32.NewProc("GetSystemMetrics")
-	getWindow         = user32.NewProc("GetWindow")
+	findWindowEx      = user32.NewProc("FindWindowExW")
 	getDPIForWindow   = user32.NewProc("GetDpiForWindow")
 	setCapture        = user32.NewProc("SetCapture")
 	releaseCapture    = user32.NewProc("ReleaseCapture")
@@ -254,7 +254,8 @@ func attachNativePin(handle nativeHandle, display uint, corner previewPosition, 
 	p := &floatingPin{window: win, width: w, height: height, stage: stage, alpha: 1, order: pinFrontOrder, software: opaqueSurface(handle)}
 	floatingPins[handle] = p
 	win.SetAlwaysOnTop(true)
-	p.child, _, _ = getWindow.Call(handle, 5) // GW_CHILD, the native MyGo surface.
+	// GW_CHILD can return MyGoCaption, which never receives content gestures.
+	p.child, _, _ = findWindowEx.Call(handle, 0, uintptr(unsafe.Pointer(wstr("MyGoSurface"))), 0)
 	if p.child == 0 {
 		p.child = handle
 	}

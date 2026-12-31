@@ -68,6 +68,27 @@ func (e *Editor) add(kind controlKind, id int, box ui.Rect, title, caption strin
 var toolLabels = [7]string{"Pan and Select", "Draw Rectangle", "Draw Circle", "Line or Arrow", "Freehand Pen", "Redact", "Add Text"}
 var stopLabels = [7]string{"Pan and Select", "Stop Drawing Rectangle", "Stop Drawing Circle", "Line or Arrow", "Freehand Pen", "Stop Redacting", "Stop Adding Text"}
 
+func (e *Editor) controlArea() ui.Rect {
+	if e.WorkArea.W > 0 && e.WorkArea.H > 0 {
+		return e.WorkArea
+	}
+	return rect(0, 0, e.width, e.height)
+}
+
+// Use the monitor work area for controls only. The selection can include
+// the taskbar, and may fill the whole display.
+func toolbarBounds(r, area ui.Rect, w, h float32) ui.Rect {
+	x := max(area.X+4, min(area.X+area.W-12-w, max(area.X+12, r.X+r.W-w)))
+	y := r.Y + r.H + 8
+	if y+h > area.Y+area.H-12 {
+		y = r.Y - h - 8
+		if y < area.Y+12 {
+			y = min(area.Y+area.H-12-h, r.Y+r.H-h-16)
+		}
+	}
+	return rect(x, max(area.Y+4, y), w, h)
+}
+
 func (e *Editor) layoutControls() {
 	e.controls = e.controls[:0]
 	e.toolbar = ui.Rect{}
@@ -81,22 +102,16 @@ func (e *Editor) layoutControls() {
 	if !showScroll && !e.long {
 		w -= 33
 	}
-	scale := min(float32(1), max(.2, (e.width-8)/w))
+	area := e.controlArea()
+	scale := min(float32(1), max(.2, (area.W-8)/w))
 	w *= scale
 	h := 38 * scale
-	x := max(4, min(max(4, e.width-12-w), max(12, r.X+r.W-w)))
-	y := r.Y + r.H + 8
-	if y+h > e.height-12 {
-		y = r.Y - h - 8
-		if y < 12 {
-			y = min(e.height-12-h, max(12, r.Y+r.H-h-16))
-		}
-	}
+	e.toolbar = toolbarBounds(r, area, w, h)
 	if e.long {
-		x = (e.width - w) / 2
-		y = e.height - h - 16
+		e.toolbar.X = area.X + (area.W-w)/2
+		e.toolbar.Y = area.Y + area.H - h - 16
 	}
-	e.toolbar = rect(x, y, w, h)
+	x, y := e.toolbar.X, e.toolbar.Y
 	e.add(surface, 1, e.toolbar, "", "", false, true)
 	x += 5 * scale
 	slot := func(k controlKind, id int, label string, selected, disabled bool) {
@@ -240,14 +255,15 @@ func (e *Editor) layoutStyle() {
 		}
 	}
 	w := x + 2
-	k := min(float32(1), max(.25, (e.width-8)/w))
+	area := e.controlArea()
+	k := min(float32(1), max(.25, (area.W-8)/w))
 	w *= k
-	x = max(4, min(anchor, e.width-w-12))
+	x = max(area.X+4, min(anchor, area.X+area.W-w-12))
 	y := e.toolbar.Y + e.toolbar.H + 6
-	if e.toolbar.Y < e.view.box(e.Region).Y || y+34 > e.height-12 || e.long {
+	if e.toolbar.Y < e.view.box(e.Region).Y || y+34 > area.Y+area.H-12 || e.long {
 		y = e.toolbar.Y - 40
 	}
-	if y < 4 {
+	if y < area.Y+4 {
 		y = e.toolbar.Y + e.toolbar.H + 6
 	}
 	e.strip = rect(x, y, w, 34)
@@ -261,9 +277,10 @@ func (e *Editor) layoutStyle() {
 }
 
 func (e *Editor) layoutZoom() {
-	w := min(float32(292), e.width-24)
-	x := (e.width - w) / 2
-	e.add(surface, 3, rect(x, 12, w, 34), "", "", false, true)
+	area := e.controlArea()
+	w := min(float32(292), area.W-24)
+	x := area.X + (area.W-w)/2
+	e.add(surface, 3, rect(x, area.Y+12, w, 34), "", "", false, true)
 	x += 4
 	for _, b := range []struct {
 		k             controlKind
@@ -276,7 +293,7 @@ func (e *Editor) layoutZoom() {
 		{zoomButton, "Actual Size", fmt.Sprintf("%.0f%%", e.view.zoom*e.Options.DPI*100), 64},
 		{plusButton, "Zoom In", "", 29},
 	} {
-		e.add(b.k, 0, rect(x, 16, b.w, 26), e.Text(b.name), b.caption, false, false)
+		e.add(b.k, 0, rect(x, area.Y+16, b.w, 26), e.Text(b.name), b.caption, false, false)
 		x += b.w + 4
 	}
 }
@@ -309,14 +326,15 @@ func (e *Editor) popupBounds() ui.Rect {
 		w = 86
 		dx = 130
 	}
-	x := max(4, min(e.width-w-8, e.strip.X+dx))
+	area := e.controlArea()
+	x := max(area.X+4, min(area.X+area.W-w-8, e.strip.X+dx))
 	top, bottom := min(e.strip.Y, e.toolbar.Y), max(e.strip.Y+e.strip.H, e.toolbar.Y+e.toolbar.H)
 	y := bottom + 6
-	h := min(float32(262), max(top-12, e.height-bottom-12))
-	if y+h > e.height-6 {
+	h := min(float32(262), max(top-area.Y-12, area.Y+area.H-bottom-12))
+	if y+h > area.Y+area.H-6 {
 		y = top - h - 6
 	}
-	return rect(x, max(4, y), w, max(80, h))
+	return rect(x, max(area.Y+4, y), w, max(80, h))
 }
 func (e *Editor) visibleRows() int { return max(1, int((e.popupBounds().H-42)/27)) }
 func (e *Editor) layoutPopup() {
@@ -462,16 +480,17 @@ func (e *Editor) press(b control) {
 	}
 }
 func (e *Editor) layoutLong() {
-	w := e.width - 40
-	if e.mapVisible && e.width >= 650 {
+	area := e.controlArea()
+	w := area.W - 40
+	if e.mapVisible && area.W >= 650 {
 		w -= 164
 	}
-	e.viewport = rect(20, 58, max(10, w), max(10, e.height-166))
+	e.viewport = rect(area.X+20, area.Y+58, max(10, w), max(10, area.H-166))
 	e.mini = ui.Rect{}
-	if e.mapVisible && e.width >= 650 {
+	if e.mapVisible && area.W >= 650 {
 		k := min(float32(136)/float32(e.Region.Dx()), e.viewport.H/float32(e.Region.Dy()))
 		mw, mh := float32(e.Region.Dx())*k, float32(e.Region.Dy())*k
-		e.mini = rect(e.width-90-mw/2, e.viewport.Y+(e.viewport.H-mh)/2, mw, mh)
+		e.mini = rect(area.X+area.W-90-mw/2, e.viewport.Y+(e.viewport.H-mh)/2, mw, mh)
 	}
 	if e.view.zoom == 0 {
 		e.fit(true)
@@ -590,11 +609,12 @@ func (e *Editor) drawHint(p *ui.Painter, s palette) {
 		title := e.button(e.cursorX, e.cursorY).title
 		w, _ := p.MeasureText(0, ui.Span{Text: title, Size: 12})
 		w += 16
+		area := e.controlArea()
 		y := r.Y - 35
-		if y < 4 {
+		if y < area.Y+4 {
 			y = r.Y + r.H + 9
 		}
-		tip := rect(max(4, min(e.width-4-w, r.X+r.W/2-w/2)), y, w, 24)
+		tip := rect(max(area.X+4, min(area.X+area.W-4-w, r.X+r.W/2-w/2)), y, w, 24)
 		panel(p, tip, 6, s)
 		label(p, tip, title, 12, 400, s.ink)
 	}

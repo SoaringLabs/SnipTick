@@ -5,6 +5,7 @@ import (
 	"image"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
 	"sniptick/internal/capture"
 )
 
@@ -47,5 +48,16 @@ func BenchmarkScrollPreview(b *testing.B) {
 	b.ResetTimer()
 	for b.Loop() {
 		p.Tail(src, 368, 900)
+	}
+}
+
+func TestScrollOpeningShowsLiveWindow(t *testing.T) {
+	o := NewScrollOverlay(image.Rect(100, 70, 580, 370), 1, rect(0, 0, 800, 500), func(s string) string { return s })
+	img := ui.NewTester(o.View, 800, 500).Image()
+	if _, _, _, a := img.At(220, 160).RGBA(); a != 0 {
+		t.Fatalf("scroll opening is opaque (alpha %d)", a)
+	}
+	if _, _, _, a := img.At(40, 160).RGBA(); a == 0 {
+		t.Fatal("missing exterior shade")
 	}
 }

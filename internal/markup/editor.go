@@ -31,6 +31,7 @@ type Window struct {
 	Handle uintptr
 }
 type Options struct {
+	WorkArea      ui.Rect // Display-local DIPs available to controls. Zero uses the full canvas.
 	DefaultFont   string
 	DPI           float32
 	Styles        Styles

@@ -424,3 +424,23 @@ func TestConfirmationAfterTranslationShortcut(t *testing.T) {
 		}
 	}
 }
+
+func TestToolbarRespectsWorkArea(t *testing.T) {
+	// 3600 × 2034 display at 200%, with a 96-pixel taskbar.
+	e := New(image.NewRGBA(image.Rect(0, 0, 3600, 2034)), Options{DPI: 2, WorkArea: rect(0, 0, 1800, 969)})
+	e.ready = true
+	e.width, e.height = 1800, 1017
+	for _, r := range []image.Rectangle{image.Rect(1065, 126, 2910, 1905), image.Rect(735, 645, 2736, 1896), e.Source.Bounds()} {
+		e.Region = r
+		e.layoutControls()
+		if e.toolbar.Y < 0 || e.toolbar.Y+e.toolbar.H > 969 {
+			t.Errorf("toolbar %v behind taskbar for %v", e.toolbar, r)
+		}
+		if bar := NewScrollOverlay(r, e.Options.DPI, e.WorkArea, e.Text).Bar; bar != e.toolbar {
+			t.Errorf("scroll controls moved from %v to %v", e.toolbar, bar)
+		}
+		if float32(r.Min.Y)/e.Options.DPI >= e.toolbar.H+20 && e.toolbar.Y+e.toolbar.H > float32(r.Min.Y)/e.Options.DPI {
+			t.Errorf("room above %v was ignored", r)
+		}
+	}
+}

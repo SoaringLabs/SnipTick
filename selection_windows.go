@@ -137,7 +137,8 @@ func beginNativeSelection(_ bool, mode selectionMode, settings nativeHandle, key
 }
 func (s *windowsCapture) editor(screen *captureScreen, src *image.RGBA, targets []markup.Window, styles markup.Styles) *markup.Editor {
 	return markup.New(src, markup.Options{
-		DPI: float32(screen.ScaleFactor), DefaultFont: desktopFont, Styles: styles, ColorKey: s.key, TranslateOnly: s.translate, Windows: targets, Text: localized, Fonts: localFontFamilies,
+		WorkArea: screen.controlArea(),
+		DPI:      float32(screen.ScaleFactor), DefaultFont: desktopFont, Styles: styles, ColorKey: s.key, TranslateOnly: s.translate, Windows: targets, Text: localized, Fonts: localFontFamilies,
 		Hover:    func() { s.activate(screen) },
 		OnSelect: func(h uintptr) { s.selected(screen, h) },
 		Perform:  func(a markup.Action) { s.action(screen, a) },

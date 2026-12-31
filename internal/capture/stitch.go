@@ -197,8 +197,11 @@ func (s *Stitcher) offset() (int, int) {
 	for b := range bands {
 		clear(s.index)
 		for y := range h {
+			// Windows can bitmap-scale one source row into several adjacent
+			// rows. Vote once at the start of each run, still rejecting hashes
+			// that occur in separate runs (ambiguous repeated content).
 			hash := last[y].band[b]
-			if hash == 0 {
+			if hash == 0 || y > 0 && hash == last[y-1].band[b] {
 				continue
 			}
 			slot := (hash ^ (hash >> 16)) & mask
@@ -210,7 +213,7 @@ func (s *Stitcher) offset() (int, int) {
 		}
 		for y := range h {
 			hash := next[y].band[b]
-			if hash == 0 {
+			if hash == 0 || y > 0 && hash == next[y-1].band[b] {
 				continue
 			}
 			from := s.index[(hash^(hash>>16))&mask] - 1

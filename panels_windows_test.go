@@ -12,6 +12,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"golang.org/x/sys/windows"
 )
 
 // The real window backend must run on the original process thread. Keep it
@@ -133,6 +134,11 @@ func verifyHiddenPinGestures(w *mygo.Window, d mygo.Display) error {
 	p := floatingPins[h]
 	if p == nil || p.child == 0 {
 		return fmt.Errorf("could not attach gesture handler")
+	}
+	var class [64]uint16
+	windows.GetClassName(windows.HWND(p.child), &class[0], int32(len(class)))
+	if name := windows.UTF16ToString(class[:]); name != "MyGoSurface" {
+		return fmt.Errorf("mouse handler attached to %s instead of the content surface", name)
 	}
 	p.anim++
 	positionFixedPanel(w, mygo.Rectangle{X: a.X + 90, Y: a.Y + 110, Width: previewCardWidth, Height: 160 + pinFooter})

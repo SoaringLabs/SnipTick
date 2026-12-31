@@ -33,21 +33,11 @@ type ScrollOverlay struct {
 	hover, down          int
 }
 
-func NewScrollOverlay(region image.Rectangle, scale float32, screenW, screenH int, text func(string) string) *ScrollOverlay {
+func NewScrollOverlay(region image.Rectangle, scale float32, area ui.Rect, text func(string) string) *ScrollOverlay {
 	r := (transform{zoom: 1 / scale}).box(region)
-	w, h := float32(screenW), float32(screenH)
-	bw := min(float32(419), w-16)
-	x := max(8, min(w-bw-12, r.X+r.W-bw))
-	y := r.Y + r.H + 8
-	if y+38 > h-12 {
-		y = r.Y - 46
-		if y < 12 {
-			y = min(h-50, r.Y+r.H-54)
-		}
-	}
-	bar := rect(x, max(4, y), bw, 38)
+	bar := toolbarBounds(r, area, min(float32(419), area.W-16), 38)
 	o := &ScrollOverlay{Bar: bar, Region: r, Text: text, hover: -1, down: -1}
-	right, left := w-(r.X+r.W)-14, r.X-14
+	right, left := area.X+area.W-(r.X+r.W)-14, r.X-area.X-14
 	mw := min(float32(201), max(right, left))
 	mx := r.X + r.W + 10
 	if left >= 201 || left > right && right < 201 {
@@ -60,7 +50,7 @@ func NewScrollOverlay(region image.Rectangle, scale float32, screenW, screenH in
 		mw = min(float32(201), r.W-20)
 		mx = r.X + r.W - mw - 10
 	}
-	top, bottom := max(4, r.Y), min(r.Y+r.H, h-4)
+	top, bottom := max(area.Y+4, r.Y), min(r.Y+r.H, area.Y+area.H-4)
 	if bar.Y < bottom && bar.Y+bar.H > top && bar.X < mx+mw && bar.X+bar.W > mx {
 		if bar.Y < r.Y+r.H/2 {
 			top = bar.Y + bar.H + 10
@@ -89,6 +79,8 @@ func (o *ScrollOverlay) buttons() [4]ui.Rect {
 	return [4]ui.Rect{rect(x, y, 30, 30), rect(x-123, y, 87, 30), rect(x-33, y, 30, 30), rect(x-164, y, 30, 30)}
 }
 func (o *ScrollOverlay) View(c *ui.Context) {
+	// The default theme paints an opaque root even in a transparent window.
+	c.Root().Background(ui.Transparent)
 	s := scheme(c.Theme().Dark)
 	ui.Box(c).Fill().Focusable().AutoFocus().FocusRing(false).HandleInput(o.input).Cursor(ui.CursorPointer).
 		Draw(func(p *ui.Painter, screen ui.Rect) {

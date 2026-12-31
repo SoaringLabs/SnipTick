@@ -176,15 +176,18 @@ func systemOCR(img *image.RGBA) (winocr.Result, error) {
 	var lines []winocr.Line
 	eachObject(result.object(6), func(raw *comObject) {
 		l := winocr.Line{Text: raw.stringAt(7), Score: 1}
+		var boxes []image.Rectangle
 		eachObject(raw.object(6), func(word *comObject) {
 			var b [4]float32
 			if hrFailed(word.invoke(6, uintptr(unsafe.Pointer(&b)))) {
 				return
 			}
 			r := image.Rect(int(float64(b[0])*sx), int(float64(b[1])*sy), int(math.Ceil(float64(b[0]+b[2])*sx)), int(math.Ceil(float64(b[1]+b[3])*sy)))
+			boxes = append(boxes, r)
 			l.Box = l.Box.Union(r.Add(img.Rect.Min))
 		})
 		if l.Text != "" && !l.Box.Empty() {
+			l.Text = winocr.SystemLineText(l.Text, boxes)
 			lines = append(lines, l)
 		}
 	})

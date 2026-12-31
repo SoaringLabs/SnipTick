@@ -1508,3 +1508,24 @@ func TestRecentGridTouchesOnlyNearbyThumbnails(t *testing.T) {
 		t.Fatalf("bottom of list missing after scroll: %v", r.thumbLRU)
 	}
 }
+
+func TestRecentSearchSpacedHan(t *testing.T) {
+	now := time.Now()
+	r := recentCapturesController{items: testMakeRecentItems(t, now, 1)}
+	text := "İ Hello World 截 图 测 试 67890"
+	r.items[0].record.OCRText = &text
+	for _, query := range []string{"截图测试", "截 图 测 试"} {
+		r.searchQuery = query
+		if len(r.visibleItems()) != 1 {
+			t.Fatalf("missed %q in %q", query, text)
+		}
+		s := r.searchCache.snippets[0]
+		if got := string(s.context[s.start : s.start+s.length]); got != "截图测试" {
+			t.Fatalf("highlight %q", got)
+		}
+	}
+	r.searchQuery = "HelloWorld"
+	if len(r.visibleItems()) != 0 {
+		t.Fatal("collapsed an English word boundary")
+	}
+}

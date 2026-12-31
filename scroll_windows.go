@@ -45,7 +45,7 @@ func (s *windowsCapture) startScroll(screen *captureScreen) {
 	region := screen.editor.Region
 	d := screen.displayInfo
 	initial := screen.editor.Source.SubImage(region).(*image.RGBA)
-	o := markup.NewScrollOverlay(region, float32(d.ScaleFactor), d.Bounds.Width, d.Bounds.Height, localized)
+	o := markup.NewScrollOverlay(region, float32(d.ScaleFactor), d.controlArea(), localized)
 	c := &scrollCapture{session: s, display: d, area: region.Add(d.physical.Min), cancel: make(chan struct{}), finish: make(chan markup.ScrollAction, 1), refresh: make(chan struct{}, 1), overlay: o}
 	s.scroll = c
 	o.Perform = c.command
@@ -139,16 +139,16 @@ func (c *scrollCapture) cutOut(region image.Rectangle) bool {
 	bar := &c.overlay.Bar
 	r := c.overlay.Region
 	if bar.X < r.X+r.W && bar.X+bar.W > r.X && bar.Y < r.Y+r.H && bar.Y+bar.H > r.Y {
-		w, h := float32(d.Bounds.Width), float32(d.Bounds.Height)
+		area := d.controlArea()
 		switch {
-		case r.Y >= bar.H+1:
-			bar.Y = 0
-		case h-r.Y-r.H >= bar.H+1:
-			bar.Y = h - bar.H
-		case r.X >= bar.W+1:
-			bar.X = 0
-		case w-r.X-r.W >= bar.W+1:
-			bar.X = w - bar.W
+		case r.Y-area.Y >= bar.H+1:
+			bar.Y = area.Y
+		case area.Y+area.H-r.Y-r.H >= bar.H+1:
+			bar.Y = area.Y + area.H - bar.H
+		case r.X-area.X >= bar.W+1:
+			bar.X = area.X
+		case area.X+area.W-r.X-r.W >= bar.W+1:
+			bar.X = area.X + area.W - bar.W
 		default:
 			return false
 		}
