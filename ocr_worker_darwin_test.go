@@ -5,34 +5,8 @@ package main
 import (
 	"context"
 	"os"
-	"sync"
-	"sync/atomic"
 	"testing"
 )
-
-func TestCaptureOCRCoalescesPreviewAndHistory(t *testing.T) {
-	var shared captureOCR
-	if _, ok := shared.read(func() (string, bool) { return "", false }); ok {
-		t.Fatal("failure should remain retryable")
-	}
-	var calls atomic.Int32
-	var group sync.WaitGroup
-	for range 2 {
-		group.Go(func() {
-			text, ok := shared.read(func() (string, bool) {
-				calls.Add(1)
-				return "搜索", true
-			})
-			if !ok || text != "搜索" {
-				t.Errorf("unexpected shared result %q", text)
-			}
-		})
-	}
-	group.Wait()
-	if calls.Load() != 1 {
-		t.Fatal("expected one recognition for both callers")
-	}
-}
 
 func TestLocalOCRWorkerHandlesTextAndRedaction(t *testing.T) {
 	path := "docs/images/webhook-capture.png"

@@ -50,9 +50,10 @@ type releaseManifest struct {
 }
 
 type releaseAsset struct {
-	Name   string `json:"name"`
-	Size   int64  `json:"size"`
-	Digest string `json:"digest"`
+	Name      string `json:"name"`
+	Size      int64  `json:"size"`
+	Digest    string `json:"digest"`
+	Signature string `json:"signature,omitempty"`
 }
 
 func (r releaseManifest) macOSAsset(arch string) (releaseAsset, bool) {
@@ -95,6 +96,9 @@ func (r releaseManifest) hasValidAssets() bool {
 
 // findUpdate returns an empty release when the installed version is up to date.
 func findUpdate(ctx context.Context, current, endpoint string) (releaseManifest, error) {
+	return findDesktopUpdate(ctx, current, endpoint, releaseManifest.hasValidAssets)
+}
+func findDesktopUpdate(ctx context.Context, current, endpoint string, valid func(releaseManifest) bool) (releaseManifest, error) {
 	installed, err := releaseVersion(current)
 	if err != nil {
 		return releaseManifest{}, err
@@ -110,7 +114,7 @@ func findUpdate(ctx context.Context, current, endpoint string) (releaseManifest,
 	if err != nil {
 		return releaseManifest{}, err
 	}
-	if !release.hasValidAssets() {
+	if !valid(release) {
 		return releaseManifest{}, errReleaseManifest
 	}
 	if slices.Compare(latest[:], installed[:]) <= 0 {

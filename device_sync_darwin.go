@@ -11,24 +11,20 @@ import "C"
 
 import (
 	"fmt"
-	"log"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"unsafe"
-
-	"github.com/egoist/mygo"
 )
 
 const dnsServiceErrPolicyDenied = -65570
 
-type darwinDeviceSyncClipboard struct{}
+type nativeSyncClipboard struct{}
 
-func (darwinDeviceSyncClipboard) ChangeCount() int64 {
+func (nativeSyncClipboard) ChangeCount() int64 {
 	return int64(C.SNPSilentClipboardChangeCount())
 }
 
-func (darwinDeviceSyncClipboard) WriteSilentPNG(png []byte, expectedChangeCount int64) bool {
+func (nativeSyncClipboard) WriteSilentPNG(png []byte, expectedChangeCount int64) bool {
 	if len(png) == 0 {
 		return false
 	}
@@ -39,7 +35,7 @@ func (darwinDeviceSyncClipboard) WriteSilentPNG(png []byte, expectedChangeCount 
 	))
 }
 
-func (darwinDeviceSyncClipboard) WriteSilentText(text string, expectedChangeCount int64) bool {
+func (nativeSyncClipboard) WriteSilentText(text string, expectedChangeCount int64) bool {
 	if len(text) == 0 {
 		return false
 	}
@@ -49,14 +45,13 @@ func (darwinDeviceSyncClipboard) WriteSilentText(text string, expectedChangeCoun
 }
 
 var (
-	bonjourCallbackMu      sync.RWMutex
-	bonjourCallbacks       deviceSyncDiscoveryCallbacks
-	activeDeviceSyncEngine atomic.Pointer[deviceSyncEngine]
+	bonjourCallbackMu sync.RWMutex
+	bonjourCallbacks  deviceSyncDiscoveryCallbacks
 )
 
-type darwinBonjourDiscovery struct{}
+type nativeDiscovery struct{}
 
-func (darwinBonjourDiscovery) Start(adv deviceSyncAdvertisement, cb deviceSyncDiscoveryCallbacks) error {
+func (*nativeDiscovery) Start(adv deviceSyncAdvertisement, cb deviceSyncDiscoveryCallbacks) error {
 	bonjourCallbackMu.Lock()
 	bonjourCallbacks = cb
 	bonjourCallbackMu.Unlock()
@@ -74,14 +69,14 @@ func (darwinBonjourDiscovery) Start(adv deviceSyncAdvertisement, cb deviceSyncDi
 	return nil
 }
 
-func (darwinBonjourDiscovery) Stop() {
+func (*nativeDiscovery) Stop() {
 	C.SNPDeviceSyncStopBonjour()
 	bonjourCallbackMu.Lock()
 	bonjourCallbacks = deviceSyncDiscoveryCallbacks{}
 	bonjourCallbackMu.Unlock()
 }
 
-func (darwinBonjourDiscovery) Rescan(cb deviceSyncDiscoveryCallbacks) {
+func (*nativeDiscovery) Rescan(cb deviceSyncDiscoveryCallbacks) {
 	// Drain old Bonjour callbacks before installing the next scan's generation.
 	C.SNPDeviceSyncStopBrowse()
 	bonjourCallbackMu.Lock()
@@ -165,7 +160,7 @@ func SNPDeviceSyncCanSend(data unsafe.Pointer, size C.size_t, image C.bool) C.bo
 	return C.bool(syncPayloadEligible(payload, bool(image)))
 }
 
-func localMacComputerName() string {
+func localComputerName() string {
 	raw := C.SNPCopyLocalComputerName()
 	if raw == nil {
 		return "Mac"
@@ -174,7 +169,7 @@ func localMacComputerName() string {
 	return sanitizeDeviceName(C.GoString(raw))
 }
 
-func localMacDeviceIcon() string {
+func localDeviceIcon() string {
 	raw := C.SNPCopyLocalDeviceIcon()
 	if raw == nil {
 		return deviceIconLaptop
@@ -187,125 +182,5 @@ func openLocalNetworkPrivacySettings() {
 	C.SNPOpenLocalNetworkSettings()
 }
 
-type deviceSyncController struct {
-	engine           *deviceSyncEngine
-	snapshot         deviceSyncSnapshot
-	discoveryOpen    bool
-	confirmingUnpair bool
-	confirmUnpairFn  func(mygo.MessageOptions) bool
-	capturing        atomic.Bool
-	quitting         atomic.Bool
-	refreshPending   atomic.Bool
-}
-
-// Coalesce callbacks without making Bonjour or a lifecycle transition wait for the UI.
-// The UI reads the current snapshot when it runs, not a queued (possibly stale) one.
-func (ctrl *deviceSyncController) queueRefresh(runOnMain func(func()), refresh func()) {
-	if ctrl.refreshPending.Swap(true) {
-		return
-	}
-	go runOnMain(func() {
-		ctrl.refreshPending.Store(false)
-		refresh()
-	})
-}
-
-func (a *snipTick) initDeviceSync() {
-	ctrl := &deviceSyncController{
-		snapshot: deviceSyncSnapshot{
-			Enabled:   a.prefs.DeviceSyncEnabled,
-			LocalName: localMacComputerName(),
-			LocalIcon: localMacDeviceIcon(),
-		},
-	}
-	engine := newDeviceSyncEngine(deviceSyncConfig{
-		LocalName:      ctrl.snapshot.LocalName,
-		LocalIcon:      ctrl.snapshot.LocalIcon,
-		IdentityStore:  keychainDeviceIdentityStore{},
-		Discovery:      darwinBonjourDiscovery{},
-		Clipboard:      darwinDeviceSyncClipboard{},
-		InitialEnabled: a.prefs.DeviceSyncEnabled,
-		InitialPeers:   a.prefs.PairedDevices,
-		CanApplyIncoming: func() bool {
-			return !ctrl.quitting.Load() && !ctrl.capturing.Load()
-		},
-		OnPersistPeers: func(engine *deviceSyncEngine) {
-			mygo.RunOnMain(func() {
-				if a.quitting || a.deviceSync != ctrl {
-					return
-				}
-				a.prefs.DeviceSyncEnabled, a.prefs.PairedDevices = engine.persistenceSnapshot()
-				a.savePreferences()
-			})
-		},
-		OnStateChange: func() {
-			ctrl.queueRefresh(mygo.RunOnMain, func() {
-				if a.quitting || a.deviceSync != ctrl {
-					return
-				}
-				ctrl.snapshot = ctrl.engine.Snapshot()
-				if ctrl.snapshot.JustPairedID != "" {
-					ctrl.discoveryOpen = false
-				}
-				a.invalidateSettingsIfReady()
-			})
-		},
-	})
-	ctrl.engine = engine
-	ctrl.snapshot = engine.Snapshot()
-	a.deviceSync = ctrl
-	activeDeviceSyncEngine.Store(engine)
-
-	C.SNPDeviceSyncStartLifecycleObservers()
-	if err := engine.Start(); err != nil {
-		log.Printf("device sync: start: %v", err)
-	}
-	ctrl.snapshot = engine.Snapshot()
-}
-
-func (a *snipTick) setDeviceSyncCapturing(active bool) {
-	if a.deviceSync != nil {
-		a.deviceSync.capturing.Store(active)
-	}
-}
-
-func (a *snipTick) shutdownDeviceSync() {
-	if a.deviceSync != nil {
-		a.deviceSync.quitting.Store(true)
-	}
-	activeDeviceSyncEngine.Store(nil)
-	C.SNPDeviceSyncStopLifecycleObservers()
-	if a.deviceSync != nil && a.deviceSync.engine != nil {
-		a.deviceSync.engine.Close()
-	}
-}
-
-func (a *snipTick) handleDeviceSyncWake() {
-	if eng := activeDeviceSyncEngine.Load(); eng != nil {
-		go eng.HandleWake()
-	}
-}
-
-func (a *snipTick) notifySyncedScreenshot(png []byte) {
-	if a.deviceSync != nil && a.deviceSync.engine != nil && len(png) > 0 {
-		a.deviceSync.engine.BroadcastScreenshot(png)
-	}
-}
-
-func (a *snipTick) notifySyncedRecopy(png []byte) {
-	if a.deviceSync != nil && a.deviceSync.engine != nil && len(png) > 0 {
-		a.deviceSync.engine.BroadcastRecopy(png)
-	}
-}
-
-func (a *snipTick) notifySyncedOCRText(text string) {
-	if a.deviceSync != nil && a.deviceSync.engine != nil && text != "" {
-		a.deviceSync.engine.BroadcastOCRText(text)
-	}
-}
-
-func (a *snipTick) notifySyncedColor(text string) {
-	if a.deviceSync != nil && a.deviceSync.engine != nil && text != "" {
-		a.deviceSync.engine.BroadcastColor(text)
-	}
-}
+func startSyncObservers() { C.SNPDeviceSyncStartLifecycleObservers() }
+func stopSyncObservers()  { C.SNPDeviceSyncStopLifecycleObservers() }

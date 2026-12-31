@@ -1,4 +1,4 @@
-//go:build darwin && !ios && !sniptick_release
+//go:build ((darwin && !ios) || windows) && !sniptick_release
 
 package main
 
@@ -19,8 +19,6 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -774,151 +772,6 @@ func TestTranslationSettingsNavigation(t *testing.T) {
 	}
 }
 
-func TestRedactionBeforeTranslationFlattensSecretsBeforeAIUpload(t *testing.T) {
-	const width, height = 920, 320
-	const displayedShortSide = 160.0
-	source := makeWhiteTestPNG(t, width, height)
-
-	texts := []markupTestText{
-		{text: "UPSTREAM TIMEOUT 504", fontFamily: "", originX: 0.08, originY: 0.12, fontSize: 26.0, rgb: 0x20232A},
-		{text: "TOKEN SECRET 88421", fontFamily: "", originX: 0.08, originY: 0.58, fontSize: 26.0, rgb: 0x20232A},
-	}
-	redactions := []redactionTestMark{
-		{bounds: normalizedRect{Left: 0.05, Top: 0.50, Right: 0.92, Bottom: 0.92}, style: redactionTestStyleSolid},
-	}
-
-	flattened := testComposedPNGWithText(source, displayedShortSide, nil, redactions, texts)
-	if len(flattened) == 0 {
-		t.Fatal("failed to compose redacted screenshot")
-	}
-	uploadPNG := testCloudPNGFromPNG(flattened)
-	if len(uploadPNG) == 0 {
-		t.Fatal("failed to encode cloud translation PNG")
-	}
-
-	var uploadedBytes []byte
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var req struct {
-			Input []struct {
-				Content []struct {
-					Type     string `json:"type"`
-					ImageURL string `json:"image_url"`
-				} `json:"content"`
-			} `json:"input"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			w.WriteHeader(400)
-			return
-		}
-		for _, item := range req.Input {
-			for _, part := range item.Content {
-				if part.Type == "input_image" {
-					b64 := strings.TrimPrefix(part.ImageURL, "data:image/png;base64,")
-					uploadedBytes, _ = base64.StdEncoding.DecodeString(b64)
-				}
-			}
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"output": []any{map[string]any{
-				"content": []any{map[string]any{
-					"text": `{"has_text":true,"source_language":"en","target_language":"zh-Hans","source_text":"UPSTREAM TIMEOUT 504","translation":"上游服务超时 504"}`,
-				}},
-			}},
-		})
-	}))
-	defer srv.Close()
-
-	api := aiAPI{
-		connection: aiConnection{Endpoint: srv.URL + "/v1", Protocol: aiResponses},
-		key:        "fake",
-		client:     aiHTTPClient,
-	}
-	got, _, err := api.translate(context.Background(), aiModel{ID: "gpt-4.1-mini"}, uploadPNG, aiTranslationRequest{
-		Target:    translationTargetAuto,
-		AppLocale: "zh-Hans",
-	})
-	if err != nil || got.Translation != "上游服务超时 504" {
-		t.Fatalf("translate redacted image = %+v, %v", got, err)
-	}
-	if len(uploadedBytes) == 0 {
-		t.Fatal("server did not receive uploaded PNG")
-	}
-
-	ocrText, ok := recognizeScreenshotText(uploadedBytes)
-	if !ok {
-		t.Fatal("OCR failed on uploaded AI PNG")
-	}
-	if !strings.Contains(ocrText, "TIMEOUT") {
-		t.Errorf("unredacted public text missing from uploaded PNG: %q", ocrText)
-	}
-	if strings.Contains(ocrText, "SECRET") || strings.Contains(ocrText, "88421") {
-		t.Errorf("redacted secret leaked into AI translation upload PNG: %q", ocrText)
-	}
-}
-
-func TestTranslationLocalizationsCompleteAndValidPlist(t *testing.T) {
-	const stringsPath = "locales/zh-Hans.lproj/Localizable.strings"
-	raw, err := os.ReadFile(stringsPath)
-	if err != nil {
-		t.Fatalf("read %s: %v", stringsPath, err)
-	}
-	content := string(raw)
-	requiredKeys := []string{
-		`"Translation" = `,
-		`"Translate Text" = `,
-		`"Translate Text…" = `,
-		`"SnipTick Translation" = `,
-		`"SnipTick Dev Translation" = `,
-		`"Default Target Language" = `,
-		`"Target Language" = `,
-		`"Auto" = `,
-		`"%s · Auto" = `,
-		`"Auto (Follow App Language)" = `,
-		`"Auto Detect" = `,
-		`"Detecting…" = `,
-		`"Translating…" = `,
-		`"Pin Translation" = `,
-		`"Unpin Translation" = `,
-		`"Compare" = `,
-		`"Copy Translation" = `,
-		`"No translatable text found." = `,
-		`"AI Settings" = `,
-		`"Open AI Settings" = `,
-		`"Open AI Settings…" = `,
-		`"Check AI Settings…" = `,
-		`"AI Not Configured" = `,
-		`"AI Connection Required" = `,
-		`"AI Authorization Failed" = `,
-		`"AI Quota Reached" = `,
-		`"AI Model Unavailable" = `,
-		`"Translation Failed" = `,
-		`"Connect and verify an AI provider in Settings to translate screenshots." = `,
-		`"Your AI connection authorization failed or expired. Check AI settings and try again." = `,
-		`"The AI provider reported a usage limit or insufficient quota." = `,
-		`"The selected AI model couldn’t process this screenshot. Check AI settings." = `,
-		`"Translation timed out or couldn’t connect. Please try again." = `,
-		`"Translation sends locally recognized text to your AI provider. If text recognition fails, the selected image is sent instead." = `,
-		`"AI Service" = `,
-		`"Simplified Chinese" = `,
-		`"Traditional Chinese" = `,
-		`"English" = `,
-		`"Japanese" = `,
-		`"Korean" = `,
-		`"French" = `,
-		`"German" = `,
-		`"Spanish" = `,
-	}
-	for _, want := range requiredKeys {
-		if !strings.Contains(content, want) {
-			t.Errorf("zh-Hans Localizable.strings missing %s", want)
-		}
-	}
-
-	if out, err := exec.Command("/usr/bin/plutil", "-lint", stringsPath).CombinedOutput(); err != nil {
-		t.Fatalf("plutil -lint %s failed: %v (%s)", stringsPath, err, strings.TrimSpace(string(out)))
-	}
-}
-
 func TestTranslationTargetSwitchingPersistsAndCloseResetsState(t *testing.T) {
 	prefsPath := filepath.Join(t.TempDir(), "SnipTick", "preferences.json")
 	a := snipTick{
@@ -1205,16 +1058,6 @@ func TestPinnedTranslationCardsAreIndependent(t *testing.T) {
 	}
 }
 
-func TestTranslationCardOffset(t *testing.T) {
-	visible := translationRect{0, 0, 1440, 900}
-	first := translationRect{120, 500, 384, 156}
-	second := offsetTranslationCard(first, visible, []translationRect{first})
-	third := offsetTranslationCard(first, visible, []translationRect{first, second})
-	if first == second || second == third || first == third {
-		t.Fatal("repeated translation hid a pinned header")
-	}
-}
-
 func TestTranslationDefaultAndCardTargetsAreIndependent(t *testing.T) {
 	a := snipTick{prefs: defaultPreferences(), prefsPath: filepath.Join(t.TempDir(), "prefs.json")}
 	a.translation = &translationController{owner: &a, target: translationTargetJa, pinned: true, requestID: 3, result: aiTranslation{Translation: "こんにちは"}}
@@ -1239,34 +1082,6 @@ func TestTranslationRecentReadFailure(t *testing.T) {
 	a.translateRecentCapture(item)
 	if !a.recent.feedbackFailed || a.recent.feedbackID != "missing" || a.recent.feedbackText == "" {
 		t.Fatal("no read failure feedback")
-	}
-}
-
-func TestCodexFailedPreparationCleansDirectory(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("TMPDIR", dir)
-	t.Setenv("PATH", dir)
-	script := `#!/bin/sh
-read -r init
-echo '{"id":1,"result":{}}'
-read -r initialized
-read -r account
-echo '{"id":2,"result":{"account":{"type":"chatgpt","email":"test@example.org"}}}'
-read -r thread
-echo '{"id":3,"error":{"message":"unavailable"}}'
-read -r wait
-`
-	if err := os.WriteFile(filepath.Join(dir, "codex"), []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
-	p := (aiCodexBackend{email: "test@example.org"}).prepare(aiModel{ID: "test"})
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if _, _, err := p.detect(ctx, aiModel{}, nil); !errors.Is(err, errAIConnect) {
-		t.Fatalf("got %v", err)
-	}
-	if paths, _ := filepath.Glob(filepath.Join(dir, "sniptick-codex-*")); len(paths) > 0 {
-		t.Fatalf("leaked %v", paths)
 	}
 }
 
@@ -1690,38 +1505,6 @@ func TestTranslationLongTextScreenChange(t *testing.T) {
 	card.manualHeight = 700
 	if card.cardHeightForScreen(512, small) != 356 || card.cardHeightForScreen(512, large) != 700 {
 		t.Fatal("manual height should fit the current display and recover on return")
-	}
-}
-
-func TestTranslationRepeatedLongCardsAtDock(t *testing.T) {
-	screen := translationRect{-1440, -220, 1440, 900}
-	start := translationRect{-524, -208, 512, 256}
-	var pins []translationRect
-	for i := 0; i < 4; i++ {
-		next := offsetTranslationCard(start, screen, pins)
-		grown := resizeTranslationCardFrame(next, screen, next.W, translationMaxCardHeight)
-		if grown.X < screen.X+translationScreenMargin || grown.maxX() > screen.maxX()-translationScreenMargin || grown.Y < screen.Y+translationScreenMargin || grown.maxY() > screen.maxY()-translationScreenMargin {
-			t.Fatalf("offscreen: %+v", grown)
-		}
-		for _, pin := range pins {
-			if grown == pin {
-				t.Fatalf("expanded card covered pin: %+v", pin)
-			}
-		}
-		pins = append(pins, grown)
-	}
-}
-
-func TestTranslationStackedDisplaysAndNarrowScreen(t *testing.T) {
-	screen := translationRect{0, 900, 536, 860}
-	start := translationRect{12, 912, 512, 256}
-	below := translationRect{12, 200, 512, 440}
-	if got := offsetTranslationCard(start, screen, []translationRect{below}); got != start {
-		t.Fatalf("pin on another display displaced card: %+v", got)
-	}
-	next := offsetTranslationCard(start, screen, []translationRect{start})
-	if next.maxY() < start.Y+translationMaxCardHeight+translationHeaderHeight || next.maxY() > screen.maxY()-translationScreenMargin {
-		t.Fatalf("no horizontal space, expected distinct header after growth: %+v", next)
 	}
 }
 

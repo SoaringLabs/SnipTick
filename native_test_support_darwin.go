@@ -484,7 +484,7 @@ func testTextMarkupInteractions() (string, bool) {
 	return C.GoString(unsafe.SliceData(buf)), false
 }
 
-func testScrollStitch(frames []byte, width, height, stride int) ([]byte, []int, int) {
+func testNativeScrollStitch(frames []byte, width, height, stride int) ([]byte, []int, int) {
 	count := len(frames) / (height * stride)
 	out := make([]byte, min(16383, count*height)*width*4)
 	heights := make([]C.int, count)
@@ -549,13 +549,6 @@ func testPreviewFrame(areaX, areaY, areaW, areaH float64, width, height int, pos
 		&cx, &cy, &cw, &ch,
 	)
 	return float64(cx), float64(cy), float64(cw), float64(ch)
-}
-
-func testPinSize(png []byte, limit int) (int, int) {
-	var w, h C.int
-	ptr := C.SNPPinPixels(unsafe.Pointer(unsafe.SliceData(png)), C.size_t(len(png)), C.int(limit), &w, &h)
-	C.free(ptr)
-	return int(w), int(h)
 }
 
 func testPinGeometry() int { return int(C.SNPTestPinGeometry()) }

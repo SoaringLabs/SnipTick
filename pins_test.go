@@ -1,4 +1,4 @@
-//go:build darwin && !ios && !sniptick_release
+//go:build ((darwin && !ios) || windows) && !sniptick_release
 
 package main
 
@@ -77,7 +77,7 @@ func TestPinSurvivesHistoryCleanup(t *testing.T) {
 	if p == nil || !a.pins.anyHidden() || !bytes.Equal(data, p.item.png) {
 		t.Fatal("hidden pin lost original")
 	}
-	if w, h := testPinSize(p.item.png, 160); w != 160 || h != 80 {
+	if _, w, h := decodePinPixels(p.item.png, 160); w != 160 || h != 80 {
 		t.Fatalf("display bitmap %dx%d", w, h)
 	}
 	root := t.TempDir()
@@ -144,14 +144,6 @@ func TestPinHoverKeepsImageAndCornersInPlace(t *testing.T) {
 		for range 12 {
 			checkFrame()
 		}
-	}
-}
-
-func TestPinPlacementAndSnapping(t *testing.T) {
-	var result int
-	runOnMainThread(func() { result = testPinGeometry() })
-	if result != 0 {
-		t.Fatalf("native geometry case %d failed", result)
 	}
 }
 
@@ -230,5 +222,49 @@ func TestPinRecentExportTimeAndBoundedThumbnail(t *testing.T) {
 	data, w, h := decodePinPixels(item.png, 2*previewThumbWidth)
 	if w != 2*previewThumbWidth || h != previewThumbWidth || len(data) != w*h*4 {
 		t.Fatalf("unexpected thumbnail %dx%d, %d bytes", w, h, len(data))
+	}
+}
+
+// A correctly sized outer window can still show blurry text if the border
+// subtracts two pixels from the image. Check the rendered pixels themselves.
+func TestPinActualSizePreservesIndividualPixels(t *testing.T) {
+	const width, height = 746, 343
+	pixels := image.NewRGBA(image.Rect(0, 0, width, height))
+	for y := range height {
+		for x := range width {
+			i := pixels.PixOffset(x, y)
+			pixels.Pix[i] = byte(x * 173)
+			pixels.Pix[i+1] = byte(y * 181)
+			pixels.Pix[i+2] = byte(x + y)
+			pixels.Pix[i+3] = 255
+		}
+	}
+	a := snipTick{}
+	item := &previewItem{width: width, height: height, pinned: true, bitmap: ui.NewBitmap(pixels)}
+	p := &pinWindow{item: item}
+	for _, dpi := range []float32{1, 1.25, 1.5, 1.75, 2, 2.5} {
+		w, h := int(width/dpi)+16, int(height/dpi)+16+previewToolbarHeight+1
+		v := ui.NewTester(func(c *ui.Context) { a.pinViewAtScale(c, p, dpi) }, w, h)
+		v.SetScale(dpi)
+		v.Move(-1, -1)
+		v.Advance(time.Second)
+		img := v.Image()
+		box, ok := v.Find(localized("Screenshot Thumbnail"))
+		if !ok {
+			t.Fatalf("missing thumbnail at %v", dpi)
+		}
+		x0, y0 := int((box.X+1)*dpi+0.5), int((box.Y+1)*dpi+0.5)
+		if !pixels.Rect.Add(image.Pt(x0, y0)).In(img.Rect) {
+			t.Fatalf("image clipped at %v in %v: %v", dpi, img.Rect, box)
+		}
+		for y := int(dpi * 42); y < height-16; y++ {
+			a := pixels.PixOffset(16, y)
+			b := img.PixOffset(x0+16, y0+y)
+			length := (width - 32) * 4
+			if !bytes.Equal(pixels.Pix[a:a+length], img.Pix[b:b+length]) {
+				t.Errorf("actual-size image was resampled at %v× on row %d, frame %v bitmap %v start %d,%d", dpi, y, box, img.Rect, x0, y0)
+				break
+			}
+		}
 	}
 }

@@ -39,3 +39,13 @@ func (s shortcut) displayLabel() string {
 	}
 	return s.String()
 }
+
+func desktopModifiers(mods uint32) string { return modifierSymbols(mods) }
+
+const (
+	findShortcutLabel   = "⌘F"
+	copyShortcutHint    = " (⌘C)"
+	saveShortcutHint    = " (⌘S)"
+	defaultChordExample = "⌘"
+	defaultTapExample   = "⌃"
+)

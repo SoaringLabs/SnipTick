@@ -949,7 +949,7 @@ func (e *deviceSyncEngine) handleDiscoveryError(gen uint64, err error, permissio
 		e.permissionDenied = true
 		e.notice = &deviceSyncNotice{
 			Tone:             deviceNoticeWarning,
-			MessageKey:       "Local Network permission is needed to discover and sync with nearby Macs.",
+			MessageKey:       "Local Network permission is needed to discover and sync with nearby devices.",
 			PermissionDenied: true,
 		}
 	}
@@ -1661,7 +1661,7 @@ func (e *deviceSyncEngine) handleRemoteUnpair(sess *activePeerSession) {
 	e.forgetPeerLocked(peerID)
 	e.notice = &deviceSyncNotice{
 		Tone:       deviceNoticeNeutral,
-		MessageKey: "“%s” unpaired from this Mac.",
+		MessageKey: "“%s” unpaired from this device.",
 		MessageArg: dev.Name,
 	}
 	e.mu.Unlock()

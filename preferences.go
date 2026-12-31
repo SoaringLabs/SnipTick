@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 )
 
 const (
@@ -22,11 +23,6 @@ type shortcut struct {
 	DoubleTap bool   `json:"double_tap,omitempty"`
 }
 
-const productionBundleID = "dev.sniptick.mac"
-
-// build.sh sets this to the bundle's signing identifier.
-var appBundleID = productionBundleID
-
 func isDevelopmentBuild() bool { return appBundleID != productionBundleID }
 
 func appDisplayName() string {
@@ -38,6 +34,9 @@ func appDisplayName() string {
 
 func defaultScreenshotShortcut() shortcut {
 	key := shortcut{Key: 0x15, Modifiers: modOption | modShift, Label: "4"}
+	if runtime.GOOS == "windows" {
+		key.Key = '4'
+	}
 	if isDevelopmentBuild() {
 		key.Modifiers |= modControl
 	}
@@ -52,7 +51,7 @@ func (s shortcut) valid() bool {
 	if s.DoubleTap {
 		return s.Modifiers&(s.Modifiers-1) == 0 && s.Key == 0 && s.Label == ""
 	}
-	return s.Key <= 127 && s.Label != ""
+	return (s.Key <= 127 || (runtime.GOOS == "windows" && s.Key <= 254)) && s.Label != ""
 }
 
 func (s shortcut) String() string {
@@ -184,8 +183,15 @@ func defaultPreferences() preferences {
 	}
 }
 
+// Keep screenshots and device-specific shortcuts out of Windows roaming profiles.
+func applicationDataDir() (string, error) {
+	if runtime.GOOS == "windows" {
+		return os.UserCacheDir()
+	}
+	return os.UserConfigDir()
+}
 func preferencesPath() (string, error) {
-	base, err := os.UserConfigDir()
+	base, err := applicationDataDir()
 	if err != nil {
 		return "", err
 	}
@@ -193,7 +199,7 @@ func preferencesPath() (string, error) {
 }
 
 func recentCapturesDirectory() (string, error) {
-	base, err := os.UserConfigDir()
+	base, err := applicationDataDir()
 	if err != nil {
 		return "", err
 	}

@@ -19,26 +19,6 @@ type aiCodexBackend struct {
 	email string
 }
 
-func installedCodex() (string, error) {
-	if path, err := exec.LookPath("codex"); err == nil && filepath.IsAbs(path) {
-		return path, nil
-	}
-	home, _ := os.UserHomeDir()
-	for _, path := range []string{
-		filepath.Join(home, ".local/bin/codex"), filepath.Join(home, ".npm-global/bin/codex"),
-		filepath.Join(home, ".cargo/bin/codex"), "/opt/homebrew/bin/codex", "/usr/local/bin/codex",
-		"/Applications/Codex.app/Contents/Resources/codex", "/Applications/ChatGPT.app/Contents/Resources/codex",
-	} {
-		if !filepath.IsAbs(path) {
-			continue
-		}
-		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0111 != 0 {
-			return path, nil
-		}
-	}
-	return "", errAICodexMissing
-}
-
 const codexInterruptGrace = 500 * time.Millisecond
 
 // A translation owns its app-server process. Only the turn reader publishes
@@ -82,6 +62,7 @@ func newAICodexRPC(ctx context.Context) (*aiCodexRPC, error) {
 		"-c", `model_provider="openai"`, "-c", `mcp_servers={}`, "-c", `web_search="disabled"`,
 		"--disable", "shell_tool", "--disable", "apps", "--disable", "plugins", "--disable", "memories",
 		"--disable", "multi_agent", "--disable", "multi_agent_v2", "--disable", "hooks", "--disable", "shell_snapshot")
+	hideWorkerConsole(cmd)
 	cmd.Dir = dir
 	cmd.Stderr = io.Discard
 	in, err := cmd.StdinPipe()

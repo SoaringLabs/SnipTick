@@ -1,4 +1,4 @@
-//go:build darwin && !ios && !sniptick_release
+//go:build ((darwin && !ios) || windows) && !sniptick_release
 
 package main
 

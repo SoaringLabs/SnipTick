@@ -92,7 +92,7 @@ test('every published page has a canonical URL and reciprocal alternatives for t
     assert.ok(html.includes('<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">'));
     assert.ok(html.includes('<meta name="application-name" content="SnipTick">'));
     assert.ok(html.includes('<link rel="sitemap" type="application/xml" href="/sitemap.xml">'));
-    assert.ok(html.includes('<meta property="og:updated_time" content="2026-12-23T00:00:00Z">'));
+    assert.ok(html.includes('<meta property="og:updated_time" content="2026-12-31T00:00:00Z">'));
     titles.add(title);
     descriptions.add(description);
   }
@@ -126,7 +126,7 @@ test('sitemap lists all canonical pages and robots.txt points to it', async () =
   const robots = await readFile(join(output, 'robots.txt'), 'utf8');
   assert.deepEqual([...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map(([, url]) => url).sort(), [...routes.map(({ path }) => site + path), ...policies.map((path) => site + path)].sort());
   assert.equal([...sitemap.matchAll(/<lastmod>([^<]+)<\/lastmod>/g)].length, routes.length + policies.length);
-  assert.ok(sitemap.includes('<lastmod>2026-12-23</lastmod>'));
+  assert.ok(sitemap.includes('<lastmod>2026-12-31</lastmod>'));
   assert.equal(robots, `User-agent: *\nAllow: /\nSitemap: ${site}/sitemap.xml\n`);
 });
 
@@ -138,7 +138,7 @@ test('structured data describes the free app and connects each localized guide',
     const page = data['@graph'].find((item) => item['@type'] === 'WebPage');
     assert.equal(page.url, site + route.path);
     assert.equal(page.inLanguage, route.hreflang);
-    assert.equal(page.dateModified, '2026-12-23T00:00:00Z');
+    assert.equal(page.dateModified, '2026-12-31T00:00:00Z');
     assert.deepEqual(page.publisher, { '@id': site + '/#publisher' });
     const description = page.description.replaceAll('&', '&amp;').replaceAll('"', '&quot;');
     for (const tag of ['name="description"', 'property="og:description"', 'name="twitter:description"']) {
@@ -1321,6 +1321,16 @@ test('split release offers both DMGs on every download page, with optional macOS
         assert.equal(html.split(base + arch + '.dmg').length - 1, count, route.path);
       }
       assert.equal(html.includes('/download.'), Boolean(count));
+    }
+    assert.doesNotMatch(await readFile(join(dir, 'dist/index.html'), 'utf8'), /windows-.*-setup\.exe/);
+    await runBuild(dir, { SNIPTICK_RELEASE_VERSION: '0.8.0' });
+    for (const { path, home } of routes) {
+      const html = await readFile(join(dir, 'dist', path, 'index.html'), 'utf8');
+      const base = release.replace('/latest', '/download/v0.8.0/SnipTick-v0.8.0-');
+      for (const file of ['macos-arm64.dmg', 'macos-amd64.dmg', 'windows-arm64-setup.exe', 'windows-x64-setup.exe']) {
+        assert.equal(html.split(base + file).length - 1, path === home ? 2 : 1, path + file);
+      }
+      assert.ok(html.includes('/blob/v0.8.0/docs/windows.md#'));
     }
     const script = await readFile(join(dir, 'dist/download.js'), 'utf8');
     for (const [architecture, target] of [['arm', 'arm64'], ['x86', 'amd64'], ['', null], [undefined, null]]) {
