@@ -65,9 +65,9 @@ import (
 
 const deviceSyncIdentityKeyAccount = "identity-ed25519-v1"
 
-type keychainDeviceIdentityStore struct{}
+type nativeIdentityStore struct{}
 
-func (keychainDeviceIdentityStore) LoadSeed() ([]byte, error) {
+func (nativeIdentityStore) LoadSeed() ([]byte, error) {
 	service := C.CString(appBundleID + ".sync")
 	account := C.CString(deviceSyncIdentityKeyAccount)
 	defer C.free(unsafe.Pointer(service))
@@ -86,7 +86,7 @@ func (keychainDeviceIdentityStore) LoadSeed() ([]byte, error) {
 	return C.GoBytes(data, C.int(size)), nil
 }
 
-func (keychainDeviceIdentityStore) SaveSeed(seed []byte) error {
+func (nativeIdentityStore) SaveSeed(seed []byte) error {
 	service := C.CString(appBundleID + ".sync")
 	account := C.CString(deviceSyncIdentityKeyAccount)
 	defer C.free(unsafe.Pointer(service))

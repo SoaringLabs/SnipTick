@@ -6,13 +6,13 @@
 
 # SnipTick
 
-**Fast, lightweight screenshots for Mac.**
+**Fast, lightweight screenshots for Mac and Windows.**
 
-Press <kbd>⌥⇧4</kbd> to freeze the screen. Capture a window, scroll through a long page, or draw an arrow and paste the result. Translate text you can’t select and pin screenshots side by side.
+Press <kbd>⌥⇧4</kbd> on Mac or <kbd>Alt + Shift + 4</kbd> on Windows to freeze the screen. Capture a window, scroll through a long page, or draw an arrow and paste the result. Translate text you can’t select and pin screenshots side by side.
 
-[**Download for Mac**](https://github.com/SoaringLabs/SnipTick/releases/latest) · [Website](https://sniptick.soaring-labs.com/) · [User guide](https://sniptick.soaring-labs.com/guide/) · [Changelog](CHANGELOG.en.md)
+[**Download for Mac**](https://github.com/SoaringLabs/SnipTick/releases/latest) · [**Windows setup**](docs/windows.md) · [Website](https://sniptick.soaring-labs.com/) · [User guide](https://sniptick.soaring-labs.com/guide/) · [Changelog](CHANGELOG.en.md)
 
-<sub>macOS 13.0+ · Apple silicon and Intel · [MIT License](LICENSE)</sub>
+<sub>macOS 13+ · Windows 10 (2004) and later · [MIT License](LICENSE)</sub>
 
 </div>
 
@@ -20,7 +20,11 @@ Press <kbd>⌥⇧4</kbd> to freeze the screen. Capture a window, scroll through 
   <img src="docs/images/readme-cover-en.png" width="780" alt="A selected arrow points to the roofline in an architectural poster, with the SnipTick capture toolbar below">
 </p>
 
-## Quick start
+## Quick start on Windows
+
+Run the **x64** installer for Intel or AMD PCs, or **ARM64** for Windows on Arm. Open SnipTick from Start, press `Alt + Shift + 4` and drag to select a region. Press `Enter` to copy and `Ctrl + V` to paste. Right-click the notification area icon for settings. [Windows installation and ZIP instructions](docs/windows.md#install)
+
+## Quick start on Mac
 
 1. **Install.** Open Apple menu → About This Mac. In [Releases](https://github.com/SoaringLabs/SnipTick/releases/latest), choose the DMG labeled **Apple-Silicon** for an Apple M-series chip or **Intel** for an Intel processor. Drag SnipTick to Applications. The Update ZIPs are for the in-app updater.
 2. **Capture.** Open SnipTick and press `⌥⇧4`. Grant Screen Recording access when prompted and reopen the app if macOS asks. Drag to select a region or click a highlighted window.
@@ -41,14 +45,14 @@ brew install --cask soaringlabs/tap/sniptick
 
 ## Read and compare
 
-- **[Screenshot translation](https://sniptick.soaring-labs.com/guide/#translate).** Connect and verify an AI provider in Settings. Select a region and press `⌘T` to translate it. Choose a target language, compare paragraphs, copy the translation or pin the window.
+- **[Screenshot translation](https://sniptick.soaring-labs.com/guide/#translate).** Connect and verify an AI provider in Settings. Select a region and press `⌘T` on Mac or `Ctrl + T` on Windows. Choose a target language, compare paragraphs, copy the translation or pin the window.
 - **[Local OCR](https://sniptick.soaring-labs.com/guide/#ocr).** Choose Recognize Text to review and edit the result beside the image. For a quick copy, choose Copy Text from the preview’s More menu.
-- **[Pins](https://sniptick.soaring-labs.com/guide/#pins).** Click the pin in the floating preview or Recent Captures. Drag the top bar to move a pin, resize it from a corner or hide all pins from the menu bar.
+- **[Pins](https://sniptick.soaring-labs.com/guide/#pins).** Click the pin in the floating preview or Recent Captures. Drag the top bar to move a pin, resize it from a corner or hide all pins from the menu bar or notification area.
 - **[Recent Captures](https://sniptick.soaring-labs.com/guide/#recents).** Search today’s screenshots by words in the image. Delete one capture or confirm Clear All. History clears at local midnight. Pins stay until closed or until you quit.
 
 ## Privacy
 
-Capture, annotation, OCR and history search run on your Mac without a SnipTick account.
+Capture, annotation, OCR and history search run on your computer without a SnipTick account.
 
 - **Translation** sends locally recognized text to your AI provider. If recognition fails, SnipTick may send the selected image. Turn on **Send Text Only** to stop translation instead.
 - **AI Redaction** is on by default and requires a verified connection. When active, choosing Redact sends the selected image to your provider before masking. Turn it off in Settings for local detection only.
@@ -57,20 +61,22 @@ Capture, annotation, OCR and history search run on your Mac without a SnipTick a
 
 ## Shortcuts
 
-| Shortcut | Action |
-| --- | --- |
-| `⌥⇧4` | Start a capture (customizable in Settings) |
-| Hold `Space` while dragging | Move the selection |
-| `⌘Z` | Undo a markup edit |
-| `⌘T` | Translate the selection |
-| `Return` | Copy the screenshot |
-| `Esc` | Cancel the capture |
+| Action | Mac | Windows |
+| --- | --- | --- |
+| Start a capture (customizable in Settings) | `⌥⇧4` | `Alt + Shift + 4` |
+| Move the selection while dragging | Hold `Space` | Hold `Space` |
+| Undo a markup edit | `⌘Z` | `Ctrl + Z` |
+| Translate the selection | `⌘T` | `Ctrl + T` |
+| Copy the screenshot | `Return` | `Enter` |
+| Cancel the capture | `Esc` | `Esc` |
 
 To start a translation directly, assign a separate [translation shortcut](https://sniptick.soaring-labs.com/guide/#shortcut) in Settings.
 
 ## Build from source
 
-Requires Go 1.27.3 or later and the Xcode command-line tools.
+For Windows, follow the [x64 and ARM64 build and test instructions](docs/windows.md#build-and-test).
+
+On Mac, install Go 1.27.3 or later and the Xcode command-line tools.
 
 ```sh
 go test ./...

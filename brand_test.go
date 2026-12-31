@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -139,6 +140,13 @@ func TestSettingsFooterRendersLogo(t *testing.T) {
 	}
 }
 
+func capturePermissionLabels() []string {
+	if runtime.GOOS == "windows" {
+		return []string{"Couldn’t take a screenshot. Try again."}
+	}
+	return []string{"Request Permission", "Open System Settings"}
+}
+
 func TestSettingsPermissionAndShortcutFeedback(t *testing.T) {
 	originalBundleID := appBundleID
 	t.Cleanup(func() { appBundleID = originalBundleID })
@@ -238,7 +246,7 @@ func TestSettingsPermissionAndShortcutFeedback(t *testing.T) {
 			a.permission = false
 			a.shortcutError = "The previous shortcut still works."
 			view.Frame()
-			for _, label := range []string{"Request Permission", "Open System Settings"} {
+			for _, label := range capturePermissionLabels() {
 				if !visible(label) {
 					t.Errorf("expected %q in the visible permission notice", label)
 				}
@@ -734,13 +742,13 @@ func TestScreenshotSettingsShowsAIRedactionToggleAndDisclosure(t *testing.T) {
 }
 
 func TestSettingsNarrowWindowLayout(t *testing.T) {
-	const width = 480
+	const width = settingsMinimumWidth
 	a := snipTick{prefs: defaultPreferences(), settingsPage: settingsGeneral, registered: true}
 	view := ui.NewTester(a.settingsView, width, 620)
-	for _, name := range []string{"Request Permission", "Open System Settings"} {
-		button, ok := view.AccessByRole(ui.RoleButton, localized(name))
-		if !ok || button.Bounds.X+button.Bounds.W > width-settingsContentInset-12 {
-			t.Errorf("%s must fit inside the permission notice, got %+v", name, button.Bounds)
+	for _, name := range capturePermissionLabels() {
+		bound, ok := view.Find(localized(name))
+		if !ok || bound.X+bound.W > width-settingsContentInset-12 {
+			t.Errorf("%s must fit inside the permission notice, got %+v", name, bound)
 		}
 	}
 	a.permission = true

@@ -1,4 +1,4 @@
-//go:build darwin && !ios
+//go:build (darwin && !ios) || windows
 
 package main
 
@@ -16,7 +16,7 @@ import (
 )
 
 func TestPreviewPositionSettingsLayoutAndAlignment(t *testing.T) {
-	for _, winWidth := range []int{settingsWindowWidth, 480} {
+	for _, winWidth := range []int{settingsWindowWidth, settingsMinimumWidth} {
 		t.Run("width-"+string(rune('0'+winWidth/100)), func(t *testing.T) {
 			a := snipTick{
 				prefs:        defaultPreferences(),
@@ -65,7 +65,7 @@ func TestPreviewPositionSettingsLayoutAndAlignment(t *testing.T) {
 				t.Fatalf("Preview Position (%+v) must sit below Default Save Format (%+v)", posTitle, formatSelect.Bounds)
 			}
 
-			// Default Save Format dropdown matches the 144pt mini desktop width and aligns flush on both edges.
+			// Default Save Format dropdown matches the mini desktop width and aligns flush on both edges.
 			if math.Abs(float64(formatSelect.Bounds.W-previewPositionPickerWidth)) > 1 {
 				t.Fatalf("Default Save Format width = %.1f; want %.1f", formatSelect.Bounds.W, previewPositionPickerWidth)
 			}

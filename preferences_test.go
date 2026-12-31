@@ -11,6 +11,8 @@ func TestDevelopmentPreferencesAreSeparate(t *testing.T) {
 	config := t.TempDir()
 	t.Setenv("HOME", config)
 	t.Setenv("XDG_CONFIG_HOME", config)
+	t.Setenv("LocalAppData", config)
+	t.Setenv("AppData", config)
 	previousID := appBundleID
 	t.Cleanup(func() { appBundleID = previousID })
 
