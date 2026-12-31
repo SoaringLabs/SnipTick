@@ -8,12 +8,22 @@ import { locales } from './copy.mjs';
 const site = 'https://sniptick.soaring-labs.com';
 const organization = 'https://github.com/SoaringLabs';
 const repository = organization + '/SnipTick';
-// Keep production on the published release until both new DMGs are public.
+// Keep production on the published release until all Mac and Windows packages are public.
 const version = process.env.SNIPTICK_RELEASE_VERSION || '0.6.0';
 if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('Invalid SnipTick release version');
-const updatedTime = '2026-12-23T00:00:00Z';
+const [major, minor] = version.split('.').map(Number);
+const hasWindows = major > 0 || minor >= 8;
+const updatedTime = '2026-12-31T00:00:00Z';
 const updatedDate = updatedTime.slice(0, 10);
 const releaseUrl = repository + '/releases/latest';
+function windowsDownloads(lang) {
+  if (!hasWindows) return '';
+  const base = repository + '/releases/download/v' + version + '/SnipTick-v' + version + '-windows-';
+  const guide = repository + '/blob/v' + version + '/docs/windows.md' + (lang === 'zh-CN' ? '#简体中文' : '#install');
+  const label = { 'zh-CN': '安装指南', 'zh-TW': '安裝指南', ja: 'ガイド', ko: '설치 안내', de: 'Anleitung', es: 'Guía', fr: 'Guide', 'pt-BR': 'Guia', ru: 'Инструкция' }[lang] ?? 'Setup guide';
+  return `<span class="download-options windows-downloads">Windows <a class="text-link" href="${base}x64-setup.exe">x64</a> · <a class="text-link" href="${base}arm64-setup.exe">ARM64</a> · <a class="text-link" href="${guide}">${label}</a></span>`;
+}
+
 function downloadLinks(lang) {
   if (version === '0.6.0') return '';
   const base = repository + '/releases/download/v' + version + '/SnipTick-v' + version + '-macos-';
@@ -155,8 +165,8 @@ function structuredData({ locale, copy }, canonical, isHome) {
         softwareVersion: version,
         downloadUrl: releaseUrl,
         applicationCategory: 'UtilitiesApplication',
-        operatingSystem: 'macOS 13.0 or later',
-        processorRequirements: 'Apple silicon or Intel',
+        operatingSystem: hasWindows ? ['macOS 13.0 or later', 'Windows 10 version 2004 or later'] : 'macOS 13.0 or later',
+        processorRequirements: hasWindows ? 'x64 or ARM64' : 'Apple silicon or Intel',
         screenshot: site + '/assets/guide-capture.png',
         sameAs: repository,
         brand: { '@type': 'Brand', name: 'SnipTick', url: site + '/' },
@@ -208,7 +218,10 @@ for (const { template, isHome, pages } of routeGroups) {
     const sourceLanguage = locale.lang === 'en' ? 'zh-CN' : 'en';
     const sample = toolsCopy[sourceLanguage];
     const privacyLang = privacyCopy[locale.lang] ? locale.lang : 'en';
-    const contentMarkup = { downloadLinks: downloadLinks(locale.lang) };
+    const contentMarkup = {
+      downloadLinks: downloadLinks(locale.lang),
+      windowsDownloads: windowsDownloads(locale.lang),
+    };
     if (isPolicy) contentMarkup.policySections = renderPolicySections(copy.sections);
     if (template === guide) contentMarkup.scrollInstructions = renderScrollInstructions(locale);
     const values = {
@@ -217,6 +230,7 @@ for (const { template, isHome, pages } of routeGroups) {
       ...copy,
       ...homeCopy[locale.lang],
       ...toolsCopy[locale.lang],
+      ...(hasWindows ? { platformCell: 'macOS 13.0+ · Windows 10 (2004)+' } : {}),
       sourceLanguage,
       source: sample.language,
       sourceFirst: sample.first,

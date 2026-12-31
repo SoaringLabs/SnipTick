@@ -8,7 +8,9 @@ Use Windows 11 or Windows 10 version 2004 or newer. In **Settings → System →
 
 - Run the matching `SnipTick-v<version>-windows-<arch>-setup.exe` to install for the current user. Open **SnipTick** from Start. To remove it, use **Settings → Apps**.
 - For the ZIP, extract the whole folder before running `SnipTick.exe`. Keep the adjacent `OCR` folder. Both builds use the same settings and history in your Windows profile.
-- If a local build is unsigned, verify its origin and checksum before running it. From the package directory, use `Get-FileHash -Algorithm SHA256 .\SnipTick-*.exe` in PowerShell and compare the result with the trusted copy of `SHA256SUMS.txt`.
+- Windows v0.8.0 has no Authenticode signature. Windows may display an unknown publisher warning. Verify the package source and checksum before running it. From the package directory, use `Get-FileHash -Algorithm SHA256 .\SnipTick-*.exe` in PowerShell and compare the result with the trusted copy of `SHA256SUMS.txt`.
+
+The installed edition checks the signed installer metadata before running an in-app update. The ZIP edition opens the GitHub release page for manual updates. Finish capturing, exporting and saving before updating.
 
 ## Capture
 
@@ -41,7 +43,7 @@ Translation and AI redaction require a verified provider. **Send Text Only** pre
 
 **安装**　适用于 Windows 11 和 Windows 10 2004 及以上版本。在「设置 → 系统 → 系统信息」查看系统类型。Intel、AMD 电脑选 x64，Windows on Arm 设备选 ARM64。
 
-运行对应的安装程序，完成后从开始菜单打开 SnipTick。安装只面向当前用户，无需管理员权限。使用 ZIP 版时请先完整解压，保留与 `SnipTick.exe` 同级的 `OCR` 文件夹。两个版本共用当前用户的设置和历史。使用未签名的本地构建前，请核对来源和 SHA-256 校验值。
+运行对应的安装程序，完成后从开始菜单打开 SnipTick。安装只面向当前用户，无需管理员权限。使用 ZIP 版时请先完整解压，保留与 `SnipTick.exe` 同级的 `OCR` 文件夹。两个版本共用当前用户的设置和历史。Windows v0.8.0 暂无 Authenticode 签名，系统可能提示发布者未知。运行前请核对来源和 SHA-256 校验值。安装版会在应用内更新前验证安装包的签名信息，ZIP 版会打开 GitHub 发布页供手动下载。更新前请完成当前截图、导出和保存操作。
 
 **截图**　按 **Alt + Shift + 4**，拖动框选或单击高亮窗口。拖动时按住空格可平移选区。按回车或 **Ctrl + Enter** 复制原尺寸图片，按 **Ctrl + V** 粘贴，Esc 取消。托盘图标左键截图、右键打开菜单。快捷键冲突时，可从开始菜单进入「截图」设置重新录制。关闭设置后，应用会留在托盘。
 
@@ -90,7 +92,7 @@ A checkout built with `go build -o SnipTickDev.exe .` uses a separate developmen
 
 ### Distribution
 
-The Windows feed is independent of the macOS updater. With no pinned update key, or when running from a ZIP, an available update opens the release page. Only an installed build with a trusted key may run a downloaded installer. Set `--update-key` to an external Ed25519 private PEM file and `--notes` to the finished release body to sign the installer metadata using OpenSSL 3. Keep the private key outside the repository and build output. This does not sign the Windows binaries with Authenticode. Verify package hashes and signatures against the exact bytes distributed.
+The Windows feed is independent of the macOS updater. With no pinned update key, or when running from a ZIP, an available update opens the release page. Only an installed build with a trusted key may run a downloaded installer. For official releases use the matching public key in `scripts/windows-update-public.txt`. Set `--update-key` to an external Ed25519 private PEM file and `--notes` to the finished release body to sign the installer metadata using OpenSSL 3. Keep the private key outside the repository and build output. This does not sign the Windows binaries with Authenticode. Verify package hashes and signatures against the exact bytes distributed.
 
 For an update test, use a separate Windows account with synthetic screenshots. Install, launch, save a capture, upgrade, then uninstall. Verify the Start entry, launch at login, preserved preferences and unrelated files. Exercise every target architecture on its own system, including 100%, 125%, 150% and 200% scaling, monitors with negative origins, GPU and software rendering, lock and resume, clipboard contention, Explorer drag-out, the share sheet and pairing with a Mac.
 

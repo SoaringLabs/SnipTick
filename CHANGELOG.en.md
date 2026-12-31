@@ -4,6 +4,21 @@
 
 For the GitHub release description, use the [release body template](docs/release-notes-template.md) and take the English notes from the matching version below.
 
+## v0.8.0 (Build 14)
+
+SnipTick is now available for Windows and Mac. Both platforms share version 0.8.0.
+
+### New
+
+- **Windows · Capture and annotate.** Press Alt + Shift + 4 to select a region or click a highlighted window. Scroll to capture a long page, then annotate it before copying.
+- **Windows · Find and reuse screenshots.** Pin images, recognize text offline and search today’s captures.
+- **Device Sync.** Pair trusted devices on the same local network to share SnipTick screenshots, recognized text and color values. Sync is off by default.
+
+### Improved
+
+- **macOS** Move or resize a selection after adding markup. Annotate a stitched screenshot before exporting it.
+- **macOS** Hovering over a Settings sidebar item now highlights just its icon.
+
 ## v0.6.2 (Build 13) · 2026-12-26
 
 Scrolling capture now warns you more reliably when the page jumps.

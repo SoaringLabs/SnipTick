@@ -10,7 +10,7 @@
 
 在 Mac 上按 <kbd>⌥⇧4</kbd>，在 Windows 上按 <kbd>Alt + Shift + 4</kbd>，即可定格屏幕，截取窗口、滚动截长图，或画个箭头指出重点。遇到选不中的外文，可以框选翻译。需要来回对照时，把几张截图贴在屏幕上。
 
-[**下载 Mac 版**](https://github.com/SoaringLabs/SnipTick/releases/latest) · [**Windows 版安装指南**](docs/windows.md#简体中文) · [官网](https://sniptick.soaring-labs.com/zh-CN/) · [使用指南](https://sniptick.soaring-labs.com/zh-CN/guide/) · [更新记录](CHANGELOG.md)
+[**下载 Mac 版**](https://github.com/SoaringLabs/SnipTick/releases/latest) · [**下载 Windows 版**](https://github.com/SoaringLabs/SnipTick/releases/latest) · [Windows 安装指南](docs/windows.md#简体中文) · [官网](https://sniptick.soaring-labs.com/zh-CN/) · [使用指南](https://sniptick.soaring-labs.com/zh-CN/guide/) · [更新记录](CHANGELOG.md)
 
 <sub>macOS 13 及以上 · Windows 10 版本 2004 及以上 · [MIT 许可证](LICENSE)</sub>
 
@@ -38,7 +38,7 @@ brew install --cask soaringlabs/tap/sniptick
 
 ## 截图与标注
 
-- **[滚动长截图](https://sniptick.soaring-labs.com/zh-CN/guide/#scroll)**。框选区域后，在添加标注前点击「滚动截图」。在选区内向下滚动，查看拼接预览，点击「完成」得到长图。
+- **[滚动长截图](https://sniptick.soaring-labs.com/zh-CN/guide/#scroll)**。框选区域后，在添加标注前点击「滚动截图」。在选区内向下滚动，查看拼接预览，拼接后可以继续标注，再导出长图。
 - **[可编辑标注](https://sniptick.soaring-labs.com/zh-CN/guide/#capture)**。画直线、单向或双向箭头、矩形和椭圆，也可以用画笔圈出重点，或选用本机字体添加文字。选中标注即可移动、缩放或修改样式。箭头指偏了，拖动端点就能改。
 - **[隐私打码](https://sniptick.soaring-labs.com/zh-CN/guide/#redact)**。用纯色或马赛克遮挡敏感信息。分享前检查建议遮挡的区域，漏掉的地方可以手动补上。
 - **屏幕取色**。框选前将指针移到目标像素，按 Tab 切换 HEX、RGB 和 HSL，再按放大镜提示的按键复制色值。

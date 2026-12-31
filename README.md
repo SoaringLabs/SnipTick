@@ -10,7 +10,7 @@
 
 Press <kbd>⌥⇧4</kbd> on Mac or <kbd>Alt + Shift + 4</kbd> on Windows to freeze the screen. Capture a window, scroll through a long page, or draw an arrow and paste the result. Translate text you can’t select and pin screenshots side by side.
 
-[**Download for Mac**](https://github.com/SoaringLabs/SnipTick/releases/latest) · [**Windows setup**](docs/windows.md) · [Website](https://sniptick.soaring-labs.com/) · [User guide](https://sniptick.soaring-labs.com/guide/) · [Changelog](CHANGELOG.en.md)
+[**Download for Mac**](https://github.com/SoaringLabs/SnipTick/releases/latest) · [**Download for Windows**](https://github.com/SoaringLabs/SnipTick/releases/latest) · [Windows setup](docs/windows.md) · [Website](https://sniptick.soaring-labs.com/) · [User guide](https://sniptick.soaring-labs.com/guide/) · [Changelog](CHANGELOG.en.md)
 
 <sub>macOS 13+ · Windows 10 (2004) and later · [MIT License](LICENSE)</sub>
 
@@ -38,7 +38,7 @@ brew install --cask soaringlabs/tap/sniptick
 
 ## Capture and annotate
 
-- **[Scrolling screenshots](https://sniptick.soaring-labs.com/guide/#scroll).** Select a region and choose Scrolling Screenshot before adding marks. Scroll down inside the frame, check the stitched preview and click Finish.
+- **[Scrolling screenshots](https://sniptick.soaring-labs.com/guide/#scroll).** Select a region and choose Scrolling Screenshot before adding marks. Scroll down inside the frame, then annotate the stitched image or finish to copy it.
 - **[Editable markup](https://sniptick.soaring-labs.com/guide/#capture).** Draw a line, a single or double-headed arrow, a rectangle or an ellipse. Sketch with the pen or add text in a local font. Select a mark to move, resize or restyle it. Drag an arrow’s endpoint to change its direction.
 - **[Redaction](https://sniptick.soaring-labs.com/guide/#redact).** Cover sensitive details with solid blocks or mosaic. Check suggested masks and drag over anything missed before sharing.
 - **Color picker.** Before selecting a region, point at a pixel. Press Tab to cycle through HEX, RGB and HSL, then press the key shown in the magnifier to copy the value.

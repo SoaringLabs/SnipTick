@@ -1973,6 +1973,7 @@ main:not(.guide) h2 {
   text-align: center;
 }
 .guide .download-options { display: inline; }
+.guide .windows-downloads { display: block; text-align: left; }
 
 .try-translation { margin-top: 12px; align-self: flex-start; }
 #translate { scroll-margin-top: 64px; }

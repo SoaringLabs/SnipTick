@@ -1,4 +1,4 @@
-[**Apple silicon · Apple 芯片**]({{ARM64_DMG_URL}}) · [**Intel**]({{AMD64_DMG_URL}}) · macOS {{MINIMUM_MACOS}}+
+[**Apple silicon · Apple 芯片**]({{ARM64_DMG_URL}}) · [**Intel**]({{AMD64_DMG_URL}}) · macOS {{MINIMUM_MACOS}}+ · [**Windows x64**]({{WINDOWS_X64_URL}}) · [**Windows ARM64**]({{WINDOWS_ARM64_URL}})
 
 <!-- sniptick-release-notes:en -->
 

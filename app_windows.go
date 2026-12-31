@@ -32,7 +32,7 @@ var (
 	dwmapi         = windows.NewLazySystemDLL("dwmapi.dll")
 	shell32        = windows.NewLazySystemDLL("shell32.dll")
 	comctl32       = windows.NewLazySystemDLL("comctl32.dll")
-	windowsVersion = "0.6.2" // Overridden by the packager.
+	windowsVersion = "0.8.0" // Overridden by the packager.
 )
 
 func configureDesktop(a *snipTick) bool {
