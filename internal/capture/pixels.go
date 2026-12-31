@@ -102,6 +102,29 @@ func Encode(img image.Image) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
+// DecodeClipboardPNG prepares the bitmap fallback for a synced screenshot.
+// The original PNG is offered separately to applications that support it.
+func DecodeClipboardPNG(data []byte) *image.RGBA {
+	cfg, err := png.DecodeConfig(bytes.NewReader(data))
+	if err != nil || !ValidSize(cfg.Width, cfg.Height) {
+		return nil
+	}
+	img, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil
+	}
+	if rgba, ok := img.(*image.RGBA); ok {
+		// image/png decodes opaque truecolor directly into RGBA.
+		return rgba
+	}
+	// CF_DIB discards alpha. Composite window shadows and transparent
+	// corners onto white before converting to opaque BGRA.
+	rgba := image.NewRGBA(img.Bounds())
+	draw.Draw(rgba, rgba.Rect, image.White, image.Point{}, draw.Src)
+	draw.Draw(rgba, rgba.Rect, img, img.Bounds().Min, draw.Over)
+	return rgba
+}
+
 // DIB writes an opaque bottom-up CF_DIB into an already allocated transfer
 // block. It honors subimage origins and strides without copying a whole screen.
 func DIB(dest []byte, src *image.RGBA) bool {

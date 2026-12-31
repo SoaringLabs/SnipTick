@@ -484,7 +484,7 @@
 "OCR Text" = "OCR 文字";
 "Color" = "色值";
 "LAN Device Sync Is Off" = "尚未开启局域网设备同步";
-"Turn on to automatically discover other devices on the same LAN. Choose a device and verify a 6-digit code on both devices to pair directly—supports multiple devices independently." = "开启后将自动发现同一局域网中同样启用此功能的设备。选择设备并核对两端六位数字完成直连配对，支持同时与多台设备独立配对。";
+"Copy a screenshot on macOS or Windows and paste it on another computer. Turn on sync on both devices on the same LAN, then compare the 6-digit codes before pairing." = "在 macOS 或 Windows 上截图，就能在另一台电脑上粘贴。将两台电脑连到同一局域网，分别开启同步，核对六位数字后确认配对。";
 "Turn On & Search Nearby Devices" = "开启并搜索附近设备";
 "Paired Devices" = "已配对设备";
 "1 device · %d online" = "1 台设备 · %d 台在线";
@@ -543,7 +543,7 @@
 "Confirmed, waiting for peer…" = "本机已确认，等待对方…";
 "Pairing Incomplete" = "配对未完成";
 "“%s” cancelled or didn’t confirm the 6-digit code. Make sure the device is nearby and try again." = "「%s」已取消或未确认六位数字。请确认对方设备在旁边后重试。";
-"Couldn’t connect to “%s”. Make sure both devices are on the same LAN and try again." = "无法连接到「%s」。请确认两台设备位于同一局域网后重试。";
+"Couldn’t connect to “%s”. Check that both devices are on the same LAN. If retrying fails, close this request and start pairing from the other device." = "无法连接到「%s」。请确认两台设备在同一局域网。若重试仍失败，请关闭本次请求，改从另一台设备发起配对。";
 "Retry Pairing" = "重新发起配对";
 "Paired with “%s”. SnipTick clipboard items now sync directly." = "已与「%s」完成直连配对，SnipTick 剪贴板双向同步已自动生效。";
 "Declined pairing request from “%s”." = "已拒绝来自「%s」的配对请求。";

@@ -339,7 +339,7 @@ func (a *snipTick) deviceSyncEmptyOffCard(c *ui.Context) {
 		})
 		ui.Text(c, localized("LAN Device Sync Is Off")).FontSize(dsTypeLabel).FontWeight(600).
 			TextColor(p.textPrimary).TextAlign(ui.Center)
-		ui.Text(c, localized("Turn on to automatically discover other devices on the same LAN. Choose a device and verify a 6-digit code on both devices to pair directly—supports multiple devices independently.")).
+		ui.Text(c, localized("Copy a screenshot on macOS or Windows and paste it on another computer. Turn on sync on both devices on the same LAN, then compare the 6-digit codes before pairing.")).
 			MaxWidth(440).FontSize(dsTypeMeta).TextColor(p.textSecondary).TextAlign(ui.Center).Wrap()
 		ui.Box(c).Padding(4, 0, 0).Children(func() {
 			dsPrimaryButton(c, localized("Turn On & Search Nearby Devices")).OnClick(func() {
@@ -625,6 +625,7 @@ func (a *snipTick) deviceSyncDiscoverySection(c *ui.Context, snap deviceSyncSnap
 				}
 				target := peer
 				isPairingThis := snap.OutgoingPairing != nil && snap.OutgoingPairing.PeerID == target.ID
+				inProgress := isPairingThis && snap.OutgoingPairing.State == devicePairingVerifying
 				otherPairingActive := snap.OutgoingPairing != nil && !isPairingThis
 
 				ui.Row(c.Key("nearby-"+target.ID)).Padding(11, 14).Gap(11).AlignItems(ui.Center).Children(func() {
@@ -633,21 +634,23 @@ func (a *snipTick) deviceSyncDiscoverySection(c *ui.Context, snap deviceSyncSnap
 						ui.Row(c).MinWidth(0).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
 							ui.Text(c, target.Name).FontSize(dsTypeLabel).FontWeight(600).
 								TextColor(p.textPrimary).SingleLine().TruncateMiddle().Shrink(1)
-							if isPairingThis {
+							if inProgress && len(snap.OutgoingPairing.Code) == 6 {
 								dsMetaTag(c, localized("Verifying"), true)
 							}
 						})
-						ui.Text(c, localized("Same LAN · Ready to pair")).FontSize(dsTypeMeta).
-							TextColor(p.textSecondary).SingleLine()
+						if !isPairingThis {
+							ui.Text(c, localized("Same LAN · Ready to pair")).FontSize(dsTypeMeta).
+								TextColor(p.textSecondary).SingleLine()
+						}
 					})
-					if isPairingThis {
+					if inProgress {
 						dsCompactButton(c, localized("Cancel")).OnClick(func() {
 							if ctrl != nil && ctrl.engine != nil {
 								ctrl.engine.CancelPairing()
 								ctrl.snapshot = ctrl.engine.Snapshot()
 							}
 						})
-					} else {
+					} else if !isPairingThis {
 						dsCompactPrimaryButton(c, localized("Pair")).Disabled(otherPairingActive).OnClick(func() {
 							if ctrl != nil && ctrl.engine != nil {
 								_ = ctrl.engine.StartPairing(target.ID)
@@ -760,7 +763,7 @@ func (a *snipTick) deviceSyncOutgoingPairingWell(c *ui.Context, snap deviceSyncS
 				ui.Text(c, localized("Pairing Incomplete")).FontSize(12.5).FontWeight(600).TextColor(p.warning)
 				msg := fmt.Sprintf(localized("“%s” cancelled or didn’t confirm the 6-digit code. Make sure the device is nearby and try again."), pair.PeerName)
 				if pair.State == devicePairingFailed {
-					msg = fmt.Sprintf(localized("Couldn’t connect to “%s”. Make sure both devices are on the same LAN and try again."), pair.PeerName)
+					msg = fmt.Sprintf(localized("Couldn’t connect to “%s”. Check that both devices are on the same LAN. If retrying fails, close this request and start pairing from the other device."), pair.PeerName)
 				}
 				ui.Text(c, msg).FontSize(dsTypeMeta).TextColor(p.textSecondary).Wrap()
 			})

@@ -1,1 +1,1 @@
-"NSLocalNetworkUsageDescription" = "SnipTick 使用本地网络发现同一局域网中的其他 Mac，并与您配对的设备直连同步剪贴板内容。";
+"NSLocalNetworkUsageDescription" = "SnipTick 使用本地网络发现 Mac 和 Windows 电脑，与已配对的设备直连同步 SnipTick 截图、文字和色值。";

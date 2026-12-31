@@ -218,3 +218,20 @@ func TestDeviceSyncNetworkRefreshDoesNotWaitForUI(t *testing.T) {
 		t.Fatal("expected refresh after shutdown")
 	}
 }
+
+func TestDeviceSyncFailedPairingSuggestsOtherDirection(t *testing.T) {
+	a := snipTick{prefs: defaultPreferences(), settingsPage: settingsDevices,
+		deviceSync: &deviceSyncController{snapshot: deviceSyncSnapshot{
+			Enabled:         true,
+			OutgoingPairing: &deviceSyncPairingView{PeerID: "pc", PeerName: "Office PC", State: devicePairingFailed},
+		}},
+	}
+	view := ui.NewTester(a.settingsView, settingsMinimumWidth, settingsWindowHeight())
+	if view.HasText(localized("Verifying")) || view.HasText(localized("Same LAN · Ready to pair")) {
+		t.Fatal("failed connection still claims pairing is in progress or ready")
+	}
+	message := fmt.Sprintf(localized("Couldn’t connect to “%s”. Check that both devices are on the same LAN. If retrying fails, close this request and start pairing from the other device."), "Office PC")
+	if !view.HasText(message) || !view.HasText(localized("Retry Pairing")) {
+		t.Fatal("expected recovery instructions and retry action")
+	}
+}

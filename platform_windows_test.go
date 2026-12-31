@@ -113,7 +113,7 @@ func TestWindowsClippedWindowTargetsKeepZOrder(t *testing.T) {
 
 func TestWindowsDNSServiceRecords(t *testing.T) {
 	id := strings.Repeat("e4", 32)
-	service := &zeroconf.ServiceEntry{Port: 57671, Text: []string{"id=" + id, "v=1", "name=画室 Mac", "icon=desktop"}, AddrIPv4: []net.IP{net.IPv4zero, net.IPv4(192, 168, 7, 21), net.IPv4(224, 0, 0, 1)}, AddrIPv6: []net.IP{net.IPv6loopback, net.ParseIP("fe80::7"), net.ParseIP("fd90::23")}}
+	service := &zeroconf.ServiceEntry{Port: 57671, Text: []string{"id=" + id, "v=1", `name=\231\148\187\229\174\164 Mac`, "icon=desktop"}, AddrIPv4: []net.IP{net.IPv4zero, net.IPv4(192, 168, 7, 21), net.IPv4(224, 0, 0, 1)}, AddrIPv6: []net.IP{net.IPv6loopback, net.ParseIP("fe80::7"), net.ParseIP("fd90::23")}}
 	peer, ok := discoveredEntry(service, "")
 	if !ok || peer.ID != id || peer.Port != service.Port || peer.Name != "画室 Mac" || !slices.Equal(peer.Addresses, []string{"192.168.7.21", "fd90::23"}) {
 		t.Fatalf("peer %+v", peer)

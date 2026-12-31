@@ -11,6 +11,8 @@ import (
 	"unicode/utf8"
 	"unsafe"
 
+	"sniptick/internal/syncmdns"
+
 	"github.com/egoist/mygo"
 	"github.com/libp2p/zeroconf/v2"
 )
@@ -121,7 +123,7 @@ func discoveredEntry(e *zeroconf.ServiceEntry, localID string) (discoveredPeer, 
 		case "v":
 			version = v
 		case "name":
-			peer.Name = sanitizeDeviceName(v)
+			peer.Name = sanitizeDeviceName(syncmdns.DecodeName(v))
 		case "icon":
 			peer.Icon = sanitizeDeviceIcon(v)
 		}
@@ -150,28 +152,14 @@ func browseSnipTick(ctx context.Context, localID string, cb deviceSyncDiscoveryC
 	lastSeen := make(map[string]time.Time)
 	for ctx.Err() == nil {
 		scan, stop := context.WithTimeout(ctx, 30*time.Second)
-		entries := make(chan *zeroconf.ServiceEntry, 8)
-		done := make(chan error, 1)
-		go func() { done <- zeroconf.Browse(scan, deviceSyncServiceType, "local.", entries) }()
-		var err error
-	loop:
-		for {
-			select {
-			case entry, ok := <-entries:
-				if !ok {
-					entries = nil
-					continue
+		err := syncmdns.Browse(scan, deviceSyncServiceType, func(entry *zeroconf.ServiceEntry) {
+			if peer, valid := discoveredEntry(entry, localID); valid && ctx.Err() == nil {
+				lastSeen[peer.ID] = time.Now()
+				if cb.OnPeerUp != nil {
+					cb.OnPeerUp(peer)
 				}
-				if peer, valid := discoveredEntry(entry, localID); valid && ctx.Err() == nil {
-					lastSeen[peer.ID] = time.Now()
-					if cb.OnPeerUp != nil {
-						cb.OnPeerUp(peer)
-					}
-				}
-			case err = <-done:
-				break loop
 			}
-		}
+		})
 		failed := scan.Err() == nil && err != nil
 		stop()
 		if ctx.Err() != nil {

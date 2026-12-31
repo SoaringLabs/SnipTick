@@ -141,11 +141,18 @@ func TestWindowsPrivateClipboard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if putImage(owner, data, img, before) != clipboardSkipped {
+	syncOwner.Store(owner)
+	defer syncOwner.Store(0)
+	receiver := nativeSyncClipboard{}
+	if receiver.WriteSilentPNG(data, before) {
 		t.Fatal("overwrote a more recent text copy")
 	}
 	check(13, want)
-	if putImage(owner, data, img, clipboardChangeCount()) != clipboardCopied {
+	if receiver.WriteSilentPNG(data[:len(data)/2], receiver.ChangeCount()) {
+		t.Fatal("incomplete synced PNG replaced the clipboard")
+	}
+	check(13, want)
+	if !receiver.WriteSilentPNG(data, receiver.ChangeCount()) {
 		t.Fatal("image was not copied")
 	}
 	check(winFormat("PNG"), data)

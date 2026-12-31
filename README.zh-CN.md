@@ -50,6 +50,12 @@ brew install --cask soaringlabs/tap/sniptick
 - **[贴图](https://sniptick.soaring-labs.com/zh-CN/guide/#pins)**。在悬浮预览或「最近截图」里点击图钉。拖动顶部横条移动贴图，拖动四角缩放，也可以从菜单栏或系统托盘隐藏全部贴图。
 - **[最近截图](https://sniptick.soaring-labs.com/zh-CN/guide/#recents)**。输入图中文字找回当天的截图，可逐条删除或确认后清空全部。记录在每天零点自动清理，贴图会保留到手动关闭或退出应用。
 
+## 在 Mac 截图，在 Windows 粘贴
+
+两台电脑连到同一局域网，在 SnipTick「设置 → 设备同步」中分别开启同步。在任一端选中另一台电脑，点击「配对」。核对六位数字一致后，在两端确认。等双方显示「在线」，用 SnipTick 在 Mac 上截图，切到 Windows 的画图等应用按 **Ctrl + V** 即可粘贴。反过来也可以，在 Mac 上按 **⌘V** 粘贴。
+
+[配对与排错](docs/windows.md#简体中文)
+
 ## 隐私与数据处理
 
 截图、标注、文字识别和历史搜索均在本机完成，无需注册 SnipTick 账号。
