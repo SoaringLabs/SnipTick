@@ -60,8 +60,15 @@ func TestDeviceSyncMacScreenshotToWindowsBitmap(t *testing.T) {
 			if got := pixel(1, 2); !bytes.Equal(got, []byte{37, 11, 13, 255}) {
 				t.Fatalf("incorrect bottom-up BGRA pixel %v", got)
 			}
-		} else if got := pixel(1, 1); !bytes.Equal(got, []byte{255, 255, 255, 255}) {
-			t.Fatalf("transparent window corner on opaque clipboard bitmap = %v, want white", got)
+		} else {
+			if got := pixel(1, 1); !bytes.Equal(got, []byte{255, 255, 255, 255}) {
+				t.Fatalf("transparent window corner on opaque clipboard bitmap = %v, want white", got)
+			}
+			// Premultiplied (R=200,G=100,B=50,A=128) unpremultiplies to (199,100,50,128)
+			// in PNG and composites over white to opaque BGRA (152,177,227,255).
+			if got := pixel(5, 5); !bytes.Equal(got, []byte{152, 177, 227, 255}) {
+				t.Fatalf("translucent pixel (5,5) on opaque clipboard bitmap = %v, want [152 177 227 255]", got)
+			}
 		}
 	}
 }
