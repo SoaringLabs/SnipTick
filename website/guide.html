@@ -4,6 +4,7 @@
         <p>[[intro]]</p>
         <nav class="guide-contents" aria-label="[[contentsLabel]]">
           <a class="text-link" href="#install">[[installHeading]]</a>
+          [[syncNav]]
           <a class="text-link" href="#capture">[[captureHeading]]</a>
           <a class="text-link" href="#scroll">[[scrollLabel]]</a>
           <a class="text-link" href="#redact">[[redactHeading]]</a>
@@ -18,17 +19,19 @@
 
       <section class="guide-section" id="install" aria-labelledby="install-title">
         <h2 id="install-title">[[installHeading]]</h2>
-        [[windowsDownloads]]
+        [[installDownloads]]
         <ol>
-          <li><a class="text-link" href="[[releaseUrl]]" data-posthog-download="guide">[[download]]</a>[[installDownload]] [[chipHelp]] [[downloadLinks]]</li>
+          <li>[[#guideDownload]]<a class="text-link" href="[[releaseUrl]]" data-posthog-download="guide">[[download]]</a>[[/guideDownload]][[installDownload]] [[chipHelp]] [[downloadLinks]]</li>
           <li>[[installOpen]]</li>
           <li>[[installPermission]]</li>
         </ol>
         <p>[[permissionHelp]]</p>
       </section>
 
+      [[syncGuide]]
       <section class="guide-section" id="capture" aria-labelledby="capture-title">
         <h2 id="capture-title">[[captureHeading]]</h2>
+        [[captureKeys]]
         <p>[[captureStart]] <kbd class="kbd">⌥⇧4</kbd>[[captureOpen]]</p>
         <ul>
           <li>[[captureRegion]] [[spec01Body]]</li>

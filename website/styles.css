@@ -2040,3 +2040,81 @@ main:not(.guide) h2 {
   background: transparent;
   cursor: pointer;
 }
+
+/* Paired desktop downloads */
+.hero:has(.desktop-downloads) { grid-template-columns: minmax(0, 1fr) minmax(356px, 39%); }
+.hero-rail:has(.desktop-downloads) { justify-content: center; gap: 4px; }
+.desktop-keys { display: flex; align-items: baseline; gap: 7px; flex-wrap: wrap; margin-top: 20px; font-size: 13px; font-weight: 600; }
+.desktop-keys .kbd { margin-right: 8px; padding: 3px 7px; font: 600 12px var(--mono); }
+.desktop-downloads h3 { font-size: 17px; margin-bottom: 12px; line-height: 1.25; }
+.platform { display: grid; grid-template-columns: 1fr 1.42fr 1fr; gap: 6px; align-items: center; margin-top: 8px; font-size: 13px; }
+.platform small { display: block; font: 11px/1.35 var(--mono); color: var(--muted); }
+.platform a {
+  display: flex; justify-content: space-between; align-items: center; gap: 4px;
+  background: var(--ink); color: white; font-size: 12px; font-weight: 650;
+  padding: 0 10px; min-height: 44px; transition: background-color 160ms ease;
+}
+.platform a:hover, .platform a:focus-visible { background: var(--accent); }
+.download-help { margin-top: 12px; display: flex; gap: 4px 14px; flex-wrap: wrap; font-size: 12px; }
+.guide-section:has(.desktop-downloads) h3 { margin-top: 22px; }
+.guide .desktop-downloads { max-width: 450px; }
+.guide .desktop-downloads a { text-decoration: none; }
+.guide .desktop-downloads .platform a { color: white; }
+
+/* The two windows use the same artwork. The Mac selection shows the exact crop. */
+.handoff { display: grid; grid-template-columns: 40% 60%; border-bottom: 1px solid var(--rule); }
+.handoff-copy { padding: clamp(24px, 3.6vw, 40px); align-self: center; }
+.handoff-copy .text-link { display: inline-block; margin-top: 16px; font-size: 14px; }
+.handoff-demo {
+  min-width: 0; display: grid; align-content: center; gap: 22px;
+  padding: clamp(26px, 3.8vw, 42px) clamp(16px, 3vw, 34px);
+  background: radial-gradient(#5145cd20 .8px, transparent 1px) 0 0/13px 13px, #f3f2fa;
+  border-left: 1px solid var(--rule);
+}
+.handoff-pair { display: grid; grid-template-columns: 1fr 10% 1fr; align-items: center; }
+.sync-screen { overflow: hidden; background: white; border-radius: 9px; box-shadow: 0 8px 24px #21175517, 0 1px 3px #21175518, 0 0 0 1px #21175514; }
+.sync-bar { padding: 8px 10px; display: flex; align-items: center; gap: 8px; font: 600 11px/1.2 var(--font); }
+.sync-bar i { background: #ed6a5f; border-radius: 50%; width: 7px; height: 7px; box-shadow: 11px 0 #f5bf4e, 22px 0 #61c454; margin-right: 23px; }
+.sync-bar b { margin-left: auto; color: var(--muted); font-weight: 500; }
+.sync-source, .sync-target { position: relative; display: grid; place-items: center; aspect-ratio: 1.6; overflow: hidden; }
+.sync-source { background: center/cover url('/assets/sync-coast.svg'); }
+.sync-source span { width: 70%; height: 70%; outline: 1px solid white; box-shadow: 0 0 0 100px #18133950; position: relative; }
+.sync-source span::before, .sync-source span::after { content: ''; position: absolute; width: 7px; height: 7px; background: white; border: 1px solid var(--accent); }
+.sync-source span::before { top: -4px; left: -4px; }
+.sync-source span::after { right: -4px; bottom: -4px; }
+.sync-arrow { display: block; width: 54%; justify-self: center; color: var(--accent); }
+.sync-target { background: #f9f9fc; }
+.sync-target span { display: grid; place-items: center; width: 70%; height: 70%; border: 1px dashed #c0bfce; color: #656378; font: 600 clamp(11px, 1.2vw, 14px) var(--mono); }
+.sync-target img { position: absolute; width: 100%; height: auto; clip-path: inset(15%); opacity: 0; }
+[data-step="copied"] .sync-target span { border-color: var(--accent); color: var(--accent); background: #ebe8ff; }
+[data-step="copied"] .sync-arrow { animation: transfer .75s ease-in-out infinite alternate; }
+[data-step="done"] .sync-target img { opacity: 1; transition: opacity .25s, transform .32s var(--ease); transform: scale(1.17); }
+[data-step="done"] .sync-target span { visibility: hidden; }
+.sync-actions { display: flex; align-items: center; justify-content: center; gap: 8px 14px; flex-wrap: wrap; }
+.sync-actions button { border: 0; background: var(--accent); color: white; border-radius: 6px; min-height: 40px; padding: 8px 18px; font: 650 14px var(--font); }
+.sync-actions button:hover { background: var(--accent-hover); }
+.sync-actions span { color: var(--muted); font-size: 13px; }
+.sync-actions span:empty { display: none; }
+@keyframes transfer { to { transform: translateX(12%); } }
+@media (max-width: 860px) {
+  .hero:has(.desktop-downloads), .handoff { grid-template-columns: minmax(0, 1fr); }
+  .hero-rail:has(.desktop-downloads) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
+  .handoff-demo { border-left: 0; border-top: 1px solid var(--rule); }
+}
+@media (max-width: 690px) {
+  .hero-rail:has(.desktop-downloads) { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .sync-bar b { font-size: 9px; }
+}
+@media (max-width: 420px) {
+  .sync-bar b { display: none; }
+  .sync-bar { padding: 6px; font-size: 10px; }
+  .platform { grid-template-columns: 1fr 1.4fr .95fr; font-size: 12px; }
+  .platform a { padding: 0 6px; gap: 2px; font-size: 11px; }
+  .platform a span { display: none; }
+  .platform small { font-size: 10px; }
+  .desktop-keys { gap: 3px; }
+  .desktop-keys .kbd { font-size: 11px; margin-right: 4px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .handoff-demo * { transition: none !important; animation: none !important; }
+}
